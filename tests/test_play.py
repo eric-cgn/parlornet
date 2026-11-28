@@ -1320,3 +1320,188 @@ class BackgammonStacks(unittest.TestCase):
         self.assertEqual(got["labels"], [])
         white, red, dark, light = "#f4efe5", "#b3261e", "#2a2420", "#f4efe5"
         self.assertEqual(sorted(got["counts"]), [["2", red, light], ["3", white, dark], ["4", red, light]])
+
+
+# ---- every board game in Play: the keys that must never end a turn, and Backgammon's dice ------------------------
+
+# A game module in Node with a stub shell. The script gets the game (g), the view (VIEW), what was sent (sent:
+# moves, UND and END), what was said (said, toasts) and press(key, shift), a key on the board.
+GAME_HARNESS = r"""
+const vm = require('vm'), fs = require('fs');
+function El(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.style = {}; this.text = ''; this.on = {}; }
+El.prototype.appendChild = function (c) { this.children.push(c); if (!this.firstChild) this.firstChild = c; return c; };
+El.prototype.setAttribute = function (k, v) { this.attrs[k] = v; };
+El.prototype.getAttribute = function (k) { return this.attrs[k]; };
+El.prototype.addEventListener = function (k, f) { this.on[k] = f; };
+El.prototype.contains = function () { return false; };
+El.prototype.querySelector = function () { return null; };
+const board = new El('canvas'); board.clientWidth = 1000; board.clientHeight = 700;
+board.getBoundingClientRect = () => ({left: 0, top: 0, width: 1000, height: 700});
+const store = {};
+const ctx = {console, Math, JSON, setTimeout: (f) => 0, clearTimeout() {}, performance: {now: () => 0},
+  localStorage: {getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem() {}},
+  document: {getElementById: (id) => id === 'board' ? board : new El('x'), activeElement: board},
+  PNNet: {errText: (t) => t},
+  PNGfx: {FONT: 'sans', roundRect() {}, shade: (c) => c, hex: () => [0, 0, 0], dieFace: () => [0, 0, 0, 1], quat: () => [0, 0, 0, 1], qmul: (a) => a}};
+ctx.window = {innerWidth: 1000, innerHeight: 700, matchMedia: () => ({matches: false})};
+ctx.matchMedia = ctx.window.matchMedia;
+let mod = null;
+ctx.PN = {register: (k, m) => { mod = m; }};
+vm.runInNewContext(fs.readFileSync(%(file)s, 'utf8'), ctx);
+function el(tag, attrs, kids) {
+  const e = new El(tag);
+  Object.keys(attrs || {}).forEach((k) => { if (k === 'text') e.text = attrs[k]; else if (k === 'on') Object.assign(e.on, attrs.on); else e.attrs[k] = attrs[k]; });
+  (kids || []).forEach((c) => { if (c != null) e.appendChild(typeof c === 'string' ? {text: c, style: {}} : c); });
+  return e;
+}
+const VIEW = %(view)s, sent = [], said = [], toasts = [];
+let mine = true;
+const api = {tid: '1', key: 'x', seat: () => 0, names: () => ['ann', 'bob'], name: (s) => ['ann', 'bob'][s],
+  mov: (t) => { sent.push(t); return Promise.resolve('OK'); }, chk: () => Promise.resolve('OK 5 word'),
+  und: () => { sent.push('UND'); return Promise.resolve('OK'); }, end: () => { sent.push('END'); return Promise.resolve('OK'); },
+  req: () => Promise.resolve({final: 'OK', lines: []}),
+  sound() {}, announce: (t) => said.push(t), toast: (t) => toasts.push(t), redraw() {}, motion: () => false, bghome: () => 'right',
+  palette: () => ({board: '#2f343b', tw: '#e07b00', dw: '#f5d22e', tl: '#7b3aa8', dl: '#c9b6f5', tile: '#fafafa', letter: '#15181c',
+                   grid: '#444444', label_tw: '#000000', label_dw: '#000000', label_tl: '#ffffff', label_dl: '#000000', blank: '#e07b00', arrow: '#fafafa', points: '#15181c'}),
+  rtPalette: () => ({table: '#24313c', tile: '#e0e8f5', ink: '#15181c', r: '#a8241c', b: '#2563c9', k: '#1b1e23', y: '#a07c00', tray: '#3a4650', mark: '#ffffff'}),
+  panel: new El('section'), el, clear: (e) => { e.children = []; return e; }, contrast: () => 4.5,
+  over: () => false, myTurn: () => mine, common: () => ({status: '', scores: {}}), askLetter: () => Promise.resolve('A')};
+const g = mod.create(api);
+const press = (key, shift) => g.key({key: key, shiftKey: !!shift, preventDefault() {}});
+const tick = () => new Promise((r) => setTimeout(r, 1));
+(async function () { %(script)s })().then((out) => console.log(JSON.stringify(out)));
+"""
+
+BG_MOVE = ["V backgammon/1 40", "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5", "P 13 5 0 0 0 -3 0 -5 0 0 0 0 2",
+           "B 0 0", "O 0 0", "C 1 -", "W 0", "Q move", "N 2"]
+
+
+class SafeKeys(unittest.TestCase):
+    """Enter and Space on the board never end a turn, pass, resign or double while the turn is unfinished, in any
+    board game in Play: they only do the step the player picked with the arrow keys during this turn. Backgammon
+    grays the die each step used. With Node, when it is installed."""
+
+    def run_game(self, game, view, script):
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("Node is not installed")
+        # the harness's setTimeout is a stub: tick() waits on the real one
+        js = GAME_HARNESS.replace("const tick = () => new Promise((r) => setTimeout(r, 1));",
+                                  "const tick = () => new Promise((r) => global.setTimeout(r, 1));")
+        js = js % {"file": json.dumps(os.path.join(ROOT, "adapters", "play", "game-%s.js" % game)), "view": json.dumps(view),
+                   "script": script}
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_backgammon_dice_a_non_double(self):
+        got = self.run_game("backgammon", BG_MOVE, """
+          g.event('ROLL 0 5 3', true);
+          const out = [];
+          for (const d of ['5 3', '3', '']) {
+            g.view(VIEW.concat(['DR 5 3', 'D ' + d]), {});
+            out.push(g.diceShown().map((x) => x.n + (x.used ? '-' : '+')).join(' '));
+          }
+          return out;""")
+        # the 5 is played first: the 5 grays and the 3 stays white
+        self.assertEqual(got, ["5+ 3+", "5- 3+", "5- 3-"])
+        got = self.run_game("backgammon", BG_MOVE, """
+          g.event('ROLL 0 5 3', true);
+          g.view(VIEW.concat(['DR 5 3', 'D 5']), {});
+          return g.diceShown().map((x) => x.n + (x.used ? '-' : '+')).join(' ');""")
+        self.assertEqual(got, "5+ 3-")
+
+    def test_backgammon_dice_a_double(self):
+        got = self.run_game("backgammon", BG_MOVE, """
+          g.event('ROLL 0 4 4', true);
+          const out = [];
+          for (const d of ['4 4 4 4', '4 4 4', '4 4', '4', '']) {
+            g.view(VIEW.concat(['DR 4 4', 'D ' + d]), {});
+            out.push(g.diceShown().filter((x) => !x.used).length + '/' + g.diceShown().length);
+          }
+          return out;""")
+        self.assertEqual(got, ["4/4", "3/4", "2/4", "1/4", "0/4"])
+
+    def test_backgammon_dice_an_undo(self):
+        got = self.run_game("backgammon", BG_MOVE, """
+          g.event('ROLL 0 6 2', true);
+          g.view(VIEW.concat(['DR 6 2', 'D 6']), {});       // the 2 played
+          const before = g.diceShown().map((x) => x.n + (x.used ? '-' : '+')).join(' ');
+          g.event('UNDO 0 8 6', true);
+          g.view(VIEW.concat(['DR 6 2', 'D 6 2']), {});     // taken back
+          return [before, g.diceShown().map((x) => x.n + (x.used ? '-' : '+')).join(' ')];""")
+        self.assertEqual(got, ["6+ 2-", "6+ 2+"])
+
+    def test_backgammon_enter_never_confirms(self):
+        got = self.run_game("backgammon", BG_MOVE, """
+          g.event('ROLL 0 5 3', true);
+          g.view(VIEW.concat(['DR 5 3', 'D 5 3', 'M 13-8', 'M 13-10', 'M 8-3', 'M 6-3', 'M 6-1', 'M 8-5']), {});
+          press('Enter'); press(' ');                    // nothing picked: nothing happens
+          const first = sent.slice();
+          g.view(VIEW.concat(['DR 5 3', 'D']), {});      // every die played
+          press('Enter'); press('Enter'); press(' ');
+          await tick();
+          return {first: first, sent: sent};""")
+        self.assertEqual(got["first"], [])
+        self.assertNotIn("END", got["sent"])
+        self.assertEqual(got["sent"], [])
+
+    def test_backgammon_arrows_then_enter_moves(self):
+        got = self.run_game("backgammon", BG_MOVE, """
+          g.event('ROLL 0 5 3', true);
+          g.view(VIEW.concat(['DR 5 3', 'D 5 3', 'M 13-8', 'M 13-10']), {});
+          press('ArrowRight'); press('Enter'); press('Enter');
+          await tick();
+          return sent;""")
+        self.assertEqual(len(got), 1)
+        self.assertIn(got[0], ("13-8", "13-10"))
+
+    def test_reversi_enter_at_the_start_of_a_turn(self):
+        view = ["V reversi/1 5", "BRD 8", "R 1 ........", "R 2 ........", "R 3 ........", "R 4 ...01...",
+                "R 5 ...10...", "R 6 ........", "R 7 ........", "R 8 ........", "C 2 2", "W 0",
+                "M d3", "M c4", "M f5", "M e6"]
+        got = self.run_game("reversi", view, """
+          g.view(VIEW);
+          press('Enter'); press(' ');
+          const before = sent.slice();
+          press('ArrowRight'); press('ArrowLeft'); press('Enter');
+          return {before: before, after: sent};""")
+        self.assertEqual(got["before"], [])
+        self.assertEqual(got["after"], ["d3"])
+
+    def test_gridwords_enter_never_plays(self):
+        view = ["V gridwords/1 5", "BRD 15", "CTR 8 8", "W 0", "R CATSXYZ", "BAG 80"]
+        got = self.run_game("gridwords", view, """
+          g.view(VIEW);
+          press('C'); press('A'); press('T');
+          await tick();
+          press('Enter'); press('Enter');
+          await tick();
+          return {sent: sent, pending: g.pending()};""")
+        self.assertEqual(got["sent"], [])
+        self.assertEqual(got["pending"], 3)
+
+    def test_cannonfire_space_fires_only_after_aiming(self):
+        view = ["V cannonfire/1 5", "ARN 72 63", "Z 0 " + "5" * 72, "K 0 10 100", "K 1 60 100", "A 0 45 50",
+                "A 1 135 50", "N 0", "W 0", "L 0 4", "L 1 4", "B 70 0"]
+        got = self.run_game("cannonfire", view, """
+          g.view(VIEW);
+          press(' '); press('Enter');
+          const before = sent.slice();
+          press('ArrowUp'); press(' ');
+          return {before: before, after: sent};""")
+        self.assertEqual(got["before"], [])
+        self.assertEqual(got["after"], ["FIRE 45 51"])
+
+    def test_rummytile_keys_end_only_a_ready_turn(self):
+        got = self.run_game("rummytile", RT_VIEW, """
+          g.view(VIEW);
+          press('d'); press('D'); press('Enter');        // a turn that would not count: no draw, no take-back
+          const nothing = sent.slice();
+          press('D', true); press('D', true);            // Shift and D, twice, as the button: take it back and draw
+          await tick();
+          return {nothing: nothing, shift: sent, toasts: toasts};""")
+        self.assertEqual(got["nothing"], [])
+        self.assertEqual(got["shift"], ["END"], got["toasts"])
+        self.assertGreaterEqual(len(got["toasts"]), 2)
