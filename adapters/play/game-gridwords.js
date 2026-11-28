@@ -255,7 +255,8 @@
         return true;
       }
       if (e.key === " ") { dir = dir === "H" ? "V" : "H"; api.announce(dir === "H" ? "Across" : "Down"); return true; }
-      if (e.key === "Enter") { if (pending.length && myTurn()) play(); else { dir = dir === "H" ? "V" : "H"; api.announce(dir === "H" ? "Across" : "Down"); } return true; }
+      // Enter never plays the tiles, so a stray press can't end the turn: Play is a button of its own.
+      if (e.key === "Enter") { api.announce(pending.length && myTurn() ? "To play these tiles, press Play." : "Space turns across or down."); return true; }
       if (e.key === "Escape") { recall(); return true; }
       if (e.key === "Backspace") {
         var lastP = pending[pending.length - 1];
@@ -303,7 +304,7 @@
           er.appendChild(el("button", {type: "button", text: "Cancel", on: {click: function () { exch = null; panel(); api.redraw(); }}}));
           p.appendChild(er);
         } else {
-          p.appendChild(el("p", {cls: "small muted", text: mine ? "Drag tiles from your rack to the board, or click a tile and then a square, or click a square and type. Space turns across or down; Enter plays." : "You can lay tiles and see their score while you wait."}));
+          p.appendChild(el("p", {cls: "small muted", text: mine ? "Drag tiles from your rack to the board, or click a tile and then a square, or click a square and type. Space turns across or down. Press Play to play the tiles." : "You can lay tiles and see their score while you wait."}));
           prevEl = el("p", {cls: "score-preview", "aria-live": "polite"});
           p.appendChild(prevEl);
           showPreview();
