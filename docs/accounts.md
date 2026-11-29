@@ -295,6 +295,7 @@ Blue-screen menus over telnet, in the manner of dialog and whiptail (a blue scre
 - **Status**: uptime, connections, players, tables, email counters, the budgets (Clear budgets), and the sign-ups: the pending accounts as "n of max", how long each may wait (24 hours), and how many addresses are in their cooldown and for how long. Its Sign-ups button clears the cooldown of one address, typed by the operator (hashed for the lookup, never stored or logged), or of every address after a confirmation ("Clear address cooldowns"). The admin socket's requests are `signups`, `clear_cooldown` (with `address`) and `clear_cooldowns`.
 - **Reports**: what players reported, newest first, with the chat lines kept as evidence, and the actions on each one (Handling reports, below).
 - **Alerts**: the addresses that get mail when something needs a look and a summary once a day, which events are mailed at once and which wait for the summary, the summary's hour, the daily cap, and a test alert (docs/alerts.md).
+- **Analytics**: whether analytics is on (`analytics.enabled`), how many days the built-in provider keeps events (`analytics.keep_days`), where the intake listens (`analytics.intake`), the loaded providers by name with the events each handled, dropped and failed on, the drops and errors, and Clear, which deletes every event the built-in provider holds (docs/analytics.md).
 
 Settings live in the SQLite database and take effect at once; the command line (`--auth`, `--signup`) and the container's environment (`PARLOR_AUTH`, `PARLOR_SIGNUP`) only give defaults. A settings file (`--settings-file`) can supply secrets such as `email.smtp_password` without writing them to the database; a value set in the menus takes precedence. The limits above can go there too, as `games.active_max=30` and the like. `signup.min_age` (0, 13, 16 or 18) can too, and so can the environment's `PARLOR_SIGNUP_MIN_AGE`, which gives a default.
 
@@ -449,6 +450,13 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - The admin menus' wrong passwords are counted per client address, in memory.
 - The mail log's client address (above) is the client address the sign-up or recovery came from.
 
+**Analytics.**
+
+- The analytics extension's built-in provider keeps one row for each event: its name, its time, the player's name where it has one, the client address and a few properties. The events are sign-ins and failed sign-ins (with the method, whether the name has an account and why it failed, never the password), connections opened and connections that failed their opening, requests that a per-address limit refused, web pages served (the path without its query, the status and whether a known crawler asked), tables started (with whether a bot sat at them and whether the table is public), every turn played (with the game, the number of seats and whether a bot made it), games finished (with how many turns they took, how they came out, their length in minutes and whether a bot sat at them), a `presence` sample every 5 minutes (how many players are signed in, how many tables are in play, and the count through each way in), sign-ups refused (with the reason, age, terms, taken or limit), reports filed, and dial-in calls started and ended (with their minutes, never the caller ID). A turn, a sign-in and a game's end carry the player's name as the event's actor, and the daily summary uses names only to count distinct players. No event has a name in a property, and none holds a password, key, session id, chat text, reason of a report or caller ID.
+- It keeps client addresses, because abuse monitoring needs them. It keeps a row for `analytics.keep_days` days, 7 by default, from 1 to 90, and deletes it then. The admin menus' Analytics screen clears them all at once. Analytics is on unless the operator turns it off with `analytics.enabled`. The database is `analytics/analytics.db` in the data directory.
+- The core holds events in memory for a moment before the extension takes them. A restart loses them.
+- Providers the operator adds, and the intake for the operator's own tools, get these events as well. What they do with them is the operator's business (docs/analytics.md).
+
 **Dial-in calls.**
 
 - The caller ID, the number dialed, the modulation and the rate of a call stay with the connection in memory. The server never stores or logs them, and they are gone when the call ends.
@@ -463,7 +471,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - The log of the container (`docker logs`) holds lines the programs print. They include wrong admin passwords with the client address, the names of the server extensions, counts of failed resumes, and, for the IOS and FIBS extensions, each command that a signed-in player types, though not what players say to each other. The host decides how long Docker keeps that log.
 - The web pages set the cookie `pn` for a session and `pnkey` for Stay signed in, and Play sets `pnplay`, `pnplaykey` and `pnmotd`, on the player's computer. Play also keeps the layout of Rummy Tile tables in the browser's local storage.
 - A reverse proxy, a firewall or a hosting provider in front of the server keeps its own logs, usually with every request's address. ParlorNet does not control them, and they are not in this list.
-- The database is one file, and so are your backups of it. They keep everything above for as long as you keep them.
+- The database is one file, and so are your backups of it. They keep everything above for as long as you keep them. The analytics database, `analytics/analytics.db`, is a second file, and a backup of the data directory keeps it too.
 
 ## The database
 

@@ -15,7 +15,7 @@ Opt-in, needing extra capabilities: started as root (--user 0) with SETUID,
 SETGID and KILL, this script keeps root only to start, watch and stop the
 others: parlord runs as parlord and each server extension as its own user
 pn-<name> (web, telnet, ios, fibs, outland, doom, gamemaster, netsprocket, play, batnav, awale,
-networdz, netluff, icds, worthy, rscards, dialin, admin, bot), which can read its own
+networdz, netluff, icds, worthy, rscards, dialin, analytics, admin, bot), which can read its own
 key (group pn-<name>, mode 640) and nothing else of /data. Started as root
 without those capabilities, it cannot switch users and says so. Either way a
 first step run as parlord (--prepare) sets the modes and enrolls missing keys.
@@ -23,6 +23,13 @@ first step run as parlord (--prepare) sets the modes and enrolls missing keys.
 The Play extension keeps its own files (push subscriptions and its VAPID key) in play/ beside the database:
 mode 700, or with per-extension users 2770 with the group pn-play, so only that extension (and the core's
 user, which makes it) can enter it.
+
+The analytics extension keeps its database in analytics/ beside the core's, as Play does in play/. Its settings
+come from the admin store or the settings file, else the environment: analytics.enabled (on; off leaves the
+extension out and makes the core drop events), analytics.keep_days (7), analytics.intake (the address to
+listen on for events posted over HTTP; off when empty) and analytics.intake_key (the shared key it needs, which
+reaches the extension in its environment, not in its arguments). The custom providers' directory is
+PARLOR_CUSTOM_DIR (/custom).
 
 Settings for the NetSprocket extension, from the admin store or the settings file: netsprocket.idle_note_secs
 and netsprocket.idle_repeat_secs (45 and 75):
@@ -85,6 +92,12 @@ Environment (all optional):
                        default), preset (only the numbered phrases) or off. The core reads it from the
                        environment it inherits. The site directory's phrases.txt replaces the 20 phrases
                        that come with ParlorNet (docs/chat-commands.md, Chat modes)
+    PARLOR_ANALYTICS_ENABLED, PARLOR_ANALYTICS_KEEP_DAYS, PARLOR_ANALYTICS_INTAKE  analytics.enabled,
+                       analytics.keep_days and analytics.intake until the admin menus or the settings file set
+                       them (docs/analytics.md). The core reads the first from the environment it inherits
+    PARLOR_CUSTOM_DIR  the directory of the operator's own analytics providers, mounted read-only into the
+                       container (/custom). The analytics extension loads every *.py file in it that defines
+                       a provider. The core never does
     PARLOR_DB          the SQLite database (/data/parlord.db)
     PARLOR_KEYS        the frontend key directory (frontends/ beside the database)
 """
@@ -106,7 +119,7 @@ except ImportError:         # not a Unix: no users to switch to
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
 from adapters import catalog  # noqa: E402
-from parlord import PROJECT_URL, frontends  # noqa: E402
+from parlord import PROJECT_URL, analytics, frontends  # noqa: E402
 
 CORE_PORT, FRONTEND_PORT, ADMIN_SOCKET = 6501, 6590, 6599
 IDLE_NOTES = ("netsprocket",)      # the extensions that fill a silence with a chat line (their docstrings)
@@ -244,6 +257,18 @@ def prepare(per_user=False):
     except (OSError, KeyError) as e:
         print("start: %s cannot be prepared (%s); Play's push notifications are off" % (play_dir, type(e).__name__),
               flush=True)
+    analytics_dir = os.path.join(data, "analytics")
+    try:
+        os.makedirs(analytics_dir, mode=0o700, exist_ok=True)
+        if per_user and grp is not None:
+            os.chown(analytics_dir, -1, grp.getgrnam(frontends.GROUP_PREFIX + "analytics").gr_gid)
+            os.chmod(analytics_dir, 0o2770)
+        else:
+            os.chmod(analytics_dir, 0o700)
+    except (OSError, KeyError) as e:
+        print("start: %s cannot be prepared (%s); the analytics extension is left out" % (analytics_dir,
+                                                                                         type(e).__name__), flush=True)
+        names = [n for n in names if n != "analytics"]
     out = []
     for name, module, port, _ in catalog.ADAPTERS:
         if name not in names:
@@ -269,7 +294,14 @@ def prepare(per_user=False):
         v = stored(key)
         return (conf.get(key) if v is None else v) or ""
     contribute = stored("site.contribute_url")       # "" is cleared, None is not set
-    return {"names": out, "settings": settings if os.access(settings, os.R_OK) else None,
+    mine = {k: setting(k) for k in analytics.SETTINGS if setting(k)}        # the environment is allowance.setting's
+    if not analytics.is_enabled(mine):
+        out = [n for n in out if n != "analytics"]
+    return {"names": out,
+            "analytics": {"keep_days": analytics.keep_days(mine), "dir": analytics_dir,
+                          "intake": mine.get(analytics.INTAKE) or env("PARLOR_ANALYTICS_INTAKE") or "",
+                          "key": mine.get(analytics.INTAKE_KEY) or env("PARLOR_ANALYTICS_INTAKE_KEY") or ""},
+            "settings": settings if os.access(settings, os.R_OK) else None,
             "contribute_url": conf.get("site.contribute_url") if contribute is None else contribute,
             "web_hosts": setting("web.hosts"), "web_url": setting("web.public_url"),
             "web_proxies": setting("web.proxies"), "play_url": setting("play.public_url"),
@@ -317,10 +349,11 @@ def prepared():
     return json.loads(lines[-1])
 
 
-def start(name, args):
+def start(name, args, env=None):
+    """Start a process. env: variables for this one only (a secret that must not reach the others)."""
     try:
         p = subprocess.Popen([sys.executable, "-m"] + args, cwd=APP, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, **as_user(name))
+                             stderr=subprocess.STDOUT, env=dict(os.environ, **env) if env else None, **as_user(name))
     except PermissionError:
         print(NO_SETUID % name, flush=True)
         stop(1)
@@ -379,7 +412,17 @@ def main():
         if name not in names:
             continue
         key = os.path.join(KEYS, name + ".key")
-        if port is None:            # the bot (docs/bot.md): a client of the core, listening on nothing
+        if name == "analytics":     # the analytics extension (docs/analytics.md): the intake is its only port
+            a = ready["analytics"]
+            extra = ["--core", "127.0.0.1:%d" % FRONTEND_PORT, "--key", key, "--data", a["dir"],
+                     "--keep-days", str(a["keep_days"])]
+            extra += ["--custom", env("PARLOR_CUSTOM_DIR")] if env("PARLOR_CUSTOM_DIR") else []
+            ok_intake = a["intake"] and a["key"]
+            extra += ["--intake", a["intake"]] if ok_intake else []
+            if a["intake"] and not a["key"]:
+                print("start: analytics.intake is set but analytics.intake_key is not; the intake stays off", flush=True)
+            start(name, [module] + extra, **({"env": {"PARLOR_ANALYTICS_INTAKE_KEY": a["key"]}} if ok_intake else {}))
+        elif port is None:          # the bot (docs/bot.md): a client of the core, listening on nothing
             start(name, [module, "--core", "127.0.0.1:%d" % FRONTEND_PORT, "--key", key])
         elif name == "admin":
             # 0.0.0.0 inside the container, so Docker can forward the host's 127.0.0.1:6510 to it

@@ -240,6 +240,9 @@ chat.mode=preset
 - `off` turns chat off. A chat line is refused with "Chat is turned off on this server.", and so is a note at a table. `/report` still takes free text.
 
 The list is the 20 phrases that come with ParlorNet, or the lines of `phrases.txt` in your site directory. The mode applies to every client, including the chat boxes that the extensions carry themselves, and it takes effect at once when you change it in the admin menus. docs/chat-commands.md, Chat modes, has the details.
+## Analytics
+
+The parlor keeps events, with client addresses, for 7 days. docs/analytics.md has the settings.
 
 ## Administration
 

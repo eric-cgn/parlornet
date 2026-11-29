@@ -611,6 +611,85 @@ def calls_section(al, day, now):
     return out + events
 
 
+def traffic_section(al, day, now):
+    """From the analytics (docs/analytics.md): what the built-in provider recorded for the period, as the
+    analytics extension digests it. Nothing while analytics is off, the extension is not running or there is
+    nothing to report."""
+    d = al.srv.analytics.digest(now)
+    if not d or not d["events"] or abs(d["since"] - day["start"]) > 3600:
+        return []
+    out = []
+    conns = d["connections"]
+    if conns:
+        out.append("Connections opened: %s." % and_list("%s on %s" % ("{:,}".format(n), label) for label, n in conns))
+    web = d["web"]
+    if web["requests"]:
+        share = round(100.0 * web["crawler"] / web["requests"])
+        out.append("%s %s served, %d%% of them to known crawlers. The most asked for %s %s." % (
+            plural(web["requests"], "web request"), "was" if web["requests"] == 1 else "were", share,
+            "was" if len(web["paths"]) == 1 else "were",
+            and_list("%s (%s)" % (path, "{:,}".format(n)) for path, n in web["paths"])))
+    addrs = d["addresses"]
+    if addrs["distinct"]:
+        out.append("%s %s seen. The busiest %s %s." % (
+            plural(addrs["distinct"], "address", "addresses"), "was" if addrs["distinct"] == 1 else "were",
+            "was" if len(addrs["busiest"]) == 1 else "were",
+            and_list("%s (%s events)" % (a, "{:,}".format(n)) for a, n in addrs["busiest"])))
+    if d["failed"]["count"]:
+        out.append("%s failed at the start (%s)." % (plural(d["failed"]["count"], "connection"),
+                                                      and_list("%s %d" % (w, n) for w, n in d["failed"]["reasons"])))
+    if d["refused"]["count"]:
+        out.append("%s %s refused by the per-address limits (%s)." % (
+            plural(d["refused"]["count"], "request"), "was" if d["refused"]["count"] == 1 else "were",
+            and_list("%s %d" % (w, n) for w, n in d["refused"]["limits"])))
+    return out
+
+
+def game_name(al, gtype):
+    p = next((p for p in al.srv.plugins.values() if p.info.get("type") == gtype), None)
+    return p.info["name"] if p else gtype
+
+
+def play_section(al, day, now):
+    """From the analytics too (docs/analytics.md): for each game the tables started, the turns by people and by
+    bots, the games finished, their average turns and the share of tables that had a bot at them; then the
+    players: distinct players active today and in the last days, new accounts, sign-ups refused by reason, the
+    peak of players online and how the players online were spread over the ways in. Counts only, never a name or
+    an address."""
+    d = al.srv.analytics.digest(now)
+    if not d or abs(d["since"] - day["start"]) > 3600 or not d.get("play"):
+        return []
+    out, play = [], d["play"]
+    for g in play["games"]:
+        parts = ["%s started%s" % (plural(g["started"], "table"),
+                                   " (%d%% against a bot)" % round(100.0 * g["vs_bot"] / g["started"]) if g["started"] else ""),
+                 "%s by people" % plural(g["people"], "turn"), "%s by bots" % plural(g["bots"], "turn"),
+                 "%s finished%s" % (plural(g["finished"], "game"), " (%.1f turns on average)" % (
+                     float(g["turns"]) / g["finished"]) if g["finished"] else "")]
+        if g["abandoned"]:
+            parts.append("%s abandoned" % plural(g["abandoned"], "game"))
+        out.append("%s: %s." % (game_name(al, g["g"]), and_list(parts)))
+    p = play["players"]
+    if p["active"] or p["week"]:
+        out.append("%s %s active since the last summary, and %s in the last %s." % (
+            plural(p["active"], "distinct player"), "was" if p["active"] == 1 else "were", "{:,}".format(p["week"]),
+            plural(p["days"], "day")))
+    if p["new"]:
+        out.append("%s %s made." % (plural(p["new"], "new account"), "was" if p["new"] == 1 else "were"))
+    if p["refused"]:
+        n = sum(n for _, n in p["refused"])
+        out.append("%s %s refused (%s)." % (plural(n, "sign-up"), "was" if n == 1 else "were",
+                                            and_list("%s %d" % (w, n) for w, n in p["refused"])))
+    if p["peak"]:
+        out.append("The most players online at once was %d, at %s." % (p["peak"]["players"],
+                                                                       time.strftime("%H:00 UTC", time.gmtime(p["peak"]["at"]))))
+    total = sum(n for _, n in p["ways"])
+    if total:
+        out.append("Players online were spread over the ways in as %s." % and_list(
+            "%s %d%%" % (w, round(100.0 * n / total)) for w, n in p["ways"]))
+    return out
+
+
 def problems_section(al, day, now):
     out = al.day_events(day, "problems")
     if day["sent"]:
@@ -646,4 +725,5 @@ def setup_section(al, day, now):
 
 SECTIONS = [("Players and sign-ins", players_section), ("Games", games_section), ("Dial-in calls", calls_section),
             ("Reports and ignoring", safety_section), ("Open reports", open_reports_section),
-            ("Problems", problems_section), ("Alerts held back", held_section), ("Setup", setup_section)]
+            ("Traffic", traffic_section), ("Play and players", play_section), ("Problems", problems_section), ("Alerts held back", held_section),
+            ("Setup", setup_section)]

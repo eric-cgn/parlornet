@@ -1264,6 +1264,7 @@ class Auth:
         if p is not None:
             return ("err", "NAMEINUSE", "the name %s is taken; choose another" % name)
         if not self.signup_allowed(getattr(conn, "source", None)):
+            self.acc.analytics.report("limit.hit", addr=getattr(conn, "source", None), limit="signup")
             self.acc.alerts.event("signup.limit", "Sign-ups from %s were refused, because that address already "
                                   "started %d in %d minutes." % (conn.source, SIGNUPS_PER_SOURCE[0], SIGNUPS_PER_SOURCE[1] // 60),
                                   "too many sign-ups from %s" % conn.source, "source " + conn.source)

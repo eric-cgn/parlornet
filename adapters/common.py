@@ -18,6 +18,8 @@ from parlord.replies import (SCORE_FIELDS, err_text, parse_client, parse_clients
                              parse_invites, parse_players, parse_profile, parse_score, parse_tables, parse_top,
                              pending_invites)
 
+from . import report  # noqa: E402
+
 
 class CoreError(Exception):
     """A refusal or a failure; code is the core's ERR code (NOPLAYER, NAMEINUSE, ...) when it sent one."""
@@ -160,19 +162,23 @@ class Gate:
         newcomer's would (then the newcomer, the newest arrival, waits outside,
         and nobody already waiting is closed for it)."""
         if self.signed >= self.max_signed:
+            report.event("limit.hit", addr=addr, limit="full", **report.here())
             return None
         key = addr_key(addr)
         mine = len(self.pending.get(key, ()))
         if mine >= self.per_addr:
+            report.event("limit.hit", addr=addr, limit="per_address", **report.here())
             self.close(min(self.pending[key], key=lambda t: t.last))       # its own least active
         elif sum(len(v) for v in self.pending.values()) >= self.pending_max:
             most = max(len(v) for v in self.pending.values())
             if most <= mine + 1:
+                report.event("limit.hit", addr=addr, limit="full", **report.here())
                 return None
             # the newest arrival among the addresses holding the most
             self.close(max((t for v in self.pending.values() if len(v) == most for t in v), key=lambda t: t.born))
         t = Ticket(self, key, writer)
         self.pending.setdefault(key, []).append(t)
+        report.event("conn.open", addr=addr, **report.here())
         return t
 
     def close(self, t):
@@ -314,10 +320,16 @@ class CoreClient:
                 self.act_ok = False
         return await self._req(text)
 
-    async def _req(self, text):
+    async def batch(self, text, body):
+        """Send a request whose line gives the length of a body that follows it (ANL, docs/protocol.md,
+        Analytics): text has one %d, which becomes the body's length in bytes. -> (data_lines, final_line)
+        as req() does."""
+        return await self._req(text % len(body), body)
+
+    async def _req(self, text, body=b""):
         if not clean(text):
             raise CoreError("that has characters that cannot be used")
-        self.w.write((text + "\r\n").encode("ascii", "replace"))
+        self.w.write((text + "\r\n").encode("ascii", "replace") + body)
         await self.w.drain()
         out = []
         while True:

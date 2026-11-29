@@ -31,7 +31,8 @@ One parlor (a deployment) listens on ports from 6500 to 6800.
 | 6519 | Reversi, Checkers and Five in a Row for Worthy Opponent 2.0 (DOS), dialed by modem (`ATDT host:6519`) | Worthy Opponent extension, `adapters/worthy.py` (game-network extension) |
 | 6520 | All ten games for GEnie's RSCARDS front ends (Mac, IBM PC, Commodore 128, Amiga), by WiFi modem or serial bridge | RSCARDS extension, `adapters/rscards.py` and `adapters/rscgames.py` |
 | 6521 | modem calls from dial-in gateways, for ParlorNet's own clients and for terminals | dial-in extension, `adapters/dialin.py` |
-| 6511, 6522-6800 | further server extensions | |
+| 6522 | the intake for analytics events that the operator's own tools post over HTTP, only while `analytics.intake` is set; the installers publish it on the host's loopback address | analytics extension, `adapters/analytics.py` (docs/analytics.md) |
+| 6511, 6523-6800 | further server extensions | |
 
 Port 6510 is the admin console (below), an operator extension: the operator's blue-screen menus, not for players and not listed on the web site. The core's admin socket, 6599, listens on 127.0.0.1 inside the container only and is never published.
 
@@ -165,6 +166,14 @@ A call to telnet runs the telnet extension's session (`main_session` in `adapter
 
 A connection without a header is in the default class, whichever way it goes. The extension takes at most 60 calls at once, and it logs nothing about a call.
 
+## Analytics extension (port 6522, only for the intake)
+
+`adapters/analytics.py` runs the stack of analytics providers (docs/analytics.md) in a process of its own, with its own key and uid (`pn-analytics`, 10064), so that a slow provider, a network outage or a bug in custom code cannot stall a game. It listens on nothing unless the operator sets `analytics.intake`, and 6522 is the port the installers publish for that.
+
+- Every other server extension reports analytics events with `adapters/report.py`: `report.event(name, actor, addr, **props)` puts the event in a short list in memory and returns at once, and a task sends the list to the core every 5 seconds as one `ANL` request (docs/protocol.md, Analytics) on a connection of its own. A full list drops events and counts them. `declare.start()` starts the reporting for every extension that declares a protocol, so an extension only calls `report.event`. The shared `Gate` (`adapters/common.py`) reports `conn.open` and `limit.hit`, and the web extension reports `web.page`. An extension never puts a password, a key, a session id or chat text in an event.
+- The core queues the events, and this extension takes them with `ANL GET` every second, gives each to the built-in provider and to the providers loaded from `PARLOR_CUSTOM_DIR` (`adapters/providers.py`), and sends its status to the core every 10 seconds with `ANL STAT`.
+- With `deploy/install-extensions.sh` it can run in a container of its own, on the core's host or another one. The core's Analytics screen and the daily summary's traffic section read what it reports over the channel, so they work either way.
+
 ## Admin console (operator extension)
 
 `adapters/admin.py`, on port 6510: the operator's menus (docs/accounts.md, admin panel), over telnet. It reuses the telnet extension's terminal handling, cell screen and line drawing, and draws dialog-style screens: a blue background with a title line and a key hint line, gray boxes with a light top-left and dark bottom-right edge and a shadow, sunken lists, `< OK >` buttons with the active one highlighted. It has menus, checklists, radio lists, one-line inputs (hidden for passwords), a multi-line editor for the message of the day and message boxes, and takes arrow keys, Tab and Shift-Tab, Enter, Space, Esc and the first letter of an item or button. Before the first screen it asks for the display (pc, utf8 or ASCII), as the telnet extension does.
@@ -173,7 +182,7 @@ It is a client of the core's admin socket (127.0.0.1:6599: TLS 1.3 with an admin
 
 ## Which server extensions run
 
-`adapters/catalog.py` lists the server extensions a parlor can run, the admin console included, with their ports. The admin menus store the choice (the Adapters menu; setting `adapters.enabled`); the container's start script (`deploy/start.py`) reads it before starting anything and starts those that are installed, then parlord. With no choice stored, `PARLOR_ADAPTERS` or else every installed extension runs, and the Adapters menu shows that choice. If any process exits, the container exits and Docker restarts it.
+`adapters/catalog.py` lists the server extensions a parlor can run, the admin console and the analytics extension included, with their ports. The admin menus store the choice (the Adapters menu; setting `adapters.enabled`); the container's start script (`deploy/start.py`) reads it before starting anything and starts those that are installed, then parlord. With no choice stored, `PARLOR_ADAPTERS` or else every installed extension runs, and the Adapters menu shows that choice. If any process exits, the container exits and Docker restarts it.
 
 ## Game-network extensions
 

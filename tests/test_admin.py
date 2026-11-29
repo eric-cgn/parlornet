@@ -677,6 +677,28 @@ class LiveTUI(unittest.TestCase):
         finally:
             c.close()
 
+    def test_the_analytics_screen(self):
+        c = Client(self.tui)
+        try:
+            self.assertIn("Analytics", self.sign_in_by_keys(c))
+            c.send("\x1b[B" * 10 + "\r")                        # Analytics
+            screen = c.until("clear the built-in database now", screen=True)
+            self.assertIn("on", screen)
+            self.assertIn("7 days", screen)
+            self.assertIn("Extension: no report from the analytics", screen)
+            self.assertIn("0 dropped, 0 errors, 0 refused", screen)
+            c.send("\x1b[B" * 1 + "\r")                        # Keep
+            c.until("How many days the built-in provider keeps events", screen=True)
+            c.send("\x7f\x7f" + "99\r")
+            c.until("a whole number of days from 1 to 90", screen=True)        # refused with the reason
+            c.send("\r")
+            c.send("\x1b[B" * 5 + "\r")                        # Clear: asks first
+            c.until("Delete every event the built-in provider has kept?", screen=True)
+            c.send("\x1b")
+            self.assertEqual(c.vt.errors, [])
+        finally:
+            c.close()
+
     def test_setup_by_keys(self):
         self.assertIn("ParlorNet is not set up yet", self.banner)
         self.assertIn("telnet <host> %d" % self.tui, self.banner)
@@ -767,7 +789,7 @@ class LiveTUI(unittest.TestCase):
             screen = c.until("Main menu", screen=True)
             self.assertIn("+----", screen)
             self.assertNotIn("┌", screen)
-            c.send("\x1b[F" + "\x1b[A" * 4 + "\r")        # Status
+            c.send("\x1b[F" + "\x1b[A" * 5 + "\r")        # Status
             screen = c.until("Up for", screen=True)
             self.assertIn("festival.lan (sign-in: none, sign-up: none)", screen)
             self.assertIn("Notice        No terms or privacy page is set up. This server", screen)   # no web: no page

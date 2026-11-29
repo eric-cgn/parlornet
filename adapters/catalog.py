@@ -1,5 +1,6 @@
-"""The frontends a parlor can run, with their ports (docs/adapters.md), and the
-bot (docs/bot.md), a client of the core with no port of its own.
+"""The frontends a parlor can run, with their ports (docs/adapters.md), the analytics extension
+(docs/analytics.md), whose port is its intake's usual one and is used only when the operator sets
+analytics.intake, and the bot (docs/bot.md), a client of the core with no port of its own.
 
 The admin panel stores which ones run (setting adapters.enabled); the
 container's start script (deploy/start.py) reads it and starts those. With
@@ -30,6 +31,7 @@ ADAPTERS = [
     ("worthy", "adapters.worthy", 6519, "Reversi, Checkers, Five in a Row for Worthy Opponent (DOS, modem)"),
     ("rscards", "adapters.rscards", 6520, "All ten games for GEnie's RSCARDS (modem or serial line)"),
     ("dialin", "adapters.dialin", 6521, "modem calls from dial-in gateways: ParlorNet clients, telnet"),
+    ("analytics", "adapters.analytics", 6522, "analytics: events for abuse monitoring (it listens only when analytics.intake is set)"),
     ("bot", "bot", None, "the bot: a player anyone can invite"),
 ]
 NAMES = [a[0] for a in ADAPTERS]
