@@ -21,6 +21,8 @@ import sys
 import threading
 import time
 
+MET_MAX = 200       # players met, kept for each account (met_add): past it, the one met longest ago is forgotten
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players (
     key TEXT PRIMARY KEY, name TEXT NOT NULL, cred TEXT NOT NULL DEFAULT '', temp TEXT NOT NULL DEFAULT '',
@@ -72,6 +74,11 @@ CREATE TABLE IF NOT EXISTS scores (player TEXT PRIMARY KEY, points INTEGER NOT N
 CREATE TABLE IF NOT EXISTS scored (table_id TEXT NOT NULL, player TEXT NOT NULL, gtype TEXT NOT NULL,
     points INTEGER NOT NULL, reason TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (table_id, player));
 CREATE INDEX IF NOT EXISTS scored_at ON scored (at);
+CREATE TABLE IF NOT EXISTS choices (player TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY (player, key));
+CREATE TABLE IF NOT EXISTS met (player TEXT NOT NULL, other TEXT NOT NULL, at REAL NOT NULL,
+    PRIMARY KEY (player, other));
+CREATE INDEX IF NOT EXISTS met_other ON met (other);
 CREATE TABLE IF NOT EXISTS allowance (month TEXT NOT NULL, class TEXT NOT NULL, player TEXT NOT NULL,
     secs REAL NOT NULL, PRIMARY KEY (month, class, player));
 CREATE TABLE IF NOT EXISTS ignores (player TEXT NOT NULL, target TEXT NOT NULL, at REAL NOT NULL,
@@ -178,8 +185,11 @@ class Store:
             self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("PRAGMA secure_delete=ON")     # a deleted row (a pending account's address) is overwritten
+        first_met = not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='met'").fetchall()
         self.db.executescript(SCHEMA)
         self.migrate()
+        if first_met:
+            self.fill_met()
 
     def migrate(self):
         """Add the columns of MIGRATE_COLUMNS that a database from an earlier version lacks."""
@@ -215,6 +225,8 @@ class Store:
         self.db.execute("UPDATE events SET client='', machine='' WHERE lower(who)=?", (name.lower(),))
         self.db.execute("DELETE FROM allowance WHERE player=?", (name.lower(),))
         self.db.execute("DELETE FROM ignores WHERE player=? OR target=?", (name.lower(), name.lower()))
+        self.db.execute("DELETE FROM choices WHERE player=?", (name.lower(),))
+        self.db.execute("DELETE FROM met WHERE player=? OR other=?", (name.lower(), name.lower()))
 
     # ---- ignores (docs/chat-commands.md, /ignore): the names a player does not want to hear from -------------
     def add_ignore(self, player, target, at=None):
@@ -279,6 +291,70 @@ class Store:
         if n:
             self.db.execute("DELETE FROM reports WHERE at < ?", (before,))
         return n
+
+    # ---- a player's own choices (PRV): privacy options kept per player, "on" or absent -----------
+    def choice(self, player, key):
+        """True when the player turned the option on."""
+        return bool(self.db.execute("SELECT 1 FROM choices WHERE player=? AND key=? AND value='on'",
+                                    (player.lower(), key)).fetchall())
+
+    def set_choice(self, player, key, on):
+        if on:
+            self.db.execute("INSERT OR REPLACE INTO choices (player, key, value) VALUES (?,?,'on')",
+                            (player.lower(), key))
+        else:
+            self.db.execute("DELETE FROM choices WHERE player=? AND key=?", (player.lower(), key))
+
+    def choosers(self, key):
+        """The players (as keys) who turned the option on."""
+        return {r[0] for r in self.db.execute("SELECT player FROM choices WHERE key=? AND value='on'", (key,))}
+
+    # ---- the players each player has shared a table with (invites.known) ---------------------------------------
+    def met_add(self, a, b, at=None):
+        """Two players were seated at one table: each now knows the other. A player keeps at most MET_MAX
+        names; past it, the one they met longest ago is forgotten."""
+        at = at or time.time()
+        for x, y in ((a.lower(), b.lower()), (b.lower(), a.lower())):
+            if x == y:
+                continue
+            self.db.execute("INSERT INTO met (player, other, at) VALUES (?,?,?) "
+                            "ON CONFLICT(player, other) DO UPDATE SET at=excluded.at", (x, y, at))
+            self.trim_met(x)
+
+    def trim_met(self, player):
+        n = self.db.execute("SELECT COUNT(*) FROM met WHERE player=?", (player,)).fetchone()[0]
+        if n > MET_MAX:
+            self.db.execute("DELETE FROM met WHERE player=? AND other IN (SELECT other FROM met WHERE player=? "
+                            "ORDER BY at, other LIMIT ?)", (player, player, n - MET_MAX))
+
+    def has_met(self, a, b):
+        return bool(self.db.execute("SELECT 1 FROM met WHERE player=? AND other=?",
+                                    (a.lower(), b.lower())).fetchall())
+
+    def fill_met(self):
+        """A database from before the players met were kept: start each player with the players they shared
+        a table with in what the tables already record, which are the games scored (bots are not scored) and
+        the tables still held. Run once, when the met table is first made."""
+        seen = {}
+        for tid, player, at in self.db.execute("SELECT table_id, player, at FROM scored ORDER BY at"):
+            seen.setdefault(tid, []).append((player, at))
+        groups = [[(p, at) for p, at in rows] for rows in seen.values()]
+        for seats, touched in self.db.execute("SELECT seats, touched FROM tables"):
+            try:
+                names = [n.lower() for n in json.loads(seats) if n]
+            except ValueError:
+                continue
+            groups.append([(n, touched) for n in names])
+        for rows in groups:
+            for i, (a, at) in enumerate(rows):
+                for b, bt in rows[i + 1:]:
+                    if a != b:
+                        for x, y in ((a, b), (b, a)):
+                            self.db.execute("INSERT INTO met (player, other, at) VALUES (?,?,?) ON CONFLICT"
+                                            "(player, other) DO UPDATE SET at=max(at, excluded.at)",
+                                            (x, y, max(at, bt)))
+        for (player,) in self.db.execute("SELECT DISTINCT player FROM met").fetchall():
+            self.trim_met(player)
 
     # ---- profiles (PFL): what the player entered, and the facts counted from their play ----------
     def profile_machine(self, player):
@@ -375,9 +451,13 @@ class Store:
                                % ", ".join(self.TURN_COLS), (tid, after, most)).fetchall()
         return list(reversed(self._turn_rows(rows)))
 
-    def recent_turns(self, most, name=None):
-        """The latest turns at public tables, newest first (one player's only, with name)."""
+    def recent_turns(self, most, name=None, viewer=None):
+        """The latest turns at public tables, newest first (one player's only, with name). The turns of players
+        who chose stats.hidden are left out, except for the viewer's own."""
         q, a = "SELECT %s FROM turns WHERE vis='public'" % ", ".join(self.TURN_COLS), []
+        q += (" AND (lower(name) NOT IN (SELECT player FROM choices WHERE key='stats.hidden' AND value='on')"
+              " OR lower(name)=?)")
+        a.append((viewer or "").lower())
         if name:
             q += " AND lower(name)=?"
             a.append(name.lower())

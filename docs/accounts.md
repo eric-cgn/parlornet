@@ -261,7 +261,7 @@ A player counts as signed in while they have a live connection on any frontend, 
 
 A player counts as active if their last activity was no more than `presence.idle` seconds ago. The default is 1800 seconds, which is 30 minutes. The operator can change it in the admin menus under Server, Idle time, to anything from 1 minute to 7 days, or in the settings file. A connection that stays open but idle stops counting once that time is up.
 
-Activity means things the player does. Signing in counts. So do the requests `NEW`, `JON`, `LVE`, `INV`, `UNV`, `RES`, `MOV`, `CHK`, `UND`, `END`, `CHT`, `PWD`, `PRF SET`, `PRF DEL`, `PFL SET` and `ACT`. Looking does not count. Frontends send `LST`, `IVL`, `WHO`, `VUE`, `SIN`, `WAT`, `SEE`, `GAM`, `MOTD`, `TIM`, `PRF GET`, `PRF LST`, `TRN`, `FEED` and `PFL` on their own every few seconds, so these requests never keep anyone online. Resuming a session with `SES` does not count either.
+Activity means things the player does. Signing in counts. So do the requests `NEW`, `JON`, `LVE`, `INV`, `UNV`, `RES`, `MOV`, `CHK`, `UND`, `END`, `CHT`, `PWD`, `PRF SET`, `PRF DEL`, `PFL SET`, `PRV SET` and `ACT`. Looking does not count. Frontends send `LST`, `IVL`, `WHO`, `VUE`, `SIN`, `WAT`, `SEE`, `GAM`, `MOTD`, `TIM`, `PRF GET`, `PRF LST`, `PRV`, `TRN`, `FEED` and `PFL` on their own every few seconds, so these requests never keep anyone online. Resuming a session with `SES` does not count either.
 
 Some of a frontend's commands need no request to the core. Examples are a chat between two IOS players, `who`, or a FIBS toggle. For these, the server extension sends `ACT`. Telnet, IOS, FIBS, DOoM and ICDS report every key or line the player sends, and NetSprocket every chat line. Outland reports every record the player's Backgammon or Reversi program sends, and batnav every board, shot and message. Each of them sends `ACT` at most once every 30 seconds (`CoreClient.user_input` in `adapters/common.py`).
 
@@ -274,6 +274,34 @@ The bot is online whenever its process is connected, whatever it last did. Its l
 The server extensions that announce arrivals and departures work from the same list, which they check every few seconds. When a player passes `presence.idle` without activity, the others get the protocol's own departure notice. On FIBS that is "X logs out.", on CLIP it is line 8, on IOS it is `<ios> [X disconnected`, and on Outland it is a player-left record. When the player does something again, the others get the arrival notice: "X logs in.", CLIP line 7, or `<ios> [X(-) connected`. Only activity brings a player back and only the idle time takes them away, so the notices do not repeat back and forth.
 
 An invitation to a player who is not online is kept like any other. It waits in the player's `IVL` until they accept or decline it, until it is withdrawn, or until it expires after an hour. `INV` answers `OK offline` instead of `OK`, so the inviter's frontend can say that the player is away.
+
+## Privacy options
+
+Every player has two privacy options. Both are off until the player turns them on, and with both off the server behaves as it always has. The core decides what each one does, so every client gets the same result. A player changes them in one of three ways:
+
+- On the web, the profile settings page (`/profile.htm`, linked from the lobby's Your account and from your own profile) has a checkbox for each, with a note under it.
+- On any console that runs the shared commands, including telnet, `/privacy` shows them, `/privacy invites known` or `/privacy invites anyone` changes the first, and `/privacy stats hidden` or `/privacy stats shown` changes the second (chat-commands.md).
+- Any other client sends the request `PRV` (protocol.md, Privacy options). ParlorNet Play's settings screen can offer the two checkboxes with `PRV` and `PRV SET invites.known on|off` and `PRV SET stats.hidden on|off`.
+
+**`invites.known`: "Accept invitations only from players I have shared a table with."**
+
+- When it is on, an invitation from a player who has never shared a table with the invited player is turned down for them. The inviter gets the usual answer to `INV`, which is `OK` (or `OK offline` when the invited player is not online), and the table shows `INVITE`. A few seconds later, while the invited player is online, it shows `UNINVITE ... declined`, as it does for a decline by the player. This is the same path that turns down the invitations of a player the invited player ignores (chat-commands.md, `/ignore`). Each client shows those events the way it shows any decline. The invited player sees nothing of the invitation in their invitations, their tables, their notices or the web lobby, and is told nothing. It cannot be used to sit at a private table.
+- Two players have shared a table when both were seated at the same table at any time, now or before. The table may be public or private, open or finished, and standing up again does not undo it. Either one may be the bot, and the bot's open tables count like any others, so a player who sat down at the bot's table knows the bot.
+- The record is made when a player sits down. Each player already seated there then knows the new one, and the new one knows each of them. Joining an open table or watching a table is never limited by this option. An invitation the player already holds stays when they turn it on.
+- Each account keeps at most 200 players it has met (`Limits.met_max`), with the time they last shared a table. Past 200, the player met longest ago is forgotten, and their invitations are turned down again until they share a table with the player once more.
+- Deleting an account deletes its record, and removes its name from the record of every other player, so that a new account with the same name starts as a stranger to everyone.
+- An account made before the record was kept starts with the players it shared a game with in what the tables already show. Those are the games that were scored, which the server keeps for each account until it is deleted, and the tables still held. Games against the bot were never scored for the bot, so the bot is known only from tables still held. This is worked out once, when the server first starts with this version. After that the record grows as players sit down.
+
+**`stats.hidden`: "Never show my statistics to other players."**
+
+- The leaderboard (`TOP`, `/top`, the web's and Play's leaderboards) leaves the player out, and the ranks of the others close up. The player's profile (`PFL`, the web's profile page, `/score NAME`) shows only their name and the machine they play on, if they set one, and says that they do not show their statistics. It has no score, rank, counts of games, programs or machines, or latest turns. The score `/score NAME` gives becomes the sentence "ann does not show their score."
+- The turns of the player are left out of the public activity feed (`FEED`, the Activity pages, and the latest turns on a profile). The server leaves the whole turn out, and does not try to cut the points out of its text, because the text comes from the game and may carry points in any form, such as "played FRAULEIN for 65". Nothing in the feed or on a profile carries their scores or counts.
+- The player still sees all of their own statistics, with their rank as it would be on the board, and their own turns in the feed.
+- Being seated at a table, and the moves the player makes there, stay visible to the table's players. That is part of playing. A table's players see who sits there, the events of the game and its own scores, and so does anyone else who may see the table: at a public table, anyone who watches it or reads its turns (`TRN`), and at a private table, the players invited there. A table's record of its own moves is not a statistic, so it keeps the player's moves and the program and machine they were made with.
+- The server goes on counting the player's score, games and turns, so turning the option off shows all of it again. Deleting the account deletes it, as it does for every player.
+- Nothing about the player's account changes. They still appear in the players online, which lists names and idle times only.
+
+**Where each applies.** `invites.known` applies to every `INV` from any client, since the web, telnet, Play, `/invite`, the chat consoles and the services with their own invitation commands all invite with `INV`. `stats.hidden` applies to `TOP`, `PFL` and `FEED`, and so to every leaderboard, profile and activity list. Each client's own words for a decline are the same ones it uses for a player who said no.
 
 ## Account management interface
 
@@ -425,7 +453,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 
 **Accounts and email.**
 
-- An account is a name, a password hash (scrypt, with its salt), when it was made and last seen, whether it is suspended, a count of wrong answers with the time its lock ends, and, when the server asked the agreement question at sign-up, when the player agreed and a short hash of the terms page's text then. Names are kept in the clear. The account stays until a player or an operator deletes it. Deleting it removes its sessions, sign-in keys, saved settings, profile, scores, played turns and time used.
+- An account is a name, a password hash (scrypt, with its salt), when it was made and last seen, whether it is suspended, a count of wrong answers with the time its lock ends, and, when the server asked the agreement question at sign-up, when the player agreed and a short hash of the terms page's text then. Names are kept in the clear. The account stays until a player or an operator deletes it. Deleting it removes its sessions, sign-in keys, saved settings, privacy options, the record of players it has met, profile, scores, played turns and time used.
 - With sign-up by email, the account also holds the player's email address, in the clear, for as long as the account exists. An account that nobody signs into within 24 hours of its sign-up mail is deleted, and its address with it. With sign-up by password or by name alone, no address is asked for or kept.
 - Each mail the server sends adds a line to the mail log with a keyed hash of the address, the account name, the time, the kind of mail and the client address that asked for it. The log keeps a line for 3 days. A mail that tells a player an admin deleted the account is one of them, with the kind `deleted`. The server does not keep the address itself after the deletion. A hash cannot be turned back into an address, but a copy of the database can test an address it is given.
 - An address that the mail relay refuses is kept as a keyed hash with the reason and the time. That list has no end date.
@@ -442,6 +470,8 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - A table holds its game state and its events, which include the lines players say at the table. An open table nobody touches goes after 24 hours (`games.open_hours`) and a finished table 24 hours after it ends. A table's notes, invitations and data go with it.
 - Every turn played at any table adds a row with the table, the time, the game, the player's name, the program and machine the player said they used, and the turn in words. The server keeps the latest 5000 turns. The profile counts of games, programs and machines go on after a turn is forgotten.
 - Scores (points, wins, draws, losses and resignations, and the points each game gave) stay until the operator resets the scores or deletes the account. A player's profile holds the preferred machine the player typed. Each server extension may keep a few small settings with the account, such as colors, which go when the account does.
+- A player's two privacy options (Privacy options, above) are kept with the account when the player turns one on, and go with it. A player who hides their statistics still has their score, games and turns recorded as before, and the option decides who is shown them.
+- Each account keeps the names of up to 200 players it has shared a table with, and when they last did, so that a player who asks for it can accept invitations only from players they have met. A pair of players is in both records. Deleting an account deletes its record and removes its name from every other record.
 
 **What the server keeps for abuse limits.**
 

@@ -37,7 +37,8 @@ GAME_PAGE_BUDGET = 8 * 1024 + TERMS_FOOTER         # a game's page
 SMALL_BUDGET = 3 * 1024 + TERMS_FOOTER             # sign-in steps, notices, the resign question
 LOBBY_BUDGET = (22 * 1024 + TERMS_FOOTER, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
 TABLE_FRAME_BUDGET = 3 * 1024 + TERMS_FOOTER       # a table page less the game's own parts
-PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER}   # the activity, a profile
+PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER,
+                "/profile.htm": 4 * 1024 + TERMS_FOOTER}   # the activity, a profile, your profile settings
 
 # The test server's message of the day: characters HTML must escape, an indented line, the contribute marker.
 MOTD = ("Welcome to the <test> parlor: Ann & Bob's \"club\".\n"
@@ -372,7 +373,7 @@ class Site(Stack):
                            "board": self.act("/bghome.htm")[3]}.items():
             for tag, a in self.fields(page):
                 self.assertRegex(page, r'<label for="%s">' % a["id"], (name, a))
-        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m"])
+        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m", "ik", "sh"])
         for page in (self.get("/report.htm")[3], self.ann.get("/report.htm")[3]):      # the report form
             self.assertEqual([a["id"] for _, a in self.fields(page)], ["rp-who", "rp-where", "rp-when", "rp-what"])
         self.assertEqual([a["id"] for _, a in self.fields(self.act("/bghome.htm")[3])], ["h-right", "h-left"])

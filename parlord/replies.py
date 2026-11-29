@@ -1,4 +1,4 @@
-"""Reading the core's replies (docs/protocol.md): the data lines of LST, IVL, WHO, GAM, PFL, TOP and TIM, the
+"""Reading the core's replies (docs/protocol.md): the data lines of LST, IVL, WHO, GAM, PFL, PRV, TOP and TIM, the
 CLIENT lines and the invitation events, as the shared commands (parlord/commands.py) and the server
 extensions (adapters/) read them. Pure functions of the lines, with nothing of a connection."""
 import re
@@ -20,6 +20,17 @@ def parse_tim(lines):
         if m:
             return (int(m.group(1)), m.group(2)) + tuple(None if g == "unl" else int(g) for g in m.groups()[2:])
     return None
+
+
+def parse_privacy(lines):
+    """PRV lines (the reply to PRV) -> {option: True when it is on}, such as {"invites.known": False,
+    "stats.hidden": True}."""
+    out = {}
+    for l in lines:
+        p = l.split()
+        if len(p) == 3 and p[0] == "PRV" and p[2] in ("on", "off"):
+            out[p[1]] = p[2] == "on"
+    return out
 
 
 def parse_games(lines):
@@ -83,10 +94,13 @@ def parse_players(lines):
 
 def parse_profile(lines):
     """PFL lines (the reply to PFL name) -> {"name", "pref", "games": [(type/ver, n)], "progs": [(text, n)],
-    "machs": [(text, n)], "score"}: score is parse_score's dict, or None when the server sent no score."""
-    out = {"name": "", "pref": "", "games": [], "progs": [], "machs": [], "score": None}
+    "machs": [(text, n)], "score", "hidden"}: score is parse_score's dict, or None when the server sent no score;
+    hidden is True when the player chose to hide their statistics (PFL HIDDEN), which only they see in full."""
+    out = {"name": "", "pref": "", "games": [], "progs": [], "machs": [], "score": None, "hidden": False}
     for l in lines:
         p = l.split(" ", 3)
+        if l == "PFL HIDDEN":
+            out["hidden"] = True
         if p[0] != "PFL" or len(p) < 3:
             continue
         if p[1] == "NAME":

@@ -302,7 +302,7 @@ class Setting(unittest.TestCase):
         m = menu("ijkl", keys=["ESC"])
         asyncio.run(m.help())
         text = "\n".join("\n".join(s) for s in m.io.screens)
-        self.assertIn("/machine and /keys change your settings.", text)
+        self.assertIn("/privacy, /password and /keys change settings.", text)
         self.assertIn("I moves up, J left, K down and L right, and the arrows work too.", text)
 
 

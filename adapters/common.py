@@ -15,8 +15,8 @@ from parlord.auth import NEWPASS_TEXT
 from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, score_text  # noqa: F401
 from parlord.frontends import client_context, read_key
 from parlord.replies import (SCORE_FIELDS, err_text, parse_client, parse_clients, parse_games,  # noqa: F401
-                             parse_invites, parse_players, parse_profile, parse_score, parse_tables, parse_top,
-                             pending_invites)
+                             parse_invites, parse_players, parse_privacy, parse_profile, parse_score, parse_tables,
+                             parse_top, pending_invites)
 
 from . import report  # noqa: E402
 
