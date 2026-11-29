@@ -1485,17 +1485,31 @@ def report_page(message="", me=None, csrf="", values=None, nav=None):
 LEADERBOARD_PAGE = "/leaderboard.htm"    # the scores (TOP), for everyone, signed in or not
 LEADERBOARD_ROWS = 50                   # how many players it lists (TOP n; the core's most)
 LEADERBOARD_REFRESH = 60                # seconds: the page reloads itself, for a screen at a festival
+LEADERBOARD_REFRESH_MAX = 86400         # the longest a refresh=N may ask for: a day
 
 
-def leaderboard_page(rows, total, gam, gtype=None, nav=None):
+def refresh_field(raw):
+    """The leaderboard's refresh=N: a whole number of seconds, digits only, 0 for no refresh at all, and no more
+    than LEADERBOARD_REFRESH_MAX. Anything else (empty, negative, decimal, letters) is None, the default."""
+    if not raw or not raw.isascii() or not raw.isdigit():
+        return None
+    return min(int(raw), LEADERBOARD_REFRESH_MAX) if len(raw) < 8 else LEADERBOARD_REFRESH_MAX
+
+
+def leaderboard_page(rows, total, gam, gtype=None, nav=None, refresh=None):
     """/leaderboard.htm[?g=type/ver]: the players with the most points (TOP), by every game or by one, each
     name linking to the player's profile, then the note that scores are easy to get (SCORES_NOTE). gam: GAM's
-    games, for the links to each game's own board."""
+    games, for the links to each game's own board. refresh: the page's refresh=N after refresh_field, None
+    when it was not asked for (the page then reloads every LEADERBOARD_REFRESH seconds) and 0 for no reload.
+    A link to a board keeps the refresh the reader asked for, and a link at the top turns it off or on."""
+    seconds = LEADERBOARD_REFRESH if refresh is None else refresh
+    def board(**q):
+        return url(LEADERBOARD_PAGE, **dict(q, refresh=refresh))
     name = game_name_of(gtype, gam) if gtype else None
     keys = sorted({g["key"] for g in gam or ()}, key=lambda k: game_name_of(k, gam))
-    pick = " | ".join(["<b>All games</b>" if not gtype else a(LEADERBOARD_PAGE, "All games")] +
+    pick = " | ".join(["<b>All games</b>" if not gtype else a(board(), "All games")] +
                       ["<b>%s</b>" % esc(game_name_of(k, gam)) if k == gtype else
-                       a(url(LEADERBOARD_PAGE, g=k), esc(game_name_of(k, gam))) for k in keys])
+                       a(board(g=k), esc(game_name_of(k, gam))) for k in keys])
     table = data_table(["Rank", "Player", "Points", "Wins", "Draws", "Losses", "Resigned"],
                        [[str(r["rank"]), a(url(PLAYER_PAGE, who=r["name"]), esc(r["name"]))] +
                         [str(r[k]) for k in ("points", "wins", "draws", "losses", "resigns")] for r in rows],
@@ -1503,19 +1517,18 @@ def leaderboard_page(rows, total, gam, gtype=None, nav=None):
                        None, ("right", None, "right", "right", "right", "right", "right"))
     shown = ("%d of %d players." % (len(rows), total) if total > len(rows) else "")
     body = (h1("Leaderboard" + (": %s" % esc(name) if name else "")) +
+            p(a(url(LEADERBOARD_PAGE, g=gtype, refresh=0), "Stop refreshing this page") if seconds else
+              a(url(LEADERBOARD_PAGE, g=gtype), "Refresh this page every minute"), 2) +
             p("Every finished game scores points, games against the bot too. By default a win is 4, a draw 2, "
               "a loss 1, and resigning or running out of time 0." if not gtype else
               "The points earned in %s since the scores were last reset." % esc(name), 2) +
             p(pick, 2) +
             (table + (p(shown, 2) if shown else "") if rows else p("No scores yet: finish a game to get one.")) +
             callout(p(esc(SCORES_NOTE), 2)) +
-            p(a(url(LEADERBOARD_PAGE, g=gtype) if gtype else LEADERBOARD_PAGE, "Refresh") + " | " +
-              a("/lobby.htm", "Lobby")))
-    here = url(LEADERBOARD_PAGE, g=gtype) if gtype else LEADERBOARD_PAGE
-    steps = [WELCOME_STEP] + ([(LEADERBOARD_PAGE, "Leaderboard"), (None, name)] if gtype else
-                              [(None, "Leaderboard")])
-    return respond(200, page("ParlorNet leaderboard", body, refresh=(LEADERBOARD_REFRESH, here), nav=nav,
-                             crumbs=steps))
+            p(a(board(g=gtype), "Refresh") + " | " + a("/lobby.htm", "Lobby")))
+    steps = [WELCOME_STEP] + ([(board(), "Leaderboard"), (None, name)] if gtype else [(None, "Leaderboard")])
+    return respond(200, page("ParlorNet leaderboard", body, refresh=(seconds, board(g=gtype)) if seconds else None,
+                             nav=nav, crumbs=steps))
 
 
 JS_POLL = """<script language="JavaScript"><!--
@@ -1899,7 +1912,7 @@ class Web:
         finally:
             core.close()
 
-    async def leaderboard(self, req, gtype):
+    async def leaderboard(self, req, gtype, q):
         """/leaderboard.htm: TOP on a connection of its own (TOP needs no sign-in), by every game or one
         (gtype, from g=). Not found when the server shows no scores (scores.show off)."""
         await self.refresh_info()
@@ -1919,7 +1932,8 @@ class Web:
         self.scores_seen = True
         f = final.split()
         return leaderboard_page(parse_top(data), int(f[1]) if len(f) > 1 and f[1].isdigit() else 0,
-                                self.games_seen, gtype or None, self.visitor_nav(req, None))
+                                self.games_seen, gtype or None, self.visitor_nav(req, None),
+                                refresh_field((q.get("refresh") or [""])[0]))
 
     async def read_protocols(self, core):
         """PRL on a connection: the protocols and the docs site's address (site.docs_url), kept here and in
@@ -2070,7 +2084,7 @@ class Web:
         if path == REPORT_PAGE:
             return await self.report_form(req)
         if path == LEADERBOARD_PAGE:
-            return await self.leaderboard(req, (q.get("g") or [""])[0])
+            return await self.leaderboard(req, (q.get("g") or [""])[0], q)
         if path == PIC.CREDITS_PAGE:
             return credits_page(self.visitor_nav(req, None))
         if path in SITE[0].pages or (path == sitefiles.TERMS_URL and SITE[0].terms):

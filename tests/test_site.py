@@ -409,6 +409,9 @@ class Site(Stack):
                                      "resigns": 0}], 1, []).decode("latin-1")
         self.assertIn('summary="The players with the most points', board)
         self.assertEqual(markup_problems(board[board.index("<!DOCTYPE"):]), [])
+        for refresh in (0, 30):         # the page with its refresh off, and with one asked for
+            off = W.leaderboard_page([], 0, [], None, None, refresh).decode("latin-1")
+            self.assertEqual(markup_problems(off[off.index("<!DOCTYPE"):]), [])
         # a layout table, such as the masthead, has no summary and no header cells
         masthead = pages["/welcome.htm"][:pages["/welcome.htm"].index("</table>")]
         self.assertNotIn("summary=", masthead)
