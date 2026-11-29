@@ -126,7 +126,7 @@ class WebProfiles(Stack):
         # the edit page: an action, with x=
         st, _, _, page = self.ann.get("/profile.htm?" + self.ann_keep)
         self.assertEqual(check(page).problems, [])
-        self.assertIn('name="m" size="40" maxlength="40"', page)
+        self.assertIn('name="m" size="24" maxlength="40"', page)
         st, _, _, page = self.ann.get("/profile.htm?save=1&m=Macintosh+SE%2F30&" + self.ann_keep)
         self.assertIn("Saved.", page)
         self.assertIn('value="Macintosh SE/30"', page)

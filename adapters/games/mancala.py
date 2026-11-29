@@ -237,7 +237,7 @@ def web_parts(v, tid, link, seat, names, sel):
             store(v, s)))
     side = ('<table border="0" cellpadding="3">%s</table>\n<p><font size="2">%s. Seeds are sown '
             "counterclockwise: left to right along the bottom row.</font></p>" % ("".join(rows), esc(rules_line(v))))
-    hint = " - click one of your pits with a yellow rim" if my_turn and v["moves"] else ""
+    hint = " - click one of your pits that can move" if my_turn and v["moves"] else ""
     return board_html(board_image, v, tid, link, seat, sel, "Mancala board",
                       position=position_text(v, names)), side, hint, ""
 

@@ -33,7 +33,7 @@ GREEN = Palette(paper="#FFFFFF", ink="#000000",
                 heading="#003300",      # dark felt
                 bar="#99CC99",          # light felt
                 tint="#FFFFCC",         # ivory
-                link="#003399", vlink="#663366", alink="#CC0000")
+                link="#003399", vlink="#663366", alink="#990000")
 DOCS_BLUE = Palette(paper="#FFFFFF",
                     ink="#003366",          # navy
                     edge="#336699",         # steel blue
@@ -150,6 +150,12 @@ def ident(field_id, title):
     """The ID and TITLE every form field has, which LABEL's FOR and a screen reader's description go by. field_id
     is unique on its page, title says what the field is for in a few words."""
     return ' id="%s" title="%s"' % (field_id, esc(title))
+
+
+def autocomplete(value):
+    """The AUTOCOMPLETE attribute of a name or password box, so that a browser can fill it in. value is one of
+    username, current-password and new-password (tests/html32.py checks that nothing else is used)."""
+    return ' autocomplete="%s"' % value
 
 
 def esc(s):

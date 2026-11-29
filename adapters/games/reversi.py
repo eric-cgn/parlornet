@@ -143,7 +143,7 @@ def web_parts(v, tid, link, seat, names, sel):
     side = ("<table border=\"0\" cellpadding=\"3\"><tr><td><b>X</b></td><td>%s</td><td align=\"right\">%d</td></tr>"
             "<tr><td><b>O</b></td><td>%s</td><td align=\"right\">%d</td></tr></table>"
             % (esc(names[0]), v["counts"][0], esc(names[1]), v["counts"][1]))
-    hint = " - click a yellow dot" if my_turn and v["moves"] else ""
+    hint = " - choose where to play" if my_turn and v["moves"] else ""
     board = board_html(board_image, v, tid, link, seat, sel,
                        "Reversi board: X %d, O %d" % (v["counts"][0], v["counts"][1]),
                        position=position_text(v, names))

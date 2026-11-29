@@ -592,6 +592,28 @@ class Web(unittest.TestCase):
     def mvs(self, html):
         return [re.search(r"mv=([^&;]+)", h).group(1) for h in self.links(html) if "mv=" in h]
 
+    def test_a_fresh_board_has_a_typed_start_square(self):
+        """Over 40 squares to start on are not listed as links, so a form takes the square, and the same page
+        then offers Across and Down."""
+        st = placing_view(done=0)
+        html = web_page(self, G, vue(st, 0), 0)
+        self.assertIn('<form action="/table.htm" method="get">', html)
+        self.assertIn('<input name="sel" size="4" maxlength="3" id="sel" title="The square the ship starts on">', html)
+        self.assertIn('<label for="sel">Or type the square the ship starts on</label> (like a1)', html)
+        html = web_page(self, G, vue(st, 0), 0, sel="a5")
+        self.assertIn("Across", html)
+        self.assertNotIn('name="sel"', html)
+
+    def test_a_one_square_ship_is_placed_from_a_typed_square_too(self):
+        st = placing_view(rules="batnav", done=6)
+        lines = vue(st, 0)
+        html = web_page(self, G, lines, 0)
+        self.assertIn('<input name="sel" size="4" maxlength="3" id="sel"', html)
+        start = next(m for m in (l[2:] for l in lines if l.startswith("M ")) if "-" in m).split("-")[0]
+        html = web_page(self, G, lines, 0, sel=start)
+        self.assertIn("Place the 1-square ship on %s</b>" % start, html)
+        self.assertIn("mv=%s-%s" % (start, start), html)
+
     def test_placing(self):
         st = placing_view()
         html = web_page(self, G, vue(st, 0), 0)

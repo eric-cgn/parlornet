@@ -224,7 +224,8 @@ class TermsLinks(unittest.TestCase):
         foot, form = self.render(True)
         self.assertIn('<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.', foot)
         self.assertIn('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
-                      '<label for="up-agree"><a href="/terms.htm">I agree</a></label>', form)
+                      '<label for="up-agree">I agree</label>', form)
+        self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
         self.assertNotIn("By creating an account", form)
         self.assertEqual(check("<body>%s</body>" % form).problems, [])
         self.assertEqual(check("<body>%s</body>" % foot).problems, [])
@@ -387,7 +388,7 @@ class Live(Stack):
         for path in ("/terms.htm", "/welcome.htm", "/login.htm", "/signup.htm", "/dial-in.htm"):
             self.assertIn(foot, self.get(path)[3][-700:], path)
         line = ('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
-                '<label for="up-agree"><a href="/terms.htm">I agree</a></label>')
+                '<label for="up-agree">I agree</label>')
         for path in ("/welcome.htm", "/signup.htm"):
             self.assertIn(line, self.get(path)[3], path)
         self.assertNotIn("agree to the", self.get("/login.htm")[3])
@@ -402,7 +403,8 @@ class Live(Stack):
         b = Browser(self.web_port)
         form = b.get("/signup.htm")[3]
         self.assertIn('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
-                      '<label for="up-agree"><a href="/terms.htm">I agree</a></label>', form)
+                      '<label for="up-agree">I agree</label>', form)
+        self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
         st, _, _, page = b.post("/signup.htm", {"n": "webno"})
         self.assertEqual(st, 200)
         self.assertIn("Check the box to create an account.", page)
