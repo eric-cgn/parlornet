@@ -655,12 +655,19 @@ class Server:
             self.kick(name)
         return r
 
-    async def delete_player(self, p):
+    async def delete_player(self, p, notify=False):
         """Remove an account: its sessions end, it is signed out, and nothing
         of it passes to whoever takes the name next: its open invitations are
         withdrawn, its running games end (END abandoned), its seats at open
         tables are given up, it no longer owns any table, and private tables
-        it played at that are over are removed."""
+        it played at that are over are removed.
+
+        notify: after the removal, mail the account's address (the one it had; the removal
+        deletes it) that the account was deleted (MailOut.deleted). A failed mail leaves the
+        deletion standing. Returns ("none", "") when no mail was asked for or the account had
+        no address, ("sent", "") when it went, or ("failed", why)."""
+        addr = (p.email or "") if notify else ""
+        terms = self.terms_url()
         self.accounts.delete(p.name)
         self.allowance.forget_player(p.name)
         self.kick(p.name)
@@ -692,6 +699,10 @@ class Server:
                 else:
                     self.save(t)
                 t.cond.notify_all()
+        if not addr:
+            return "none", ""
+        why = await asyncio.to_thread(self.auth.mail.deleted, p.name, addr, terms)
+        return ("failed", why) if why else ("sent", "")
 
     async def end_table(self, tid):
         """The operator ends a table: a running game ends (END abandoned) and

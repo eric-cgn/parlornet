@@ -452,6 +452,8 @@ def choose_password(pend, field, value, first_label="New password", info=None, c
     return ("err", "STATE", "not what was asked")
 
 
+DELETED_KIND = "deleted"        # the kind in email_log of the notice that an admin deleted an account
+DELETED_SUBJECT = "ParlorNet: your account was deleted"
 SIGNUP_LAST = ("Nothing is kept until you sign in with this password. If you did not sign up for an account, "
                "you can ignore this message and it will expire shortly.")
 
@@ -671,6 +673,34 @@ class MailOut:
                 "nothing changes.\n" % (p.name, self.issuer, "\n".join(password_lines(p.name, pw)),
                                         self.where(p.name), TEMP_TEXT))
         return self.send(conn, p.name, p.email, "Your new ParlorNet password", body, kind="recovery")
+
+    def deleted(self, name, addr, terms_url=""):
+        """The notice that an admin deleted an account, to the address the account had. It is one fixed
+        text (deleted_text): neither an operator nor an admin writes it. It is counted in the mail log
+        under its own kind (DELETED_KIND), so it uses none of the sign-up or recovery budgets, and it
+        goes out at once, for the admin chose it. Returns None if it was sent, else why not."""
+        if self.acc.store.email_blocked(addr):
+            return "mail to that address cannot be delivered"
+        self.acc.store.email_sent(addr, name, False, DELETED_KIND)
+        subject, body = self.deleted_text(name, terms_url)
+        if self.mailer.send(addr, subject, body):
+            return None
+        why = self.mailer.error or "unknown error"
+        if getattr(self.mailer, "permanent", False):
+            self.acc.store.block_email(addr, "refused by the mail server")
+        self.acc.alerts.event("mail.failed", "A mail about a deleted account could not be sent: %s." % why,
+                              "mail could not be sent", DELETED_KIND)
+        return why
+
+    def deleted_text(self, name, terms_url=""):
+        """(subject, body) of the deleted-account notice. The body holds only the account's name, the
+        server's name and the terms page's address: no password, key or other private data."""
+        lines = ["The account %s on the ParlorNet server %s was deleted. Its games and profile were deleted "
+                 "as well." % (name, self.issuer), "",
+                 "If you did not expect this, contact the operator of the server."]
+        if terms_url:
+            lines.append("The terms and privacy page of the server is at %s." % terms_url)
+        return DELETED_SUBJECT, "\n".join(lines) + "\n"
 
     def held(self, conn, name, addr):
         """A sign-up whose address had its one sign-up email within the cooldown: no mail, but the same
