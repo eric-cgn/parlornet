@@ -22,11 +22,17 @@ Some services give players a chat-style console: a box where they type lines to 
 | `/score [NAME]` | shows your score, or NAME's: the points, the wins, draws, losses and resignations, and the rank on the leaderboard |
 | `/note [text]` | shows the notes of the game you are playing; with text, adds a note of up to 48 characters to it. Notes are kept with the table, and anyone who may see the table can read them |
 | `/say TEXT` | says a line at the table you are at. It is for a command line, since on a chat console every line without a slash is said anyway |
+| `/report [NAME] [TEXT]` | tells the operator about a player or a problem, at once. If the first word is a player's name, that player is the one reported and the rest is why. If it is not, the whole text is why, and no player is named. The text may be left out. The server reads the last 30 chat lines of your table itself, with who said each, so you need not copy anything. Away from a table it uses the table you were at last. You may send 10 reports an hour. It answers "Your report was sent." |
+| `/ignore NAME` | leaves NAME's chat out of what you see and turns down NAME's invitations for you. You can ignore as many players as you like, up to a limit the operator sets (200 by default). Past it, `/ignore` is refused and says to use `/unignore NAME` to make room |
+| `/unignore NAME` | stops ignoring NAME |
+| `/ignored` | lists the players you ignore |
 | `/motd` | shows the message of the day |
 | `/time` | shows how long you have been signed in and the server's time in UTC: "Signed in 12:34. Server time 21:05 UTC." From an hour on, the time signed in has hours too (1:02:05), and the two sentences then take a line each, so each fits a 40-column screen. Before signing in it shows the server's time alone. When the connection has a time limit (protocol.md, Time allowance), it says each limit as a sentence of its own: "This call has 63 minutes left. You have 40 minutes left this month." When the parlor's own time for the month is the shortest, it adds "The parlor's month has 10 minutes left." Each sentence is wrapped to fit 40 columns. |
 | `/signin NAME PASSWORD` | signs in, on a console that signs in through chat |
 | `/quit` | signs out; `/bye` does the same |
 | `/help` | lists the commands this console offers |
+
+**`/report` and `/ignore` are invisible to the other players.** Nobody at the table sees a report or an ignore, no event, view or list shows it, and the player you report or ignore is never told. The answer is a private line to you alone. A player you ignore still sees their own chat lines and invitations as usual, and an invitation you turn down looks to them exactly like a decline you made yourself. Chat from a player the operator has muted is refused with "Your chat is turned off." and no one sees it. Muting and the operator's side of reports are in [accounts.md](accounts.md).
 
 A line that starts with `/` is a command, and anything else is chat. A command a console does not offer gets the answer "Not available here.", sometimes with a pointer to the client's own way of doing it.
 
@@ -40,18 +46,18 @@ Every console says what each player plays with, where their program said so ([pr
 
 | Console | Commands |
 |---|---|
-| Outland Backgammon, the lobby chat | `/list`, `/resume`, `/open`, `/close`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/motd`, `/time`, `/help` |
-| Outland Reversi, public talk | `/list`, `/resume`, `/open`, `/close`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/motd`, `/time`, `/help` |
-| NetBoxes, the chat window | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/motd`, `/time`, `/quit`, `/help`; `/open` and `/invite` take a size (`7x4`), and `/open` 3 or 4 players |
-| batnav, the client's Send Message window | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/motd`, `/time`, `/signin`, `/quit`, `/help` |
-| NetLuff, the program's chat box | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/motd`, `/time`, `/signin`, `/quit`, `/help` |
-| Networdz, the Chat window | `/list`, `/resign`, `/invite`, `/open`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/note`, `/motd`, `/time`, `/signin`, `/quit`, `/top`, `/score`, `/help` |
-| Worthy Opponent, the Talk window (F6) | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/note`, `/motd`, `/time`, `/signin`, `/quit`, `/top`, `/score`, `/help`; `/draw` and `/nodraw` for Checkers' draw offers |
-| Awale, Write to group (typed with `!`) | `!list`, `!resign`, `!invite`, `!open`, `!join`, `!close`, `!accept`, `!decline`, `!who`, `!tables`, `!top`, `!score`, `!note`, `!motd`, `!time`, `!signin`, `!quit`, `!help` |
-| RSCARDS, the lobby's bottom line | `/list`, `/resume`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/motd`, `/quit`, `/help`; `/invite` and `/open` make a table of the game whose name was clicked |
-| RSCARDS, a game's bottom line | `/list`, `/resign`, `/invite`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/motd`, `/help`, `/quit` |
+| Outland Backgammon, the lobby chat | `/list`, `/resume`, `/open`, `/close`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/help` |
+| Outland Reversi, public talk | `/list`, `/resume`, `/open`, `/close`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/help` |
+| NetBoxes, the chat window | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/quit`, `/help`; `/open` and `/invite` take a size (`7x4`), and `/open` 3 or 4 players |
+| batnav, the client's Send Message window | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/signin`, `/quit`, `/help` |
+| NetLuff, the program's chat box | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/signin`, `/quit`, `/help` |
+| Networdz, the Chat window | `/list`, `/resign`, `/invite`, `/open`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/note`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/signin`, `/quit`, `/top`, `/score`, `/help` |
+| Worthy Opponent, the Talk window (F6) | `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/note`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/signin`, `/quit`, `/top`, `/score`, `/help`; `/draw` and `/nodraw` for Checkers' draw offers |
+| Awale, Write to group (typed with `!`) | `!list`, `!resign`, `!invite`, `!open`, `!join`, `!close`, `!accept`, `!decline`, `!who`, `!tables`, `!top`, `!score`, `!note`, `!report`, `!ignore`, `!unignore`, `!ignored`, `!motd`, `!time`, `!signin`, `!quit`, `!help` |
+| RSCARDS, the lobby's bottom line | `/list`, `/resume`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/tables`, `/top`, `/score`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/quit`, `/help`; `/invite` and `/open` make a table of the game whose name was clicked |
+| RSCARDS, a game's bottom line | `/list`, `/resign`, `/invite`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/help`, `/quit` |
 | Telnet, the lobby's command line | the commands of the command request (below), run on the server, and telnet's own `/help`, `/resume`, `/watch`, `/password`, `/machine`, `/activity`, `/keys` and `/tutorial`. `/open` alone asks for the game, its rules, the players and the time per turn, as N does. In the plain lobby the slash may be left off |
-| Telnet, a table's command line and chat screen | the commands of the command request and a typed move such as `/d3`, run on the server at that table, and telnet's own `/help`, `/leave`, `/redraw`, `/tutorial` and the game's few commands for its screen, such as `/sort`. On the chat screen a line without a slash is said to the table |
+| Telnet, a table's command line and chat screen | the commands of the command request and a typed move such as `/d3`, run on the server at that table, and telnet's own `/help`, `/leave`, `/redraw`, `/tutorial` and the game's few commands for its screen, such as `/sort`. On the chat screen a line without a slash is said to the table. The `!` key opens the command line with `/report ` typed, and Tab does the same on the chat screen, so the reason follows it |
 
 Telnet opens its command line with the `/` key, in the lobby and at every table, and sends each line with `CMD`. A table's offers, such as a double or a draw, and the questions that ask first, such as resigning, are dialogs on telnet with the server's words, so they are never answered from the command line.
 
@@ -72,12 +78,12 @@ These services keep the commands their clients were written for, since the clien
 - FIBS (MacFIBS, FIBS/W, xfibs and others): `invite NAME`, `join NAME`, `decline`, `who`, `motd`, `bye`. `invite bot` plays the bot.
 - DOoM (BobGrid, MUD clients): `invite`, `accept`, `decline`, `who`, as DOoM's help describes them. `invite bot` plays the bot.
 - IOS (Reversi The Eclipse): `match NAME`, `accept`, `decline`, `who`.
-- ICDS (xcheckers, telnet programs): `match NAME` (`match bot` plays the bot), `accept`, `decline`, `who`, `quit`, as on FICS. Lines that start with `/` take the shared commands as well: `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/top`, `/score`, `/note`, `/motd`, `/time`, `/quit` and `/help`.
-- The web: buttons and forms.
+- ICDS (xcheckers, telnet programs): `match NAME` (`match bot` plays the bot), `accept`, `decline`, `who`, `quit`, as on FICS. Lines that start with `/` take the shared commands as well: `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/top`, `/score`, `/note`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/quit` and `/help`.
+- The web: buttons and forms. The web's pages have no typing line at a table, so a report from them goes through the report form at `/report.htm`, which says that `/report` at a table is easier and which only the site's terms page links to.
 
 ## The command request
 
-`CMD [table] /line` runs a command line for any frontend, as the player typed it ([protocol.md](protocol.md), Commands). It offers `/list`, `/resign`, `/invite`, `/uninvite`, `/open`, `/join`, `/close`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/say`, `/motd`, `/time`, `/quit` and `/help`, and at a table where the player sits, a typed move such as `/d3`. At the open table where the player waits, `/invite NAME` invites NAME there. `/open` and `/invite` take a game after their other words, as in `/open reversi`. `/resign` and `/quit` answer with a dialog to open, and its Yes confirms them. `/accept` and `/decline` answer that an invitation is answered in its own dialog, since no command answers an offer ([design.md](design.md), the principles).
+`CMD [table] /line` runs a command line for any frontend, as the player typed it ([protocol.md](protocol.md), Commands). It offers `/list`, `/resign`, `/invite`, `/uninvite`, `/open`, `/join`, `/close`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/say`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/time`, `/quit` and `/help`, and at a table where the player sits, a typed move such as `/d3`. At the open table where the player waits, `/invite NAME` invites NAME there. `/open` and `/invite` take a game after their other words, as in `/open reversi`. `/resign` and `/quit` answer with a dialog to open, and its Yes confirms them. `/accept` and `/decline` answer that an invitation is answered in its own dialog, since no command answers an offer ([design.md](design.md), the principles).
 
 ## For server extensions
 

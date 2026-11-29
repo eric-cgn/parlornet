@@ -824,6 +824,20 @@ async def agreeing(agreed, core, call, *args):
         return await core.aut("agree", "y")
 
 
+def wrap_report(text, width=70):
+    """The words of a report as lines for RPM (a request is 80 bytes at most), cut at spaces."""
+    out = []
+    for word in text.split():
+        while len(word) > width:
+            out.append(word[:width])
+            word = word[width:]
+        if out and len(out[-1]) < width and len(out[-1]) + 1 + len(word) <= width:
+            out[-1] += " " + word
+        else:
+            out.append(word)
+    return out
+
+
 def err_reason(text):
     """'wait=60 Wrong code; ...' -> 'Wrong code; ...' (the wait is for programs). Only the first letter is
     made a capital, so a second sentence and a name keep theirs."""
@@ -1390,6 +1404,42 @@ def profile_page(link, pref, note=""):
                                                 (None, "Your preferred machine"))))
 
 
+REPORT_PAGE = "/report.htm"             # the report form: a last resort, for anyone (docs/accounts.md, Handling reports)
+REPORT_FIELDS = (("who", "The player", 12, "the name, if you know it"),
+                 ("where", "The game and table", 40, "such as Reversi, table 12"),
+                 ("when", "When it happened", 40, "such as just now, or Friday evening"))
+REPORT_WHAT_MAX = 500
+
+
+def report_page(message="", me=None, csrf="", values=None, nav=None):
+    """/report.htm: tell the operator about a player or a problem, as /report does at the table. Reports are
+    easier from the table, where the server sees the table's chat, so this page says so first and is only
+    linked from the site's terms page. me: the signed-in player's name, or None for a visitor, whose address
+    is kept with the report. csrf: the signed-in player's action check, a hidden field of the form."""
+    values = values or {}
+    rows = "".join('<tr><td>%s</td><td><input name="%s" size="%d" maxlength="%d" value="%s"> %s</td></tr>\n'
+                   % (font(label + ":"), name, min(size, 40), size, esc(values.get(name, "")),
+                      font(esc(hint), 2)) for name, label, size, hint in REPORT_FIELDS)
+    who = ("You are signed in as <b>%s</b>, so the report comes from that name." % esc(me) if me else
+           "You are not signed in. The report is kept with your address, so the operator can tell reports "
+           "apart, and with whatever you write here.")
+    check = '<input type="hidden" name="x" value="%s">' % esc(csrf) if me else ""
+    form = ('<form action="%s" method="post">\n%s<table border="0" cellpadding="2">\n%s'
+            '<tr><td valign="top">%s</td><td><textarea name="what" rows="6" cols="50">%s</textarea>'
+            '</td></tr>\n</table>\n<input type="submit" value="Send the report"></form>\n'
+            % (REPORT_PAGE, check, rows, font("What happened:"), esc(values.get("what", ""))))
+    body = (h1("Report a problem") + (p("<b>%s</b>" % esc(message)) if message else "") +
+            callout(p("<b>Reports are easier if you type /report at the table.</b> The server then sees what was "
+                      "said at that table, and this page cannot show it. Type <b>/report</b>, the name of the "
+                      "player if you like, and a few words about what is wrong. Use this page only when you "
+                      "cannot do that.")) +
+            p("The player and the other fields are all optional. Nobody else at the table is told about your "
+              "report, and the player you name is never told. %s" % who) + form +
+            p(a("/welcome.htm", "Back to the welcome page")))
+    return respond(200, page("ParlorNet: report a problem", body, nav=nav,
+                             crumbs=[WELCOME_STEP, (None, "Report a problem")]))
+
+
 LEADERBOARD_PAGE = "/leaderboard.htm"    # the scores (TOP), for everyone, signed in or not
 LEADERBOARD_ROWS = 50                   # how many players it lists (TOP n; the core's most)
 LEADERBOARD_REFRESH = 60                # seconds: the page reloads itself, for a screen at a festival
@@ -1756,6 +1806,54 @@ class Web:
                 pass
         return self.protocols_seen
 
+    async def report_form(self, req):
+        """/report.htm: the report form, for a signed-in player or a visitor. A report goes through the same
+        requests as /report at the table (RPM, RPT): a signed-in player's names the table when the form's
+        game and table field holds a number the player sits at or watches (so the server keeps its chat), and
+        a visitor's is kept with the visitor's address. The reason is the form's fields, in words."""
+        q = dict(req["query"])
+        sid, _ = self.session_of(req, q)
+        core = await self.connect(req)
+        try:
+            me = None
+            if sid and self.resume_allowed(req["src"], sid):
+                try:
+                    me = await core.resume(sid)
+                except CoreError:
+                    me = None
+            token, nav = (self.csrf(sid) if me else ""), self.visitor_nav(req, None)
+            if req["method"] != "POST":
+                return report_page("", me, token, nav=nav)
+            q.update(req["form"])
+            field = lambda k, n: "".join(c for c in (q.get(k) or [""])[0] if " " <= c <= "~").strip()[:n]  # noqa: E731
+            values = {k: field(k, size) for k, _, size, _ in REPORT_FIELDS}
+            values["what"] = field("what", REPORT_WHAT_MAX)
+            if me and not hmac.compare_digest((q.get("x") or [""])[0], self.csrf(sid)):
+                return report_page("That page was out of date. Please send the report again.", me, token, values, nav)
+            say = []
+            for label, key in (("Game and table", "where"), ("When", "when"), ("What happened", "what")):
+                if values[key]:
+                    say.append("%s: %s%s" % (label, values[key], "" if values[key][-1] in ".!?" else "."))
+            if not say and not values["who"]:
+                return report_page("Please write what happened, or name the player.", me, token, values, nav)
+            tid = next(iter(re.findall(r"\d+", values["where"])), "")
+            for text in wrap_report(" ".join(say)):
+                _, final = await core.req("RPM " + text)
+                if not final.startswith("OK"):
+                    return report_page(err_reason(err_text(final)), me, token, values, nav)
+            tables = [tid, "-"] if me and tid else ["-"]
+            for table in tables:
+                _, final = await core.req(("RPT %s %s" % (table, values["who"])).rstrip())
+                if final.startswith("OK") or not final.startswith(("ERR NOTABLE", "ERR NOTAT")):
+                    break
+            if not final.startswith("OK"):
+                return report_page(err_reason(err_text(final)), me, token, values, nav)
+            return notice("ParlorNet: report sent", "Your report was sent.",
+                          "Thank you. The operator reads reports as they come in.",
+                          links=[("/welcome.htm", "Back to the welcome page")], crumb="Report sent")
+        finally:
+            core.close()
+
     async def leaderboard(self, req, gtype):
         """/leaderboard.htm: TOP on a connection of its own (TOP needs no sign-in), by every game or one
         (gtype, from g=). Not found when the server shows no scores (scores.show off)."""
@@ -1924,6 +2022,8 @@ class Web:
                    if path.endswith(".htm") else None)
             if got:
                 return got
+        if path == REPORT_PAGE:
+            return await self.report_form(req)
         if path == LEADERBOARD_PAGE:
             return await self.leaderboard(req, (q.get("g") or [""])[0])
         if path == PIC.CREDITS_PAGE:
@@ -2650,7 +2750,7 @@ def builtin_pages():
     """The addresses of the site's own pages and actions, which no page of the operator's may take."""
     return ({"/", "/index.htm", "/welcome.htm", "/games.htm", SIGNIN_PAGE, SIGNUP_PAGE, "/lobby.htm", "/table.htm",
              "/seq.htm", LEADERBOARD_PAGE, PIC.CREDITS_PAGE, PLAYER_PAGE, PROFILE_PAGE, ACTIVITY_PAGE, COLOURS_PAGE,
-             BG_HOME_PAGE, sitefiles.TERMS_URL} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
+             BG_HOME_PAGE, REPORT_PAGE, sitefiles.TERMS_URL} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
 
 
 async def serve(args):

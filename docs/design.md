@@ -403,6 +403,7 @@ A client may add commands of its own, such as one that redraws the screen or one
 - The keys line lists the slots in the shared order, as "Arrows move  Enter pick  P pass  X exchange  ? help  / type  Esc lobby", with the key names lit. In command mode nothing is lit.
 - A player may choose WASD, ESDF, IJKL or HJKL for moving. A movement letter always moves, and a shortcut on the same letter shows as its command instead, as `/double`.
 - T or Tab opens the chat screen, where every line is said without `/say`, and a line that starts with `/` is a command.
+- `!` opens the command line with `/report ` typed, so the player types the reason after it, and Tab does the same on the chat screen. The keys line shows `! report`, cut to `! rpt` where the line is full.
 - A dialog is a box over the board with its two buttons.
 - Plain mode, for terminals without cursor control, works line by line. A line that starts with `/` is a command or a move, and any other line is chat.
 - Telnet handles these commands itself. At a table they are `/tutorial`, `/help`, `/redraw`, `/leave` and a game's few commands for its screen, such as `/sort` in Rummy Tile and `/home` in Backgammon. In the lobby they are `/tutorial`, `/help`, `/list`, `/resume`, `/watch`, `/password`, `/machine`, `/activity` and `/keys`, and `/open` with nothing after it, which asks the questions N asks. Plain mode has no tutorial, so there `/tutorial` says that the tutorial needs the full screen.

@@ -54,7 +54,8 @@ def step_kinds(r):
 
 class Player:
     def __init__(self, name, cred="", created=None, last_seen=None, email=None, verified=0, suspended=0,
-                 temp="", fails=0, locked_until=0.0, pending=0.0, missed_at=0.0, agreed_at=0.0, agreed_hash=""):
+                 temp="", fails=0, locked_until=0.0, pending=0.0, missed_at=0.0, muted=0,
+                 agreed_at=0.0, agreed_hash=""):
         self.name = name
         self.cred = cred or ""              # sign-in password: its scrypt hash ("" for none yet, or after an operator reset)
         self.temp = temp or ""              # a temporary password: "until$scrypt hash" (auth.temp_cred), else ""
@@ -64,6 +65,8 @@ class Player:
         self.missed_at = missed_at or 0.0     # the last wrong answer (the count halves after quiet stretches)
         self.agreed_at = agreed_at or 0.0   # when the player agreed to the age and terms at sign-up (0: not asked)
         self.agreed_hash = agreed_hash or ""    # a short hash of the terms page's text then ("" if none)
+        self.muted = bool(muted)            # the operator turned this player's chat off (the lines are refused)
+        self.ignored = set()                # the lower-case names this player ignores (docs/chat-commands.md)
         self.conns = 0
         self.active = 0.0                   # the last activity (parlord/core.py, ACTIVE_VERBS): who is online
         self.created = created or time.time()
@@ -191,6 +194,10 @@ class Accounts:
     def load(self):
         for row in self.store.load_players():
             self.players[row[0].lower()] = Player(*row)
+        for player, target in self.store.load_ignores():
+            p = self.players.get(player)
+            if p is not None:
+                p.ignored.add(target)
         bots.load(self)             # the bot accounts (parlord/bots.py)
         now = time.time()
         for h, key, frontend, method, created, used, fp, devkey in self.store.load_sessions():
@@ -549,11 +556,22 @@ class Accounts:
             self.end_all(p.name.lower())
         return True
 
+    def mute(self, name, on=True):
+        """Turn a player's chat off (a chat line from them is refused), or back on."""
+        p = self.player(name)
+        if p is None:
+            return False
+        p.muted = bool(on)
+        self.save_player(p)
+        return True
+
     def delete(self, name):
         p = self.players.pop(name.lower(), None)
         if p is None:
             return False
         p.deleted = True            # a connection closing afterwards must not save it back
+        for other in self.players.values():      # nobody keeps the name on a list for whoever takes it next
+            other.ignored.discard(name.lower())
         self.end_all(name.lower())
         self.store.forget_trust(0, name.lower())
         self.store.delete_player(name)
