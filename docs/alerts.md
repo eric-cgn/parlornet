@@ -59,6 +59,7 @@ The summary goes out at `alerts.daily_hour` UTC and covers the time since the la
 - Dial-in calls: the calls and their minutes, the pool used so far this month, and the call events of the day.
 - Problems: the events of the day that went wrong, and how many alert mails went out at once.
 - Alerts held back: the alerts that did not go out at once, because they came again within the hour or because the daily cap was reached.
+- Setup: a note that the server has no terms or privacy page, and where to add one. It is there only while the page is missing.
 
 The counts in the first three sections are there whatever the two lists say. The lists decide which events are listed.
 

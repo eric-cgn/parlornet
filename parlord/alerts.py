@@ -504,5 +504,12 @@ def held_section(al, day, now):
              "alert mail was reached:"] + [at_time(s, at) for at, _, s in day["held"]])
 
 
+def setup_section(al, day, now):
+    if not al.srv.terms_page_missing():
+        return []
+    return ["No terms or privacy page is set up. This server keeps sign-up emails, the addresses of recent "
+            "connections and, for dial-in, call details. Add pages/terms.htm to your site directory."]
+
+
 SECTIONS = [("Players and sign-ins", players_section), ("Games", games_section), ("Dial-in calls", calls_section),
-            ("Problems", problems_section), ("Alerts held back", held_section)]
+            ("Problems", problems_section), ("Alerts held back", held_section), ("Setup", setup_section)]
