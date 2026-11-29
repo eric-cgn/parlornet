@@ -68,7 +68,9 @@ Environment (all optional):
     PARLOR_GAMEMASTER_PORT  the port the ParlorNet rulebook connects to, declared to the core, when the
                        host publishes the container's 6508 under another number (6508)
     PARLOR_WEB_URL     web.public_url until the settings file sets it: the web site's own address, such as
-                       https://games.example.org/, which its pages name as canonical for search engines
+                       https://games.example.org/, which its pages name as canonical for search engines.
+                       The Play extension gets it too (--web-url), and every address it gives a player for
+                       the plain web pages is this one plus the page, with no port
     PARLOR_WEB_PROXIES  web.proxies until the settings file sets it: the addresses of reverse proxies in front
                        of the web site (port 6500), whose X-Forwarded-For and X-Forwarded-Proto it believes
     PARLOR_PLAY_URL    play.public_url until the settings file sets it: the address of ParlorNet Play behind
@@ -443,12 +445,14 @@ def main():
                 extra += ["--contribute-url", env("PARLOR_CONTRIBUTE_URL", PROJECT_URL) if contribute is None
                           else contribute]
                 extra += ["--site", SITE] if os.path.isdir(SITE) else []
-            if name == "play":      # play.public_url and play.proxies (settings file), else the environment
+            if name == "play":      # play.public_url, play.proxies and web.public_url (settings file), else the environment
                 proxies = ready.get("play_proxies") or env("PARLOR_PLAY_PROXIES") or ""
                 push_contact = ready.get("play_push_contact") or env("PARLOR_PLAY_PUSH_CONTACT") or ""
                 extra = ["--data", ready.get("play_dir") or os.path.join(os.path.dirname(os.path.abspath(DB)), "play")]
                 extra += ["--push-contact", push_contact] if push_contact else []
                 extra += (["--public-url", play_url] if play_url else []) + (["--proxies", proxies] if proxies else [])
+                web_url = ready.get("web_url") or env("PARLOR_WEB_URL") or ""
+                extra += ["--web-url", web_url] if web_url else []
             if name in IDLE_NOTES:
                 extra += idle_flags(name, ready.get("idle") or {})
             if name in catalog.PUBLISHED:   # the port players connect to, declared to the core

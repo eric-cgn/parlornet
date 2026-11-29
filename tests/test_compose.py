@@ -290,6 +290,7 @@ class Rendered(unittest.TestCase):
 
     def test_the_same_settings_as_install_sh(self):
         env = {"PARLOR_NAME": "games.example.org", "PARLOR_AUTH": "password", "PARLOR_SIGNUP": "email",
+               "PARLOR_WEB_URL": "https://games.example.org/", "PARLOR_WEB_PROXIES": "172.30.4.1",
                "PARLOR_PLAY_URL": "https://games.example.org/play/", "PARLOR_PLAY_PROXIES": "172.30.4.1",
                "PARLOR_DIALIN_CALL_MINS": "30"}
         args, _ = install_args(**env)

@@ -602,12 +602,14 @@ class Server:
 
     def signin_places(self):
         """Where a player can sign in and choose a password, for sign-in mail: the web and telnet as the
-        server extensions declared them (PRO), at the server's name, e.g. ["on the web at
-        http://parlornet.org:6500/", "by telnet to parlornet.org port 6502"]; [] when neither is up."""
+        server extensions declared them (PRO), e.g. ["on the web at https://games.example.org/", "by telnet to
+        games.example.org port 6502"]; [] when neither is up. The web address is web.public_url when that is
+        set (the {web} placeholder), and otherwise the server's name and the web extension's port."""
         out = []
         for key, port, _, _ in self.protocol_list():
             if key == "HTTP":
-                out.append("on the web at http://%s%s/" % (self.name, "" if port == 80 else ":%d" % port))
+                web = self.site_values().get("web") or "http://%s%s/" % (self.name, "" if port == 80 else ":%d" % port)
+                out.append("on the web at " + web)
             elif key == "TELNET":
                 out.append("by telnet to %s port %d" % (self.name, port))
         return out
