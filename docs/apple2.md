@@ -62,7 +62,7 @@ In the settings press C until the connection says Uthernet II, then set the card
 
 ## Signing in
 
-The program sends `PARLORNET/1` and waits for the parlor's greeting. Type your name, or `new` for a new account, and answer the questions the parlor asks: a password, or an email address and the temporary password it sends you, whatever the parlor's way of signing in is. Open-Apple-C goes to the console at any time and Open-Apple-P comes back.
+The program sends `PARLORNET/1` and waits for the parlor's greeting. Type your name, or `new` for a new account, and answer the questions the parlor asks: a password, or an email address and the temporary password it sends you, whatever the parlor's way of signing in is. If the parlor asks you to agree to its terms, type `yes`. When the question ends in "or show", typing `show` reads the terms a screen at a time, and Esc at the question answers no, which ends the sign-up. A long message of the day or the terms stops at the bottom of each screen, and Esc there skips the rest. Open-Apple-C goes to the console at any time and Open-Apple-P comes back.
 
 ## The lobby
 
@@ -72,7 +72,7 @@ The lobby lists your games, invitations and the tables waiting for a player. New
 
 The pointer moves with the arrow keys from one thing you can click to the next, and Return or the space bar clicks. With a mouse, point and click. Every table has Lobby, Resign, Chat and Keys along the bottom, and these keys:
 
-- Open-Apple-T: say something to the table. Messages from the others appear on the line above the status line. So does what each player who sits down plays with, such as "bob joined with GameMaster 1.0.0 + ParlorNet 0.5 on a Macintosh Plus" (the parlor's `CLIENT` event), and "bob now plays with ..." when they come back from another program.
+- Open-Apple-T: say something to the table. Messages from the others appear on the line above the status line. So does what each player who sits down plays with, such as "bob joined with GameMaster 1.0.0 + ParlorNet 0.5 on a Macintosh Plus" (the parlor's `CLIENT` event), and "bob now plays with ..." when they come back from another program. A line that starts with a slash in the chat view is a command, such as `/phrases`, `/report` or `/ignore`. When the parlor limits chat to set phrases, the chat view lists them, and a number says one. When the parlor turns chat off, the Chat button is not shown.
 - Open-Apple-R: resign (the program asks first).
 - Open-Apple-D: color or monochrome.
 - Open-Apple-C: the console; Open-Apple-L: fetch the table again.

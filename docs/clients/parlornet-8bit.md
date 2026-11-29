@@ -4,6 +4,8 @@
 
 ParlorNet wrote these programs in 2026 for its own parlors, in its own repository, [eric-cgn/parlornet-8bit](https://github.com/eric-cgn/parlornet-8bit). Version 1.0, for the Apple IIe and IIgs, came out in November 2026. Version 2.0 followed the same month and added the Commodore 64, whose program a Commodore 128 runs too. The machines share one core, with the protocol, the lobby, the table, the chat, the dialer and the ten games' rules, and each adds its own screen, keys, disk and connection code.
 
+Release 2.0.12 goes along with ParlorNet 0.4.1. At the agreement question, typing `show` reads the terms a screen at a time, and Esc answers `no`, which ends the sign-up. Esc at the More line of a long message of the day skips the rest. In the chat view, a line that starts with a slash runs as a command, so `/phrases`, `/report` and `/ignore` work there. When a parlor limits chat to set phrases, the Apple IIe and IIgs programs list the phrases in the chat view. The C64 program has no room for that list, and `/phrases` shows it there. When a parlor turns chat off, the Chat button goes away. The help screens name `/report`, `/ignore`, `/phrases` and `/terms`.
+
 All ten games are there: Backgammon, Cannon Fire, Checkers, Dots and Boxes, Five in a Row, Grid Words, Mancala, Naval Combat, Reversi and Rummy Tile Classic, in color or monochrome. The parlor deals, judges every move and runs the bot, so the computer only shows what the parlor sends and sends what the player chooses.
 
 ## Getting it
