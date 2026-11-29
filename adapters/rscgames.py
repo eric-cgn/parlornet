@@ -155,7 +155,7 @@ class Lobby:
 
     def commands(self):
         return ["list", "resume", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-                "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "quit", "help"]
+                "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "quit", "help"]
 
     def kinds(self):
         return [self.pick] + [k for k, _, _ in self.games if k != self.pick]
@@ -420,7 +420,7 @@ class GameScreen:
         self.status_note = ""
         self.console = chatcmd.Console(self.s.say, self.s.req, lambda: self.s.name,
                                        ["list", "resign", "invite", "who", "tables", "top", "score", "note", "phrases",
-                                        "report", "ignore", "unignore", "ignored", "motd", "help", "quit"],
+                                        "report", "ignore", "unignore", "ignored", "motd", "terms", "help", "quit"],
                                        kinds=[self.KEY], label=GAME_NAMES.get(self.KEY, ""),
                                        handlers={"quit": self.do_quit, "invite": self.do_invite},
                                        width=80, current=lambda: self.tid)

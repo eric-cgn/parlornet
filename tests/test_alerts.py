@@ -741,7 +741,8 @@ class Summary(Base):
         self.assertIn("Traffic\n\nThe public port had 3 connections.\n", body)
         self.assertNotIn("Empty", body)
         self.assertEqual([t for t, _ in AL.SECTIONS], ["Players and sign-ins", "Games", "Dial-in calls",
-                                                       "Reports and ignoring", "Open reports", "Problems",
+                                                       "Reports and ignoring", "Open reports", "Traffic", "Play and players",
+                                                       "Problems",
                                                        "Alerts held back", "Setup"])
 
     async def test_setup_is_in_the_summary_only_while_the_terms_page_is_missing(self):

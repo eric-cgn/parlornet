@@ -40,14 +40,16 @@ KEY_IDLE_SECS = 90 * 86400  # the default of keys.idle_secs: a key unused this l
 KEY_LABEL_LEN = 32          # a key's label (KEY NEW label): printable ASCII, cleaned by the core
 
 
-STEP_KINDS = frozenset(("text", "secret", "yn", "info"))     # what a frontend may declare with CAN
+STEP_KINDS = frozenset(("text", "secret", "yn", "info"))     # the step kinds a frontend may declare with CAN
+MORE = "more"       # a fifth CAN word: the client reads a long text a page at a time (never assumed without CAN)
+CAN_KINDS = STEP_KINDS | {MORE}
 
 
 def step_kinds(r):
     """The kinds an ask step needs: text or secret (or yn), plus info if it has lines to show."""
     extra = r[4] if len(r) > 4 else {}
     kinds = {"yn" if extra.get("yn") else ("secret" if r[3] else "text")}
-    if extra.get("info"):
+    if extra.get("info") or extra.get("text"):
         kinds.add("info")
     return kinds
 
@@ -134,6 +136,9 @@ def sid_hash(sid):
     return hashlib.sha256(sid.encode("ascii")).hexdigest()
 
 
+SIGNIN_FAILS = ("WRONG", "LOCKED", "NOKEY", "NOPLAYER", "SUSPENDED")     # the ERR codes that are a failed sign-in
+
+
 class Accounts:
     def __init__(self, store, settings, server_name="parlornet", method="password", label=None, signup=None):
         self.store = store
@@ -151,9 +156,10 @@ class Accounts:
         self.rates = {}             # (what, client address) -> recent times (rate())
         self.signups = auth.Signups(self)       # how many pending accounts at once, the address cooldown
         self.places = lambda: []    # where to sign in, for mail ("on the web at ..."): the core sets it
-        self.terms = lambda: (False, "", "")    # the terms page: (served, its address, its hash): the core sets it
+        self.terms = lambda: (False, "", "", None)  # the terms page: served, address, hash, text function: the core sets it
         from .alerts import Off
         self.alerts = Off()         # the admin alerts (parlord/alerts.py): the core gives its own
+        self.analytics = Off()      # the analytics events (parlord/analytics.py): the core gives its own
         self.use_method()
 
     # ---- settings --------------------------------------------------------------
@@ -261,6 +267,7 @@ class Accounts:
             left = (int(mine[0] + secs - now) + 1 if mine_full else
                     int(every[0] + gsecs - now) + 1 if every_full else 0)
         if mine_full:
+            self.analytics.report("limit.hit", addr=source, limit="wrong_answers")
             self.alerts.event("signin.wrong", "The address %s made %d wrong password tries in a day, which is its "
                               "limit. Its sign-ins wait." % (source or "(unknown)", n),
                               "too many wrong passwords from %s" % (source or "an unknown address"),
@@ -320,11 +327,15 @@ class Accounts:
             if len(self.rates) > 10000:
                 self.rates = {k: v for k, v in self.rates.items() if v and now - v[-1] < 3600}
             q = self.window(self.rates.setdefault(key, []), secs, now)
-            if len(q) >= n:
+            full = len(q) >= n
+            if full:
                 left = int(q[0] + secs - now) + 1
-                return ("err", "BUSY", "wait=%d Too many tries from your address; try again in %s"
-                        % (left, auth.wait_text(left)))
-            q.append(now)
+            else:
+                q.append(now)
+        if full:
+            self.analytics.report("limit.hit", addr=key[1] if key[1] != "?" else None, limit=what)
+            return ("err", "BUSY", "wait=%d Too many tries from your address; try again in %s"
+                    % (left, auth.wait_text(left)))
         return None
 
     # ---- the sign-in dialog -------------------------------------------------
@@ -341,14 +352,16 @@ class Accounts:
             return ("err", "STATE", "already signed in")
         conn.pending = None
         method = self.method
+        existed = self.player(name) is not None
         r = bots.begin(self, conn, name)        # bot names, and the bot's own key (parlord/bots.py)
         if r is not None:
-            return self.finish(conn, r, method)
+            return self.signin_event(conn, name, existed, self.finish(conn, r, method), "bot")
 
         def run():
             with self.lock_for(name):
                 return method.begin(conn, name, given, mode)
-        return self.finish(conn, await asyncio.to_thread(run), method)
+        return self.signin_event(conn, name, existed, self.finish(conn, await asyncio.to_thread(run), method),
+                                 method.signin.name, signup=mode == "signup" or (mode == "any" and not existed))
 
     async def answer(self, conn, field, value):
         """AUT: the next step of a sign-in, a sign-up, or (signed in) a password change."""
@@ -360,7 +373,34 @@ class Accounts:
         def run():
             with self.lock_for(pend.get("name")):
                 return method.answer(conn, field, value)
-        return self.finish(conn, await asyncio.to_thread(run), method)
+        r = self.finish(conn, await asyncio.to_thread(run), method)
+        if pend.get("flow") in ("signin", "signup"):
+            self.signin_event(conn, pend.get("name"), pend.get("flow") == "signin", r,
+                              "key" if field == "key" else method.signin.name, new=pend.get("flow") == "signup",
+                              signup=pend.get("flow") == "signup")
+        return r
+
+    SIGNUP_WHY = {"CANCELLED": "terms", "AGREE": "terms", "NAMEINUSE": "taken", "BUSY": "limit"}
+
+    def signin_event(self, conn, name, existed, r, how, new=False, signup=False):
+        """The analytics event for a sign-in's result: signin.ok, or signin.fail with the method, whether the
+        name has an account and why (never the password). A sign-up that is refused is signup.refused instead,
+        with why: age or terms (the agreement step was declined or not answered, and it is the age when the server
+        asks only for an age), taken (the name is taken) or limit (a sign-up, mail or pending limit). A step that
+        asks for more and a password change are no event. -> r."""
+        if signup and r[0] == "err" and r[1] in self.SIGNUP_WHY:
+            why = self.SIGNUP_WHY[r[1]]
+            if why == "terms":
+                ag = self.agreement()
+                why = "age" if ag is not None and ag.kind == "age" else "terms"
+            self.analytics.report("signup.refused", addr=getattr(conn, "source", None), why=why)
+        elif r[0] == "ok":
+            self.analytics.report("signin.ok", actor=name, addr=getattr(conn, "source", None), method=how,
+                                  new=new or not existed)
+        elif r[0] == "err" and r[1] in SIGNIN_FAILS:
+            self.analytics.report("signin.fail", actor=name, addr=getattr(conn, "source", None), method=how,
+                                  exists=existed, why=r[1].lower())
+        return r
 
     def finish(self, conn, r, method):
         """After the method: an ask step the frontend cannot show is refused

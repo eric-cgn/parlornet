@@ -51,8 +51,6 @@ class MessageOfTheDay(unittest.TestCase):
             lines = f.read().rstrip("\n").split("\n")
         self.assertTrue(all(len(l) <= 39 and l == l.rstrip() for l in lines), [len(l) for l in lines])
         self.assertTrue(all(" " <= c <= "~" for l in lines for c in l))
-        # room to spare under the protocol's line count, so a longer address that wraps still fits
-        self.assertLess(len(lines), pcore.MOTD_LINES)
         rule = lines[0]
         self.assertRegex(rule, r"^\+-+\+$")
         bottom = lines.index(rule, 1)
@@ -97,10 +95,10 @@ class MessageOfTheDay(unittest.TestCase):
         srv.set_setting("site.contribute_url", "bad url")                       # never put in as is
         self.assertEqual(len(motd(srv)), 3)
 
-    def test_a_long_line_wraps_and_the_count_is_capped(self):
+    def test_a_long_line_wraps_and_the_lines_are_not_capped(self):
         srv = motd_server("word " * 40 + "\n" + "\n".join("l%d" % i for i in range(40)))
         got = motd(srv)
-        self.assertEqual(len(got), pcore.MOTD_LINES)
+        self.assertEqual(len(got), 3 + 40)       # the long line wraps to 3, and every other line is kept
         self.assertTrue(all(len(l) <= pcore.MOTD_WIDTH for l in got))
 
     def test_the_admin_setting(self):

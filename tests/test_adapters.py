@@ -133,7 +133,7 @@ class Browser:
     def signup(self, name, password=None, follow=True):
         """The New account form with its agreement box checked (a server without the question has no box and
         ignores it), then any password step (choose it, type it again) with password."""
-        st, loc, _, body = self.post("/signup.htm", {"n": name, "agree": "1"})
+        st, loc, _, body = self.post("/signup.htm", {"n": name, "agree": "yes"})
         return self.steps(st, loc, body, password, follow)
 
     def steps(self, st, loc, body, password, follow):
@@ -619,7 +619,7 @@ class Web(Stack):
         inv = body[body.index("<h2>Invitations for you</h2>"):body.index("<h2>Tables</h2>")]
         self.assertIn("<td>pia</td>", inv)
         self.assertIn("open, private", body)
-        m = re.search(r'href="(/join\.htm\?[^"]+)"><b>Join</b>', inv)
+        m = re.search(r'href="(/join\.htm\?[^"]+)"><b>Join table \d+</b>', inv)
         st, loc, _, _ = br["quin"].get(m.group(1).replace("&amp;", "&"))
         self.assertEqual(st, 302)
         self.assertEqual(query_of(loc)["t"], [tid])

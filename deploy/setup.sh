@@ -91,6 +91,7 @@ fi
 # The players, the tables and the keys belong to the container's user. The settings file starts empty.
 install -d -m 700 -o 10042 -g 10042 "$(get PARLOR_DATA_DIR /srv/parlornet)"
 install -d -m 755 "$(get PARLOR_SITE_DIR /srv/parlornet-site)"
+install -d -m 755 "$(get PARLOR_CUSTOM_HOST_DIR /srv/parlornet-custom)"
 CONF=$(get PARLOR_SETTINGS_FILE /etc/parlornet/settings.conf)
 if [ ! -e "$CONF" ]; then
 	install -d -m 755 "$(dirname "$CONF")"

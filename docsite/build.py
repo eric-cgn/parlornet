@@ -126,6 +126,8 @@ DOC_GROUPS = [
         ("/docs/plugins.html", "Game plugins", "describes the plugin interface."),
         ("/docs/alerts.html", "Admin alerts", "explains the mail an operator gets when something needs a look, the "
          "daily summary and the settings for both."),
+        ("/docs/analytics.html", "Analytics", "explains the event stream, the providers an operator can add, the "
+         "events reported, the intake for an operator's own tools and what it records."),
         ("/docs/security-design.html", "Security design", "covers identity, sign-in, sessions and the extension "
          "channel."),
         ("/docs/auth-federation.html", "Auth and federation", "covers deployment and federation."),

@@ -9,17 +9,17 @@
      "sha256": "b448d494471ea92924b9c62d01563d20bbbdca5496df63c5e1f4fc21d3f6d407"},
     {"repo": "eric-cgn/parlornet-eclipse-fix", "tag": "v1.0", "file": "eclipse-68k-fix-readme.txt",
      "sha256": "46ecdcf8e6e5a8ae325c2a3fb57f9b2ebaca70c62712605244aea9eb492a689d"},
-    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.6", "file": "parlornet-rulebooks-installer.hqx",
-     "sha256": "aba67c6e214431dad4287b679b97022a1108448b8141dbf54a77ca8d3f78cb72"},
-    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.6", "file": "parlornet-rulebooks-installer.bin",
-     "sha256": "a10737ee335c2bb558d47b46c1190f11a15ff96663017eec5fbfd61f5696db20"},
-    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.6", "file": "parlornet-rulebooks-installer.dsk",
-     "sha256": "7db922e3a3a0a7a111f43cf1a0dbe55d4d8c9df7592b33d84b5681d6d8bfb666"},
-    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.6", "file": "parlornet-rulebook-readme.txt",
+    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.7", "file": "parlornet-rulebooks-installer.hqx",
+     "sha256": "c232f116fef31fea856f85a6f5e0eae92d5cfe18512a554e6cfccbd0924a53f8"},
+    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.7", "file": "parlornet-rulebooks-installer.bin",
+     "sha256": "0fa044b85f564476f496a540886a7637b861e0d1783af3df45f0ea259b272451"},
+    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.7", "file": "parlornet-rulebooks-installer.dsk",
+     "sha256": "5d0b11f4c532557b346206edae84bbd33e0c18956438099d64fe5d057da67397"},
+    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.7", "file": "parlornet-rulebook-readme.txt",
      "path": "release/parlornet-rulebook-readme.txt",
      "sha256": "d432b9dda67b8e4da5db8f2198f000bc8907790a85e4e3f9f74ae307c316d8dc"},
-    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.6", "file": "gamemaster-rulebooks-readme.txt",
+    {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.7", "file": "gamemaster-rulebooks-readme.txt",
      "path": "release/gamemaster-rulebooks-readme.txt",
-     "sha256": "e65041c6d49015640036ba24ab951fbbc44facc5fc52d2460edcfdf20c622ae7"}
+     "sha256": "cc8edb1bce388ce8d190a04878688e9af00a3eafd837f2a913e60a1d47595751"}
   ]
 }

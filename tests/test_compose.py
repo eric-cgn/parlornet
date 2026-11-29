@@ -62,14 +62,15 @@ class ComposeFile(unittest.TestCase):
     def test_the_ports_are_the_catalogs(self):
         players = set()
         for name, _, port, _ in catalog.ADAPTERS:
-            if port is not None and name not in ("admin", "play"):
+            if port is not None and name not in ("admin", "play", "analytics"):
                 players.add("%d:%d" % (catalog.PUBLISHED.get(name, port), port))
         players |= {"6501:6501", "6517:6517"}               # the core, and NetLuff under its own number too
         ports = compose_ports()
         self.assertEqual({p[len(PUB):] for p in ports if p.startswith(PUB)}, players)
-        self.assertEqual(len(ports), len(players) + 2)
+        self.assertEqual(len(ports), len(players) + 3)
         self.assertIn("${PARLOR_PLAY_PUBLISH-127.0.0.1}:6513:6513", ports)
         self.assertIn("127.0.0.1:6510:6510", ports)
+        self.assertIn("127.0.0.1:6522:6522", ports)         # the analytics intake: on the loopback address only
 
     def test_the_ports_are_install_shs(self):
         args, _ = install_args()
@@ -124,6 +125,10 @@ class ComposeFile(unittest.TestCase):
                      "        bind: {create_host_path: false}\n"
                      % (source, target, "        read_only: true\n" if ro else ""))
             self.assertIn(mount, text)
+        mount = ("      - type: bind\n        source: ${PARLOR_CUSTOM_HOST_DIR:-/srv/parlornet-custom}\n"
+                 "        target: ${PARLOR_CUSTOM_DIR:-/custom}\n        read_only: true\n"
+                 "        bind: {create_host_path: false}\n")
+        self.assertIn(mount, text)      # the analytics extension's custom providers, read-only
         install = read("deploy", "install.sh")
         self.assertIn("-v /srv/parlornet:/data", install)
         self.assertIn("/etc/parlornet/settings.conf:/run/parlornet/settings.conf:ro", install)
@@ -185,7 +190,7 @@ class Setup(unittest.TestCase):
     def test_its_directories_are_the_compose_files(self):
         setup = read("deploy", "setup.sh")
         settings = example_settings()
-        for name in ("PARLOR_DATA_DIR", "PARLOR_SITE_DIR", "PARLOR_SETTINGS_FILE"):
+        for name in ("PARLOR_DATA_DIR", "PARLOR_SITE_DIR", "PARLOR_SETTINGS_FILE", "PARLOR_CUSTOM_HOST_DIR"):
             self.assertIn("get %s %s)" % (name, settings[name]), setup)
         uid = re.search(r"useradd --system --uid (\d+)", read("Dockerfile")).group(1)
         self.assertIn('install -d -m 700 -o %s -g %s "$(get PARLOR_DATA_DIR' % (uid, uid), setup)
@@ -285,6 +290,7 @@ class Rendered(unittest.TestCase):
 
     def test_the_same_settings_as_install_sh(self):
         env = {"PARLOR_NAME": "games.example.org", "PARLOR_AUTH": "password", "PARLOR_SIGNUP": "email",
+               "PARLOR_WEB_URL": "https://games.example.org/", "PARLOR_WEB_PROXIES": "172.30.4.1",
                "PARLOR_PLAY_URL": "https://games.example.org/play/", "PARLOR_PLAY_PROXIES": "172.30.4.1",
                "PARLOR_DIALIN_CALL_MINS": "30"}
         args, _ = install_args(**env)

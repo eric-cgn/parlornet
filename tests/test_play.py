@@ -490,7 +490,7 @@ class PlayEmail(MailCapture, PlayStack):
 
 class PlayAgree(PlayStack):
     """The agreement question through the WebSocket bridge (docs/modern-client.md): the page's sign-up gets
-    ASK agree after the password steps, answers y or n, and PRL, which the page may send before signing in,
+    ASK agree after the password steps, answers yes or no, and PRL, which the page may send before signing in,
     says that sign-up asks it."""
 
     @classmethod
@@ -517,22 +517,27 @@ class PlayAgree(PlayStack):
         self.assertTrue(w.req("REG %s" % name)[-1].startswith("ASK password"))
         self.assertTrue(w.req("AUT password Wsag own 1")[-1].startswith("ASK confirm"))
         r = w.req("AUT confirm Wsag own 1")
-        self.assertIn("INF To create an account you must be 13 or older", r)
-        self.assertEqual(r[-1], "ASK agree I_am_13_or_older yn")
+        self.assertEqual(r[-2:], ["INF You must be 13 or older.", "ASK agree Type_yes_to_agree"])
 
     def test_prl_before_signing_in(self):
         self.assertIn("AGR 13", self.opened().req("PRL"))
 
-    def test_y_makes_the_account(self):
+    def test_y_is_not_yes(self):
+        w = self.opened()
+        self.at_the_question(w, "wsagx")
+        self.assertEqual(w.req("AUT agree y")[-1], "ASK agree Type_yes_to_agree")
+        self.assertTrue(self.opened().req("USER wsagx")[-1].startswith("ERR NOPLAYER"))
+
+    def test_yes_makes_the_account(self):
         w = self.opened()
         self.at_the_question(w, "wsagy")
-        r = w.req("AUT agree y")
+        r = w.req("AUT agree yes")
         self.assertEqual(r[-1], "OK -")
         self.assertEqual(len([l for l in r if l.startswith("HND ")]), 1)
         v = self.opened()
         self.assertEqual(v.req("USER wsagy")[-1], "ASK password Password secret cred")
 
-    def test_n_ends_sign_up(self):
+    def test_no_ends_sign_up(self):
         w = self.opened()
         self.at_the_question(w, "wsagn")
         self.assertEqual(w.req("AUT agree n")[-1],
@@ -643,6 +648,79 @@ class Client(unittest.TestCase):
         self.assertIn("not used", err.getvalue())
         self.assertEqual((a.url, a.proxy_nets, a.public_port), ("", [], None))
 
+    def test_web_url(self):
+        self.assertEqual(P.web_url("https://games.example.org/"), "https://games.example.org/")
+        self.assertEqual(P.web_url(" https://games.example.org "), "https://games.example.org/")
+        self.assertEqual(P.web_url("http://10.0.0.5:8080/parlor"), "http://10.0.0.5:8080/parlor/")
+        self.assertEqual(P.web_url(""), "")
+        for bad in ("ftp://x/", "games.example.org", "https://x/?a=1", "https://x/#top", "https://x/ a", "https://x/\"a"):
+            with self.assertRaises(ValueError, msg=bad):
+                P.web_url(bad)
+        a = P.parse_args(["--web-url", "https://games.example.org/"])
+        self.assertEqual(a.web, "https://games.example.org/")
+
+    def test_web_url_args_left_out_when_bad(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            a = P.parse_args(["--web-url", "not a url"])
+        self.assertIn("web.public_url", err.getvalue())
+        self.assertEqual(a.web, "")
+
+    def classic_index(self, web, url="", host="parlornet.org:6513"):
+        """index.html as Play serves it with the web extension running at port 6500 (as PRL said), for a request
+        with this Host."""
+        import asyncio
+        p = P.Play("127.0.0.1", 1, key_file="unused", url=url, web=web)
+        p.web_port, p.prl_when = 6500, time.time()           # PRL is not asked
+        page = open(os.path.join(play_files.use(), "index.html"), "rb").read()
+        return asyncio.run(p.index({"headers": {"host": host}}, page)).decode()
+
+    def test_plain_pages_at_the_web_url(self):
+        """With the web address set, the meta tag and every link to the plain pages (the paragraph for browsers
+        without WebGL and the one for browsers without JavaScript) are that address plus the page, and no port
+        is in the page, whatever the Play address or the Host is."""
+        for url, host in (("", "parlornet.org:6513"), ("https://games.example.org/play/", "play.example:6513")):
+            body = self.classic_index("https://games.example.org/", url, host)
+            self.assertIn('<meta name="pn-classic" content="https://games.example.org/">', body)
+            self.assertEqual(body.count('href="https://games.example.org/welcome.htm"'), 2)    # no-WebGL, no-script
+            self.assertNotIn('href="/welcome.htm"', body)
+            self.assertNotIn("6500", body)
+            self.assertNotIn("6513", body)
+        body = self.classic_index("http://10.0.0.5:8080/parlor")                   # a path in the address stays
+        self.assertIn('<meta name="pn-classic" content="http://10.0.0.5:8080/parlor/">', body)
+        self.assertIn('href="http://10.0.0.5:8080/parlor/welcome.htm"', body)
+
+    def test_terms_page_at_the_web_url(self):
+        """The terms page's link is the web address plus terms.htm, whatever address the core's TRM line gave;
+        without the web address it is the core's."""
+        import asyncio
+        page = open(os.path.join(play_files.use(), "index.html"), "rb").read()
+        for web, want in (("https://games.example.org/", "https://games.example.org/terms.htm"),
+                          ("", "http://parlornet:6500/terms.htm")):
+            p = P.Play("127.0.0.1", 1, key_file="unused", web=web)
+            p.web_port, p.prl_when, p.terms_url = 6500, time.time(), "http://parlornet:6500/terms.htm"
+            body = asyncio.run(p.index({"headers": {"host": "parlornet.org:6513"}}, page)).decode()
+            self.assertIn('<meta name="pn-terms" content="%s">' % want, body)
+
+    def test_plain_pages_without_the_web_url(self):
+        """Without it, the address is the host and the port the web extension declared, as before."""
+        body = self.classic_index("")
+        self.assertIn('<meta name="pn-classic" content="http://parlornet.org:6500/">', body)
+        self.assertEqual(body.count('href="http://parlornet.org:6500/welcome.htm"'), 2)
+        body = self.classic_index("", "https://games.example.org/play/", "play.example:6513")
+        self.assertIn('<meta name="pn-classic" content="http://games.example.org:6500/">', body)    # the Play URL's host
+
+    def test_no_plain_pages_while_the_web_extension_is_off(self):
+        import asyncio
+        p = P.Play("127.0.0.1", 1, key_file="unused", web="https://games.example.org/")
+        p.prl_when = time.time()                             # no web port: the web extension does not run
+        page = open(os.path.join(play_files.use(), "index.html"), "rb").read()
+        body = asyncio.run(p.index({"headers": {"host": "parlornet.org:6513"}}, page)).decode()
+        self.assertIn('<meta name="pn-classic" content="">', body)
+        self.assertIn('href="/welcome.htm"', body)
+
     def test_protocol_fits(self):
         from parlord import core
         key, name, desc = P.PROTOCOL
@@ -671,6 +749,7 @@ class Catalog(unittest.TestCase):
             self.assertIn("6513", text, script)
             self.assertIn("PARLOR_PLAY_URL", text, script)
             self.assertIn("PARLOR_PLAY_PROXIES", text, script)
+            self.assertIn("PARLOR_WEB_URL", text, script)
             self.assertNotIn("Strict-Transport", text, script)
 
     def test_install_publishes_play_on_loopback_unless_asked(self):
@@ -733,6 +812,18 @@ class Start(unittest.TestCase):
         alone = self.started({"PARLOR_ADAPTERS": "play"}, "play.push_contact=mailto:ops@example.org\n")["play"]
         self.assertEqual(alone[alone.index("--push-contact") + 1], "mailto:ops@example.org")
         self.assertEqual(got["web"][got["web"].index("--play-url") + 1], "https://games.example.org/play/")
+
+    def test_web_url_reaches_play(self):
+        """web.public_url (the settings file, else PARLOR_WEB_URL) goes to Play as --web-url as well as to the web."""
+        got = self.started({"PARLOR_ADAPTERS": "web,play", "PARLOR_WEB_URL": "https://env.example/"},
+                           "web.public_url=https://games.example.org/\n")
+        for name in ("web", "play"):
+            self.assertEqual(got[name][got[name].index("--web-url" if name == "play" else "--public-url") + 1],
+                             "https://games.example.org/")
+        got = self.started({"PARLOR_ADAPTERS": "web,play", "PARLOR_WEB_URL": "https://env.example/"})
+        self.assertEqual(got["play"][got["play"].index("--web-url") + 1], "https://env.example/")
+        got = self.started({"PARLOR_ADAPTERS": "play"})
+        self.assertNotIn("--web-url", got["play"])
 
     def test_environment_and_each_alone(self):
         got = self.started({"PARLOR_ADAPTERS": "play", "PARLOR_PLAY_URL": "https://env.example/play/",
@@ -849,6 +940,82 @@ class WebAndPlay(unittest.TestCase):
             self.assertEqual((st, loc), (301, PUBLIC), path)
         self.assertEqual(self.welcome_link(self.web2_port), PUBLIC)
 
+
+
+class PlainPagesAtTheWebUrl(unittest.TestCase):
+    """The core, a web extension with a terms page and a Play extension that has the web site's address
+    (--web-url) and its own (--public-url), both behind a proxy. The core has no web.public_url, so its TRM line
+    names the web extension's port. Nothing Play sends a browser shows a port: not its page, its meta tags and
+    links, its headers, its files or its errors."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.core, cls.fe, cls.web_port, cls.play_port = free_port(), free_port(), free_port(), free_port()
+        cls.keys = make_keys("web", "play")
+        cls.procs = procs.owned(cls)
+        cls.site = tempfile.mkdtemp(prefix="pnsite")
+        os.makedirs(os.path.join(cls.site, "pages"))
+        with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
+            f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
+        cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password"))
+        cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web"),
+                               "--public-url", "https://games.example.org/", "--site", cls.site))
+        cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play"),
+                               "--public-url", "https://games.example.org/play/",
+                               "--web-url", "https://games.example.org/"))
+
+    @classmethod
+    def tearDownClass(cls):
+        kill_all(cls.procs)
+        shutil.rmtree(cls.site, True)
+
+    def get(self, path, method="GET"):
+        """A request as the proxy passes it (the Host without a port) -> the whole reply, head and body."""
+        s = socket.create_connection(("127.0.0.1", self.play_port), timeout=5)
+        try:
+            s.sendall(("%s %s HTTP/1.1\r\nHost: games.example.org\r\nConnection: close\r\n\r\n"
+                       % (method, path)).encode())
+            data = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    return data.decode("latin-1")
+                data += chunk
+        finally:
+            s.close()
+
+    def index(self):
+        want = '<meta name="pn-terms" content="https://games.example.org/terms.htm">'
+        deadline = time.time() + 40
+        while True:
+            body = self.get("/play/")
+            if want in body or time.time() > deadline:
+                return body
+            time.sleep(1)
+
+    def test_index(self):
+        body = self.index()
+        self.assertIn('<meta name="pn-classic" content="https://games.example.org/">', body)
+        self.assertIn('<meta name="pn-terms" content="https://games.example.org/terms.htm">', body)
+        self.assertEqual(body.count('href="https://games.example.org/welcome.htm"'), 2)    # no-WebGL and no-script
+        self.assertNotIn(str(self.web_port), body)
+        self.assertNotIn(":65", body)
+
+    def test_nothing_Play_sends_shows_a_port(self):
+        self.index()                    # the web extension has declared itself
+        shown = []
+        for path in ("/", "/play", "/play/", "/play/index.html", "/play/play.js", "/play/play.css", "/play/sw.js",
+                     "/play/manifest.webmanifest", "/play/icon.svg", "/play/palette.json", "/play/nothing.js",
+                     "/play/ws", "/play/session", "/play/push", "/welcome.htm", "/play/../playserver.py"):
+            for method in ("GET", "HEAD"):
+                reply = self.get(path, method)
+                shown.append((path, reply))
+                self.assertTrue(reply.startswith("HTTP/1.1 "), (path, reply[:80]))
+                for ports in (self.web_port, self.play_port, 6500, 6513):
+                    self.assertNotRegex(reply, r"(?::|port ?)%d\b" % ports, (path, ports))
+                self.assertNotRegex(reply, r"https?://[^/\s\"'<>]*:\d+", path)      # no address names any port
+        self.assertEqual(self.get("/").split("\r\n")[0], "HTTP/1.1 302 Found")
+        self.assertIn("Location: https://games.example.org/play/\r\n", dict(shown)["/"])
 
 
 class SharedPrefs(unittest.TestCase):

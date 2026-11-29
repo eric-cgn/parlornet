@@ -11,9 +11,10 @@ It answers under /play/ only:
   Content-Security-Policy that allows only this site's own files, its WebSocket and the program's
   WebAssembly;
 - /play/ws, PARLORNET/1 over a WebSocket (adapters/wsbridge.py; docs/protocol.md, WebSocket);
-- index.html names the classic pages (the web extension's) by their full address, http://<this host>:<the
-  port the web extension declared>/, since they are another site now; while the web extension does not run
-  (it is not in the core's PRL), the page has none and hides its links to them;
+- index.html names the classic pages (the web extension's) by their full address, since they are another site
+  now. That is the web site's own address when --web-url gives one, and otherwise http://<this host>:<the
+  port the web extension declared>/. While the web extension does not run (it is not in the core's PRL), the
+  page has none and hides its links to them;
 - while the site has a terms and privacy page, index.html also has the meta tag pn-terms, with that page's
   address (the core's PRL names it in a TRM line), for the sign-in and Settings screens to link to;
 - POST /play/push, the page's requests about push notifications (adapters/playpush.py,
@@ -30,6 +31,10 @@ It speaks plain HTTP and is meant to sit behind a reverse proxy that terminates 
   https://games.example.org/play/. The WebSocket's Origin must then be that URL's origin, the cookie is Secure
   when it is https, and the port declared to the core is that URL's port. Without it, the Origin must name
   the host and port of the Host header, as a page loaded straight from this port does.
+- --web-url (the setting web.public_url, PARLOR_WEB_URL, the same one the web extension reads) is the web
+  site's own address, such as https://games.example.org/. With it, every address that this extension gives
+  a player for the plain web pages, the terms page included, is that address plus the page, with no port.
+  Without it, they are the host name and the port that the web extension declared to the core.
 - --proxies (play.proxies, PARLOR_PLAY_PROXIES) lists the proxies' addresses or networks. For a request from
   one of them, the client is the last address in X-Forwarded-For that is not a proxy (SRC to the core, and
   the per-address limits), and X-Forwarded-Proto says whether the browser came over https. From any other
@@ -43,12 +48,14 @@ PARLOR_PLAY_PUSH_CONTACT: the operator's mailto: or https: address, which push s
 directory (--data, PARLOR_PLAY_DATA) for the subscriptions and the VAPID key; without any of them they are off.
 
     python3 -m adapters.playserver --core 127.0.0.1:6590 --key /data/frontends/play.key --port 6513 \\
-        --host 0.0.0.0 --public-url https://games.example.org/play/ --proxies 172.30.4.1 --data /data/play \\
+        --host 0.0.0.0 --public-url https://games.example.org/play/ --web-url https://games.example.org/ \\
+        --proxies 172.30.4.1 --data /data/play \\
         --push-contact mailto:operator@example.org --files /app/play
 """
 import argparse
 import asyncio
 import hashlib
+import html
 import json
 import os
 import re
@@ -100,6 +107,7 @@ WEB_KEY = "HTTP"            # the web extension's protocol key (web.PROTOCOL)
 CLASSIC_META = '<meta name="pn-classic" content="">'      # in index.html: the classic pages' address goes here
 PUSH_META = '<meta name="pn-push" content="">'            # ... and the VAPID public key, while push is on
 TERMS_META = '<meta name="pn-terms" content="%s">'       # added after CLASSIC_META while the site has a terms page
+TERMS_PAGE = "terms.htm"                                 # the terms page's place on the web site (parlord.core.TERMS_PATH)
 CLASSIC_LINKS = ("welcome.htm",)                         # index.html's links to them (href="/welcome.htm")
 REASONS = {101: "Switching Protocols", 200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden",
            404: "Not Found", 405: "Method Not Allowed", 426: "Upgrade Required", 503: "Service Unavailable"}
@@ -152,6 +160,20 @@ def public_url(text):
     return origin + "/play/", origin
 
 
+def web_url(text):
+    """web.public_url -> the web site's address with a closing slash, or "" when it is empty. It is an http or
+    https address on a host name or address, with an optional path and no query or fragment. ValueError
+    otherwise."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    u = urlsplit(text)
+    if (not re.match(r"^https?://[A-Za-z0-9.:\[\]-]+(/[^\s<>\"]*)?\Z", text) or u.query or u.fragment
+            or "?" in text or "#" in text):
+        raise ValueError("web.public_url is an address like https://games.example.org/")
+    return text if text.endswith("/") else text + "/"
+
+
 def url_port(url):
     """The port of a public URL (its scheme's own when it names none)."""
     u = urlsplit(url)
@@ -177,11 +199,12 @@ def parse_head(raw):
 
 class Play:
     def __init__(self, core_host, core_port, key_file=None, url="", proxies=(), data_dir="", push_contact="",
-                 push_hosts=()):
+                 push_hosts=(), web=""):
         self.core_host, self.core_port = core_host, core_port
         self.key_file = key_file or CoreClient.key_file
         self.url, self.origin = public_url(url)
         self.proxies = list(proxies)
+        self.web = web_url(web)     # the web site's own address (web.public_url), "" when it has none
         self.active = 0
         self.active_by = {}         # client address -> requests in progress
         self.ses_fails = {}         # client address -> [times of failed resumes]
@@ -284,8 +307,9 @@ class Play:
 
     # ---- the classic pages ----------------------------------------------------------------------------
     async def classic(self, req):
-        """The classic pages' address, http://host:port/ (the public URL's host or the Host header's name, the
-        port the web extension declared), or "" while the web extension does not run."""
+        """The classic pages' address while the web extension runs, else "". It is the web site's own address
+        (web.public_url) when that is set. Otherwise it is http://host:port/, with the Play URL's host or the
+        Host header's name and the port the web extension declared."""
         if time.time() - self.prl_when > PRL_SECS:
             self.prl_when = time.time()
             try:
@@ -301,6 +325,8 @@ class Play:
                     self.terms_url = terms_of(data)
             except (OSError, asyncio.TimeoutError, CoreError):
                 pass
+        if self.web_port and self.web:
+            return self.web
         host = urlsplit(self.url).netloc if self.url else req["headers"].get("host", "").strip().lower()
         if not self.web_port or len(host) > 260 or not HOST_RE.match(host):
             return ""
@@ -310,12 +336,13 @@ class Play:
     async def index(self, req, data):
         """index.html with the classic pages' address in its meta tag and its links, and the push key."""
         base = await self.classic(req)
-        text = data.decode("utf-8").replace(CLASSIC_META, '<meta name="pn-classic" content="%s">' % base
-                                            + (("\n" + TERMS_META % self.terms_url) if self.terms_url else ""))
+        terms = self.web + TERMS_PAGE if self.web and self.terms_url else self.terms_url     # no port with --web-url
+        text = data.decode("utf-8").replace(CLASSIC_META, '<meta name="pn-classic" content="%s">' % html.escape(base)
+                                            + (("\n" + TERMS_META % html.escape(terms)) if terms else ""))
         text = text.replace(PUSH_META, '<meta name="pn-push" content="%s">' % self.push.public)
         if base:
             for page in CLASSIC_LINKS:
-                text = text.replace('href="/%s"' % page, 'href="%s%s"' % (base, page))
+                text = text.replace('href="/%s"' % page, 'href="%s%s"' % (html.escape(base), page))
         return text.encode("utf-8")
 
     # ---- requests ----------------------------------------------------------------------------------
@@ -472,7 +499,7 @@ class Play:
 
 async def serve(args):
     p = Play(args.core_host, args.core_port, args.key, args.url, args.proxy_nets, args.data, args.push_contact,
-             playpush.host_list(args.push_hosts))
+             playpush.host_list(args.push_hosts), args.web)
     server = await asyncio.start_server(p.handle, args.host, args.port, limit=MAX_HEAD)
     declare.start(args, PROTOCOL, p.key_file)
     print("play adapter on %s:%d -> core %s:%d%s" % (args.host, args.port, args.core_host, args.core_port,
@@ -492,6 +519,9 @@ def parse_args(argv=None):
     ap.add_argument("--public-url", default=os.environ.get("PARLOR_PLAY_URL", ""),
                     help="play.public_url: the address players open, behind a TLS proxy "
                          "(https://games.example.org/play/); its port is the one declared to the core")
+    ap.add_argument("--web-url", default=os.environ.get("PARLOR_WEB_URL", ""),
+                    help="web.public_url: the web site's own address (https://games.example.org/), which the "
+                         "links to the plain web pages use instead of the host and the web extension's port")
     ap.add_argument("--proxies", default=os.environ.get("PARLOR_PLAY_PROXIES", ""),
                     help="play.proxies: comma-separated addresses or networks of the reverse proxies whose "
                          "X-Forwarded-For and X-Forwarded-Proto are believed")
@@ -510,9 +540,13 @@ def parse_args(argv=None):
         CoreClient.key_file = a_.key
     # A setting that does not parse is left out, said in the log: the extension still runs (one that stopped
     # would stop the container, deploy/start.py) as if it were unset: no public URL, or no trusted proxy.
-    a_.url, a_.proxy_nets = "", []
+    a_.url, a_.web, a_.proxy_nets = "", "", []
     try:
         a_.url = public_url(a_.public_url)[0]
+    except ValueError as e:
+        print("play: %s; not used" % e, file=sys.stderr, flush=True)
+    try:
+        a_.web = web_url(a_.web_url)
     except ValueError as e:
         print("play: %s; not used" % e, file=sys.stderr, flush=True)
     try:

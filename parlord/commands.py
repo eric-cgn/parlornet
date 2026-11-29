@@ -26,6 +26,9 @@ The commands, in the order help lists them:
     /tables NAME        the tables where NAME sits: open ones to join, games being played
     /top                the first five of the leaderboard, and the note that scores are easy to get
     /score [NAME]       your score, or NAME's: points, wins, draws, losses, resignations, rank
+    /privacy [invites WORD | stats WORD]
+                        your privacy options: who may invite you (invites known|anyone) and whether other
+                        players see your statistics (stats hidden|shown)
     /note [text]        the notes of the game you play now, or a note added to them
     /say TEXT           a line said at the table you are at (CHT)
     /phrases            the phrases chat allows, numbered, when the server uses set phrases (chat.mode preset);
@@ -36,6 +39,7 @@ The commands, in the order help lists them:
     /unignore NAME      stop ignoring NAME
     /ignored            the players you ignore
     /motd               the message of the day
+    /terms              the terms and privacy statement, as text (TXT terms)
     /time               how long you have been signed in, and the server's time (TIM)
     /signin NAME PASSWORD
                         sign in, where a console signs in through chat
@@ -103,7 +107,7 @@ The hooks a console gives Console:
                         RESIGN_SECS, or /resign TABLE yes, confirms it
 
 The defaults, from the core alone: /help, /who (WHO; with a name WHO, PFL, GAM and LST player=NAME),
-/tables (GAM, LST player=NAME clients), /top (TOP), /score (PFL), /motd (MOTD), /time (TIM), /list (LST clients, VUE),
+/tables (GAM, LST player=NAME clients), /top (TOP), /score (PFL), /privacy (PRV), /motd (MOTD), /terms (TXT), /time (TIM), /list (LST clients, VUE),
 /invite (IVL and JON for NAME's own invitation, JON at NAME's open table, else NEW, JON and INV), /open (NEW,
 JON), /join (IVL and JON for NAME's invitation, else LST and JON), /close (LST, LVE), /accept (IVL, JON),
 /decline (IVL, UNV), /note (NOTE), /say (CHT), /uninvite (UNV), /report (RPM, RPT), /ignore, /unignore and
@@ -118,13 +122,22 @@ import time
 from collections import namedtuple
 
 from . import bots, phrases
-from .replies import (bot_waits, err_text, parse_games, parse_invites, parse_players, parse_profile, parse_tables, parse_tim,
-                      parse_top, pending_invites)
+from .replies import (bot_waits, err_text, parse_games, parse_invites, parse_players, parse_privacy, parse_profile,
+                      parse_tables, parse_tim, parse_top, pending_invites)
 
 # The message of the day as the text frontends show it: between a top and a bottom rule, 39 columns wide
 # like the message itself, so it is clear where it ends and the server's own instructions begin.
 MOTD_TOP = "========= Message of the Day =========="
 MOTD_BOTTOM = "==== End of the Message of the Day ===="
+
+
+TERMS_TOP = "========== Terms and Privacy =========="
+TERMS_BOTTOM = "====== End of Terms and Privacy ======="
+
+
+def framed_terms(lines):
+    """The terms and privacy statement between its two rules, or nothing when the server has none."""
+    return [TERMS_TOP] + list(lines) + [TERMS_BOTTOM] if lines else []
 
 
 def framed_motd(lines):
@@ -148,6 +161,12 @@ def score_text(s):
 
 NOT_HERE = "Not available here."
 NO_SCORES = "This server shows no scores."
+# What /privacy says about each option, the words that turn it on and off, and the option's name for PRV.
+PRIVACY_WORDS = {"invites": ("invites.known", "known", "anyone"), "stats": ("stats.hidden", "hidden", "shown")}
+PRIVACY_SAYS = {"invites.known": ("Invitations: only players you have shared a table with can invite you.",
+                                  "Invitations: anyone can invite you."),
+                "stats.hidden": ("Statistics: no other player can see your score, counts or rank.",
+                                 "Statistics: other players can see your score, counts and rank.")}
 TOP_ROWS = 5                # /top: the first five
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 REQUEST_MAX = 78            # the longest request a console sends: a request is 80 bytes at most
@@ -168,6 +187,7 @@ COMMANDS = [
     ("tables", "/tables NAME", "NAME's tables"),
     ("top", "/top", "the leaderboard"),
     ("score", "/score [NAME]", "your score, or NAME's"),
+    ("privacy", "/privacy", "your privacy options"),
     ("note", "/note [text]", "read or add a game note"),
     ("say", "/say TEXT", "say a line at the table"),
     ("phrases", "/phrases", "the phrases you can say"),
@@ -176,6 +196,7 @@ COMMANDS = [
     ("unignore", "/unignore NAME", "stop ignoring a player"),
     ("ignored", "/ignored", "the players you ignore"),
     ("motd", "/motd", "the message of the day"),
+    ("terms", "/terms", "the terms and privacy"),
     ("time", "/time", "time signed in, server time"),
     ("signin", "/signin NAME PASSWORD", "sign in"),
     ("quit", "/quit", "sign out (also /bye)"),
@@ -489,16 +510,45 @@ class Console:
             return
         prof = parse_profile(data)
         sc = prof["score"]
+        if sc is None and prof["hidden"]:
+            await self.say("%s does not show their score." % (prof["name"] or name))
+            return
         if sc is None:
             await self.say(NO_SCORES)
             return
         await self.say("%s: %s%s." % (prof["name"] or name, score_text(sc),
                                       ", number %d" % sc["rank"] if sc["rank"] else ""))
 
+    async def do_privacy(self, cmd):
+        """/privacy: what your privacy options are now (PRV); /privacy invites known|anyone and /privacy stats
+        hidden|shown change them (PRV SET)."""
+        usage = "Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."
+        if cmd.args and (len(cmd.args) != 2 or cmd.args[0].lower() not in PRIVACY_WORDS
+                         or cmd.args[1].lower() not in PRIVACY_WORDS[cmd.args[0].lower()][1:]):
+            await self.say(usage)
+            return
+        if cmd.args:
+            key, on_word, _ = PRIVACY_WORDS[cmd.args[0].lower()]
+            _, final = await self.req("PRV SET %s %s" % (key, "on" if cmd.args[1].lower() == on_word else "off"))
+            if not final.startswith("OK"):
+                await self.say(err_text(final) if not final.startswith("ERR UNKNOWN") else NOT_HERE)
+                return
+        data, final = await self.req("PRV")
+        if not final.startswith("OK"):
+            await self.say(NOT_HERE if final.startswith("ERR UNKNOWN") else err_text(final))
+            return
+        have = parse_privacy(data)
+        await self.say([PRIVACY_SAYS[k][0 if have.get(k) else 1] for k in PRIVACY_SAYS] + ([] if cmd.args else [usage]))
+
     async def do_motd(self, cmd):
         data, final = await self.req("MOTD")
         lines = [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
         await self.say(framed_motd(lines) or ["There is no message of the day."])
+
+    async def do_terms(self, cmd):
+        data, final = await self.req("TXT terms")
+        lines = [l[4:] for l in data if l.startswith("TXT")] if final.startswith("OK") else []
+        await self.say(framed_terms(lines) or ["There is no terms and privacy page."])
 
     async def do_time(self, cmd):
         """/time: TIM, as time_text says it."""
@@ -894,7 +944,8 @@ class Console:
 # The commands CMD offers, in help order. /resume and /signin belong to a frontend's own screens, and /accept
 # and /decline would answer an invitation, which a player answers in its dialog (docs/design.md).
 CORE_COMMANDS = ("list", "resign", "invite", "uninvite", "open", "join", "close", "who", "tables", "top", "score",
-                 "note", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "quit", "help")
+                 "privacy", "note", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit",
+                 "help")
 CONFIRM = "YES"     # CMD [table] YES /kind: the confirmed form, which a dialog's Yes button sends
 
 # The confirmations (docs/design.md, Dialogs): the words of each dialog. A command that asks first answers

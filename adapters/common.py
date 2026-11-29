@@ -15,8 +15,10 @@ from parlord.auth import NEWPASS_TEXT
 from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, score_text  # noqa: F401
 from parlord.frontends import client_context, read_key
 from parlord.replies import (SCORE_FIELDS, err_text, parse_client, parse_clients, parse_games,  # noqa: F401
-                             parse_invites, parse_players, parse_profile, parse_score, parse_tables, parse_top,
-                             pending_invites)
+                             parse_invites, parse_players, parse_privacy, parse_profile, parse_score, parse_tables,
+                             parse_top, pending_invites)
+
+from . import report  # noqa: E402
 
 
 class CoreError(Exception):
@@ -160,19 +162,23 @@ class Gate:
         newcomer's would (then the newcomer, the newest arrival, waits outside,
         and nobody already waiting is closed for it)."""
         if self.signed >= self.max_signed:
+            report.event("limit.hit", addr=addr, limit="full", **report.here())
             return None
         key = addr_key(addr)
         mine = len(self.pending.get(key, ()))
         if mine >= self.per_addr:
+            report.event("limit.hit", addr=addr, limit="per_address", **report.here())
             self.close(min(self.pending[key], key=lambda t: t.last))       # its own least active
         elif sum(len(v) for v in self.pending.values()) >= self.pending_max:
             most = max(len(v) for v in self.pending.values())
             if most <= mine + 1:
+                report.event("limit.hit", addr=addr, limit="full", **report.here())
                 return None
             # the newest arrival among the addresses holding the most
             self.close(max((t for v in self.pending.values() if len(v) == most for t in v), key=lambda t: t.born))
         t = Ticket(self, key, writer)
         self.pending.setdefault(key, []).append(t)
+        report.event("conn.open", addr=addr, **report.here())
         return t
 
     def close(self, t):
@@ -226,10 +232,11 @@ class NeedAuth(CoreError):
     """The server asks for a value during sign-in, sign-up or a reset (INF lines
     to show first, then ASK field label [secret] [yn] [cred] [new])."""
 
-    def __init__(self, field, label, secret, info=(), yn=False, cred=False, new=False):
+    def __init__(self, field, label, secret, info=(), yn=False, cred=False, new=False, text=()):
         super().__init__("needs %s" % label)
         self.field, self.label, self.secret = field, label, secret
         self.info, self.yn, self.cred, self.new = list(info), yn, cred, new
+        self.text = list(text)      # a long text to read first (TXT lines), sent only to a connection that pages
 
 
 class CoreClient:
@@ -314,10 +321,16 @@ class CoreClient:
                 self.act_ok = False
         return await self._req(text)
 
-    async def _req(self, text):
+    async def batch(self, text, body):
+        """Send a request whose line gives the length of a body that follows it (ANL, docs/protocol.md,
+        Analytics): text has one %d, which becomes the body's length in bytes. -> (data_lines, final_line)
+        as req() does."""
+        return await self._req(text % len(body), body)
+
+    async def _req(self, text, body=b""):
         if not clean(text):
             raise CoreError("that has characters that cannot be used")
-        self.w.write((text + "\r\n").encode("ascii", "replace"))
+        self.w.write((text + "\r\n").encode("ascii", "replace") + body)
         await self.w.drain()
         out = []
         while True:
@@ -330,8 +343,9 @@ class CoreClient:
         if final.startswith("ASK"):
             f = final.split()
             info = [l[4:] if l.startswith("INF ") else "" for l in data if l == "INF" or l.startswith("INF ")]
+            text = [l[4:] for l in data if l == "TXT" or l.startswith("TXT ")]
             raise NeedAuth(f[1], f[2].replace("_", " ") if len(f) > 2 else f[1], "secret" in f[3:], info,
-                           "yn" in f[3:], "cred" in f[3:], "new" in f[3:])
+                           "yn" in f[3:], "cred" in f[3:], "new" in f[3:], text)
         if not final.startswith("OK"):
             if final.startswith("ERR"):
                 raise CoreError(final[4:].split(" ", 1)[-1], (final.split() + [""])[1])
@@ -413,6 +427,11 @@ class CoreClient:
         """The message of the day as a list of lines ([] if none)."""
         data, final = await self.req("MOTD")
         return [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
+
+    async def text(self, name):
+        """A named text of the server, motd or terms (TXT name), as a list of lines ([] if it has none)."""
+        data, final = await self.req("TXT %s" % name)
+        return [l[4:] for l in data if l == "TXT" or l.startswith("TXT ")] if final.startswith("OK") else []
 
     async def aut(self, field, value):
         data, final = await self.req("AUT %s %s" % (field, value))

@@ -999,7 +999,7 @@ class Web(unittest.TestCase):
         self.assertIn('<select name="dir" id="dir" title="Which way to move">', html)
         self.assertIn('<input name="dist" size="3" maxlength="3" value="8" id="dist"', html)
         self.assertIn("move if you like", html)
-        self.assertIn("the yellow ground to drive there", html)
+        self.assertIn("the ground you can reach to drive there", html)
         self.assertIn('<th scope="col">Moves</th>', html)
         c = board_image(self, G, lines, 0)
         self.assertIn(G.REACH, c.palette)

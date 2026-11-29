@@ -35,12 +35,16 @@ HTML32 = {
 EXTENSIONS = {
     "html": {"lang"},                                   # the page's language, for a screen reader's voice
     "label": {"for"},                                   # the name of a form field: an unknown tag, its text shows
-    "input": {"id", "title"},                           # the field LABEL's FOR points at, and its description
+    "input": {"id", "title", "autocomplete"},           # the field LABEL's FOR points at, its description, and
+                                                        # (AUTOCOMPLETE_VALUES) what a browser may fill in
     "select": {"id", "title"},
     "textarea": {"id", "title"},
     "th": {"scope"},                                 # which cells a header cell heads
     "table": {"summary"},                               # what a table of data holds
 }
+# The only values AUTOCOMPLETE may have, each on one kind of field: a text box takes username, a password box
+# current-password or new-password. A later HTML version has the attribute; an old browser ignores it.
+AUTOCOMPLETE_VALUES = {"username": "text", "current-password": "password", "new-password": "password"}
 ALLOWED = {tag: HTML32.get(tag, set()) | EXTENSIONS.get(tag, set()) for tag in {*HTML32, *EXTENSIONS}}
 
 FIELDS = ("input", "select", "textarea")
@@ -69,6 +73,10 @@ class Reader(HTMLParser):
             self.out.append("<%s %s> without alt" % (tag, a.get("src") or a.get("href")))
         elif tag == "label":
             self.labels.append(a.get("for"))
+        if "autocomplete" in a:
+            kind = AUTOCOMPLETE_VALUES.get(a["autocomplete"])
+            if tag != "input" or kind is None or a.get("type", "text").lower() != kind:
+                self.out.append("<%s %s> has autocomplete=%s" % (tag, a.get("name"), a["autocomplete"]))
         if tag in FIELDS and not (tag == "input" and a.get("type", "text").lower() in NOT_FIELDS):
             what = "<%s %s>" % (tag, a.get("name"))
             if not a.get("id"):
@@ -90,7 +98,8 @@ class Reader(HTMLParser):
 def problems(page):
     """What is wrong with a page, for a screen reader or a keyboard: it has a language, every form field has an
     ID, a TITLE and one LABEL whose FOR is that ID, every header cell has a SCOPE, every table with header cells has
-    a SUMMARY, and every picture and map area has an ALT. -> a list of sentences, empty for a page that keeps
+    a SUMMARY, and every picture and map area has an ALT, and AUTOCOMPLETE appears only as username on a text box or as
+    current-password or new-password on a password box. -> a list of sentences, empty for a page that keeps
     the rules."""
     r = Reader()
     r.feed(page)

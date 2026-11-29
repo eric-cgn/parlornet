@@ -6,6 +6,7 @@ players.
 
     python3 -m unittest discover -s tests -p "test_site_dir.py"
 """
+import asyncio
 import os
 import re
 import shutil
@@ -223,8 +224,9 @@ class TermsLinks(unittest.TestCase):
     def test_with_a_terms_page(self):
         foot, form = self.render(True)
         self.assertIn('<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.', foot)
-        self.assertIn('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
-                      '<label for="up-agree"><a href="/terms.htm">I agree</a></label>', form)
+        self.assertIn('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
+                      '<label for="up-agree">I agree</label>', form)
+        self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
         self.assertNotIn("By creating an account", form)
         self.assertEqual(check("<body>%s</body>" % form).problems, [])
         self.assertEqual(check("<body>%s</body>" % foot).problems, [])
@@ -287,7 +289,8 @@ SITE_MOTD = "Welcome to {name}.\nTelnet to {host} port {port:TELNET}.\nPlay at {
 SITE_WELCOME = ('<p>Telnet to <tt>{host}</tt> port {port:TELNET}, or browse <a href="{web}">{web}</a>. '
                 '{{Braces}} stay. {nosuch} and {play} show as written.</p>\n')
 SITE_TERMS = ("<title>Terms and privacy</title>\n<p>{name} keeps sign-up emails and the addresses of recent "
-              "connections.</p>\n")
+              "connections.</p>\n<h2>The example list</h2>\n<ul>\n" +
+              "".join("<li>Example item number %d, kept for the test.</li>\n" % i for i in range(30)) + "</ul>\n")
 SITE_PAGE = "<title>Dial-in access</title>\n<p>{name} answers modem calls. Telnet port {port:TELNET}.</p>\n"
 
 
@@ -302,7 +305,8 @@ class Live(Stack):
         write(os.path.join(cls.site, "pages", "dial-in.htm"), SITE_PAGE)
         write(os.path.join(cls.site, "pages", "login.htm"), "<title>Mine</title>\n<p>Not served.</p>\n")
         write(os.path.join(cls.site, "pages", "terms.htm"), SITE_TERMS)
-        cls.core_extra = ("--motd", os.path.join(cls.site, "motd.txt"))
+        cls.core_extra = ("--motd", os.path.join(cls.site, "motd.txt"),
+                          "--terms", os.path.join(cls.site, "pages", "terms.htm"))
         with mock.patch.dict(os.environ, {"PARLOR_SITE": cls.site}):
             super().setUpClass()
 
@@ -386,8 +390,8 @@ class Live(Stack):
         foot = '<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.'
         for path in ("/terms.htm", "/welcome.htm", "/login.htm", "/signup.htm", "/dial-in.htm"):
             self.assertIn(foot, self.get(path)[3][-700:], path)
-        line = ('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
-                '<label for="up-agree"><a href="/terms.htm">I agree</a></label>')
+        line = ('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
+                '<label for="up-agree">I agree</label>')
         for path in ("/welcome.htm", "/signup.htm"):
             self.assertIn(line, self.get(path)[3], path)
         self.assertNotIn("agree to the", self.get("/login.htm")[3])
@@ -401,8 +405,9 @@ class Live(Stack):
         self.assertIn("AGR terms", got)
         b = Browser(self.web_port)
         form = b.get("/signup.htm")[3]
-        self.assertIn('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
-                      '<label for="up-agree"><a href="/terms.htm">I agree</a></label>', form)
+        self.assertIn('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
+                      '<label for="up-agree">I agree</label>', form)
+        self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
         st, _, _, page = b.post("/signup.htm", {"n": "webno"})
         self.assertEqual(st, 200)
         self.assertIn("Check the box to create an account.", page)
@@ -413,31 +418,206 @@ class Live(Stack):
         self.assertEqual(st, 200)
         self.assertIn("Lobby", page)
 
+    def telnet_to_the_question(self, name):
+        """A telnet sign-up as far as the agreement question: the client, and the lines shown before it."""
+        c = Client(self.tel_port, display="4")
+        c.until("Login")
+        c.send("new\r\n")
+        c.until("Name you want")
+        c.send("%s\r\n" % name)
+        c.until("Choose a password")
+        c.send("Abcdefg1\r\n")
+        c.until("Type it again")
+        c.send("Abcdefg1\r\n")
+        c.until("Type yes to agree, or show (or press Enter to stop)")
+        return c
+
     def test_telnet_sign_up_asks_the_question(self):
-        """Telnet's sign-up asks the agreement question with the page's address, after the password steps and
-        before the account is made. n makes nothing, and y makes the account."""
+        """Telnet's sign-up shows the explanation with the page's address, then asks Type yes to agree, after the
+        password steps and before the account is made. no makes nothing, y is not yes, and yes makes the account."""
         want, got = self.terms_url()
         self.assertIn("TRM " + want, got)       # the core knows it before the first telnet visitor asks
         self.assertIn("AGR terms", got)
-        for answer, ends in (("n", "No account was made"), ("y", "Press Enter for the lobby")):
-            c = Client(self.tel_port, display="4")
-            try:
-                c.until("Login")
-                c.send("new\r\n")
-                c.until("Name you want")
-                c.send("tel%s\r\n" % answer)
-                c.until("Choose a password")
-                c.send("Abcdefg1\r\n")
-                c.until("Type it again")
-                c.send("Abcdefg1\r\n")
-                c.until("I agree (y/n, or press Enter to stop)")
-                said = " ".join(c.raw.decode("latin-1").split())
-                c.send(answer + "\r\n")
-                c.until(ends)
-            finally:
-                c.s.close()
-            self.assertIn("To create an account you must agree to the terms and privacy statement at", said)
-            self.assertIn(want, said)
+        c = Client(self.tel_port, display="4")
+        try:
+            c.until("Login")
+            c.send("new\r\n")
+            c.until("Name you want")
+            c.send("telno\r\n")
+            c.until("Choose a password")
+            c.send("Abcdefg1\r\n")
+            c.until("Type it again")
+            c.send("Abcdefg1\r\n")
+            c.until("Type yes to agree, or show (or press Enter to stop)")
+            said = [l.strip() for l in c.raw.decode("latin-1").splitlines()]
+            c.send("no\r\n")
+            c.until("No account was made")
+        finally:
+            c.s.close()
+        i = next(n for n, l in enumerate(said) if l.endswith("You must agree to the terms and"))
+        said[i] = "You must agree to the terms and"
+        self.assertEqual(said[i:i + 4], ["You must agree to the terms and", "privacy statement.", "You can read them at:", want])
+        self.assertTrue(all(len(l) <= 38 for l in said[i:i + 3]))
+        self.assertTrue(said[i + 4].startswith("Type yes to agree"))    # the explanation is right before the question
+        c = self.telnet_to_the_question("telyes")
+        try:
+            c.send("y\r\n")                                           # y is not yes: asked again, nothing made
+            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.send("yes\r\n")
+            c.until("Press Enter for the lobby")
+        finally:
+            c.s.close()
+        d = Client(self.tel_port, display="4")
+        try:
+            d.until("Login")
+            d.send("telyes\r\n")
+            d.until("Password")
+        finally:
+            d.s.close()
+
+    def test_telnet_show_pages_the_terms(self):
+        """show sends the terms page's text, which telnet shows a screen at a time with -- more --, and then asks
+        the question again. q stops the reading."""
+        want, got = self.terms_url()
+        c = self.telnet_to_the_question("telshow")
+        try:
+            c.send("show\r\n")
+            c.until("Terms and privacy")
+            c.until("-- more -- (Enter for more, q to stop)")
+            screen = [l for l in c.raw.decode("latin-1").splitlines()
+                      if "Example item" in l or "-- more --" in l]
+            self.assertLessEqual(len(screen), 23)
+            c.send("\r\n")
+            c.until("Example item number 29")
+            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.send("show\r\n")
+            c.until("-- more --")
+            c.send("q\r\n")                                           # stops the reading, and the question follows
+            c.until("You can read them at:")
+            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.send("yes\r\n")
+            c.until("Press Enter for the lobby")
+            c.send("\r\n")
+            c.send("/terms\r\n")                                       # the shared command pages the same text
+            c.until("Terms and Privacy")
+            c.until("-- more -- (Enter for more, q to stop)")
+            c.send("q\r\n")
+        finally:
+            c.s.close()
+
+
+EXAMPLE_TERMS = """<title>Terms and privacy</title>
+<h2>Who we are</h2>
+<p>These example terms belong to <b>an example server</b> at <tt>games.example.org</tt>. They are only text for a
+test, and they say nothing a real server would need to say.</p>
+<h2>What we keep</h2>
+<ul>
+<li>Your <b>name</b>, and when you last signed in.</li>
+<li>The address of your connection, <a href="https://games.example.org/log.htm">for a short time</a>.</li>
+<li>An email address, <i>only</i> if you sign up by mail.</li>
+</ul>
+<h2>Questions</h2>
+<p>Write to <a href="mailto:ops@example.org">ops@example.org</a> or see <a href="https://example.org/terms">https://example.org/terms</a>.<br>
+Thank you &amp; welcome to \u201cthe parlor\u201d, caf\u00e9 included.</p>
+"""
+
+
+class HtmlToText(unittest.TestCase):
+    """parlord/sitetext.py: the terms page's HTML as plain text lines (TXT terms, /terms, the answer show)."""
+
+    def test_the_example_page(self):
+        title, body = sitetext.split_title(EXAMPLE_TERMS)
+        self.assertEqual(title, "Terms and privacy")
+        lines = sitetext.html_to_text(body)
+        self.assertEqual(lines, [
+            "Who we are",
+            "",
+            "These example terms belong to an example server at games.example.org.",
+            "They are only text for a test, and they say nothing a real server would",
+            "need to say.",
+            "",
+            "What we keep",
+            "",
+            "- Your name, and when you last signed in.",
+            "- The address of your connection, for a short time",
+            "  (https://games.example.org/log.htm).",
+            "- An email address, only if you sign up by mail.",
+            "",
+            "Questions",
+            "",
+            "Write to ops@example.org or see https://example.org/terms.",
+            'Thank you & welcome to "the parlor", cafe included.',
+        ])
+        self.assertTrue(all(len(l) <= 73 for l in lines))
+        self.assertEqual(len(lines), 17)            # with its title and a blank line after it, 19 lines
+
+    def test_each_part(self):
+        self.assertEqual(sitetext.html_to_text("<h1>A</h1><p>b</p>"), ["A", "", "b"])
+        self.assertEqual(sitetext.html_to_text("<ul><li>one<li>two</ul>"), ["- one", "- two"])
+        self.assertEqual(sitetext.html_to_text("<ol><li>one</li></ol><p>x</p>"), ["- one", "", "x"])
+        self.assertEqual(sitetext.html_to_text('<p><a href="http://a.example/">a link</a>.</p>'),
+                         ["a link (http://a.example/)."])
+        self.assertEqual(sitetext.html_to_text('<p><a href="#top">up</a> <b>bold</b> <tt>mono</tt></p>'),
+                         ["up bold mono"])
+        self.assertEqual(sitetext.html_to_text("<script>x()</script><style>p{}</style><p>kept</p>"), ["kept"])
+        self.assertEqual(sitetext.html_to_text("<p>a<br>b</p>"), ["a", "b"])
+        self.assertEqual(sitetext.html_to_text("   "), [])
+
+    def test_wrapping_and_a_long_word(self):
+        lines = sitetext.html_to_text("<p>%s</p><p>%s</p>" % ("word " * 40, "x" * 100), 30)
+        self.assertTrue(all(len(l) <= 30 for l in lines), lines)
+        self.assertEqual("".join(lines[-4:]).count("x"), 100)
+
+    def test_the_title_line(self):
+        self.assertEqual(sitetext.split_title("<title>T</title>\n<p>x</p>"), ("T", "<p>x</p>"))
+        self.assertEqual(sitetext.split_title("<p>x</p>"), (None, "<p>x</p>"))
+        self.assertEqual(sitetext.split_title("<title> </title>\n<p>x</p>")[0], None)
+
+
+class MorePrompt(unittest.TestCase):
+    """The -- more -- helper that telnet and the dial-in lines page a long text with."""
+
+    class IO:
+        def __init__(self, answers, size=None):
+            self.out, self.answers, self.size = [], list(answers), size
+
+        def write(self, text):
+            self.out.append(text)
+
+        async def flush(self):
+            pass
+
+        async def readline(self):
+            self.out.append("\n")          # the player's Enter ends the prompt's line
+            return self.answers.pop(0)
+
+    def run_more(self, lines, answers, size=None):
+        io = self.IO(answers, size)
+        done = asyncio.run(T.more(io, lines))
+        return done, "".join(io.out).split("\n")
+
+    def test_a_screen_at_a_time(self):
+        lines = ["line %d" % i for i in range(60)]
+        done, out = self.run_more(lines, ["", " ", ""])
+        self.assertTrue(done)
+        prompts = [i for i, l in enumerate(out) if l.startswith("-- more --")]
+        self.assertEqual(prompts, [23, 47])         # 23 lines, then the prompt makes 24
+        self.assertEqual([l for l in out if l.startswith("line")], lines)
+
+    def test_q_stops(self):
+        done, out = self.run_more(["line %d" % i for i in range(60)], ["q"])
+        self.assertFalse(done)
+        self.assertEqual(len([l for l in out if l.startswith("line")]), 23)
+
+    def test_the_terminals_own_height_and_a_short_text(self):
+        done, out = self.run_more(["x"] * 30, ["", ""], size=(80, 12))
+        self.assertEqual([i for i, l in enumerate(out) if l.startswith("-- more --")], [11, 23])
+        done, out = self.run_more(["x"] * 23, [])
+        self.assertTrue(done)
+        self.assertFalse([l for l in out if "more" in l])
+
+    def test_pages_of_a_help_box(self):
+        self.assertEqual([len(p) for p in T.text_pages(["x"] * 40)], [17, 17, 6])
 
 
 def prl_lines(core_port):

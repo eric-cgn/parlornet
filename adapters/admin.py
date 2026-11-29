@@ -665,6 +665,7 @@ class Admin:
             ("Status", "Uptime, connections, players, email"),
             ("Alerts", "Mail to you: problems at once, and a daily summary"),
             ("Reports", "What players reported, with the chat as evidence"),
+            ("Analytics", "Events kept for abuse monitoring, and the providers"),
             ("Password", "Change the admin password"),
             ("Exit", "Sign out")]
 
@@ -680,7 +681,7 @@ class Admin:
             await {"Server": self.server, "Sign-in": self.signin, "Games": self.games,
                    "Adapters": self.adapters, "Accounts": self.accounts, "Tables": self.tables,
                    "Scores": self.scores, "Status": self.status, "Alerts": self.alerts,
-                   "Reports": self.reports, "Password": self.new_password}[tag]()
+                   "Reports": self.reports, "Analytics": self.analytics, "Password": self.new_password}[tag]()
 
     # ---- server -----------------------------------------------------------------------------
     async def server(self):
@@ -1388,6 +1389,62 @@ class Admin:
             if await ui.yesno("Delete", "Delete report %d and its chat lines? This cannot be undone." % x["id"]):
                 if await self.call("delete_report", id=x["id"]):
                     await ui.msgbox("Report %d" % x["id"], "The report is deleted.")
+
+    # ---- analytics (docs/analytics.md) ----------------------------------------------------------------------------
+    async def analytics(self):
+        ui, sel = self.ui, 0
+        while True:
+            r = await self.call("analytics")
+            if not r:
+                return
+            a = r["analytics"]
+            names = ", ".join(p["name"] for p in a["providers"]) or "(none, the extension is not running)"
+            if not a["running"]:
+                state = "no report from the analytics extension"
+            else:
+                state = "running, last report %s ago" % period(a["age"])
+            items = [("Analytics", "on" if a["enabled"] else "off"),
+                     ("Keep", "%d day%s" % (a["keep_days"], "" if a["keep_days"] == 1 else "s")),
+                     ("Intake", (a["intake"] or "off") + (" (the key is set)" if a.get("intake_key") else
+                                                          " (no key set)" if a["intake"] else "")),
+                     ("Providers", names[:44]),
+                     ("Counts", "%d dropped, %d errors, %d refused" % (a["dropped"], a["errors"], a["refused"])),
+                     ("Clear", "clear the built-in database now")]
+            tag = await ui.menu("Analytics", "Events from the core and the extensions go to providers, which "
+                                "record or forward them. Extension: %s." % state, items, sel)
+            if tag is None:
+                return
+            sel = [t for t, _ in items].index(tag)
+            if tag == "Analytics":
+                v = await ui.radiolist("Analytics", "Whether events are collected. Off, the core drops them at "
+                                       "once. A restart is needed to stop or start the extension.",
+                                       [("on", "on"), ("off", "off")], "on" if a["enabled"] else "off")
+                if v is not None:
+                    await self.set("analytics.enabled", v)
+            elif tag == "Keep":
+                v = await ui.inputbox("Keep", "How many days the built-in provider keeps events: 1 to 90. Empty: 7. "
+                                      "Takes effect when the container restarts.", str(a["keep_days"]), maxlen=2)
+                if v is not None:
+                    await self.set("analytics.keep_days", v)
+            elif tag == "Intake":
+                v = await ui.inputbox("Intake", "Where the intake listens for events posted by your own tools, "
+                                      "such as 0.0.0.0:6522. Empty: off. It also needs the key (analytics.intake_key "
+                                      "in the settings file). Takes effect when the container restarts.",
+                                      a["intake"], maxlen=60)
+                if v is not None:
+                    await self.set("analytics.intake", v)
+            elif tag in ("Providers", "Counts"):
+                lines = ["%-22s %d handled, %d dropped, %d errors%s" % (
+                    p["name"][:22], p["handled"], p["dropped"], p["errors"],
+                    " (" + p["last_error"][:30] + ")" if p.get("last_error") else "") for p in a["providers"]]
+                lines += ["The core dropped %d events from a full queue and refused %d malformed ones."
+                          % (a["dropped_core"], a["refused"])]
+                lines += ["A custom file was skipped: %s: %s" % (f, w) for f, w in a["problems"]]
+                await ui.msgbox("Providers", "", lines=lines)
+            elif tag == "Clear":
+                if await ui.yesno("Clear", "Delete every event the built-in provider has kept? Nothing else changes."):
+                    if await self.call("analytics_clear"):
+                        await ui.msgbox("Clear", "The database is cleared within a second.")
 
     async def cooldowns(self, su):
         """Clear the sign-up cooldown of one address, or of every address."""

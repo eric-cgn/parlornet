@@ -685,7 +685,7 @@ class Screens(unittest.TestCase):
         self.assertIn("Your move again", D.parse_view(lines)["status"])
         board, side, hint, actions = D.web_parts(D.parse_view(lines), "3", lambda p, **q: W.url(p, **q), 1,
                                                  ["ann", "bob"], "")
-        self.assertEqual(hint, " - click an orange line")
+        self.assertEqual(hint, " - click a line that is not drawn yet")
         self.assertEqual(c.w, D.MARGIN + 4 * 32 + 5 * 8 + 4)
         self.assertLess(board_image(self, D, view_lines(new("9"), 0), 0).w, 640)
         for me in (0, -1):                                  # not your move, or watching: no links, no form

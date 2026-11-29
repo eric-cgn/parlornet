@@ -6,6 +6,7 @@ subprocesses speaking JSON lines. Replies are any number of data lines ending
 with exactly one OK or ERR line.
 """
 import asyncio
+import html
 import json
 import os
 import re
@@ -14,9 +15,9 @@ import sys
 import time
 import zlib
 
-from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, phrases, sitetext
-from .accounts import KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
-from .store import Store
+from . import DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, frontends, native, phrases, sitetext
+from .accounts import CAN_KINDS, KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
+from .store import MET_MAX, Store
 
 VERSION = 1
 MAXLINE = 80
@@ -26,8 +27,8 @@ SRC_RE = re.compile(r"^[0-9A-Fa-f:.]{2,45}\Z")       # an IPv4 or IPv6 address (
 PREF_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")   # and at most Limits.pref_key_len
 NATIVE_NS = ":native"     # the public port's namespace for PRF: never an extension's key name (no colon there)
 PREF_SHARED = {"play": "web"}  # extensions whose PRF data is kept under another's name (pref_ns)
-SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT", "SES", "CAN", "SRC", "BYE", "MOTD", "GAM", "GEO",  # before signing in
-                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM", "CHL")
+SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT", "SES", "CAN", "SRC", "BYE", "MOTD", "TXT", "GAM", "GEO",  # before signing in
+                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM", "CHL", "ANL")
 # The dial-in extension (adapters/dialin.py): the key name of the one server extension that may say what a call
 # is with DIA (docs/protocol.md, Dial-in gateways), and the call's text fields that DIA takes from it.
 DIALIN_EXTENSION = "dialin"
@@ -52,8 +53,11 @@ NATIVE_PROTOCOL = ("PARLORNET/%d" % VERSION, "ParlorNet protocol (PARLORNET/%d)"
                    "ParlorNet's own protocol, for programs written for it")
 # Why an invitation ended, the last word of its UNINVITE event (docs/protocol.md, Invitations).
 UNINVITE_WHY = ("declined", "withdrawn", "expired", "started", "left")
+# The privacy options a player turns on for themselves (PRV; docs/accounts.md, Privacy options): the name of each, in
+# the order PRV lists them, and what turning it on does. Off for every player until they turn it on.
+PRIVACY_OPTIONS = ("invites.known", "stats.hidden")
 # The requests that are the player's own activity (docs/accounts.md, Who is online): what a player does.
-# Looking (LST, IVL, WHO, VUE, SIN, WAT, SEE, GAM, GEO, MOTD, TIM, PRF GET and LST) is what frontends also do on their
+# Looking (LST, IVL, WHO, VUE, SIN, WAT, SEE, GAM, GEO, MOTD, TXT, TIM, PRF GET and LST) is what frontends also do on their
 # own, every few seconds, so it never counts; a frontend reports the commands a player types that need no
 # other request with ACT. Signing in counts as well.
 ACTIVE_VERBS = frozenset(("ACT", "CMD", "NEW", "JON", "LVE", "INV", "UNV", "RES", "MOV", "CHK", "UND", "END", "CHT",
@@ -134,11 +138,13 @@ class Limits:
     report_chat_lines = 30   # the lines of the table's chat a report keeps as evidence
     report_text_len = 600    # the most characters of a reason, RPM lines included
     report_more_lines = 10   # RPM lines waiting for the next RPT
-    ignore_decline_secs = (4, 24)    # an ignored player's invitation is turned down after this long, by chance
+    ignore_decline_secs = (4, 24)    # an invitation turned down for the player (ignored, or not from a known player) is declined after this long, by chance
     chat_len = 56            # a chat line (CHT, CHC): printable ASCII, cut to this many characters
     # Scores and the leaderboard (TOP, PFL SCORE; docs/protocol.md, Scores).
     top_default = 10         # TOP without a number
     top_max = 50             # TOP n: at most this many
+    # The players each player has shared a table with (invites.known; docs/accounts.md, Privacy options).
+    met_max = MET_MAX        # names kept for each account: past it, the one met longest ago is forgotten
 
 
 # The settings that are a whole number from 1 (docs/accounts.md, Admin panel): setting -> (the attribute of
@@ -236,7 +242,8 @@ def parse_duration(text):
 
 
 MOTD_WIDTH = MAXLINE - 2 - len("MOTD ")       # 73: "MOTD text" fits the 80-byte line with its CR LF
-MOTD_LINES = 20                               # a 24-line terminal shows the whole message with the login prompt
+TEXT_NAMES = ("motd", "terms")               # the named texts (TXT, MOTD): lines of at most MOTD_WIDTH characters
+TEXT_FILE_BYTES = 32 * 1024                  # a site text file is read as the web site reads its files: no more
 
 
 def wrap(lines, width=76):
@@ -422,6 +429,8 @@ class Table:
         self.steps = (-1, [])    # (seat, events) of a staged turn not yet ended, for its turn record (TRN)
         self.clients = {}        # seat -> (program, machine) its player said they play with (CLI; CLIENT events)
         self.speakers = {}       # event number -> the lower-case name of whoever said a CHT line, for ignoring
+        self.started_at = None   # when the game began, and how many turns have been played since (analytics only;
+        self.turn_count = 0      # kept in memory, so a table that was running at a restart counts from there)
 
     def seat_of(self, name):
         return self.seats.index(name) if name in self.seats else -1
@@ -492,6 +501,7 @@ class Session:
         self.signed_in = None             # when it signed in (TIM counts from here)
         self.signed_out = self.opened     # when it was last not signed in (the sign-in limit counts from here)
         self.closing = False
+        self.reader = None                # its stream, for a request that carries a body (ANL)
         # Paged replies (PAG; docs/protocol.md, Paged replies), on the public port only: the most bytes a page may
         # hold (0: no paging), and the rest of a reply that waits for the client's CNT (None: nothing waits).
         self.pag = 0
@@ -548,6 +558,7 @@ class Server:
         self.accounts.terms = self.terms_info          # the terms page, for the agreement step
         self.players = self.accounts.players
         self.default_motd = ""
+        self.default_terms = ""           # the terms page's HTML (--terms), the text of TXT terms
         self.keyring = None
         self.public_port = None           # the public port (PARLORNET/1 in PRL), once serve() listens on it
         self.protocols = {}               # extension connection -> {key: [port, name, description]} (PRO, PRD)
@@ -558,9 +569,12 @@ class Server:
         self.allowance = allowance.Allowance(self.settings, self.store)
         self.allowance_month = None       # the month the allowance last forgot old months in
         self.phrases = phrases.DEFAULT    # the preset phrases (chat.mode preset); the site's phrases.txt replaces them
+        self.presence_at = 0.0            # when analytics last got a presence sample
         self.reports_swept = 0.0          # when the reports past reports.keep_days were last forgotten
         self.alerts = alerts.Alerts(self)       # the admin alerts and the daily summary (docs/alerts.md)
         self.accounts.alerts = self.alerts
+        self.analytics = analytics.Hub(self)    # the events for the analytics extension (docs/analytics.md)
+        self.accounts.analytics = self.analytics
 
     # ---- settings and sign-in -----------------------------------------------
     # Every setting the admin panel changes (parlord/admin.py) takes effect at
@@ -596,12 +610,14 @@ class Server:
 
     def signin_places(self):
         """Where a player can sign in and choose a password, for sign-in mail: the web and telnet as the
-        server extensions declared them (PRO), at the server's name, e.g. ["on the web at
-        http://parlornet.org:6500/", "by telnet to parlornet.org port 6502"]; [] when neither is up."""
+        server extensions declared them (PRO), e.g. ["on the web at https://games.example.org/", "by telnet to
+        games.example.org port 6502"]; [] when neither is up. The web address is web.public_url when that is
+        set (the {web} placeholder), and otherwise the server's name and the web extension's port."""
         out = []
         for key, port, _, _ in self.protocol_list():
             if key == "HTTP":
-                out.append("on the web at http://%s%s/" % (self.name, "" if port == 80 else ":%d" % port))
+                web = self.site_values().get("web") or "http://%s%s/" % (self.name, "" if port == 80 else ":%d" % port)
+                out.append("on the web at " + web)
             elif key == "TELNET":
                 out.append("by telnet to %s port %d" % (self.name, port))
         return out
@@ -629,16 +645,39 @@ class Server:
                                url("web.public_url", "PARLOR_WEB_URL"), url("play.public_url", "PARLOR_PLAY_URL"),
                                self.docs_url(), self.contribute_url())
 
-    def motd_lines(self):
-        """The message of the day as every frontend shows it: its placeholders filled in (sitetext), and every
-        line that holds one with no value left out, such as {contribute} once the operator cleared it; then
-        cut to lines of at most MOTD_WIDTH characters, at most MOTD_LINES of them, without trailing blank
-        lines."""
-        lines = sitetext.expand_lines(self.motd().split("\n"), self.site_values(), "the message of the day")
-        out = wrap(lines, MOTD_WIDTH)
+    def text_source(self, name):
+        """What the operator wrote for a named text, and what to call it in the log: the lines of the message of
+        the day, or for terms the page's title and its HTML body ([] when the page is missing or has no title).
+        text_lines turns it into the lines players read."""
+        if name == "motd":
+            return self.motd().split("\n"), "the message of the day"
+        title, body = sitetext.split_title(self.default_terms)
+        return ([title, body] if title else []), "the terms page"
+
+    def text_lines(self, name):
+        """A named text (TEXT_NAMES) as every frontend shows it, lines of at most MOTD_WIDTH characters, and
+        as many lines as the text has: a client that asks for pages (PAG) gets a long one in pages. motd: its
+        placeholders filled in (sitetext), every line that holds one with no value left out, such as
+        {contribute} once the operator cleared it, then cut at spaces, without trailing blank lines. terms: the
+        page's title as the first line, then its body as plain text (sitetext.html_to_text) with its
+        placeholders filled in as the web page fills them. [] when there is no such text."""
+        lines, where = self.text_source(name)
+        if name == "motd":
+            out = wrap(sitetext.expand_lines(lines, self.site_values(), where), MOTD_WIDTH)
+        elif lines:
+            values = self.site_values()
+            title = sitetext.expand(lines[0], values, where)
+            body = sitetext.expand(lines[1], values, where, escape=html.escape)
+            out = [sitetext.ascii_text(title), ""] + sitetext.html_to_text(body, MOTD_WIDTH)
+        else:
+            out = []
         while out and not out[-1]:
             out.pop()
-        return out[:MOTD_LINES]
+        return out
+
+    def motd_lines(self):
+        """The message of the day as every frontend shows it (text_lines)."""
+        return self.text_lines("motd")
 
     def turn_default(self):
         """server.turn_default, at most games.turn_max_days."""
@@ -899,16 +938,43 @@ class Server:
             self.drop_invite(t, k, "expired")
         return bool(old)
 
-    async def decline_ignored(self, t, now):
-        """An invitation from a player the invited player ignores is turned down a few seconds after it comes
-        (by chance, Limits.ignore_decline_secs), as a decline of the invited player's own, so the one who
+    def invite_refusal(self, invitee, inviter):
+        """Why an invitation to this player (an account) from this one (a name) is turned down for them, or None
+        when they get it. This is the one place that decides, for every reason: "ignored", when the invited
+        player ignores the inviter (IGN), and "known", when they chose to hear only from the players they have
+        shared a table with (invites.known) and have never shared one with the inviter. Everything that treats
+        such an invitation as not there asks it: IVL, LST, JON and decline_refused."""
+        if invitee is None:
+            return None
+        if inviter.lower() in invitee.ignored:
+            return "ignored"
+        if self.store.choice(invitee.name, "invites.known") and not self.store.has_met(invitee.name, inviter):
+            return "known"
+        return None
+
+    def invite_shown(self, t, key):
+        """The invitation at table t for the player with this key, or None when there is none or it is turned
+        down for them (invite_refusal), so that they never see it."""
+        inv = t.invites.get(key)
+        return inv if inv and self.invite_refusal(self.players.get(key), inv["from"]) is None else None
+
+    def sees(self, t, name):
+        """Table.visible_to, except that an invitation turned down for the player makes nothing visible."""
+        key = name.lower()
+        if t.vis == "public" or t.seat_of(name) >= 0 or key == t.owner.lower():
+            return True
+        return self.invite_shown(t, key) is not None
+
+    async def decline_refused(self, t, now):
+        """An invitation turned down for the invited player (invite_refusal) is declined a few seconds after it
+        comes (by chance, Limits.ignore_decline_secs), as a decline of the invited player's own, so the one who
         invited sees nothing else. It waits while the invited player is offline, and expires as any
         invitation does."""
         low, high = Limits.ignore_decline_secs
         due = []
         for key, inv in t.invites.items():
             p = self.players.get(key)
-            if p is None or inv["from"].lower() not in p.ignored:
+            if p is None or self.invite_refusal(p, inv["from"]) is None:
                 continue
             wait = low + zlib.crc32(("%s %s" % (t.id, key)).encode()) % (high - low + 1)
             if now - inv["at"] >= wait and self.online(p, now):
@@ -960,6 +1026,8 @@ class Server:
         if text.startswith("END ") and text != "END abandoned":
             self.score_game(t, text.split()[1:], tied)
             self.alerts.game("%s/%d" % (t.type, t.ver), 1)
+        if text.startswith("END"):
+            self.game_ended(t, text.split()[1:])
         if text.startswith("TURN "):
             t.turn_seat = int(text.split()[1])
             t.deadline = time.time() + t.turn_secs
@@ -969,6 +1037,36 @@ class Server:
             t.status = "done"
             t.turn_seat = -1
             t.deadline = 0.0
+
+    def presence(self):
+        """One analytics sample of who is here: players signed in now (bots not counted), tables in play, and how many
+        players are signed in through each way in (ext_NAME, "native" for the public port). A player signed in
+        through two ways counts in each. Counts only."""
+        total, ways = 0, {}
+        for key, p in list(self.players.items()):
+            if bots.is_bot(p) or not self.signed_in(p):
+                continue
+            total += 1
+            for way in {r.frontend or "native" for r in self.accounts.by_player.get(key, ())} or {"native"}:
+                way = "ext_" + "".join(c if c.isalnum() else "_" for c in way.lower())[:16]
+                ways[way] = ways.get(way, 0) + 1
+        playing = sum(1 for t in self.tables.values() if t.status == "playing")
+        self.analytics.report("presence", players=total, tables=playing, **dict(sorted(ways.items())[:analytics.PROPS_MOST - 2]))
+
+    def has_bot(self, t):
+        """True when a bot sits at the table."""
+        return any(s and bots.is_bot(self.players.get(s.lower())) for s in t.seats)
+
+    OUTCOMES = {"win": "won", "draw": "draw", "resign": "resigned", "timeout": "resigned"}
+
+    def game_ended(self, t, end):
+        """The analytics event for a game that ended (END end): game.finished, with how it came out (won, draw,
+        resigned, which includes running out of time, or abandoned), the turns played, the minutes it lasted and
+        whether a bot sat at the table. No name is in it."""
+        minutes = round((time.time() - t.started_at) / 60) if t.started_at else None
+        self.analytics.report("game.finished", game=t.type, players=len(t.seats), turns=t.turn_count,
+                              outcome="abandoned" if end == ["abandoned"] else self.OUTCOMES.get(end[0] if end else "", "won"),
+                              minutes=minutes, vs_bot=self.has_bot(t))
 
     def clients_visible(self, sess, t):
         """May this connection see what a table's players play with (CLIENT events, VUE C, LST clients)? At a
@@ -1126,12 +1224,15 @@ class Server:
         if rows:
             self.store.add_scores(t.id, "%s/%d" % (t.type, t.ver), rows)
 
-    def leaderboard(self, gtype=None):
-        """[(rank, name, points, wins, draws, losses, resigns, games)] of the players with a score (bots and
-        names with no account left out), the most points first; players with as many points share a rank."""
+    def leaderboard(self, gtype=None, private=False):
+        """[(rank, name, points, wins, draws, losses, resigns, games)] of the players with a score (bots, names
+        with no account and players who chose stats.hidden left out), the most points first; players with as
+        many points share a rank. private: the players who chose stats.hidden stay in, which is how a player
+        who hid theirs finds their own rank; it is never what others are shown."""
+        hidden = set() if private else self.store.choosers("stats.hidden")
         out, rank, last = [], 0, None
         for i, row in enumerate(r for r in self.store.scoreboard(gtype) if self.players.get(r[0])
-                                and not bots.is_bot(self.players.get(r[0]))):
+                                and not bots.is_bot(self.players.get(r[0])) and r[0] not in hidden):
             if row[1] != last:
                 rank, last = i + 1, row[1]
             out.append((rank, self.players[row[0]].name) + tuple(row[1:]))
@@ -1146,6 +1247,9 @@ class Server:
     async def sweep(self):
         now = time.time()
         self.accounts.sweep()
+        if now - self.presence_at >= analytics.PRESENCE_SECS:
+            self.presence_at = now
+            self.presence()
         if now - self.reports_swept >= 3600:
             self.reports_swept = now
             self.store.forget_reports(now - self.limit("reports.keep_days") * 86400)
@@ -1166,7 +1270,7 @@ class Server:
                 self.end_stale_sessions()
         for tid, t in list(self.tables.items()):
             if t.status == "open" and t.invites:
-                await self.decline_ignored(t, now)
+                await self.decline_refused(t, now)
             idle = now - t.touched
             if t.status == "open" and idle > self.limit("games.open_hours") * 3600:
                 del self.tables[tid]
@@ -1269,6 +1373,7 @@ class Server:
             loop = asyncio.get_running_loop()
             until = loop.time() + Limits.first_line_secs
             head = None
+            port = self.public_port or 6501
             try:
                 # a dial-in gateway's PROXY header first, then the opening, in the same 20 seconds
                 gateway = self.allowance.trusted(as_ip(addr) if addr else None)
@@ -1277,14 +1382,17 @@ class Server:
             except asyncio.TimeoutError:
                 eol = None
                 writer.write(native.opening_error(*native.WRONG, self.docs_url()))
+                self.analytics.report("conn.failed", addr=addr, ext="native", port=port, reason="timeout")
             except native.BadOpening as e:
                 eol = None
                 writer.write(native.opening_error(e.code, e.text, self.docs_url()))
+                self.analytics.report("conn.failed", addr=addr, ext="native", port=port, reason=e.code.lower())
             if eol is None:
                 writer.close()
                 return
             call = head if head is not None and not head.local else None      # a call the gateway carries
             source = call.src if call and call.src else addr
+            self.analytics.report("conn.open", addr=source, ext="native", port=port)
             sess = Session(writer, source=source_key(source), eol=eol)
             if call:
                 sess.cls, sess.call = allowance.DIALIN, call.call
@@ -1299,6 +1407,7 @@ class Server:
     async def serve_conn(self, reader, writer, sess, lines=None):
         """lines: the public port's reader (native.Lines); the extension channel reads CR LF lines."""
         self.sessions.add(sess)
+        sess.reader = reader
         try:
             await self.send(sess, [self.greeting()])
             while not sess.closing:
@@ -1469,12 +1578,15 @@ class Server:
         words = self.call_words(sess)
         self.alerts.event("call.started", "%s came in." % (words[:1].upper() + words[1:]),
                           "%s came in" % words, "")
+        self.analytics.report("call.started", addr=sess.source)
 
     def call_ended(self, sess):
         """A call ends: its minutes, and who was signed in on it."""
         self.call_started(sess)
         secs = max(0.0, self.alerts.clock() - (sess.call_at if sess.call_at is not None else self.alerts.clock()))
         self.alerts.call(secs)
+        self.analytics.report("call.ended", actor=sess.call_player, addr=sess.source,
+                              minutes=round(secs / 60.0, 1))
         mins = "less than a minute" if secs < 30 else "%d minute%s" % (round(secs / 60.0),
                                                                        "" if round(secs / 60.0) == 1 else "s")
         who = " with %s signed in" % sess.call_player if sess.call_player else " with nobody signed in"
@@ -1554,7 +1666,7 @@ class Server:
         if verb not in SIGNIN_VERBS and sess.player is None:
             return [err("NOHELO", "say HELO first")]
         out = await fn(sess, args, line)
-        if sess.player is not None and (verb in ACTIVE_VERBS or (verb in ("PRF", "PFL") and args[:1] and
+        if sess.player is not None and (verb in ACTIVE_VERBS or (verb in ("PRF", "PFL", "PRV") and args[:1] and
                                                                   args[0].upper() in ("SET", "DEL"))):
             sess.player.active = time.time()
         return out
@@ -1591,11 +1703,12 @@ class Server:
         return await self.cmd_helo(sess, args, line, "REG", "signup")
 
     async def cmd_can(self, sess, args, line):
-        """The sign-in step kinds this client can show: text, secret, yn, info.
-        A step it cannot show is refused (ERR CANNOT) instead of sent."""
+        """The sign-in step kinds this client can show: text, secret, yn, info. A step it cannot show is
+        refused (ERR CANNOT) instead of sent. The word more says that the client reads a long text a page at a
+        time, so the agreement question offers it the answer show."""
         kinds = set(",".join(args).lower().split(",")) - {""}
-        if not kinds or not kinds <= STEP_KINDS:
-            return [err("SYNTAX", "CAN kind[,kind...]; kinds are text, secret, yn, info")]
+        if not kinds or not kinds <= CAN_KINDS:
+            return [err("SYNTAX", "CAN kind[,kind...]; kinds are text, secret, yn, info, more")]
         sess.can = frozenset(kinds)
         return [ok(",".join(sorted(kinds)))]
 
@@ -1685,6 +1798,15 @@ class Server:
         characters (so each MOTD line fits the protocol's 80 bytes)."""
         return ["MOTD " + l if l else "MOTD" for l in self.motd_lines()] + [ok()]
 
+    async def cmd_txt(self, sess, args, line):
+        """TXT name: a named text, motd or terms (text_lines), as TXT text lines (TXT alone for a blank one,
+        so no line is over MOTD_WIDTH characters of text), then OK; just OK when the server has no such text.
+        MOTD is the message of the day in its own lines. A long text pages like any reply (PAG, CNT). Allowed
+        before signing in."""
+        if len(args) != 1 or args[0].lower() not in TEXT_NAMES:
+            return [err("SYNTAX", "TXT %s" % "|".join(TEXT_NAMES))]
+        return ["TXT " + l if l else "TXT" for l in self.text_lines(args[0].lower())] + [ok()]
+
     async def cmd_tim(self, sess, args, line):
         """TIM: how long the player has been signed in and the server's time, for a client with no clock of
         its own: TIM secs now, then OK. No database, and not activity (dispatch, ACTIVE_VERBS)."""
@@ -1715,6 +1837,60 @@ class Server:
     @staticmethod
     def _printable(text, most):
         return 0 < len(text) <= most and all(" " <= c <= "~" for c in text)
+
+    async def anl_body(self, sess, n, most):
+        """The n bytes that follow an ANL request line: the bytes, or the ERR line when they are too many or
+        do not come (the connection then closes, since the stream is out of step)."""
+        if n > most:
+            sess.closing = True
+            return [err("TOOLONG", "at most %d bytes" % most)]
+        try:
+            return await asyncio.wait_for(sess.reader.readexactly(n), 10) if n else b""
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError):
+            sess.closing = True
+            return [err("SYNTAX", "the %d bytes did not come" % n)]
+
+    async def cmd_anl(self, sess, args, line):
+        """ANL (extension channel only; docs/protocol.md, Analytics): analytics events.
+            ANL bytes          the bytes after the line are events, one JSON object per line: a batch from
+                               any server extension. OK accepted refused. The core queues what it accepts.
+            ANL GET [most]     (the analytics extension only) the queued events, at most most (100), each as
+                               ANL json, and ANL CLEAR when the operator asked for the database to be
+                               cleared; then OK count dropped
+            ANL STAT bytes     (the analytics extension only) the extension's status as a JSON object in
+                               the bytes after the line. OK since want: the start of the period the next daily
+                               summary covers, for the digest the status may carry, and 1 when the digest
+                               is wanted now because the summary is due soon"""
+        if not sess.frontend:
+            return [err("NOTFRONTEND", "ANL is only for server extensions")]
+        sub = args[0].upper() if args else ""
+        if len(args) == 1 and re.match(r"^[0-9]{1,6}\Z", sub):
+            body = await self.anl_body(sess, int(sub), analytics.BATCH_BYTES)
+            if isinstance(body, list):
+                return body
+            return [ok(*self.analytics.ingest(body.decode("ascii", "replace").split("\n")))]
+        if sub in ("GET", "STAT") and sess.frontend != analytics.ANALYTICS_EXTENSION:
+            return [err("NOTFRONTEND", "ANL %s is only for the analytics extension" % sub)]
+        if sub == "GET" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
+            most = max(1, min(int(args[1]) if len(args) > 1 else 100, analytics.BATCH_EVENTS))
+            events, dropped = self.analytics.take(most)
+            out = ["ANL " + json.dumps(e, separators=(",", ":")) for e in events]
+            if self.analytics.take_clear():
+                out.append("ANL CLEAR")
+            return out + [ok(len(events), dropped)]
+        if sub == "STAT" and len(args) == 2 and re.match(r"^[0-9]{1,6}\Z", args[1]):
+            body = await self.anl_body(sess, int(args[1]), analytics.STATUS_BYTES)
+            if isinstance(body, list):
+                return body
+            try:
+                status = json.loads(body.decode("ascii", "replace"))
+                if not isinstance(status, dict):
+                    raise ValueError
+            except (ValueError, RecursionError):
+                return [err("SYNTAX", "the status is a JSON object")]
+            self.analytics.keep_status(status)
+            return [ok(self.analytics.digest_since(), int(self.analytics.digest_wanted()))]
+        return [err("SYNTAX", "ANL bytes, ANL GET [most] or ANL STAT bytes")]
 
     async def cmd_pro(self, sess, args, line):
         """PRO key port name (extension channel only): this connection serves the protocol key on the public
@@ -1786,9 +1962,10 @@ class Server:
 
     def terms_info(self):
         """The terms page for the agreement step (parlord/agreement.py): (served now, its address, a short hash
-        of its text)."""
+        of its text, and a function that gives the page's text as lines when the core has it, else None)."""
         hashes = sorted(getattr(s, "terms_hash", "") for s in self.terms)
-        return (bool(self.terms), self.terms_url(), next((h for h in hashes if h), ""))
+        text = (lambda: self.text_lines("terms")) if self.text_source("terms")[0] else None
+        return (bool(self.terms), self.terms_url(), next((h for h in hashes if h), ""), text)
 
     def terms_page_missing(self):
         """True when no server extension serves a terms and privacy page now. The admin menus say so, and so
@@ -1823,6 +2000,8 @@ class Server:
     async def cmd_aut(self, sess, args, line):
         """The answer to an ASK: sign-in, sign-up, or a password change. The value
         is the rest of the line as typed (a password may hold spaces)."""
+        if len(args) == 1 and args[0].lower() == "agree":
+            return self.signed(sess, await self.accounts.answer(sess, "agree", ""))     # an empty answer
         if len(args) < 2:
             return [err("SYNTAX", "AUT field value")]
         return self.signed(sess, await self.accounts.answer(sess, args[0].lower(), line.split(None, 2)[2][:64]))
@@ -1854,8 +2033,9 @@ class Server:
         if r[0] == "ask":
             field, label, secret = r[1:4]
             extra = r[4] if len(r) > 4 else {}
-            out = ["INF " + l if l else "INF" for l in wrap(extra.get("info", []) + extra.get("note", []),
-                                                              MAXLINE - 6)]
+            out = ["TXT " + l if l else "TXT" for l in extra.get("text", [])]    # a long text: a paging client's
+            out += ["INF " + l if l else "INF" for l in wrap(extra.get("info", []) + extra.get("note", []),
+                                                               MAXLINE - 6)]
             return out + [("ASK %s %s%s%s%s%s" % (field, label.replace(" ", "_"), " secret" if secret else "",
                                                   " yn" if extra.get("yn") else "",
                                                   " cred" if extra.get("cred") else "",
@@ -1994,7 +2174,7 @@ class Server:
                 return [err("SYNTAX", self.LST_SYNTAX)]
         own, others = [], []
         for t in self.tables.values():
-            if t.status == "done" or not t.visible_to(me) or (tid is not None and t.id != tid):
+            if t.status == "done" or not self.sees(t, me) or (tid is not None and t.id != tid):
                 continue
             if (status and t.status != status) or (game and game not in (t.type, "%s/%d" % (t.type, t.ver))):
                 continue
@@ -2002,7 +2182,7 @@ class Server:
             if who is not None and (not any(s and s.lower() == who for s in t.seats)
                                     or (t.vis == "private" and not seated)):
                 continue
-            is_mine = seated or key in t.invites or t.owner.lower() == key
+            is_mine = seated or self.invite_shown(t, key) is not None or t.owner.lower() == key
             if mine and not is_mine:
                 continue
             (own if is_mine else others).append(t)
@@ -2141,7 +2321,7 @@ class Server:
             key = name.lower()
             if t.seat_of(name) >= 0:
                 return [err("STATE", "already seated")]
-            inv = t.invites.get(key)
+            inv = self.invite_shown(t, key)
             if t.vis == "private" and inv is None and key != t.owner.lower():
                 return [err("PRIVATE", "this table is by invitation only")]
             held = t.held(but=key)
@@ -2171,8 +2351,11 @@ class Server:
                     return [err("BADOPT", r["error"])]
             else:
                 r = None
+            for other in t.seats:               # now each of them has shared a table with the other (invites.known)
+                if other and other.lower() != key:
+                    self.store.met_add(name, other)
             t.seats[seat] = name
-            if inv is not None:                 # used up
+            if key in t.invites:                # used up (or one turned down for them, which they never saw)
                 del t.invites[key]
                 self.store.delete_invite(t.id, key)
             t.clients.pop(seat, None)
@@ -2186,7 +2369,10 @@ class Server:
                     self.drop_invite(t, k, "started")
                 t.state = r["state"]
                 t.status = "playing"
+                t.started_at, t.turn_count = time.time(), 0
                 self.alerts.game("%s/%d" % (t.type, t.ver), 0)
+                self.analytics.report("table.started", game=t.type, players=len(t.seats), vs_bot=self.has_bot(t),
+                                      public=t.vis == "public")
                 self.event(t, "START")
                 for ev in r.get("events", []):
                     self.event(t, ev)
@@ -2282,8 +2468,8 @@ class Server:
         key = sess.player.name.lower()
         out = []
         for t in sorted(self.tables.values(), key=lambda t: (len(t.id), t.id)):
-            inv = t.invites.get(key)
-            if inv and t.status == "open" and inv["from"].lower() not in sess.player.ignored:
+            inv = self.invite_shown(t, key)
+            if inv and t.status == "open":
                 out.append("IVT %s %s/%d %s %s %s%s" % (t.id, t.type, t.ver, t.rules, inv["from"], t.status,
                                                         " seat=%d" % inv["seat"] if inv["seat"] >= 0 else ""))
         return out + [ok()]
@@ -2347,7 +2533,7 @@ class Server:
         if e:
             return e
         name = sess.player.name
-        if not t.visible_to(name) and name not in t.watchers:
+        if not self.sees(t, name) and name not in t.watchers:
             return [err("PRIVATE", "this table is by invitation only")]
         if len(t.watchers) >= 20:
             return [err("FULL", "too many watchers")]
@@ -2501,6 +2687,9 @@ class Server:
                "seat": seat, "name": name, "client": sess.prog, "machine": sess.mach,
                "say": await self.say(t, seat, evs)}
         self.store.add_turn(row, Limits.turns_keep)
+        t.turn_count += 1
+        self.analytics.report("turn.played", actor=name, game=t.type, players=len(t.seats),
+                              bot=bots.is_bot(sess.player))
         if t.vis == "public":
             self.store.bump_stat(name, "prog", sess.prog, row["at"])
             self.store.bump_stat(name, "mach", sess.mach, row["at"])
@@ -2573,11 +2762,12 @@ class Server:
     async def cmd_feed(self, sess, args, line):
         """FEED [n [name]]: the latest n turns at public tables (Limits.feed_default; at most Limits.feed_max),
         newest first, as TRN gives them, then OK count; with a name, only that player's. A private table's
-        turns are never in it."""
+        turns are never in it, and neither are the turns of a player who chose stats.hidden, except for that
+        player's own FEED."""
         if len(args) > 2 or (args and not args[0].isdigit()) or (len(args) > 1 and not NAME_RE.match(args[1])):
             return [err("SYNTAX", "FEED [n [name]]")]
         n = min(Limits.feed_max, max(1, int(args[0]))) if args else Limits.feed_default
-        rows = self.store.recent_turns(n, args[1] if len(args) > 1 else None)
+        rows = self.store.recent_turns(n, args[1] if len(args) > 1 else None, sess.player.name)
         out = []
         for r in rows:
             out += self.turn_lines(r, True)
@@ -2608,7 +2798,8 @@ class Server:
         preferred machine, if they gave one), PFL GAME type/ver n (games played to their end at public tables,
         by type), PFL PROG n text and PFL MACH n text (the programs and machines they played turns with at
         public tables, by turns), the most first, at most Limits.profile_top of each; then OK. PFL SET PREF
-        [text]: set your own preferred machine (cleaned as CLI's; nothing forgets it)."""
+        [text]: set your own preferred machine (cleaned as CLI's; nothing forgets it). A player who chose
+        stats.hidden has only PFL NAME, PFL PREF and PFL HIDDEN for everyone else (PRV)."""
         if args and args[0].upper() == "SET" and len(args) >= 2:
             if args[1].upper() != "PREF":
                 return [err("SYNTAX", "PFL SET PREF text")]
@@ -2624,9 +2815,14 @@ class Server:
         pref = self.store.profile_machine(p.name)
         if pref:
             out.append("PFL PREF " + pref)
+        hidden = self.store.choice(p.name, "stats.hidden")
+        if hidden:
+            out.append("PFL HIDDEN")        # the statistics below are shown to this player alone
+            if p.name != sess.player.name:
+                return out + [ok()]
         if self.scores_shown() and not bots.is_bot(p):
             pts, wins, draws, losses, resigns, games = self.store.score(p.name)
-            rank = next((r[0] for r in self.leaderboard() if r[1] == p.name), None) if games else None
+            rank = next((r[0] for r in self.leaderboard(private=hidden) if r[1] == p.name), None) if games else None
             out.append("PFL SCORE %d %d %d %d %d %s" % (pts, wins, draws, losses, resigns, rank or "-"))
         top = Limits.profile_top
         out += ["PFL GAME %s %d" % (v, n) for v, n in self.store.stats(p.name, "game", top)]
@@ -2811,6 +3007,9 @@ class Server:
         game = "%s/%d" % (t.type, t.ver) if t else ""
         self.keep_report(now, me.name if me else "", sess.source if me is None else "", reported,
                          t.id if t else "", game, text, self.chat_evidence(t) if t else "")
+        # the event holds neither the reason nor the chat, and not whom the report names
+        self.analytics.report("report.filed", actor=me.name if me else None, addr=sess.source,
+                              game=t.type if t else None, named=bool(reported))
         return [ok()]
 
     def keep_report(self, now, reporter, source, reported, tid, game, reason, evidence):
@@ -2947,7 +3146,7 @@ class Server:
     # ---- a table's notes (NOTE) --------------------------------------------------------------------
     def may_see(self, sess, t):
         name = sess.player.name
-        return t.visible_to(name) or name in t.watchers
+        return self.sees(t, name) or name in t.watchers
 
     async def cmd_note(self, sess, args, line):
         """NOTE table: the table's notes, NOTE date name text each (name "-" for the core's own), oldest
@@ -3110,6 +3309,24 @@ class Server:
                     out.append("NFX CLIENT " + say)
         return out + [ok(self.notice_seq)]
 
+    # ---- privacy options (PRV) ---------------------------------------------------------------------------
+    async def cmd_prv(self, sess, args, line):
+        """PRV: the signed-in player's privacy options, one PRV key on|off line each (PRIVACY_OPTIONS), then OK.
+        PRV SET key on|off turns one on or off. Every option is off until the player turns it on. There is
+        no way to read or change another player's."""
+        who = sess.player.name
+        if not args:
+            return ["PRV %s %s" % (k, "on" if self.store.choice(who, k) else "off") for k in PRIVACY_OPTIONS] + [ok()]
+        if args[0].upper() != "SET" or len(args) != 3:
+            return [err("SYNTAX", "PRV or PRV SET key on|off")]
+        key, value = args[1].lower(), args[2].lower()
+        if key not in PRIVACY_OPTIONS:
+            return [err("BADKEY", "the options are %s" % ", ".join(PRIVACY_OPTIONS))]
+        if value not in ("on", "off"):
+            return [err("BADVALUE", "a value is on or off")]
+        self.store.set_choice(who, key, value == "on")
+        return [ok()]
+
     # ---- a little data per extension and player (PRF) ------------------------------------
     @staticmethod
     def pref_ns(sess):
@@ -3154,7 +3371,7 @@ class Server:
 
 async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", auth_label=None, admin_port=None,
                 motd="", extra_settings=None, admin_telnet=None, frontend_host="127.0.0.1", frontend_port=None,
-                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None):
+                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms=""):
     """frontend_port: the frontend channel (TLS 1.3, a pre-shared key per frontend
     from the keys directory); admin_port: the admin socket (parlord/admin.py), on
     127.0.0.1, also TLS 1.3 but only for keys with the admin role; admin_telnet:
@@ -3162,6 +3379,7 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     from .admin import ADMIN_TELNET_PORT, Admin
     srv = Server(plugin_dir, name, db, auth, auth_label, signup)
     srv.default_motd = motd
+    srv.default_terms = terms
     srv.phrases = phrases.load(phrases_file)
     for k, v in (extra_settings or {}).items():
         srv.settings.setdefault(k, v)       # from a settings file (secrets): not written to the database

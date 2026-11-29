@@ -45,7 +45,7 @@ ABOUT = (
      "player who closes a box and moves again gets a fresh turn clock."])
 
 LETTERS = "ABCD"            # seats 0-3 as shown
-RULE_NAMES = {"standard": "Standard: every box is played", "majority": "Majority: 13 by 11, first past half"}
+RULE_NAMES = {"standard": "Standard: every box", "majority": "Majority: 13 by 11 boxes"}
 
 
 # ---- the view and the events (docs/types/dotsandboxes-1.md) ----------------------------
@@ -194,7 +194,7 @@ FONT = {   # 5 by 7 letters for the boxes
 
 def _line_gif(kind, across):
     """A line image, across (32x8) or down (8x32). kind: n open, o open and playable, d drawn, l the last."""
-    pal = [CREAM, (0, 0, 0), (170, 170, 170), (220, 0, 0), (240, 150, 0)]
+    pal = [CREAM, (0, 0, 0), (170, 170, 170), (220, 0, 0), (200, 100, 0)]
     w, h = (CELL, THIN) if across else (THIN, CELL)
     px = []
     for y in range(h):
@@ -326,7 +326,7 @@ def web_parts(v, tid, link, seat, names, sel):
     side += "\n<p>%s</p>" % "<br>".join(info)
     hint = ""
     if my_turn:
-        hint = " - click an orange line"
+        hint = " - click a line that is not drawn yet"
         hidden = hidden_fields(link("/move.htm", t=tid))
         side += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
                  '<input name="mv" size="7" maxlength="7"%s> <input type="submit" value="Draw">\n</form>'

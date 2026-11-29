@@ -224,13 +224,62 @@ class Scripts(unittest.TestCase):
         self.assertIn(data + "/play:/data", play)
         self.assertIn("PARLOR_PLAY_DATA=/data", play)
         self.assertIn(["install", "-d", "-m", "700", "-o", "10055", "-g", "10055", data + "/play"], calls)
-        for v in ("PARLOR_PLAY_URL", "PARLOR_PLAY_PROXIES", "PARLOR_PLAY_PUSH_CONTACT"):
-            self.assertIn("%s=%s" % (v, env[v]), play)
+        for v in ("PARLOR_PLAY_URL", "PARLOR_WEB_URL", "PARLOR_PLAY_PROXIES", "PARLOR_PLAY_PUSH_CONTACT"):
+            self.assertIn("%s=%s" % (v, env[v]), play)       # Play takes web.public_url for its plain-pages links
         for v in ("PARLOR_WEB_HOSTS", "PARLOR_WEB_URL", "PARLOR_WEB_PROXIES", "PARLOR_PLAY_URL"):
             self.assertIn("%s=%s" % (v, env[v]), web)
-        self.assertNotIn("PARLOR_WEB_URL=https://games.example.org/", play)
+        self.assertNotIn("PARLOR_WEB_HOSTS=games.example.org", play)
+        self.assertNotIn("PARLOR_WEB_PROXIES=172.30.6.1", play)
         self.assertFalse([a for a in telnet if a.startswith("PARLOR_")])
         self.assertFalse([a for a in web if a.endswith(":/data")])
+
+    def test_analytics_has_its_own_data_its_custom_providers_and_a_loopback_intake(self):
+        self.key("analytics", "web")
+        data, custom = os.path.join(self.dir, "data"), os.path.join(self.dir, "custom")
+        os.mkdir(custom)
+        env = {"PARLOR_ANALYTICS_KEEP_DAYS": "30", "PARLOR_ANALYTICS_INTAKE": "0.0.0.0:6522",
+               "PARLOR_ANALYTICS_INTAKE_KEY": "a-shared-key-of-sixteen-or-more", "PARLOR_CUSTOM_HOST_DIR": custom,
+               "PARLOR_PUBLISH_IP": "192.0.2.20"}
+        got, calls = self.extensions(["analytics", "web"], **env)
+        an, web = got["parlornet-analytics"], got["parlornet-web"]
+        self.assertEqual(an[an.index("--user") + 1], "10064:10064")
+        self.assertEqual(an[an.index("-m") + 1], "adapters.analytics")
+        self.assertNotIn("--host", an)                              # it listens only as analytics.intake says
+        self.assertNotIn("--port", an)
+        self.assertEqual(self.published(an), ["127.0.0.1:6522:6522"])
+        self.assertIn(data + "/analytics:/data", an)
+        self.assertIn("PARLOR_ANALYTICS_DATA=/data", an)
+        self.assertIn("%s:/custom:ro" % custom, an)
+        self.assertIn(["install", "-d", "-m", "700", "-o", "10064", "-g", "10064", data + "/analytics"], calls)
+        for v in ("PARLOR_ANALYTICS_KEEP_DAYS", "PARLOR_ANALYTICS_INTAKE", "PARLOR_ANALYTICS_INTAKE_KEY"):
+            self.assertIn("%s=%s" % (v, env[v]), an)
+        self.assertFalse([a for a in web if "analytics" in a.lower() or a.endswith(":/custom:ro")])   # only its container
+        self.assertEqual(an[an.index("--key") + 1], "/run/parlornet/key")
+
+    def test_analytics_runs_with_the_built_in_provider_alone_without_a_custom_directory(self):
+        self.key("analytics")
+        got, _ = self.extensions(["analytics"])
+        self.assertFalse([a for a in got["parlornet-analytics"] if ":/custom" in a])
+        self.assertFalse([a for a in got["parlornet-analytics"] if a.startswith("PARLOR_ANALYTICS_INTAKE")])
+
+    def test_install_passes_the_analytics_settings_and_mounts_the_custom_directory(self):
+        custom = os.path.join(self.dir, "custom")
+        os.mkdir(custom)
+        args, _ = self.core(PARLOR_ANALYTICS_ENABLED="off", PARLOR_ANALYTICS_KEEP_DAYS="30",
+                            PARLOR_ANALYTICS_INTAKE="0.0.0.0:6522", PARLOR_CUSTOM_DIR="/providers",
+                            PARLOR_CUSTOM_HOST_DIR=custom)
+        env = {a for i, a in enumerate(args) if args[i - 1] == "-e"}
+        for item in ("PARLOR_ANALYTICS_ENABLED=off", "PARLOR_ANALYTICS_KEEP_DAYS=30",
+                     "PARLOR_ANALYTICS_INTAKE=0.0.0.0:6522", "PARLOR_CUSTOM_DIR=/providers"):
+            self.assertIn(item, env)
+        self.assertIn("%s:/providers:ro" % custom, args)
+        self.assertIn("127.0.0.1:6522:6522", self.published(args))
+        self.assertFalse([a for a in env if "INTAKE_KEY" in a])     # the key goes in the settings file
+        args, _ = self.core()
+        self.assertFalse([a for a in args if a.endswith(":/custom:ro")])
+        code, err, calls = self.run_script("install.sh", ["parlornet:test"], {"PARLOR_CUSTOM_HOST_DIR": "/no/such/dir"})
+        self.assertEqual(code, 2)
+        self.assertIn("is not a directory", err)
 
     def test_publish_address_and_declared_ports(self):
         self.key("web", "play", "outland", "netluff")

@@ -117,6 +117,8 @@ PARLOR_WEB_PROXIES=172.30.4.1
 
 `PARLOR_WEB_URL` (`web.public_url`) is the site's own address. With it set, every page answered without a query names its address there as canonical, in a `Link: <...>; rel="canonical"` header. The copies at port 6500, on plain http and under other names then all count as one page. The site's address `/` is the welcome page itself, not a redirect to it.
 
+Players are shown this address, with no port, for the plain web pages in the sign-in mail and in ParlorNet Play, which also uses it for the terms page's link. Give the same value to the Play extension wherever it runs.
+
 Do not add `Strict-Transport-Security` on this name. Browsers would apply it to every port, including the 1997-style pages on 6500, which stay plain HTTP for the old computers they serve. Certbot renews the certificate on its own timer.
 
 ## Dial-in gateways and their time limits
@@ -154,10 +156,10 @@ When you set up a server, go through these items. Each is a file or a feature of
 
 ### The files
 
-- `motd.txt` is the message of the day. It takes the place of the image's `deploy/motd.txt` when the server starts. A message of the day saved in the admin menus still takes the place of both. It is plain ASCII, at most 20 lines, and each line of up to 73 characters is shown as written, so it can hold an ASCII layout.
+- `motd.txt` is the message of the day. It takes the place of the image's `deploy/motd.txt` when the server starts. A message of the day saved in the admin menus still takes the place of both. It is plain ASCII, as long as 32 KB, and each line of up to 73 characters is shown as written, so it can hold an ASCII layout.
 - `welcome.htm` is a piece of HTML 3.2 that the welcome page shows right after the message of the day, in its Welcome section. Write it as you would write the inside of a page's body, with paragraphs, lists, links and tables, and leave out `<html>`, `<head>` and `<body>`.
 - `pages/NAME.htm` is a page of its own at `/NAME.htm` on the web site. NAME is 1 to 32 lower-case letters, digits and hyphens. The file's first line is the page's title, written as `<title>Dial-in access</title>`, and the rest of the file is the page's body, in HTML 3.2 as in `welcome.htm`. The page comes in the site's frame with its navigation bar, with the breadcrumb line Welcome > its title under the bar and its title as its heading. Nothing links to it on its own, so link to it from `welcome.htm`.
-- `pages/terms.htm` is the terms of use and the privacy statement of your server, in one document. It is written like any extra page, with the title line first, and the web site serves it at `/terms.htm` in the same frame. The name `terms` is reserved for it. While the file exists, every page of the web site has a link to it in the footer, the new-account form has a box to check, with the words linked to the page, telnet's sign-up asks the question and names the page's address (`{web}terms.htm`), and ParlorNet Play can link to it from its sign-in and Settings screens. The admin menus stop showing their notice. ParlorNet ships no text for this page. The extension that serves the files reads it, so when the web extension runs on another host, as [Server extensions on another host](#server-extensions-on-another-host) describes, the file belongs in that host's directory.
+- `pages/terms.htm` is the terms of use and the privacy statement of your server, in one document. It is written like any extra page, with the title line first, and the web site serves it at `/terms.htm` in the same frame. The name `terms` is reserved for it. While the file exists, every page of the web site has a link to it in the footer, the new-account form has a box to check, with the words linked to the page, telnet's sign-up asks the question and names the page's address (`{web}terms.htm`), and ParlorNet Play can link to it from its sign-in and Settings screens. The admin menus stop showing their notice. ParlorNet ships no text for this page. The extension that serves the files reads it, so when the web extension runs on another host, as [Server extensions on another host](#server-extensions-on-another-host) describes, the file belongs in that host's directory. The core reads the same file for `/terms` and `show`, so a core on another host needs a copy too.
 - `phrases.txt` is the list of phrases for chat mode `preset` (Chat modes, below), one phrase on each line. It may hold up to 40 phrases of at most 56 printable ASCII characters each, and blank lines are skipped. The server reads it when it starts and numbers the phrases from 1 in the order of the file. If the file cannot be read or breaks one of these limits, the log says why and the server uses the 20 default phrases. The core reads it, so it must be readable by uid 10042 too.
 - `rules/gridwords/ID.json` adds a Grid Words ruleset whose rules id is ID, next to the standard rules that every release has. ID is a lower-case letter and then up to 11 lower-case letters or digits. The file gives what each letter is worth, how many of each the bag holds and where the bonus squares are on the 15 by 15 board, and it may set how many turns without a word end a game. The Ruleset files part of docs/types/gridwords-1.md describes the format. Players can then pick the ruleset wherever they start a table, by its id with a capital letter. A period client that draws its own board plays only the rulesets its server extension names.
 
@@ -240,6 +242,9 @@ chat.mode=preset
 - `off` turns chat off. A chat line is refused with "Chat is turned off on this server.", and so is a note at a table. `/report` still takes free text.
 
 The list is the 20 phrases that come with ParlorNet, or the lines of `phrases.txt` in your site directory. The mode applies to every client, including the chat boxes that the extensions carry themselves, and it takes effect at once when you change it in the admin menus. docs/chat-commands.md, Chat modes, has the details.
+## Analytics
+
+The parlor keeps events, with client addresses, for 7 days. docs/analytics.md has the settings.
 
 ## Administration
 

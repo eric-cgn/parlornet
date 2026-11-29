@@ -37,7 +37,8 @@ GAME_PAGE_BUDGET = 8 * 1024 + TERMS_FOOTER         # a game's page
 SMALL_BUDGET = 3 * 1024 + TERMS_FOOTER             # sign-in steps, notices, the resign question
 LOBBY_BUDGET = (22 * 1024 + TERMS_FOOTER, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
 TABLE_FRAME_BUDGET = 3 * 1024 + TERMS_FOOTER       # a table page less the game's own parts
-PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER}   # the activity, a profile
+PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER,
+                "/profile.htm": 4 * 1024 + TERMS_FOOTER}   # the activity, a profile, your profile settings
 
 # The test server's message of the day: characters HTML must escape, an indented line, the contribute marker.
 MOTD = ("Welcome to the <test> parlor: Ann & Bob's \"club\".\n"
@@ -161,7 +162,7 @@ class Site(Stack):
 
     def other_pages(self):
         out = {}
-        st, _, _, out["sign-up step"] = self.browser().post("/signup.htm", {"n": "newcomer", "agree": "1"})
+        st, _, _, out["sign-up step"] = self.browser().post("/signup.htm", {"n": "newcomer", "agree": "yes"})
         out["sign-in refused"] = self.browser().post("/login.htm", {"n": "ann", "k": "wrong-password"})[3]
         out["no such account"] = self.browser().post("/login.htm", {"n": "nobody", "k": "new-Pass-word"})[3]
         out["sign-in page"] = self.get("/login.htm")[3]
@@ -315,8 +316,10 @@ class Site(Stack):
         # draws those: one board image per page, which the browser keeps)
         for key, tid in self.tables.items():
             page = self.ann.get("/table.htm?t=%s&r=0" % tid)[3]
-            start = page.index('<table border="0" cellpadding="8"><tr valign="top"><td>')
-            end = page.rindex("</td></tr></table>", 0, page.rindex("<br>\n<table"))
+            start = page.index("</h1>") + 5                  # after the heading: status, board, panels, notes
+            end = page.find("<script")
+            if end < 0:
+                end = page.rindex("<br>\n<table")
             self.assertLessEqual(len(page) - (end - start), TABLE_FRAME_BUDGET, key)
             self.assertNotIn('src="/img/parlor.gif"', page, key)    # the compact frame has no emblem
 
@@ -348,7 +351,7 @@ class Site(Stack):
         for path, ids in (("/login.htm", ("in-n", "in-k", "in-stay")), ("/signup.htm", ("up-n", "up-agree"))):
             got = [a["id"] for _, a in self.fields(self.get(path)[3])]
             self.assertEqual(got, list(ids), path)
-        st, _, _, step = self.browser().post("/signup.htm", {"n": "labelled", "agree": "1"})      # a step's field
+        st, _, _, step = self.browser().post("/signup.htm", {"n": "labelled", "agree": "yes"})      # a step's field
         self.assertIn('<label for="v">', step)
         self.assertEqual([a["id"] for _, a in self.fields(step)], ["v"])
 
@@ -370,7 +373,7 @@ class Site(Stack):
                            "board": self.act("/bghome.htm")[3]}.items():
             for tag, a in self.fields(page):
                 self.assertRegex(page, r'<label for="%s">' % a["id"], (name, a))
-        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m"])
+        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m", "ik", "sh"])
         for page in (self.get("/report.htm")[3], self.ann.get("/report.htm")[3]):      # the report form
             self.assertEqual([a["id"] for _, a in self.fields(page)], ["rp-who", "rp-where", "rp-when", "rp-what"])
         self.assertEqual([a["id"] for _, a in self.fields(self.act("/bghome.htm")[3])], ["h-right", "h-left"])
@@ -614,10 +617,10 @@ class Site(Stack):
         self.assertIn('<a href="/signup.htm">New account</a>', page)
         self.assertNotIn('name="lid"', page)
         self.assertNotIn("pn", b.jar)
-        st, _, _, page = b.post("/signup.htm", {"n": "ann", "agree": "1"})               # a taken name: no sign-in from here
+        st, _, _, page = b.post("/signup.htm", {"n": "ann", "agree": "yes"})               # a taken name: no sign-in from here
         self.assertIn("The name ann is taken: choose another, or", page)
         self.assertNotIn('name="lid"', page)
-        st, _, _, page = b.post("/signup.htm", {"n": "stranger", "agree": "1"})           # New account: the sign-up steps
+        st, _, _, page = b.post("/signup.htm", {"n": "stranger", "agree": "yes"})           # New account: the sign-up steps
         self.assertIn("<h1>New account</h1>", plain(page))
         self.assertIn("New account stranger: choose a password.", page)
         self.assertIn('name="f" value="password"', page)
@@ -701,6 +704,126 @@ class Site(Stack):
                           else c["license"], page)
         self.assertIn("Milo&#353; Juri&#353;i&#263;", page)         # beyond ASCII: a character reference
 
+    def test_a_table_page_can_stop_updating(self):
+        """The refresh has an off link on every page that has one, and off means off: with r=0 there is
+        neither a meta refresh nor the script that reloads when the table changes."""
+        tid = self.tables["reversi/1"]
+        base = "/table.htm?t=%s" % tid
+        page = self.ann.get(base)[3]
+        self.assertIn("<script", page)
+        self.assertRegex(page, r'Refresh every: <b>5s</b>|Refresh every: .*<a href="[^"]*r=0">off</a>')
+        page = self.ann.get(base + "&js=1")[3]
+        self.assertIn("<script", page)
+        stop = re.search(r'Updates automatically\. <a href="([^"]+)">Stop updating</a>', page)
+        self.assertTrue(stop, page)
+        self.assertIn("r=0", stop.group(1))
+        self.assertNotIn("js=1", stop.group(1))
+        stopped = self.ann.get(stop.group(1).replace("&amp;", "&"))[3]
+        for text in ("<script", "http-equiv", "Updates automatically"):
+            self.assertNotIn(text, stopped)
+        self.assertIn("Refresh every: <b>off</b>", stopped)
+        again = self.ann.get(base + "&js=1&r=0")[3]            # an old link that asks for both: off wins
+        self.assertNotIn("<script", again)
+        self.assertIn("Refresh every: <b>off</b>", again)
+        self.assertNotIn("Updates automatically", again)
+
+    def test_a_table_page_reads_in_one_column(self):
+        """The status comes first, then the board and the panel under it, so that a narrow screen or a large
+        type size has nothing to scroll sideways but the board itself."""
+        for key, tid in self.tables.items():
+            page = self.ann.get("/table.htm?t=%s&r=0" % tid)[3]
+            self.assertNotIn('<table border="0" cellpadding="8">', page, key)
+            self.assertLess(page.index("</h1>"), page.index("<b>", page.index("</h1>")), key)
+            board = [i for i in (page.find("<img src=\"/board.gif"), page.find("Your rack")) if i >= 0]
+            status = re.search(r"<p>(?:<font[^>]*>)?<b>(Your |Waiting|Place|Game over)", page)
+            self.assertTrue(status, key)
+            self.assertLess(status.start(), min(board), key)
+
+    def test_instructions_name_no_color_or_shape(self):
+        """What a table page tells the player to click says where or what, never a color or a shape."""
+        sensory = re.compile(r"\b(yellow|orange|red|green|blue|dot|dots|rim|ring)\b", re.I)
+        for key, tid in self.tables.items():
+            for br in (self.ann, self.bob):
+                page = br.get("/table.htm?t=%s&r=0" % tid)[3]
+                said = re.findall(r"<b>([^<]*(?:click|choose)[^<]*)</b>", page) + re.findall(
+                    r"(?:Click|Or click)[^<.]*\.", page)
+                for line in said:
+                    self.assertIsNone(sensory.search(line), (key, line))
+
+    def test_links_say_where_they_go(self):
+        """A link's own words, with the line or cell it sits in, say where it goes: no bare Back, Join, Watch,
+        Decline or Forget, and the agreement box's link is not the words of the box."""
+        lobby = self.ann.get("/lobby.htm")[3]
+        for bare in (">Join<", ">Watch<", ">Decline<", ">Your game: go<", ">Back<"):
+            self.assertNotIn(bare, lobby)
+        self.assertRegex(lobby, r'>Your game: go to table \d+</a>')
+        self.assertRegex(self.bob.get("/lobby.htm")[3], r'>(?:Join|Watch) table \d+</a>|>Your game: go to table')
+        for page in (self.act("/join.htm?t=99999")[3], self.ann.get("/join.htm?t=1")[3],
+                     self.act("/move.htm?t=%s&mv=zz" % self.tables["reversi/1"])[3]):
+            self.assertNotIn(">Back<", page)
+            self.assertRegex(page, r">Back to the (?:table|lobby|welcome page)</a>")
+        self.assertIn('>Back to the table</a>', self.act("/move.htm?t=%s&mv=zz" % self.tables["reversi/1"])[3])
+        self.assertIn('>Back to the lobby</a>', self.act("/join.htm?t=99999")[3])
+        form = self.get("/signup.htm")[3]
+        self.assertNotIn(">I agree</a>", form)
+        self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
+
+    def test_the_report_form_is_one_column_with_short_fields(self):
+        page = self.get("/report.htm")[3]
+        self.assertNotIn("<table", page.split("<form", 1)[1].split("</form>")[0])
+        for size in re.findall(r'<input name="[^"]+" size="(\d+)"', page.split("<form", 1)[1]):
+            self.assertLessEqual(int(size), 24)
+        self.assertRegex(page, r'<textarea name="what" rows="6" cols="(?:[12]\d|30)"')
+
+    def test_only_the_name_and_password_boxes_say_what_a_browser_may_fill_in(self):
+        """autocomplete is on the sign-in name and password, the sign-up name and the password steps, with the
+        three values and no other, and nowhere else on any page."""
+        want = {"in-n": "username", "in-k": "current-password", "up-n": "username"}
+        pages = {}
+        pages.update(self.public_pages())
+        pages.update(self.signed_in_pages())
+        pages.update(self.other_pages())
+        pages["sign-in"] = self.get("/login.htm")[3]
+        pages["sign-up"] = self.get("/signup.htm")[3]
+        seen = set()
+        for name, page in pages.items():
+            for tag, attrs in check(page).tags:
+                if tag not in ("input", "select", "textarea"):
+                    continue
+                value = attrs.get("autocomplete")
+                if attrs.get("id") in want:
+                    self.assertEqual(value, want[attrs["id"]], (name, attrs["id"]))
+                    seen.add(attrs["id"])
+                elif attrs.get("id") == "v":        # a step of a flow: the box that follows the question
+                    self.assertIn(value, ("new-password", "current-password"), name)
+                    self.assertEqual(attrs.get("type"), "password", name)
+                else:
+                    self.assertIsNone(value, (name, attrs.get("id")))
+        self.assertEqual(seen, set(want))
+
+    def test_the_steps_of_the_password_flows_name_the_password_kind(self):
+        from adapters import web as W
+        from adapters.common import NeedAuth
+
+        def box(ask):
+            page = W.ask_page("lid", ask).decode("latin-1")         # the whole response, head and page
+            return re.search(r'<input type="(?:password|text)" name="v"[^>]*>', page).group(0)
+        cases = [
+            (NeedAuth("password", "Choose a password", True, cred=True, new=True), "new-password"),
+            (NeedAuth("confirm", "Type it again", True, cred=True, new=True), "new-password"),
+            (NeedAuth("password", "New password", True, new=True), "new-password"),
+            (NeedAuth("current", "Current password", True), "current-password"),
+            (NeedAuth("password", "Password", True, cred=True), "current-password"),
+            (NeedAuth("password", "Password", True), None),        # the one a reset mailed: left alone
+            (NeedAuth("email", "Email address", False), None),
+        ]
+        for ask, value in cases:
+            html = box(ask)
+            if value:
+                self.assertIn(' autocomplete="%s"' % value, html, ask.label)
+            else:
+                self.assertNotIn("autocomplete", html, ask.label)
+
 
 class MotdGap(unittest.TestCase):
     """The welcome page leaves a line between the message of the day's box and what follows it in the Welcome
@@ -769,3 +892,10 @@ class Palette(unittest.TestCase):
         self.assertIs(S.colors(), S.GREEN)                                    # using() puts it back
         self.assertEqual(S.emblem_gif(__import__("adapters.web", fromlist=["make_gif"]).make_gif)[13:16],
                          bytes([0x00, 0x66, 0x33]))                           # the game server's emblem is green
+
+    def test_the_green_palette_reads_at_4_5_to_1(self):
+        from adapters import webstyle as S
+        g = S.GREEN
+        for fg in (g.ink, g.heading, g.link, g.vlink, g.alink):
+            for bg in (g.paper, g.bar, g.tint):
+                self.assertGreaterEqual(contrast(fg, bg), 4.5, (fg, bg))

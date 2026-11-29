@@ -1335,8 +1335,8 @@ DIALOG_WIDTH = 52       # a confirmation's words are wrapped to this in its dial
 DIALOG_TITLES = {"resign": "Resign", "pass": "Pass", "end": "End turn", "quit": "Sign out"}
 # A command whose answer is several lines shows them in a box under this title.
 BOX_TITLES = {"who": "Who is online", "tables": "Tables", "top": "Leaderboard", "score": "Score",
-              "motd": "Message of the day", "list": "Your games and the open tables", "note": "Notes",
-              "time": "Time", "phrases": "Phrases", "help": "Commands"}
+              "motd": "Message of the day", "terms": "Terms and privacy", "list": "Your games and the open tables", "note": "Notes",
+              "privacy": "Privacy", "time": "Time", "phrases": "Phrases", "help": "Commands"}
 
 
 def box_title(line):
@@ -1390,8 +1390,8 @@ LOBBY_HELP = [         # the lobby's one page of help, on the full screen
     "game, and /invite bot GAME or /invite NAME GAME opens one to play the",
     "bot or a player. /join TABLE or /join NAME sits down, /resume and",
     "/watch take a table, and /close closes your open tables. /who, /tables,",
-    "/top, /score, /motd, /time and /activity tell you things. /password,",
-    "/machine and /keys change your settings. /tutorial teaches the keys.",
+    "/top, /score, /motd, /time and /activity tell you things. /machine,",
+    "/privacy, /password and /keys change settings. /tutorial teaches keys.",
     "/report tells the operator about a problem. /ignore NAME hides a player.",
     "",
     "Signing out",
@@ -1414,6 +1414,7 @@ PLAIN_LOBBY_HELP = [   # plain mode's: in the lobby every line is a command, and
     "and /score NAME shows a player's score.",
     "/motd shows the message of the day, and /time the time signed in.",
     "/activity shows the latest turns, and /machine sets your machine.",
+    "/privacy shows who may invite you and who sees your scores.",
     "/password changes your password, and /list shows the tables again.",
     "/report tells the operator about a problem. /ignore NAME hides a player.",
     "/quit signs you out, after asking first. Your games go on without you.",
@@ -1521,11 +1522,9 @@ class MenuBase:
         return (await self.ask("The machine you like to play on (- clears it, Enter keeps it): ")).strip()
 
     async def show_text(self, title, lines):
-        """Lines of text under a title: one after another here, in a box on the full screen."""
-        self.say(title + ":")
-        for l in lines:
-            self.say("  " + l)
-        await self.io.flush()
+        """Lines of text under a title: one after another here, a screen at a time (-- more --), in a box on
+        the full screen."""
+        await more(self.io, [title + ":"] + ["  " + l for l in lines])
 
     async def new(self, args, whom=None):
         """Open a table: the game, its rules where it has several, the players where it takes more than two,
@@ -2055,7 +2054,9 @@ class AnsiMenu(MenuBase, AnsiView):
         return await self.confirm(title, lines, verb, yes)
 
     async def show_text(self, title, lines):
-        await self.message(title, lines[:HELP_ROWS] or ["Nothing yet."])
+        if len(lines) > HELP_ROWS:
+            return await self.pages(title, text_pages(lines))
+        await self.message(title, lines or ["Nothing yet."])
 
     async def ask_machine(self):
         return ((await self.ask_text("Preferred machine", ["The machine you like to play on, shown on",
@@ -2639,7 +2640,9 @@ class AnsiGame(GameBase, AnsiView):
         self.say(text, A_RED if attr == "red" else attr or A_YELLOW)
 
     async def show_lines(self, title, lines):
-        await self.message(title, list(lines)[:HELP_ROWS] or ["There is nothing to show."])
+        if len(lines) > HELP_ROWS:
+            return await self.pages(title, text_pages(lines))
+        await self.message(title, list(lines) or ["There is nothing to show."])
 
     async def ask_yes(self, title, lines, verb, yes=None):
         return await self.confirm(title, lines, verb, yes)
@@ -3101,7 +3104,7 @@ class PlainGame(GameBase):
         self.io.write(text + "\n")
 
     async def show_lines(self, title, lines):
-        self.io.write(title + "\n" + "".join("  %s\n" % l for l in lines))
+        await more(self.io, [title] + ["  " + l for l in lines])
 
     async def ask_yes(self, title, lines, verb, yes=None):
         self.io.write(" ".join(lines) + " Type Y for yes, or N for no. ")
@@ -3399,6 +3402,41 @@ def say(io, text):
         io.write(line + "\n")
 
 
+def text_pages(lines):
+    """Lines of a long text as pages of a help box's height (AnsiView.pages)."""
+    return [list(lines[i:i + HELP_ROWS]) for i in range(0, len(lines), HELP_ROWS)]
+
+
+MORE_PROMPT = "-- more -- (Enter for more, q to stop) "
+
+
+def screen_rows(io):
+    """The terminal's height in lines: what NAWS reported, else 24."""
+    size = getattr(io, "size", None)
+    return max(8, size[1]) if size and size[1] else 24
+
+
+async def more(io, lines):
+    """Show lines a screen at a time. After each screen of the terminal's height less one line, the line
+    -- more -- waits for the player: Enter or a line that starts with a space goes on, q stops. Returns False
+    when the player stopped, else True."""
+    rows = screen_rows(io) - 1
+    width = max(20, (io.size[0] if getattr(io, "size", None) else 80) - 1)
+    out = [w for line in lines for w in (textwrap.wrap(line, width, break_on_hyphens=False) or [""])]
+    for i in range(0, len(out), rows):
+        for line in out[i:i + rows]:
+            io.write(line + "\n")
+        if i + rows >= len(out):
+            break
+        io.write(MORE_PROMPT)
+        await io.flush()
+        answer = await io.readline()
+        if answer.strip().lower().startswith("q"):
+            io.write("\n")
+            return False
+    return True
+
+
 async def answer_asks(io, core, ask, login=False):
     """Answer the server's sign-in questions (ASK lines) until it says OK; returns
     True, or None if the player gives up (an empty answer) or is refused. The
@@ -3406,6 +3444,8 @@ async def answer_asks(io, core, ask, login=False):
     (sign-up, reset) are shown before the question. login: at the login, where
     giving up on the new password after a temporary one is explained."""
     while True:
+        if ask.text:
+            await more(io, ask.text)
         for line in ask.info:
             say(io, line)
         io.write("%s (%sor press Enter to stop): " % (ask.label, "y/n, " if ask.yn and "(y/n)" not in ask.label else ""))
@@ -3506,6 +3546,8 @@ async def sign_in(io, args, ticket=None, core=None):
                         core = await CoreClient.connect(args.core_host, args.core_port)
                         await core.source(peer_addr(io.w))
                     await core.claim(terminal_name(io.ttype))      # what the turns say they were played with
+                    if hasattr(core, "can"):        # so the sign-up's question offers the terms to read
+                        await core.can({"text", "secret", "yn", "info", "more"})
                     claimed = True
                 except (OSError, asyncio.TimeoutError, CoreError):
                     core = None

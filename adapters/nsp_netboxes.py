@@ -64,7 +64,7 @@ CHAT_WIDTH = 250            # one line a message: the chat window wraps it itsel
 MAC_SLOT = 0
 SLOT_IDS = {1: 1, 2: 3, 3: 4}   # the NetSprocket ID of the player in each other slot (1: the host's player)
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "quit", "help"]
+            "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"]
 NOTES = ["/open and /invite NAME take a size, such as 7x5 (boxes across and down; 5x5 if none), and /open "
          "also 3 or 4 players.", "A game starts when every seat is taken."]
 WELCOME = "Welcome, %s. Type /invite bot to play the bot, /open for anyone, or /help."
