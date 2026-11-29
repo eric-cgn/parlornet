@@ -8,8 +8,10 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import sys
+import tempfile
 import time
 import unittest
 
@@ -397,6 +399,7 @@ class Play(PlayStack):
         self.assertIsNone(r.getheader("Strict-Transport-Security"))         # never HSTS
         self.assertIn("<canvas", body)
         self.assertIn('<meta name="pn-classic" content="">', body)    # no web extension: no classic pages
+        self.assertNotIn("pn-terms", body)                            # and no terms page to name
         for src in re.findall(r'(?:src|href)="([^"]+)"', body):
             if src == "/welcome.htm":                                   # hidden by the script without it
                 continue
@@ -925,12 +928,17 @@ class WebAndPlay(unittest.TestCase):
         cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password"))
         cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play")))
         cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web")))
+        cls.site = tempfile.mkdtemp(prefix="pnsite")        # the second web extension has a terms page
+        os.makedirs(os.path.join(cls.site, "pages"))
+        with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
+            f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
         cls.procs.append(spawn(*adapter_args("adapters.web", cls.web2_port, cls.fe, cls.keys, "web"),
-                               "--play-url", PUBLIC))
+                               "--play-url", PUBLIC, "--site", cls.site))
 
     @classmethod
     def tearDownClass(cls):
         kill_all(cls.procs)
+        shutil.rmtree(cls.site, True)
 
     def get(self, port, path):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -971,6 +979,22 @@ class WebAndPlay(unittest.TestCase):
         self.assertIn('<meta name="pn-classic" content="%s">' % base, body)
         self.assertIn('href="%swelcome.htm"' % base, body)
         self.assertNotIn("protocols.htm", body)                         # no list of protocols on either site
+
+    def test_play_names_the_terms_page(self):
+        """While a web extension serves the site's terms page, Play's index.html has the meta tag pn-terms with
+        its address (the core's PRL names it); Play's own page and the client's files stay as they are."""
+        deadline = time.time() + 40
+        while True:
+            c = http.client.HTTPConnection("127.0.0.1", self.play_port, timeout=5)
+            c.request("GET", "/play/", headers={"Host": "parlornet.org:6513"})
+            body = c.getresponse().read().decode()
+            if "pn-terms" in body or time.time() > deadline:
+                break
+            time.sleep(1)
+        m = re.search(r'<meta name="pn-terms" content="(http://parlornet:(\d+)/terms\.htm)">', body)
+        self.assertTrue(m, body[:600])
+        self.assertIn(int(m.group(2)), (self.web_port, self.web2_port))
+        self.assertIn('<meta name="pn-classic" content="http://parlornet.org:', body)    # the classic pages too
 
     def test_redirect_to_the_public_url(self):
         for path in ("/play", "/play/", "/play/ws"):

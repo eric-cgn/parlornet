@@ -841,10 +841,13 @@ def signin_form(auth, name=""):
 
 
 def signup_form(name=""):
-    """The new-account form: the name wanted; the server's sign-up steps follow, a page each."""
-    return ('<form action="%s" method="post">\n<p>%s</p>\n</form>\n'
+    """The new-account form: the name wanted; the server's sign-up steps follow, a page each. With the site's
+    terms page, a line under it says that an account means agreeing to it."""
+    terms = (p('By creating an account you agree to the %s.' % a(sitefiles.TERMS_URL, "terms and privacy statement"), 2)
+             if SITE[0].terms else "")
+    return ('<form action="%s" method="post">\n<p>%s</p>\n%s</form>\n'
             % (SIGNUP_PAGE, font('Name you want: <input name="n" value="%s" size="12" maxlength="12"> '
-                                 '<input type="submit" value="Make the account">' % esc(name))))
+                                 '<input type="submit" value="Make the account">' % esc(name)), terms))
 
 
 def signup_steps(auth):
@@ -1697,7 +1700,7 @@ class Web:
         """One of the operator's pages (pages/<name>.htm in the site directory): its title as the heading,
         then its body, in the frame with the breadcrumb line Welcome > its title."""
         await self.protocols()
-        title, body = SITE[0].pages[path]
+        title, body = SITE[0].terms if path == sitefiles.TERMS_URL else SITE[0].pages[path]
         where = sitefiles.PAGES + path
         title = sitetext.expand(title, self.site_values(), where)
         return respond(200, page("ParlorNet: %s" % title, h1(html_text(title)) + self.site_html(body, where),
@@ -1907,7 +1910,7 @@ class Web:
             return await self.leaderboard(req, (q.get("g") or [""])[0])
         if path == PIC.CREDITS_PAGE:
             return credits_page(self.visitor_nav(req, None))
-        if path in SITE[0].pages:
+        if path in SITE[0].pages or (path == sitefiles.TERMS_URL and SITE[0].terms):
             return await self.site_page(req, path)
         if moved_to(path) is not None:          # the documentation's old addresses: the docs site
             await self.refresh_info()
@@ -2624,14 +2627,15 @@ def builtin_pages():
     """The addresses of the site's own pages and actions, which no page of the operator's may take."""
     return ({"/", "/index.htm", "/welcome.htm", "/games.htm", SIGNIN_PAGE, SIGNUP_PAGE, "/lobby.htm", "/table.htm",
              "/seq.htm", LEADERBOARD_PAGE, PIC.CREDITS_PAGE, PLAYER_PAGE, PROFILE_PAGE, ACTIVITY_PAGE, COLOURS_PAGE,
-             BG_HOME_PAGE} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
+             BG_HOME_PAGE, sitefiles.TERMS_URL} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
 
 
 async def serve(args):
     SITE[0] = sitefiles.load(args.site, builtin_pages())
+    S.TERMS[0] = bool(SITE[0].terms)
     w = Web(args.core_host, args.core_port, args.key)
     server = await asyncio.start_server(w.handle, args.host, args.port, limit=8192)
-    declare.start(args, PROTOCOL, w.key_file)
+    declare.start(args, PROTOCOL, w.key_file, terms=bool(SITE[0].terms))
     print("web adapter on %s:%d -> core %s:%d" % (args.host, args.port, args.core_host, args.core_port),
           flush=True)
     async with server:

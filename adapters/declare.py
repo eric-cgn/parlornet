@@ -13,6 +13,10 @@ the protocol (PRL) while that connection is open, so a stopped extension drops o
 goes away the connection is made again after RETRY seconds. A core that does not know PRO (ERR UNKNOWN:
 older than the declarations) is left alone.
 
+An extension that serves the site's terms and privacy page (the web extension, when pages/terms.htm exists) also
+sends TRM with each declaration. The core then lists the page's address (PRL's TRM line) and stops reporting the
+page as missing.
+
 port is the port players connect to: --public-port when the extension listens on another one (a container
 port published under another number, as Outland's 4000 is published as 6506), else --port.
 """
@@ -42,8 +46,9 @@ def requests(protocols):
     return out
 
 
-async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry=RETRY):
-    """Declare protocols to the core at host:port and keep them declared, until canceled."""
+async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry=RETRY, terms=False):
+    """Declare protocols to the core at host:port and keep them declared, until canceled. terms: this
+    extension serves the terms and privacy page, which TRM says."""
     while True:
         core = None
         try:
@@ -53,6 +58,8 @@ async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry
                     _, final = await core.req(line)
                     if final.startswith("ERR UNKNOWN"):
                         return
+                if terms:
+                    await core.req("TRM")
                 try:
                     got = await asyncio.wait_for(core.r.readline(), every)
                 except asyncio.TimeoutError:
@@ -67,12 +74,13 @@ async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry
         await asyncio.sleep(retry)
 
 
-def start(args, protocol, key_file=None):
+def start(args, protocol, key_file=None, terms=False):
     """Start declaring protocol (key, name, description) for an extension with these arguments (--port,
-    --public-port, --core). Returns the task."""
+    --public-port, --core). terms: it also serves the terms and privacy page. Returns the task."""
     key, name, desc = protocol
     port = getattr(args, "public_port", None) or args.port
-    t = asyncio.ensure_future(keep_declared(args.core_host, args.core_port, [(key, port, name, desc)], key_file))
+    t = asyncio.ensure_future(keep_declared(args.core_host, args.core_port, [(key, port, name, desc)], key_file,
+                                            terms=terms))
     _tasks.add(t)
     t.add_done_callback(_tasks.discard)
     return t

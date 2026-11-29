@@ -9,7 +9,7 @@ the modern client is a PARLORNET/1 client like any other (docs/protocol.md, WebS
 What the bridge adds or holds back, and nothing else:
 
 - It tells the core the browser's address (SRC) before anything else, for the per-address limits.
-- The extension channel's own requests (SRC, PRO, PRD, a table's data TDL, TDS and TDD, the notices NFY, INT,
+- The extension channel's own requests (SRC, PRO, PRD, TRM, a table's data TDL, TDS and TDD, the notices NFY, INT,
   and SES with a session id) are refused here: ERR NOTFRONTEND, as on the public port.
 - A sign-in's OK carries the session id on the extension channel; the browser gets OK - instead, as on
   the public port, and before it an HND line: a one-time handle (60 seconds) that the page can trade for
@@ -60,7 +60,7 @@ NORMAL, GOING, PROTOCOL, UNSUPPORTED, BAD_DATA, POLICY, TOO_BIG, ERROR = 1000, 1
 KEY_RE = re.compile(r"^[A-Za-z0-9+/]{22}==\Z")
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{22}\Z")
 LINE_RE = re.compile(r"^[\x20-\x7e]*\Z")
-EXT_ONLY = ("SRC", "PRO", "PRD", "TDL", "TDS", "TDD", "NFY", "INT")
+EXT_ONLY = ("SRC", "PRO", "PRD", "TRM", "TDL", "TDS", "TDD", "NFY", "INT")
 SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT")
 
 

@@ -145,6 +145,12 @@ class AdminCore:
             pass
 
 
+# The notice the Status and Server screens show while the site has no terms and privacy page (docs/accounts.md,
+# What this server records).
+TERMS_NUDGE = ("No terms or privacy page is set up. This server keeps sign-up emails, the addresses of recent "
+               "connections and, for dial-in, call details.")
+
+
 def wrap(text, width):
     out = []
     for para in text.split("\n"):
@@ -264,7 +270,7 @@ class UI:
         w = self.width_for(text if lines is None else "\n".join(lines),
                            len(title) + 8, sum(max(6, len(b)) + 4 for b in buttons) + 4)
         body = wrap(text, w - 4) if lines is None else [l[:w - 4] for l in lines]
-        rows = min(len(body), 14)
+        rows = min(len(body), 15)
         h = rows + 5
         top, focus = 0, default + 1
         hint = H_MSG + (", arrows scroll" if len(body) > rows else "")
@@ -683,7 +689,7 @@ class Admin:
                      ("Web names", g["settings"].get("web.hosts") or "(any)"),
                      ("Idle time", length_text(int(e.get("presence.idle") or 1800)) + " until a player is idle")]
             items += self.count_items(g, ["players.online_max"])
-            tag = await ui.menu("Server", "", items, sel)
+            tag = await ui.menu("Server", TERMS_NUDGE if g.get("terms_missing") else "", items, sel)
             if tag is None:
                 return
             sel = [t for t, _ in items].index(tag)
@@ -1150,6 +1156,8 @@ class Admin:
             signin, _, signup = r["auth"].partition("+")
             lines = ["Server        %s (sign-in: %s, sign-up: %s)" % (r["name"], signin, signup),
                      "Up for        %s" % fmt_secs(r["uptime"]),
+                     *(["Notice        " + l if i == 0 else " " * 14 + l
+                        for i, l in enumerate(wrap(TERMS_NUDGE, 50))] if r.get("terms_missing") else []),
                      "Connections   %d to the core, %d admin" % (r["connections"], r["admin_connections"]),
                      "Players       %d accounts, %d online" % (r["players"], r["online"]),
                      "Tables        %d open, %d playing, %d finished" % (t["open"], t["playing"], t["done"]),

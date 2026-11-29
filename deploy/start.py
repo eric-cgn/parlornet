@@ -48,8 +48,8 @@ Environment (all optional):
     PARLOR_SITE        the operator's site directory, mounted read-only (/run/parlornet/site, where
                        install.sh mounts PARLOR_SITE_DIR). All of its files are optional. motd.txt is the
                        message of the day until the admin panel sets one, and the web extension (--site) shows
-                       welcome.htm on the welcome page and serves pages/<name>.htm at /<name>.htm
-                       (deploy/README.md, A site of your own)
+                       welcome.htm on the welcome page and serves pages/<name>.htm at /<name>.htm,
+                       pages/terms.htm being the terms and privacy page (deploy/README.md, A site of your own)
     PARLOR_CONTRIBUTE_URL  the address that {contribute} stands for until the admin panel sets one
                        (https://github.com/eric-cgn/parlornet; empty: the message of the day leaves out its
                        line). The web extension gets the value it has at start (--contribute-url)

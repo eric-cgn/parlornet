@@ -136,6 +136,48 @@ class Declarations(unittest.IsolatedAsyncioTestCase):
         self.srv.set_setting("site.docs_url", None)
         self.assertEqual((await self.prl())[0], "DOC " + DOCS_URL)
 
+    async def test_terms_page(self):
+        """TRM (extension channel only): the web extension says it serves the terms and privacy page. PRL then
+        has a TRM line with its address in the web site's, and terms_page_missing() is False, for as long as
+        the connection is open."""
+        self.assertTrue(self.srv.terms_page_missing())
+        web = await self.ext("web")
+        self.assertEqual((await web.req("PRO HTTP 6500 HTTP and HTML 3.2"))[1], "OK")
+        self.assertFalse([l for l in await self.prl() if l.startswith("TRM")])
+        self.assertEqual((await web.req("TRM"))[1], "OK")
+        self.assertFalse(self.srv.terms_page_missing())
+        self.assertIn("TRM http://test:6500/terms.htm", await self.prl())
+        self.assertIn("TRM http://test:6500/terms.htm", await self.public("PRL"))     # before signing in
+        self.assertEqual((await web.req("TRM"))[1], "OK")                             # sent again: still one
+        self.assertEqual(len([l for l in await self.prl() if l.startswith("TRM")]), 1)
+        self.srv.set_setting("web.public_url", "https://games.example.org")
+        self.assertIn("TRM https://games.example.org/terms.htm", await self.prl())
+        self.srv.set_setting("web.public_url", "https://games.example.org/")
+        self.assertIn("TRM https://games.example.org/terms.htm", await self.prl())
+        self.assertTrue((await self.public("TRM"))[0].startswith("ERR NOTFRONTEND"))
+        web.close()
+        for _ in range(50):
+            if self.srv.terms_page_missing():
+                break
+            await asyncio.sleep(0.05)
+        self.assertTrue(self.srv.terms_page_missing())
+        self.assertFalse([l for l in await self.prl() if l.startswith("TRM")])
+
+    async def test_keep_declared_says_terms(self):
+        """The extension's side: keep_declared with terms=True sends TRM after its protocols."""
+        task = asyncio.ensure_future(declare.keep_declared(
+            "127.0.0.1", self.fe.sockets[0].getsockname()[1], [("HTTP", 6500, "HTTP", "")],
+            os.path.join(self.keys, "web.key"), every=0.2, retry=0.1, terms=True))
+        try:
+            for _ in range(100):
+                if not self.srv.terms_page_missing():
+                    break
+                await asyncio.sleep(0.05)
+            self.assertFalse(self.srv.terms_page_missing())
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def test_keep_declared(self):
         """The extension's side (adapters/declare.py): it declares, and the core lists it while it runs."""
         task = asyncio.ensure_future(declare.keep_declared(
