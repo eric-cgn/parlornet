@@ -33,8 +33,8 @@ It speaks plain HTTP and is meant to sit behind a reverse proxy that terminates 
   the host and port of the Host header, as a page loaded straight from this port does.
 - --web-url (the setting web.public_url, PARLOR_WEB_URL, the same one the web extension reads) is the web
   site's own address, such as https://games.example.org/. With it, every address that this extension gives
-  a player for the plain web pages is that address plus the page, with no port. Without it, they are the
-  host name and the port that the web extension declared to the core.
+  a player for the plain web pages, the terms page included, is that address plus the page, with no port.
+  Without it, they are the host name and the port that the web extension declared to the core.
 - --proxies (play.proxies, PARLOR_PLAY_PROXIES) lists the proxies' addresses or networks. For a request from
   one of them, the client is the last address in X-Forwarded-For that is not a proxy (SRC to the core, and
   the per-address limits), and X-Forwarded-Proto says whether the browser came over https. From any other
@@ -107,6 +107,7 @@ WEB_KEY = "HTTP"            # the web extension's protocol key (web.PROTOCOL)
 CLASSIC_META = '<meta name="pn-classic" content="">'      # in index.html: the classic pages' address goes here
 PUSH_META = '<meta name="pn-push" content="">'            # ... and the VAPID public key, while push is on
 TERMS_META = '<meta name="pn-terms" content="%s">'       # added after CLASSIC_META while the site has a terms page
+TERMS_PAGE = "terms.htm"                                 # the terms page's place on the web site (parlord.core.TERMS_PATH)
 CLASSIC_LINKS = ("welcome.htm",)                         # index.html's links to them (href="/welcome.htm")
 REASONS = {101: "Switching Protocols", 200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden",
            404: "Not Found", 405: "Method Not Allowed", 426: "Upgrade Required", 503: "Service Unavailable"}
@@ -335,8 +336,9 @@ class Play:
     async def index(self, req, data):
         """index.html with the classic pages' address in its meta tag and its links, and the push key."""
         base = await self.classic(req)
+        terms = self.web + TERMS_PAGE if self.web and self.terms_url else self.terms_url     # no port with --web-url
         text = data.decode("utf-8").replace(CLASSIC_META, '<meta name="pn-classic" content="%s">' % html.escape(base)
-                                            + (("\n" + TERMS_META % self.terms_url) if self.terms_url else ""))
+                                            + (("\n" + TERMS_META % html.escape(terms)) if terms else ""))
         text = text.replace(PUSH_META, '<meta name="pn-push" content="%s">' % self.push.public)
         if base:
             for page in CLASSIC_LINKS:
