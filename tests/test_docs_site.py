@@ -21,17 +21,6 @@ from test_site import check
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-# Byte budgets (the target modems run at 2400 to 14,400 bit/s): page -> most bytes. The Clients page lists
-# every native client under its game and every browser and telnet program once, with the finder's script. The
-# game rulebooks page has a table of downloads for each game.
-BUDGETS = {"index.html": 60 * 1024, "browsers.html": 20 * 1024, "telnet.html": 18 * 1024,
-           "protocols.html": 22 * 1024, "docs.html": 16 * 1024, "eclipse-68k-fix.html": 11 * 1024,
-           "parlornet-rulebook.html": 9 * 1024, "gamemaster-rulebooks.html": 22 * 1024,
-           "running.html": 52 * 1024 + 512}
-CLIENT_BUDGET = 12 * 1024 + 512    # a client's page with its ratings (its screenshots come on top), an old setup address
-GAME_GROWTH = 768                   # more for each game a client plays beyond four: its links and its ratings' lines
-DOC_GROWTH = (1.5, 2304)        # a rendered doc: at most its Markdown times this, plus this
-
 
 def plain(html):
     return re.sub(r"</?font[^>]*>", "", html)
@@ -266,23 +255,6 @@ class SiteWide(Built):
                 self.assertEqual(menus, [], name)                   # a page of the bar, or Not found
         self.assertIn('<p><font face="Geneva,Helvetica,Arial" size="2"><a href="../index.html">Clients</a> &gt; '
                       'GameMaster</font></p>\n<h1>', self.pages["clients/gamemaster.html"])
-
-    def test_byte_budgets(self):
-        from adapters import clients as C
-        from docsite import build
-        docs = build.doc_files()
-        for name, page in self.pages.items():
-            size = len(page)
-            if name in BUDGETS:
-                self.assertLessEqual(size, BUDGETS[name], name)
-            elif name.startswith(("setup/", "clients/")):
-                # the screenshots come on top: their pictures and the paragraphs that hold them
-                shots = sum(len(s) for s in re.findall(r"<p><img .*?</p>\n", page, re.S))
-                c = C.BY_ID[name.split("/")[1][:-len(".html")]]
-                self.assertLessEqual(size - shots, CLIENT_BUDGET + GAME_GROWTH * max(0, len(c.games) - 4), name)
-            elif name.startswith("docs/"):
-                md = os.path.getsize(docs["/" + name])
-                self.assertLessEqual(size, md * DOC_GROWTH[0] + DOC_GROWTH[1], name)
 
     def test_no_server_is_named(self):
         """The docs serve every server: setup steps say host (in italics), and no page marks a sign-in

@@ -687,6 +687,18 @@ class Client(unittest.TestCase):
         self.assertIn('<meta name="pn-classic" content="http://10.0.0.5:8080/parlor/">', body)
         self.assertIn('href="http://10.0.0.5:8080/parlor/welcome.htm"', body)
 
+    def test_terms_page_at_the_web_url(self):
+        """The terms page's link is the web address plus terms.htm, whatever address the core's TRM line gave;
+        without the web address it is the core's."""
+        import asyncio
+        page = open(os.path.join(play_files.use(), "index.html"), "rb").read()
+        for web, want in (("https://games.example.org/", "https://games.example.org/terms.htm"),
+                          ("", "http://parlornet:6500/terms.htm")):
+            p = P.Play("127.0.0.1", 1, key_file="unused", web=web)
+            p.web_port, p.prl_when, p.terms_url = 6500, time.time(), "http://parlornet:6500/terms.htm"
+            body = asyncio.run(p.index({"headers": {"host": "parlornet.org:6513"}}, page)).decode()
+            self.assertIn('<meta name="pn-terms" content="%s">' % want, body)
+
     def test_plain_pages_without_the_web_url(self):
         """Without it, the address is the host and the port the web extension declared, as before."""
         body = self.classic_index("")
@@ -926,38 +938,79 @@ class WebAndPlay(unittest.TestCase):
 
 
 class PlainPagesAtTheWebUrl(unittest.TestCase):
-    """The core, the web extension and a Play extension that has the web site's address (--web-url): Play's page
-    names that address for the plain pages, with no port, though the web extension is at a port of its own."""
+    """The core, a web extension with a terms page and a Play extension that has the web site's address
+    (--web-url) and its own (--public-url), both behind a proxy. The core has no web.public_url, so its TRM line
+    names the web extension's port. Nothing Play sends a browser shows a port: not its page, its meta tags and
+    links, its headers, its files or its errors."""
 
     @classmethod
     def setUpClass(cls):
         cls.core, cls.fe, cls.web_port, cls.play_port = free_port(), free_port(), free_port(), free_port()
         cls.keys = make_keys("web", "play")
         cls.procs = procs.owned(cls)
+        cls.site = tempfile.mkdtemp(prefix="pnsite")
+        os.makedirs(os.path.join(cls.site, "pages"))
+        with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
+            f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
         cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password"))
         cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web"),
-                               "--public-url", "https://games.example.org/"))
+                               "--public-url", "https://games.example.org/", "--site", cls.site))
         cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play"),
+                               "--public-url", "https://games.example.org/play/",
                                "--web-url", "https://games.example.org/"))
 
     @classmethod
     def tearDownClass(cls):
         kill_all(cls.procs)
+        shutil.rmtree(cls.site, True)
 
-    def test_index(self):
-        want = '<meta name="pn-classic" content="https://games.example.org/">'
+    def get(self, path, method="GET"):
+        """A request as the proxy passes it (the Host without a port) -> the whole reply, head and body."""
+        s = socket.create_connection(("127.0.0.1", self.play_port), timeout=5)
+        try:
+            s.sendall(("%s %s HTTP/1.1\r\nHost: games.example.org\r\nConnection: close\r\n\r\n"
+                       % (method, path)).encode())
+            data = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    return data.decode("latin-1")
+                data += chunk
+        finally:
+            s.close()
+
+    def index(self):
+        want = '<meta name="pn-terms" content="https://games.example.org/terms.htm">'
         deadline = time.time() + 40
         while True:
-            c = http.client.HTTPConnection("127.0.0.1", self.play_port, timeout=5)
-            c.request("GET", "/play/", headers={"Host": "parlornet.org:6513"})
-            body = c.getresponse().read().decode()
+            body = self.get("/play/")
             if want in body or time.time() > deadline:
-                break
+                return body
             time.sleep(1)
-        self.assertIn(want, body)
+
+    def test_index(self):
+        body = self.index()
+        self.assertIn('<meta name="pn-classic" content="https://games.example.org/">', body)
+        self.assertIn('<meta name="pn-terms" content="https://games.example.org/terms.htm">', body)
         self.assertEqual(body.count('href="https://games.example.org/welcome.htm"'), 2)    # no-WebGL and no-script
         self.assertNotIn(str(self.web_port), body)
         self.assertNotIn(":65", body)
+
+    def test_nothing_Play_sends_shows_a_port(self):
+        self.index()                    # the web extension has declared itself
+        shown = []
+        for path in ("/", "/play", "/play/", "/play/index.html", "/play/play.js", "/play/play.css", "/play/sw.js",
+                     "/play/manifest.webmanifest", "/play/icon.svg", "/play/palette.json", "/play/nothing.js",
+                     "/play/ws", "/play/session", "/play/push", "/welcome.htm", "/play/../playserver.py"):
+            for method in ("GET", "HEAD"):
+                reply = self.get(path, method)
+                shown.append((path, reply))
+                self.assertTrue(reply.startswith("HTTP/1.1 "), (path, reply[:80]))
+                for ports in (self.web_port, self.play_port, 6500, 6513):
+                    self.assertNotRegex(reply, r"(?::|port ?)%d\b" % ports, (path, ports))
+                self.assertNotRegex(reply, r"https?://[^/\s\"'<>]*:\d+", path)      # no address names any port
+        self.assertEqual(self.get("/").split("\r\n")[0], "HTTP/1.1 302 Found")
+        self.assertIn("Location: https://games.example.org/play/\r\n", dict(shown)["/"])
 
 
 class SharedPrefs(unittest.TestCase):

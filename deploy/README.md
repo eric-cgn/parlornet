@@ -117,7 +117,7 @@ PARLOR_WEB_PROXIES=172.30.4.1
 
 `PARLOR_WEB_URL` (`web.public_url`) is the site's own address. With it set, every page answered without a query names its address there as canonical, in a `Link: <...>; rel="canonical"` header. The copies at port 6500, on plain http and under other names then all count as one page. The site's address `/` is the welcome page itself, not a redirect to it.
 
-Players are shown this address, with no port, for the plain web pages in the sign-in mail and in ParlorNet Play.
+Players are shown this address, with no port, for the plain web pages in the sign-in mail and in ParlorNet Play, which also uses it for the terms page's link. Give the same value to the Play extension wherever it runs.
 
 Do not add `Strict-Transport-Security` on this name. Browsers would apply it to every port, including the 1997-style pages on 6500, which stay plain HTTP for the old computers they serve. Certbot renews the certificate on its own timer.
 
