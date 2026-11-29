@@ -687,6 +687,15 @@ class Client(unittest.TestCase):
         self.assertIn('<meta name="pn-classic" content="http://10.0.0.5:8080/parlor/">', body)
         self.assertIn('href="http://10.0.0.5:8080/parlor/welcome.htm"', body)
 
+    def test_plain_pages_from_the_core_line(self):
+        """Without --web-url, the address from PRL's WEB line does the same, and --web-url wins when both are set."""
+        import asyncio
+        for web, line, want in (("", "https://games.example.org/", "https://games.example.org/"),
+                                ("https://own.example.org/", "https://games.example.org/", "https://own.example.org/")):
+            p = P.Play("127.0.0.1", 1, key_file="unused", web=web)
+            p.web_port, p.prl_web, p.prl_when = 6500, line, time.time()
+            self.assertEqual(asyncio.run(p.classic({"headers": {"host": "parlornet.org:6513"}})), want)
+
     def test_plain_pages_without_the_web_url(self):
         """Without it, the address is the host and the port the web extension declared, as before."""
         body = self.classic_index("")
@@ -958,6 +967,40 @@ class PlainPagesAtTheWebUrl(unittest.TestCase):
         self.assertEqual(body.count('href="https://games.example.org/welcome.htm"'), 2)    # no-WebGL and no-script
         self.assertNotIn(str(self.web_port), body)
         self.assertNotIn(":65", body)
+
+
+class PlainPagesFromTheCore(unittest.TestCase):
+    """Only the core has the web site's address (PARLOR_WEB_URL); the web extension and Play have no flag for it.
+    Play learns it from the core's WEB line in PRL, so its page names it for the plain pages, with no port."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.core, cls.fe, cls.web_port, cls.play_port = free_port(), free_port(), free_port(), free_port()
+        cls.keys = make_keys("web", "play")
+        cls.procs = procs.owned(cls)
+        env = dict(os.environ, PARLOR_WEB_URL="https://games.example.org/")
+        cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password", env=env))
+        cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web"), env=env))
+        cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play"),
+                               env={k: v for k, v in os.environ.items() if k != "PARLOR_WEB_URL"}))
+
+    @classmethod
+    def tearDownClass(cls):
+        kill_all(cls.procs)
+
+    def test_index(self):
+        want = '<meta name="pn-classic" content="https://games.example.org/">'
+        deadline = time.time() + 40
+        while True:
+            c = http.client.HTTPConnection("127.0.0.1", self.play_port, timeout=5)
+            c.request("GET", "/play/", headers={"Host": "parlornet.org:6513"})
+            body = c.getresponse().read().decode()
+            if want in body or time.time() > deadline:
+                break
+            time.sleep(1)
+        self.assertIn(want, body)
+        self.assertEqual(body.count('href="https://games.example.org/welcome.htm"'), 2)
+        self.assertNotIn(str(self.web_port), body)
 
 
 class SharedPrefs(unittest.TestCase):

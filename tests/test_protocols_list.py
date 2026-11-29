@@ -69,6 +69,63 @@ class Declarations(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final, "OK")
         return data
 
+    async def declare_web(self):
+        """The web extension, on a channel of its own, declares HTTP and Telnet; -> that connection."""
+        web = await self.ext("web")
+        self.assertEqual((await web.req("PRO HTTP 6500 HTTP and HTML 3.2"))[1], "OK")
+        self.assertEqual((await web.req("PRO TELNET 6502 Telnet"))[1], "OK")
+        return web
+
+    async def test_the_web_line_is_the_web_address_when_one_is_set(self):
+        """PRL has WEB url, after DOC and before TRM, from web.public_url (the setting, else PARLOR_WEB_URL),
+        ending with a slash, while the web runs. Without the setting, or without the web, it has none."""
+        from unittest import mock
+        web = await self.declare_web()
+        self.assertEqual(await web.req("TRM"), ([], "OK"))
+        self.assertFalse([l for l in await self.prl() if l.startswith("WEB ")])
+        self.srv.settings["web.public_url"] = "https://games.example.org"
+        got = await self.prl()
+        self.assertEqual(got[:3], ["DOC " + DOCS_URL, "WEB https://games.example.org/",
+                                   "TRM https://games.example.org/terms.htm"])
+        self.assertEqual(await self.public("PRL"), got + ["OK"])               # on the public port too
+        self.srv.settings["web.public_url"] = ""
+        with mock.patch.dict(os.environ, {"PARLOR_WEB_URL": "http://games.example.org:8080/play"}):
+            self.assertIn("WEB http://games.example.org:8080/play/", await self.prl())
+        self.srv.settings["web.public_url"] = "https://games.example.org/" + "x" * 80
+        self.assertFalse([l for l in await self.prl() if l.startswith("WEB ")])    # too long for the line
+        self.srv.settings["web.public_url"] = "https://games.example.org/"
+        web.close()
+        self.held.remove(web)
+        for _ in range(50):
+            if not [l for l in await self.prl() if l.startswith("WEB ")]:
+                break
+            await asyncio.sleep(0.1)
+        self.assertFalse([l for l in await self.prl() if l.startswith("WEB ")])    # the web left: no address
+
+    async def test_fibs_and_outland_name_the_web_address_without_the_port(self):
+        """Where else to play, as FIBS and Outland say it in their refusals and invitations, is the WEB line's
+        address when PRL has one, and with it no :6500. Without one, it is the name and the HTTP port."""
+        from adapters import fibs, outland
+        from adapters.common import Where
+        web = await self.declare_web()
+        for mod in (fibs, outland):
+            self.assertIsInstance(mod.WHERE, Where)
+            mod.WHERE.at = 0.0
+            await mod.WHERE.update(web)
+            self.assertEqual(mod.WHERE.text, "on the web (http://test:6500/) or by telnet (test port 6502)")
+            self.assertIn("Make one on the web (http://test:6500/, New account) or by telnet",
+                          "Make one %s, then sign in." % mod.WHERE.new_text)
+        self.srv.settings["web.public_url"] = "https://games.example.org/"
+        for mod in (fibs, outland):
+            mod.WHERE.at = 0.0
+            await mod.WHERE.update(web)
+            self.assertEqual(mod.WHERE.text, "on the web (https://games.example.org/) or by telnet (test port 6502)")
+            self.assertEqual(mod.WHERE.new_text, "on the web (https://games.example.org/, New account) or by "
+                                                 "telnet (test port 6502, log in as new)")
+            for text in (mod.WHERE.text, mod.WHERE.new_text):
+                self.assertNotIn(":6500", text)
+                self.assertNotIn("6500", text)
+
     async def test_declare_list_and_leave(self):
         port = self.srv.public_port
         self.assertEqual(await self.prl(), ["DOC " + DOCS_URL, "PRO PARLORNET/1 %d ParlorNet protocol (PARLORNET/1)" % port,

@@ -188,6 +188,12 @@ class Wording(unittest.TestCase):
                          "on the web (http://games.example.org/, New account) or by telnet (games.example.org "
                          "port 23, log in as new)")
         self.assertEqual(Where.words("games.example.org", {}), "on the web or by telnet")
+        self.assertEqual(Where.words("games.example.org", {"HTTP": 6500, "TELNET": 6502}, web_url="https://games.example.org/"),
+                         "on the web (https://games.example.org/) or by telnet (games.example.org port 6502)")
+        self.assertEqual(Where.words("games.example.org", {"HTTP": 6500}, True, "https://games.example.org/"),
+                         "on the web (https://games.example.org/, New account)")
+        self.assertEqual(Where.words("games.example.org", {"TELNET": 6502}, web_url="https://games.example.org/"),
+                         "by telnet (games.example.org port 6502)")            # no web extension: no web way
         self.assertEqual(Where().text, "on the web or by telnet")
 
     def test_the_host_for_a_browser_that_sends_none(self):

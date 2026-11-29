@@ -32,9 +32,10 @@ It speaks plain HTTP and is meant to sit behind a reverse proxy that terminates 
   when it is https, and the port declared to the core is that URL's port. Without it, the Origin must name
   the host and port of the Host header, as a page loaded straight from this port does.
 - --web-url (the setting web.public_url, PARLOR_WEB_URL, the same one the web extension reads) is the web
-  site's own address, such as https://games.example.org/. With it, every address that this extension gives
-  a player for the plain web pages is that address plus the page, with no port. Without it, they are the
-  host name and the port that the web extension declared to the core.
+  site's own address, such as https://games.example.org/. Without it, the core's WEB line in PRL gives the same
+  address when the core has the setting. With either, every address that this extension gives a player for
+  the plain web pages is that address plus the page, with no port. With neither, it is the host name and the
+  port that the web extension declared to the core.
 - --proxies (play.proxies, PARLOR_PLAY_PROXIES) lists the proxies' addresses or networks. For a request from
   one of them, the client is the last address in X-Forwarded-For that is not a proxy (SRC to the core, and
   the per-address limits), and X-Forwarded-Proto says whether the browser came over https. From any other
@@ -65,7 +66,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from parlord.accounts import proxy_list, trusted_proxy
 
-from .common import CoreClient, CoreError, addr_key, forwarded_client, keepalive, peer_addr, terms_of
+from .common import CoreClient, CoreError, addr_key, forwarded_client, keepalive, peer_addr, terms_of, web_of
 from . import declare
 from . import palette as PAL
 from . import playpush
@@ -210,6 +211,7 @@ class Play:
         self.good = {}              # SHA-256 of a session id that resumed here -> when it last did
         self.bridge = wsbridge.Bridge(self)
         self.web_port, self.prl_when = None, 0.0     # the web extension's port, from PRL; when it was asked
+        self.prl_web = ""           # the web site's own address, from PRL's WEB line ("" without one)
         self.terms_url = ""         # the terms and privacy page's address, from PRL ("" without one)
         self.push = playpush.Push(self, data_dir, push_contact, push_hosts)
 
@@ -307,7 +309,7 @@ class Play:
     # ---- the classic pages ----------------------------------------------------------------------------
     async def classic(self, req):
         """The classic pages' address while the web extension runs, else "". It is the web site's own address
-        (web.public_url) when that is set. Otherwise it is http://host:port/, with the Play URL's host or the
+        (web.public_url) when that is set: --web-url, else the core's WEB line. Otherwise it is http://host:port/, with the Play URL's host or the
         Host header's name and the port the web extension declared."""
         if time.time() - self.prl_when > PRL_SECS:
             self.prl_when = time.time()
@@ -322,10 +324,11 @@ class Play:
                     self.web_port = next((int(f[2]) for f in rows if len(f) > 2 and f[0] == "PRO" and f[1] == WEB_KEY
                                           and f[2].isdigit()), None)
                     self.terms_url = terms_of(data)
+                    self.prl_web = web_of(data)
             except (OSError, asyncio.TimeoutError, CoreError):
                 pass
-        if self.web_port and self.web:
-            return self.web
+        if self.web_port and (self.web or self.prl_web):
+            return self.web or self.prl_web
         host = urlsplit(self.url).netloc if self.url else req["headers"].get("host", "").strip().lower()
         if not self.web_port or len(host) > 260 or not HOST_RE.match(host):
             return ""

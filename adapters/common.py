@@ -618,6 +618,12 @@ def agreement_of(prl_lines):
     return from_token(next((l[4:].strip() for l in prl_lines if l.startswith("AGR ")), ""))
 
 
+def web_of(prl_lines):
+    """PRL's lines -> the web site's own address (its WEB line, present when the operator set web.public_url
+    and the web runs), or ""."""
+    return next((l[4:].strip() for l in prl_lines if l.startswith("WEB ")), "")
+
+
 def terms_of(prl_lines):
     """PRL's lines -> the address of the site's terms and privacy page (its TRM line), or ""."""
     return next((l[4:].strip() for l in prl_lines if l.startswith("TRM ")), "")
@@ -626,22 +632,24 @@ def terms_of(prl_lines):
 class Where:
     """Where else a player can sign up, sign in or play, in words, for an extension's messages: the web site and
     telnet, at the server's name and at the ports their extensions declared to the core (PRL), such as "on the
-    web (http://games.example.org:6500/) or by telnet (games.example.org port 6502)". update() reads them on a
-    connection the extension has open, at most once a minute. A way the core does not list is left out, and
-    with neither the text is "on the web or by telnet"."""
+    web (http://games.example.org:6500/) or by telnet (games.example.org port 6502)". When PRL has a WEB line, the
+    web way is that address and shows no port. update() reads them on a connection the extension has open, at
+    most once a minute. A way the core does not list is left out, and with neither the text is "on the web or
+    by telnet"."""
     PLAIN = "on the web or by telnet"
 
     def __init__(self):
         self.text, self.new_text, self.at = self.PLAIN, self.PLAIN, 0.0
 
     @staticmethod
-    def words(name, ports, new=False):
-        """The text for the server's name and its ports {key: port}; new: with how to make an account on each."""
+    def words(name, ports, new=False, web_url=""):
+        """The text for the server's name and its ports {key: port}; new: with how to make an account on each;
+        web_url: the web site's own address (PRL's WEB line), used in place of the name and the HTTP port."""
         web, tel = ports.get("HTTP"), ports.get("TELNET")
         ways = []
         if web:
-            ways.append("on the web (http://%s%s/%s)" % (name, "" if web == 80 else ":%d" % web,
-                                                         ", New account" if new else ""))
+            where = web_url or "http://%s%s/" % (name, "" if web == 80 else ":%d" % web)
+            ways.append("on the web (%s%s)" % (where, ", New account" if new else ""))
         if tel:
             ways.append("by telnet (%s port %d%s)" % (name, tel, ", log in as new" if new else ""))
         return " or ".join(ways) or Where.PLAIN
@@ -661,7 +669,8 @@ class Where:
             if f[0] == "PRO" and len(f) >= 3 and f[2].isdigit():
                 ports.setdefault(f[1], int(f[2]))
         name = (core.greeting.split() + ["", ""])[1] or "localhost"
-        self.text, self.new_text = self.words(name, ports), self.words(name, ports, True)
+        web_url = web_of(data)
+        self.text, self.new_text = self.words(name, ports, web_url=web_url), self.words(name, ports, True, web_url)
 
 
 CHAT_WORDS = frozenset(("tell", "tellx", "say", "shout", "whisper", "kibitz", "message", "wall"))

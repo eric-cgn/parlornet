@@ -608,7 +608,7 @@ class Server:
         out = []
         for key, port, _, _ in self.protocol_list():
             if key == "HTTP":
-                web = self.site_values().get("web") or "http://%s%s/" % (self.name, "" if port == 80 else ":%d" % port)
+                web = self.web_url() or "http://%s%s/" % (self.name, "" if port == 80 else ":%d" % port)
                 out.append("on the web at " + web)
             elif key == "TELNET":
                 out.append("by telnet to %s port %d" % (self.name, port))
@@ -1900,6 +1900,17 @@ class Server:
         can a summary for the operator."""
         return not self.terms
 
+    def web_url(self):
+        """The web site's own address for PRL's WEB line: web.public_url (the setting, else PARLOR_WEB_URL),
+        ending with /, while a web extension runs (HTTP is in the protocols). "" when it is not set, is not
+        usable, is too long for the line, or the web extension is not up. Without it, a client builds the
+        address from the server's name and the HTTP port that PRL lists."""
+        if not any(key == "HTTP" for key, _, _, _ in self.protocol_list()):
+            return ""
+        url = sitetext.usable_url(self.settings.get("web.public_url") or os.environ.get("PARLOR_WEB_URL", ""))
+        url = url if url.endswith("/") else url + "/" if url else ""
+        return url if len("WEB " + url) <= MAXLINE - 2 else ""
+
     def terms_url(self):
         """The terms and privacy page's address, in the web site's address (the {web} placeholder), or "" when
         no extension serves the page or the web site has no address."""
@@ -1909,11 +1920,13 @@ class Server:
 
     async def cmd_prl(self, sess, args, line):
         """The protocols this server speaks now: DOC url (the documentation site, unless the operator cleared
-        it), TRM url (the terms and privacy page, while the server has one), AGR age,terms (while sign-up asks the
+        it), WEB url (the web site's own address, when the operator set one and the web runs), TRM url (the terms and privacy page, while the server has one), AGR age,terms (while sign-up asks the
         agreement question), then PRO key port name and PRD
         key text for each, then OK. Allowed before signing in."""
         url = self.docs_url()
         out = ["DOC " + url] if url else []
+        if self.web_url():
+            out.append("WEB " + self.web_url())
         if self.terms_url():
             out.append("TRM " + self.terms_url())
         ag = self.accounts.agreement()
