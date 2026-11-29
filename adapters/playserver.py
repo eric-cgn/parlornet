@@ -4,9 +4,12 @@ Either runs without the other.
 
 It answers under /play/ only:
 
-- the client's files from adapters/play/, as they are, /play/palette.json (the Grid Words presets,
-  adapters/palette.py) and /play/rummytile-colours.json (the Rummy Tile presets, adapters/rtpalette.py),
-  each with a Content-Security-Policy that allows only this site's own files and its WebSocket;
+- the client's files, as they are: a release of eric-cgn/parlornet-opengl, which adapters/play.json pins with
+  each file's SHA-256 and tools/fetch_play.py fetches into a folder (--files, PARLOR_PLAY_FILES, by default
+  build/play); then /play/palette.json (the Grid Words presets, adapters/palette.py) and
+  /play/rummytile-colours.json (the Rummy Tile presets, adapters/rtpalette.py). Each comes with a
+  Content-Security-Policy that allows only this site's own files, its WebSocket and the program's
+  WebAssembly;
 - /play/ws, PARLORNET/1 over a WebSocket (adapters/wsbridge.py; docs/protocol.md, WebSocket);
 - index.html names the classic pages (the web extension's) by their full address, http://<this host>:<the
   port the web extension declared>/, since they are another site now; while the web extension does not run
@@ -41,7 +44,7 @@ directory (--data, PARLOR_PLAY_DATA) for the subscriptions and the VAPID key; wi
 
     python3 -m adapters.playserver --core 127.0.0.1:6590 --key /data/frontends/play.key --port 6513 \\
         --host 0.0.0.0 --public-url https://games.example.org/play/ --proxies 172.30.4.1 --data /data/play \\
-        --push-contact mailto:operator@example.org
+        --push-contact mailto:operator@example.org --files /app/play
 """
 import argparse
 import asyncio
@@ -65,13 +68,15 @@ from . import wsbridge
 # The protocol this extension serves, declared to the core (adapters/declare.py): key, name, description.
 PROTOCOL = ("HTTPS", "ParlorNet Play", "The modern client for today's browsers and phones")
 
-DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "play")
-FILE_RE = re.compile(r"^/play/([a-z0-9][a-z0-9-]{0,40}\.(?:html|js|css|svg|png|ico|webmanifest))\Z")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIR = os.environ.get("PARLOR_PLAY_FILES") or os.path.join(ROOT, "build", "play")    # --files
+FILE_RE = re.compile(r"^/play/([a-z0-9][a-z0-9-]{0,40}\.(?:html|js|css|svg|png|ico|webmanifest|wasm))\Z")
 TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
          "css": "text/css; charset=utf-8", "svg": "image/svg+xml", "png": "image/png", "ico": "image/x-icon",
-         "webmanifest": "application/manifest+json"}
-# The pages of /play/ load nothing from anywhere else: their own scripts, styles and images, and the WebSocket.
-HEADERS = ("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; "
+         "webmanifest": "application/manifest+json", "wasm": "application/wasm"}
+# The pages of /play/ load nothing from anywhere else: their own scripts, styles and images, the program's
+# WebAssembly (which script-src allows to be compiled with 'wasm-unsafe-eval') and the WebSocket.
+HEADERS = ("Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; "
            "img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; "
            "base-uri 'none'; form-action 'none'\r\nX-Content-Type-Options: nosniff\r\n"
            "Referrer-Policy: no-referrer\r\n")
@@ -303,7 +308,7 @@ class Play:
         return "http://%s:%d/" % (name, self.web_port)
 
     async def index(self, req, data):
-        """index.html with the classic pages' address in its meta tag and its links."""
+        """index.html with the classic pages' address in its meta tag and its links, and the push key."""
         base = await self.classic(req)
         text = data.decode("utf-8").replace(CLASSIC_META, '<meta name="pn-classic" content="%s">' % base
                                             + (("\n" + TERMS_META % self.terms_url) if self.terms_url else ""))
@@ -490,6 +495,8 @@ def parse_args(argv=None):
     ap.add_argument("--proxies", default=os.environ.get("PARLOR_PLAY_PROXIES", ""),
                     help="play.proxies: comma-separated addresses or networks of the reverse proxies whose "
                          "X-Forwarded-For and X-Forwarded-Proto are believed")
+    ap.add_argument("--files", default=DIR,
+                    help="the folder of ParlorNet Play's files, as tools/fetch_play.py fetches them (PARLOR_PLAY_FILES)")
     ap.add_argument("--data", default=os.environ.get("PARLOR_PLAY_DATA", ""),
                     help="this extension's own directory: push subscriptions and the VAPID key")
     ap.add_argument("--push-contact", default=os.environ.get("PARLOR_PLAY_PUSH_CONTACT", ""),
@@ -522,6 +529,8 @@ def parse_args(argv=None):
 if __name__ == "__main__":
     from adapters import playserver as _play
     try:
-        asyncio.run(_play.serve(_play.parse_args()))
+        _args = _play.parse_args()
+        _play.DIR = _args.files
+        asyncio.run(_play.serve(_args))
     except KeyboardInterrupt:
         pass

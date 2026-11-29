@@ -1392,7 +1392,6 @@ LOBBY_HELP = [         # the lobby's one page of help, on the full screen
     "/watch take a table, and /close closes your open tables. /who, /tables,",
     "/top, /score, /motd, /time and /activity tell you things. /password,",
     "/machine and /keys change your settings. /tutorial teaches the keys.",
-    "/report tells the operator about a problem. /ignore NAME hides a player.",
     "",
     "Signing out",
     "/quit signs you out, after asking first. Your games go on without you.",
@@ -1415,7 +1414,6 @@ PLAIN_LOBBY_HELP = [   # plain mode's: in the lobby every line is a command, and
     "/motd shows the message of the day, and /time the time signed in.",
     "/activity shows the latest turns, and /machine sets your machine.",
     "/password changes your password, and /list shows the tables again.",
-    "/report tells the operator about a problem. /ignore NAME hides a player.",
     "/quit signs you out, after asking first. Your games go on without you.",
     "In the lobby the slash may be left off.",
 ]
@@ -2221,10 +2219,6 @@ class GameBase:
         "invite": "/invite brings a player to this table, and /invite bot brings in the bot.",
         "uninvite": "/uninvite takes back an invitation you sent.",
         "note": "/note shows the table's notes, and /note with words adds one.",
-        "report": "/report tells the operator about a player or a problem. Nobody else sees it.",
-        "ignore": "/ignore NAME hides a player's chat from you, and /unignore NAME brings it back.",
-        "unignore": "/unignore NAME shows a player's chat again.",
-        "ignored": "/ignored lists the players you ignore.",
         "time": "/time shows the time signed in and the server's time.",
         "who": "/who lists who is online, and /who with a name shows one player.",
         "list": "/list shows your games and the open tables.",
@@ -2240,7 +2234,7 @@ class GameBase:
     HELP_KEYS = []
     HELP_COMMANDS = []
     HELP_REFERENCE = []
-    EVERY_TABLE = "Every table also takes /say, /invite, /note, /time, /report, /leave."
+    EVERY_TABLE = "Every table also takes /say, /invite, /note, /time and /leave."
 
     def reference(self):
         """Help's second page: the facts to look up."""
@@ -2534,7 +2528,7 @@ class AnsiGame(GameBase, AnsiView):
     idle = False
     HOTKEYS = "rt?"         # the game's shortcut keys (letters lower case); any other key does nothing
     LOG_TOP, LOG_ROWS = 9, 11
-    EVERY_GAME = ["R resigns, after asking first. T or Tab opens the chat. ! reports.",
+    EVERY_GAME = ["R resigns, after asking first. T or Tab opens the chat.",
                   "Esc goes back to the lobby, and the game goes on without you."]
 
     def __init__(self, sess, tid, key, me):
@@ -2590,10 +2584,9 @@ class AnsiGame(GameBase, AnsiView):
     def keys(self, arrows=None, enter=None, actions=(), cancel=False):
         """The keys line's slots in the shared order (docs/design.md): the arrows and Enter, then the game's
         actions as (letter, label, command) in order, then Esc cancel while something is picked, then Chat,
-        Help, Resign and Report, the command line and Esc lobby. A shortcut on a movement letter shows as its
-        command. When the slots don't fit, "! report" is cut to "! rpt" first, then goes (the key still works,
-        and help says so), then Resign, then Chat, then the game's last actions, and "? help" becomes
-        "? more"."""
+        Help and Resign, the command line and Esc lobby. A shortcut on a movement letter shows as its
+        command. When the slots don't fit, Resign goes first, then Chat, then the game's last actions, and
+        "? help" becomes "? more"."""
         head = ([("Arrows", arrows)] if arrows else []) + ([("Enter", enter)] if enter else [])
         acts = []
         for letter, label, command in actions:
@@ -2603,19 +2596,13 @@ class AnsiGame(GameBase, AnsiView):
                 acts.append((letter.upper(), label, letter))
         seated = self.me >= 0 and self.playing()
         tail = [("Esc", "cancel")] if cancel else []
-        table = [("T", "chat"), ("?", "help")] + ([("R", "resign")] if seated else []) + [("!", "report")]
+        table = [("T", "chat"), ("?", "help")] + ([("R", "resign")] if seated else [])
         end = [("/", "type", "/")] + ([] if cancel else [("Esc", "lobby")])
 
         def width(items):
             return sum(len(i[0]) + (1 + len(i[1]) if i[1] else 0) + 2 for i in items) - 2
         more = False
         while width(head + acts + tail + table + end) > COLS - 3:
-            if ("!", "report") in table:       # first the word is cut short, then the slot goes
-                table[table.index(("!", "report"))] = ("!", "rpt")
-                continue
-            if ("!", "rpt") in table:
-                table.remove(("!", "rpt"))
-                continue
             if ("R", "resign") in table:
                 table.remove(("R", "resign"))
             elif ("T", "chat") in table:
@@ -2789,8 +2776,6 @@ class AnsiGame(GameBase, AnsiView):
         if k == "/":
             self.buf = "/"
             return None
-        if k == "!":
-            return self.start_report()
         if k == "TAB":
             return self.open_chat()
         if isinstance(k, str) and len(k) == 1:
@@ -2839,12 +2824,6 @@ class AnsiGame(GameBase, AnsiView):
     def open_chat(self):
         self.chatting, self.chat_buf, self.msg = True, "", ""
 
-    def start_report(self):
-        """The Report key (!): the command line opens with /report typed, so the player types the reason after
-        it. A name first says who it is about, and the server reads the table's chat itself."""
-        self.buf, self.hist, self.msg = "/report ", None, ""
-        return None
-
     def chat_head(self):
         """The chat screen's first row: the table, and whose turn it is on the board."""
         head = "Chat at table %s." % self.tid
@@ -2865,8 +2844,6 @@ class AnsiGame(GameBase, AnsiView):
             self.chat_buf = self.chat_buf[:-1]
         elif k == "REDRAW":
             self.s.painter.invalidate()
-        elif k == "TAB":                          # Report: /report typed, for the reason after it
-            self.chat_buf = "/report "
         elif k == "?" and not self.chat_buf:      # on an empty line, ? is help, as everywhere
             return await self.help()
         elif k == "ENTER":
@@ -2901,7 +2878,7 @@ class AnsiGame(GameBase, AnsiView):
             "Type a line and press Enter to say it. Esc goes back to the board.", A_TEXT)
         cv.put(1, ROWS - 3, text[:COLS - 2], attr)
         cv.put(1, ROWS - 2, ("> " + self.chat_buf)[-(COLS - 3):], A_BRIGHT)
-        status_bar(cv, [("Enter", "send"), ("Tab", "report"), ("/", "command"), ("Esc", "board")], lit=False)
+        status_bar(cv, [("Enter", "send"), ("/", "command"), ("Esc", "board")], lit=False)
         return cv
 
     def cursor_spot(self):

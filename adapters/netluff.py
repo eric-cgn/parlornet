@@ -103,7 +103,7 @@ IDLE_PING_SECS = 45.0       # nothing either way this long: pn (--idle-ping; 0: 
 HOST_NAME = "ParlorNet"
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "report", "ignore", "unignore", "ignored","motd", "time", "signin", "quit", "help"]
+            "score", "note", "motd", "time", "signin", "quit", "help"]
 BEFORE_SIGNIN = ("signin", "help", "motd", "quit")
 NOTES = ["NetLuff plays 20 by 20 freestyle tables: five or more in a row wins.", "/invite bot plays the bot."]
 AGAIN = "To play again, click Disconnect, then Connect."

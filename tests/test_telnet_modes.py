@@ -64,23 +64,23 @@ class SentenceAndKeys(unittest.TestCase):
             self.assertRegex(r[21], r"^ (Your turn\.|Your shot\.|Place your)", module.KEY)
             self.assertNotIn(";", r[21], module.KEY)
             self.assertRegex(r[23], r"^ (Arrows|Enter) ", module.KEY)
-            self.assertRegex(r[23], r"\? (help|more)  (R resign  )?(! (rpt|report)  )?/ type  Esc (lobby|cancel)$", module.KEY)
+            self.assertRegex(r[23], r"\? (help|more)  (R resign  )?/ type  Esc (lobby|cancel)$", module.KEY)
             if module.KEY != "navalcombat/1":           # both players place their fleets at once
                 g = board(module, theirs)
                 r = rows(g)
                 self.assertEqual(r[21], " Waiting for %s. Press T to chat, or ? for help." % g.names[mine], module.KEY)
                 self.assertNotIn("Enter", r[23], module.KEY)
-                self.assertTrue(r[23].endswith("T chat  ? help  R resign  ! report  / type  Esc lobby"), (module.KEY, r[23]))
+                self.assertTrue(r[23].endswith("T chat  ? help  R resign  / type  Esc lobby"), (module.KEY, r[23]))
             g = board(module, -1)
             r = rows(g)
             self.assertEqual(r[21], " You are watching ann and bob. Press T to chat, or Esc to leave.", module.KEY)
-            self.assertTrue(r[23].endswith("T chat  ? help  ! report  / type  Esc lobby"), (module.KEY, r[23]))
+            self.assertTrue(r[23].endswith("T chat  ? help  / type  Esc lobby"), (module.KEY, r[23]))
 
     def test_the_lit_keys_line(self):
         from adapters.games import reversi
         g = board(reversi, mover(reversi)[0])
         cv = g.screen()[0]
-        self.assertEqual(cv.lines()[23], " Arrows move  Enter place  T chat  ? help  R resign  ! rpt  / type  Esc lobby")
+        self.assertEqual(cv.lines()[23], " Arrows move  Enter place  T chat  ? help  R resign  / type  Esc lobby")
         self.assertEqual(cv.at[23][1], T.A_KEY)                     # "Arrows" is lit
 
 
@@ -213,7 +213,7 @@ class ChatScreen(unittest.TestCase):
             press(g, key)
             r = rows(g)
             self.assertEqual(r[1], " Chat at table 3. It is your turn on the board.")
-            self.assertEqual(r[23], " Enter send  Tab report  / command  Esc board")
+            self.assertEqual(r[23], " Enter send  / command  Esc board")
             press(g, *"is it?", "ENTER")             # ? types once the line has words
             self.assertIn("CHT 3 is it?", g.s.core.reqs)
             press(g, "?", "ESC")                         # on an empty line ? opens help
@@ -222,40 +222,6 @@ class ChatScreen(unittest.TestCase):
             self.assertIn("CMD 3 /time", g.s.core.reqs)
             press(g, "ESC")
             self.assertFalse(g.chatting)
-
-
-class ReportKey(unittest.TestCase):
-    """The Report key: ! on the board and Tab on the chat screen open the command line with /report typed."""
-
-    def test_bang_types_report_for_you(self):
-        from adapters.games import reversi
-        g = board(reversi, mover(reversi)[0])
-        self.assertIn("! rpt", rows(g)[23])
-        press(g, "!")
-        self.assertEqual(g.buf, "/report ")
-        r = rows(g)
-        self.assertEqual(r[22].rstrip(), " /report")
-        self.assertIn("/report tells the operator", r[21])
-        press(g, *"bob rude", "ENTER")
-        self.assertIn("CMD 3 /report bob rude", g.s.core.reqs)
-        self.assertEqual(g.buf, "")
-
-    def test_the_key_is_a_slot_on_a_line_with_room_and_never_a_move(self):
-        from adapters.games import reversi
-        g = board(reversi, -1)                         # watching: a shorter line, with room for the word
-        self.assertTrue(rows(g)[23].endswith("T chat  ? help  ! report  / type  Esc lobby"))
-        press(g, "!")
-        self.assertEqual(g.buf, "/report ")
-        press(g, "ESC")
-        self.assertEqual(g.buf, "")
-
-    def test_tab_on_the_chat_screen_does_the_same(self):
-        from adapters.games import checkers
-        g = board(checkers, mover(checkers)[0])
-        press(g, "t", "TAB")
-        self.assertEqual(g.chat_buf, "/report ")
-        press(g, *"ann too loud", "ENTER")
-        self.assertIn("CMD 3 /report ann too loud", g.s.core.reqs)
 
 
 class HelpAndEsc(unittest.TestCase):
@@ -381,7 +347,7 @@ class Help(unittest.TestCase):
             heads = [l for l in one if l in ("Moving", "Keys for %s" % module.NAME, "Commands", "Every game")]
             self.assertEqual(heads, ["Moving", "Keys for %s" % module.NAME, "Commands", "Every game"], module.KEY)
             self.assertEqual(one[-2:], g.EVERY_GAME)
-            self.assertEqual(two[-2:], ["Every table also takes /say, /invite, /note, /time, /report, /leave.",
+            self.assertEqual(two[-2:], ["Every table also takes /say, /invite, /note, /time and /leave.",
                                         "Type /tutorial for a short lesson on these keys."])
             for page in (one, two):
                 self.assertLessEqual(len(page), T.HELP_ROWS, module.KEY)

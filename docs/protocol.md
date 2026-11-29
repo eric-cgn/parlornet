@@ -159,10 +159,7 @@ A reply is any number of data lines (`GAM`, `TAB`, `V`, `EVT` ...) ending with e
 | `END table` | Commit a staged turn (`ERR NOSTAGE` likewise). |
 | `SIN table [n]` | Events since sequence number n (polling); without n, the events this connection has not seen. |
 | `WAT table [n] [secs]` | As SIN, but wait up to secs (default 20, at most 30) for something (optional; polling clients may ignore). |
-| `CHT table text` | Table chat, by a seated player or a watcher: printable ASCII, at most 56 characters kept. `OK`; the line comes back as the event `CHT`. A player whose chat the operator turned off (muting, in docs/accounts.md) gets `ERR MUTED Your chat is turned off.`, and nobody sees the line. A player who ignores the speaker is the only one who does not get the line (Ignoring, below). |
-| `RPT table [NAME] [text]` | Report a player or a problem to the operator (Reports, below). `table` is a table the player sits at or watches, or `-` for the table the player was at most recently. `OK`, or `ERR LIMIT` when the player has sent 10 in the last hour. Nobody else is told. |
-| `RPM text` | One more line of the reason for the next `RPT` on this connection, for a reason too long for one request. `OK`. |
-| `IGN ADD name`, `IGN DEL name`, `IGN LST` | The players this player ignores (Ignoring, below). `IGN LST` answers `IGN name` lines, then `OK n`. |
+| `CHT table text` | Table chat, by a seated player or a watcher: printable ASCII, at most 56 characters kept. `OK`; the line comes back as the event `CHT`. |
 | `CMD [table] [YES] /line` | Run a command line as the player typed it, such as `/who`, `/invite bot` or the move `/d3`, at the table named or in the lobby (Commands, below). The reply is `INF text` lines to show as they are, then `OK`. A command that asks first answers `DLG kind [table]` with the dialog's words, and the dialog's Yes sends `CMD [table] YES /kind`. Errors are `ERR SYNTAX` (no slash), `ERR NOTABLE`, `ERR NOTAT` (the player neither sits nor watches there) and `ERR RATE`. |
 | `NOTE table` | The table's notes, oldest first: `NOTE date name text` lines, then `OK n`, the number of notes (Notes, below). Anyone who may see or watch the table may read them; a private table's are refused to others (`ERR PRIVATE`). |
 | `NOTE table text` | A seated player adds a note: 1 to 48 printable ASCII characters. `OK n`, or `ERR NOTSEATED`, `ERR BADNOTE`, `ERR LIMIT` (the table has 20 notes). |
@@ -205,11 +202,11 @@ A confirmed `/quit` ends the player's session on this connection, as `OUT` does,
 
 **Offers stay in their dialogs.** No command answers an offer. A double, a draw offer, an offer to resign and an invitation are each answered in their own dialog, which sends the request itself: the game's answer with `MOV` (Backgammon's `take` and `drop`, for example), and `JON` or `UNV` for an invitation. `/accept` and `/decline` answer "An invitation or an offer is answered in its own dialog, not from the command line.", and the game refuses a typed `/take`, `/drop` or `/reject` at a table the same way. Making an offer is a command like any other, such as `/double` or `/draw`.
 
-**The commands.** These are `/list`, `/resign [table]`, `/invite NAME [game]`, `/uninvite NAME`, `/open [game]`, `/join TABLE` or `/join NAME`, `/close`, `/who [NAME]`, `/tables NAME`, `/top`, `/score [NAME]`, `/note [text]`, `/say TEXT`, `/report [NAME] [TEXT]`, `/ignore NAME`, `/unignore NAME`, `/ignored`, `/motd`, `/time`, `/quit` (also `/bye`) and `/help`. [chat-commands.md](chat-commands.md) says what each does. The table the line was typed at changes a few of them.
+**The commands.** These are `/list`, `/resign [table]`, `/invite NAME [game]`, `/uninvite NAME`, `/open [game]`, `/join TABLE` or `/join NAME`, `/close`, `/who [NAME]`, `/tables NAME`, `/top`, `/score [NAME]`, `/note [text]`, `/say TEXT`, `/motd`, `/time`, `/quit` (also `/bye`) and `/help`. [chat-commands.md](chat-commands.md) says what each does. The table the line was typed at changes a few of them.
 
 - At the open table where the player waits, `/invite NAME` invites NAME there, and `/invite bot` invites the bot, which sits down in a few seconds. `/uninvite NAME` withdraws an invitation, and `/close` closes the table.
 - `/open` and `/invite` make a table of the game named, as in `/open reversi` or `/invite ann checkers`, or else of the game at the table the line was typed at. In the lobby a game must be named, by its type or by its name without spaces.
-- `/say TEXT` says a line at the table, as `CHT` does, and keeps 56 characters. `/report` runs `RPT` (with `RPM` for a long text), and `/ignore`, `/unignore` and `/ignored` run `IGN`. At a table, `/report` reports that table. In the lobby it reports the table the player was at most recently. `/note` reads or adds the table's notes, and `/resign` resigns its game.
+- `/say TEXT` says a line at the table, as `CHT` does, and keeps 56 characters. `/note` reads or adds the table's notes, and `/resign` resigns its game.
 - `/resume` and `/signin` answer "Not available here.", because a frontend shows its games and signs in on its own screens. `/leave`, `/tutorial` and the help pages also belong to the frontend, which never sends them ([design.md](design.md), Commands the client handles itself). `/help` lists the commands.
 
 **Typed moves.** At a table where the player sits, a line that is no command belongs to the game. The game's plugin reads the words ([plugins.md](plugins.md), `typed`), and the server plays them as the player's own `MOV`, `UND` or `END`. The forms are the ones in [design.md](design.md), Each game's actions: `/d3` in Reversi, `/h8` in Five in a Row, `/a1-b1` in Dots and Boxes, `/3` in Mancala, `/fire 45 60` and `/drive left 5` in Cannon Fire, `/13-9`, `/roll`, `/double`, `/undo` and `/end` in Backgammon, `/11-15`, `/15x22` and `/draw` in Checkers, `/h8 across QUIZ`, `/pass`, `/exchange TILES` and `/check h8 across QUIZ` in Grid Words, `/a1 across`, `/random`, `/ready` and `/e5` in Naval Combat, and `/R7-3`, `/end` and `/check` in Rummy Tile. A refused move says why, as in "You can't play a1. That square flips nothing." Before the game starts or once it is over, a typed line says so.
@@ -542,23 +539,6 @@ PRD IOS Reversi for clients of the Internet Othello Server
 OK
 ```
 
-## Reports (`RPT`, `RPM`) and ignoring (`IGN`)
-
-**Reports.** `RPT table [NAME] [text]` tells the operator about a player or a problem. The reply is `OK`, and nothing else happens in public: the report is no event, shows in no view, activity list or turn record, and no one at the table, the reported player included, is told. The only other effects are a row in the operator's reports list (docs/accounts.md, Handling reports) and a mail to the operator (docs/alerts.md).
-
-- `table` is a table where the player sits or watches (`ERR NOTAT` otherwise, `ERR NOTABLE` for one that is not there), or `-` for the table the player sat at or watched most recently, which is none for a player who has been at no table. The server keeps the last 30 chat lines of that table as evidence, with who said each and when.
-- The text is optional. If its first word is the name of a player, in any case and with a comma or colon after it if you like, that player is the one reported and the rest is the reason. If the first word names no player, the whole text is the reason and the report names no one. A player's own name never counts as a name.
-- A request is at most 80 bytes, so a long reason is sent first as `RPM text` lines, up to ten, each at most 74 characters. The next `RPT` on the connection adds them after its own text and forgets them. The reason is kept to 600 characters.
-- A player may send 10 reports an hour. The eleventh is `ERR LIMIT you sent 10 reports in the last hour; try again later`.
-- A server extension may send `RPT - [NAME] [text]` before a person signs in, after `SRC`, for a report form. The report then keeps the person's address and no table, and is limited to five an hour for an address and 100 a day in all (`ERR LIMIT`). On the public port, `RPT` before signing in is `ERR NOHELO`.
-
-**Ignoring.** `IGN ADD name` puts a player on the list of the signed-in player, `IGN DEL name` takes one off, and `IGN LST` gives the list, one `IGN name` line each, in name order, then `OK n`. The list is kept with the account and is gone with it.
-
-- `IGN ADD` refuses with `ERR NOPLAYER` (no such player), `ERR SELF`, `ERR STATE` (already on the list) and `ERR LIMIT` when the list holds `ignore.max` names (200 by default, set in the admin menus or the settings file). `IGN DEL` of a name that is not on the list is `ERR NOIGNORE`. A refusal at the limit also tells the operator, by mail and with no other penalty.
-- A player on the list has their chat lines left out of the `EVT` lines this player gets from `SIN`, `WAT` and the replies to `MOV`, `UND`, `END` and `RES`. Everyone else gets the same lines as before. The event numbers of the lines that are shown stay what they are, and `WAT` goes on waiting through a line it leaves out.
-- An invitation from a player on the list is left out of `IVL`, and a few seconds after it comes, while the invited player is online, it ends with `UNINVITE seat name declined`, as a decline by the invited player does. The player who invited sees an invitation and a decline like any other. While the invited player is away, it waits and expires as an invitation does.
-- The player who is ignored is told nothing, and nothing in any reply shows who ignores whom.
-
 ## Events
 
 Events are numbered per table: `EVT table seq kind ...`.
@@ -567,7 +547,6 @@ Events are numbered per table: `EVT table seq kind ...`.
 - Type-defined kinds say exactly what changed (a checker moved, tiles placed, terrain changed, a die rolled). They are the deltas: a client can keep its model by applying them without knowing the rules, or refetch with `VUE` at any time.
 - A `MOV` reply carries, before its `OK`, every event the client has not yet seen for that table (its own move, and the opponent's reply if it has already come). On a connection that pages, it carries as many as fit in one page (Paged replies, above).
 - `SIN` and `WAT` end with `OK seq`, the sequence number to ask from next time.
-- A player who ignores someone never gets that player's `CHT` events (Ignoring, below). The numbers of the other events stay as they were, so the numbers a reader sees can skip. A client asks for what follows the last number it saw, or the `OK seq` it was given, and never counts on the numbers being one after another.
 
 ## Views
 

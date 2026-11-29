@@ -211,20 +211,6 @@ PARLOR_ALERTS_TO=ops@example.org
 
 Without an address, no alerts go out. The mail uses the same relay and From address as the sign-up mail. Problems are mailed at once, once an hour for each, and everything else waits for the summary at 08:00 UTC. At most 24 alert mails go out in a day. docs/alerts.md lists the events and the other settings (`PARLOR_ALERTS_NOW`, `PARLOR_ALERTS_DAILY`, `PARLOR_ALERTS_DAILY_HOUR` and `PARLOR_ALERTS_MAX_PER_DAY`).
 
-## Reports, ignoring and muting
-
-Players can report another player with `/report` at a table, and they can ignore players with `/ignore`. Neither is shown to the other players. Reports reach you by mail when `PARLOR_ALERTS_TO` is set, one mail for each report, at once. They also stay in the admin menus under Reports, where you can mute or suspend the player, dismiss the report or delete it. docs/accounts.md, Handling reports, says how.
-
-These settings go in the admin menus, in `/etc/parlornet/settings.conf`, or for the alert's cap in the environment:
-
-```
-reports.keep_days=90
-ignore.max=200
-alerts.max_reports_per_day=50
-```
-
-`reports.keep_days` is how many days a report is kept before the server deletes it. `ignore.max` is how many players one player may ignore. `alerts.max_reports_per_day` is the most report mails in a day, apart from the cap on other alerts. The environment name of the last is `PARLOR_ALERTS_MAX_REPORTS_PER_DAY`. The report form at `/report.htm` is a last resort that works for people who are not signed in. Link to it from your terms page if you have one, for example `<a href="/report.htm">report a problem</a>`.
-
 ## Administration
 
 The admin menus listen on port 6510 on the host's loopback address. From another machine, open an SSH tunnel to the host and connect through it:

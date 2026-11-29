@@ -606,7 +606,6 @@ class Admin:
     # ---- accounts ---------------------------------------------------------------
     def player_info(self, p):
         return {"name": p.name, "email": p.email or "", "verified": p.verified, "suspended": p.suspended,
-                "muted": p.muted,
                 "online": p.conns > 0, "created": int(p.created), "last_seen": int(p.last_seen),
                 "locked": max(0, int(p.locked_until - time.time())),
                 "pending": max(0, int(p.pending - time.time())) if p.pending else 0,
@@ -646,69 +645,6 @@ class Admin:
         if e:
             return e
         self.srv.suspend_player(p.name, False)
-        return {"ok": True}
-
-    def op_mute(self, conn, req):
-        """Turn a player's chat off: a chat line from them is refused with "Your chat is turned off."; they stay
-        signed in and play on."""
-        p, e = self._player(req)
-        if e:
-            return e
-        self.srv.mute_player(p.name, True)
-        return {"ok": True}
-
-    def op_unmute(self, conn, req):
-        p, e = self._player(req)
-        if e:
-            return e
-        self.srv.mute_player(p.name, False)
-        return {"ok": True}
-
-    # ---- reports (docs/accounts.md, Handling reports) ----------------------------------------------------------
-    REPORT_STATUSES = ("new", "acted", "dismissed")
-
-    def op_reports(self, conn, req):
-        """The latest reports, newest first: the 50 latest, or only those with a status (new, acted, dismissed).
-        Each has its id, time, reporter (or the address of a report form's sender), the player reported (or
-        empty), table, game, reason and the chat lines kept as evidence, and the reported player's state."""
-        status = str(req.get("status", ""))
-        if status and status not in self.REPORT_STATUSES:
-            return {"ok": False, "error": "no such status"}
-        out = []
-        for r in self.srv.store.reports(50, status or None):
-            p = self.srv.player(r["reported"]) if r["reported"] else None
-            plugin = self.srv.plugins.get(r["game"])
-            out.append({"id": r["id"], "at": int(r["at"]), "reporter": r["reporter"], "source": r["source"],
-                        "reported": r["reported"], "table": r["table_id"], "game": r["game"],
-                        "game_name": plugin.info["name"] if plugin else r["game"], "reason": r["reason"],
-                        "evidence": [l for l in r["evidence"].split("\n") if l], "status": r["status"],
-                        "reported_state": {"exists": p is not None, "muted": bool(p and p.muted),
-                                           "suspended": bool(p and p.suspended)}})
-        return {"ok": True, "reports": out, "keep_days": self.srv.limit("reports.keep_days")}
-
-    def _report(self, req):
-        try:
-            r = self.srv.store.report(int(req.get("id")))
-        except (TypeError, ValueError):
-            r = None
-        return (r, None) if r else (None, {"ok": False, "error": "no such report"})
-
-    def op_report_status(self, conn, req):
-        """Mark a report acted on or dismissed (or new again)."""
-        r, e = self._report(req)
-        if e:
-            return e
-        status = str(req.get("status", ""))
-        if status not in self.REPORT_STATUSES:
-            return {"ok": False, "error": "no such status"}
-        self.srv.store.set_report_status(r["id"], status)
-        return {"ok": True}
-
-    def op_delete_report(self, conn, req):
-        r, e = self._report(req)
-        if e:
-            return e
-        self.srv.store.delete_report(r["id"])
         return {"ok": True}
 
     async def op_reset(self, conn, req):

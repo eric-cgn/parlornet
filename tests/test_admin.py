@@ -442,8 +442,8 @@ class DeleteNotice(Base):
         self.assertIsNone(self.srv.player("bob"))
         self.assertEqual(self.sent, [(
             "bob@example.org", "ParlorNet: your account was deleted",
-            "The account bob on the ParlorNet server test was deleted. Its profile, scores and game record "
-            "were deleted as well.\n\nIf you did not expect this, contact the operator of the server.\n")])
+            "The account bob on the ParlorNet server test was deleted. Its games and profile were deleted as "
+            "well.\n\nIf you did not expect this, contact the operator of the server.\n")])
         # its own kind: the sign-up and recovery budgets stay as they were
         st = self.srv.store
         self.assertEqual(st.email_count(0, kind="deleted")[0], 1)
@@ -652,13 +652,13 @@ class LiveTUI(unittest.TestCase):
             c.send("\x1b[B" * 8 + "\r")                         # Alerts
             screen = c.until("send a test alert now", screen=True)
             self.assertIn("(nobody, so no alerts go out)", screen)
-            self.assertIn("10 of 15 events are mailed when they happen", screen)
-            self.assertIn("5 of 15 events wait for the summary", screen)
+            self.assertIn("8 of 13 events are mailed when they happen", screen)
+            self.assertIn("5 of 13 events wait for the summary", screen)
             self.assertIn("24 mails a day, 0 sent in the last 24 hours", screen)
-            c.send("\x1b[B" * 6 + "\r")                        # Test alert: nobody to send to
+            c.send("\x1b[B" * 5 + "\r")                        # Test alert: nobody to send to
             c.until("Set the addresses in Send to first.", screen=True)
             c.send("\r")
-            c.send("\x1b[A" * 6 + "\r")                        # Send to
+            c.send("\x1b[A" * 5 + "\r")                        # Send to
             c.until("The addresses that get the alerts", screen=True)
             c.send("ops@example.org\r")
             c.until("ops@example.org", screen=True)
@@ -670,7 +670,7 @@ class LiveTUI(unittest.TestCase):
             c.send("\x7f\x7f" + "25\r")
             c.until("an hour from 0 to 23", screen=True)         # refused with the reason
             c.send("\r")
-            c.send("\x1b[B" * 3 + "\r")                        # Test alert: the log transport, to the log
+            c.send("\x1b[B" * 2 + "\r")                        # Test alert: the log transport, to the log
             c.until("to the container log", screen=True)
             c.send("\r")
             self.assertEqual(c.vt.errors, [])
@@ -767,7 +767,7 @@ class LiveTUI(unittest.TestCase):
             screen = c.until("Main menu", screen=True)
             self.assertIn("+----", screen)
             self.assertNotIn("┌", screen)
-            c.send("\x1b[F" + "\x1b[A" * 4 + "\r")        # Status
+            c.send("\x1b[F\x1b[A\x1b[A\x1b[A\r")           # Status
             screen = c.until("Up for", screen=True)
             self.assertIn("festival.lan (sign-in: none, sign-up: none)", screen)
             self.assertIn("Notice        No terms or privacy page is set up. This server", screen)   # no web: no page
