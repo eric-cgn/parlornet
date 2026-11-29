@@ -13,7 +13,7 @@ import secrets
 import sys
 import time
 
-from . import DOCS_URL, PROJECT_URL, allowance, bots, commands, frontends, native, sitetext
+from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, sitetext
 from .accounts import KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
 from .store import Store
 
@@ -201,6 +201,11 @@ def client_say(prog, mach, most=None):
     return " ".join(x for x in (p, keep) if x) or p
 
 
+def and_names(items):
+    items = list(items) or ["no game"]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def utc_stamp(at):
     """A time as TRN and FEED send it: 2026-11-23T14:05:09Z."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
@@ -278,6 +283,7 @@ class PluginProcess:
         self.lock = asyncio.Lock()
         self.used = time.monotonic()
         self.spawns = 0
+        self.on_fail = None         # called with (this process, whether the call failed for good) on a failure
 
     @property
     def running(self):
@@ -307,6 +313,8 @@ class PluginProcess:
                         if self.running:
                             self.proc.kill()
                         self.proc = None
+                        if self.on_fail is not None:
+                            self.on_fail(self, bool(attempt))
                         if attempt:
                             raise PluginError("plugin failed")
             finally:
@@ -471,6 +479,13 @@ class Session:
         # The dial-in extension's DIA NATIVE: the gateway's address, and the connection is the public port's
         # from here on (Server.serve_public).
         self.handoff = None
+        # For the admin alerts (docs/alerts.md), for a call: when it came up (wall clock), whether call.started
+        # was told, who signed in on it, whether it had time left at some point, and which limit closed it.
+        self.call_at = None
+        self.call_noted = False
+        self.call_player = None
+        self.had_time = False
+        self.ran_out = None
 
     def allow(self):
         now = time.time()
@@ -511,6 +526,8 @@ class Server:
         self.notice_cond = asyncio.Condition()
         self.allowance = allowance.Allowance(self.settings, self.store)
         self.allowance_month = None       # the month the allowance last forgot old months in
+        self.alerts = alerts.Alerts(self)       # the admin alerts and the daily summary (docs/alerts.md)
+        self.accounts.alerts = self.alerts
 
     # ---- settings and sign-in -----------------------------------------------
     # Every setting the admin panel changes (parlord/admin.py) takes effect at
@@ -731,6 +748,17 @@ class Server:
                     print("parlord: plugin %s: %s" % (name, note[:300]), file=sys.stderr, flush=True)
             self.plugins["%s/%d" % (info["type"], info["ver"])] = p
         await host.close()
+        for p in self.plugins.values():
+            p.process.on_fail = self.plugin_failed
+
+    def plugin_failed(self, process, for_good):
+        """A plugin process failed a call or took too long, and was stopped: the admin alert plugin.failed."""
+        games = sorted({p.info["name"] for p in self.plugins.values() if p.process is process})
+        what = ("The plugin host, which runs %s," % and_names(games) if process.argv[1:2] == [HOST] else
+                "The game plugin of %s" % and_names(games))
+        self.alerts.event("plugin.failed", "%s failed a call and was stopped%s." % (
+            what, ", and the call failed again in a new one" if for_good else ", and a new one took the call"),
+            "a game plugin failed", process.argv[1] if len(process.argv) > 1 else "")
 
     def plugin_idle_secs(self):
         try:
@@ -830,6 +858,7 @@ class Server:
                 self.store.bump_stat(name, "game", "%s/%d" % (t.type, t.ver))
         if text.startswith("END ") and text != "END abandoned":
             self.score_game(t, text.split()[1:], tied)
+            self.alerts.game("%s/%d" % (t.type, t.ver), 1)
         if text.startswith("TURN "):
             t.turn_seat = int(text.split()[1])
             t.deadline = time.time() + t.turn_secs
@@ -1051,6 +1080,7 @@ class Server:
                         self.save(t)
                         t.cond.notify_all()
         await self.stop_idle_plugins()
+        await self.alerts.sweep()
 
     async def leave_game(self, t, seat, why):
         """A seat resigns or runs out of time (why). With more than two seats still playing and a plugin
@@ -1152,6 +1182,7 @@ class Server:
             sess = Session(writer, source=source_key(source), eol=eol)
             if call:
                 sess.cls, sess.call = allowance.DIALIN, call.call
+                sess.call_at = self.alerts.clock() - max(0, min(int(call.prior), allowance.PRIOR_MOST))
             sess.meter = self.allowance.open(sess.cls, call.prior if call else 0)
             await self.serve_conn(reader, writer, sess, lines)
         except (ConnectionError, OSError):
@@ -1240,8 +1271,10 @@ class Server:
         finally:
             if sess.meter is not None:
                 self.allowance.close(sess.meter)
+            if sess.cls == allowance.DIALIN:
+                self.call_ended(sess)
             self.sessions.discard(sess)
-            self.protocols.pop(sess, None)        # its protocols are listed while it is connected
+            self.drop_protocols(sess)       # its protocols are listed while it is connected
             if sess.player:
                 sess.player.conns -= 1
                 sess.player.last_seen = time.time()
@@ -1264,11 +1297,18 @@ class Server:
         close now (its time is up, or the grace of a player whose month was used up has ended), else None."""
         left, which = self.time_left(sess)
         if sess.grace is not None:
-            return err("LIMIT", self.allowance.reason(sess.meter, "user")) if time.monotonic() >= sess.grace else None
+            if time.monotonic() < sess.grace:
+                return None
+            self.call_refused(sess, "user")
+            return err("LIMIT", self.allowance.reason(sess.meter, "user"))
         if left is None:
             return None
         if left <= 0:
+            if which == "pool" and not sess.had_time:
+                self.call_refused(sess, "pool")
+            sess.ran_out = which
             return err("LIMIT", self.allowance.reason(sess.meter, which))
+        sess.had_time = True
         sess.told = {t for t in sess.told if left <= t + 30}     # a limit that grew again (a new month) warns again
         due = [t for t in allowance.NOTICE_SECS if left <= t and t not in sess.told]
         if due:
@@ -1302,6 +1342,58 @@ class Server:
             sess.grace = time.monotonic() + allowance.GRACE_SECS
             sess.notes = self.allowance.used_up(sess.meter)
 
+    # ---- dial-in calls for the admin alerts (docs/alerts.md) ---------------------------------------------------
+    @staticmethod
+    def call_words(sess):
+        """A call in words: "a call from 5551234 (V.34, 26400 bps)", "a call with no caller ID"."""
+        one = allowance.WORDS[sess.cls][0]
+        c = sess.call or {}
+        rate = c.get("rate", "")
+        how = [x for x in (c.get("modulation", ""), rate + " bps" if rate.isdigit() else rate) if x]
+        who = " from %s" % c["caller"] if c.get("caller") else " with no caller ID"
+        if not c.get("caller") and sess.source:
+            who = " from %s" % sess.source
+        return "a %s%s%s" % (one, who, " (%s)" % ", ".join(how) if how else "")
+
+    def call_started(self, sess):
+        if sess.call_noted:
+            return
+        sess.call_noted = True
+        words = self.call_words(sess)
+        self.alerts.event("call.started", "%s came in." % (words[:1].upper() + words[1:]),
+                          "%s came in" % words, "")
+
+    def call_ended(self, sess):
+        """A call ends: its minutes, and who was signed in on it."""
+        self.call_started(sess)
+        secs = max(0.0, self.alerts.clock() - (sess.call_at if sess.call_at is not None else self.alerts.clock()))
+        self.alerts.call(secs)
+        mins = "less than a minute" if secs < 30 else "%d minute%s" % (round(secs / 60.0),
+                                                                       "" if round(secs / 60.0) == 1 else "s")
+        who = " with %s signed in" % sess.call_player if sess.call_player else " with nobody signed in"
+        why = {"call": ", because the call's own limit ran out", "user": ", because the player's month ran out",
+               "pool": ", because the pool ran out"}.get(sess.ran_out, "")
+        words = self.call_words(sess)
+        self.alerts.event("call.ended", "%s ended after %s%s%s." % (words[:1].upper() + words[1:], mins, who, why),
+                          "%s ended after %s" % (words, mins), "")
+
+    def call_refused(self, sess, which):
+        """A call is refused: the pool, or the player's month, was used up when it came or signed in."""
+        _, kind = allowance.WORDS[sess.cls]
+        call, user, pool = (n // 60 if n else 0 for n in self.allowance.limits(sess.cls))
+        words = self.call_words(sess)
+        if which == "pool":
+            why = "the %spool's %d minutes for this month are used up" % (kind, pool)
+            subject, key = "%s refused, the %spool is used up" % (allowance.WORDS[sess.cls][0], kind), "pool"
+        else:
+            name = sess.call_player or (sess.player.name if sess.player else "the player")
+            why = "%s has used up the %d %sminutes of this month" % (name, user, kind)
+            subject = "%s refused, %s has used up the month's %sminutes" % (allowance.WORDS[sess.cls][0], name, kind)
+            key = "user " + name.lower()
+        sess.ran_out = which
+        self.alerts.event("call.refused", "%s was refused, because %s." % (words[:1].upper() + words[1:], why),
+                          subject, key)
+
     def greeting(self):
         """PARLORNET/1 name AUTH=... SIGNUP=... [LABEL=...], within the protocol's
         line limit: a long label is shortened (the name is at most 32)."""
@@ -1329,6 +1421,8 @@ class Server:
         verb = parts[0].upper()
         args = parts[1:]
         fn = getattr(self, "cmd_" + verb.lower(), None)
+        if sess.cls == allowance.DIALIN and not sess.call_noted and verb not in ("DIA", "SRC"):
+            self.call_started(sess)
         if fn is None or not verb.isalpha():
             return [err("UNKNOWN", "no such request")]
         ended, player = self.accounts.current(sess)       # every request asks the accounts component
@@ -1449,6 +1543,7 @@ class Server:
             return [err("STATE", "this connection carries a call already")]
         sess.cls, sess.call = allowance.DIALIN, {}
         sess.source = source_key(args[0])
+        sess.call_at = self.alerts.clock() - min(int(prior[:9]), allowance.PRIOR_MOST)
         sess.meter = self.allowance.open(allowance.DIALIN, int(prior[:9]))
         return [ok()]
 
@@ -1518,11 +1613,23 @@ class Server:
         if (len(parts) < 4 or not PROTO_KEY_RE.match(parts[1]) or not re.match(r"^[0-9]{1,5}\Z", parts[2])
                 or not 0 < int(parts[2]) < 65536 or not self._printable(parts[3].strip(), PROTO_NAME_LEN)):
             return [err("SYNTAX", "PRO key port name; a name is 1 to %d printable characters" % PROTO_NAME_LEN)]
+        first = not self.declaring(sess.frontend)
         mine = self.protocols.setdefault(sess, {})
         if parts[1] not in mine and len(mine) >= PROTO_PER_CONN:
             return [err("LIMIT", "at most %d protocols a connection" % PROTO_PER_CONN)]
         mine[parts[1]] = [int(parts[2]), parts[3].strip(), mine.get(parts[1], [0, "", ""])[2]]
+        if first:
+            self.alerts.extension(sess.frontend, True)
         return [ok()]
+
+    def drop_protocols(self, sess):
+        """A connection closed: what it declared is not listed any more."""
+        if self.protocols.pop(sess, None) is not None and not self.declaring(sess.frontend):
+            self.alerts.extension(sess.frontend, False)
+
+    def declaring(self, name):
+        """Whether a connection of the server extension name has declared a protocol and is still open."""
+        return any(s.frontend == name for s in self.protocols)
 
     async def cmd_prd(self, sess, args, line):
         """PRD key text (extension channel only): the one-line description of a protocol this connection
@@ -1609,6 +1716,9 @@ class Server:
         sess.player = r[1]
         sess.signed_in = time.monotonic()
         sess.player.conns += 1
+        self.alerts.seen(sess.player)
+        if sess.cls == allowance.DIALIN and not bots.is_bot(sess.player):
+            sess.call_player = sess.player.name
         if active:
             sess.player.active = time.time()    # signing in is activity
         return [ok(*r[2])]
@@ -1925,6 +2035,7 @@ class Server:
                     self.drop_invite(t, k, "started")
                 t.state = r["state"]
                 t.status = "playing"
+                self.alerts.game("%s/%d" % (t.type, t.ver), 0)
                 self.event(t, "START")
                 for ev in r.get("events", []):
                     self.event(t, ev)
@@ -2748,6 +2859,7 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     srv.use_auth()
     await srv.load_plugins()
     srv.load_state()
+    srv.alerts.event("server.started", "The server started.", "the server started", "")
     servers = [await asyncio.start_server(srv.handle, host, port, limit=1024)]
     srv.public_port = servers[0].sockets[0].getsockname()[1]
     where = "%s:%d" % (host, port)

@@ -1,0 +1,508 @@
+"""Admin alerts (docs/alerts.md): mail to the operator when something needs a look, and a daily summary.
+
+Alerts go to the addresses in the setting alerts.to, and there are none while it is empty. Each event has a
+name (EVENTS). The setting alerts.now lists the events that are mailed at once, and alerts.daily the ones
+that wait for the daily summary. An event in neither list is not reported, and one in both is mailed at once.
+The summary goes out at alerts.daily_hour (UTC) and covers the time since the last one. Its counts (sign-ups,
+players seen, tables and games, dial-in calls, the pool) are always there, whatever the lists say.
+
+The summary is a list of sections (SECTIONS). Each is a small function that gets the day and gives the lines
+of its section, so a new kind of count is one more function and one more entry in the list.
+
+A problem mailed at once is mailed at most once an hour (HOLD_SECS). The problem is the event and its key,
+such as signin.wrong for one address. When it comes again within the hour it is held, and the next alert mail
+or the daily summary carries it, whichever goes first. Alert mail has its own daily cap, alerts.max_per_day,
+counted in email_log under the kind "alert". Mail at once stops one short of the cap, so the summary always
+has a place, and what the cap holds back goes into the summary.
+
+Events come from the event loop and from the worker threads that sign players in, so every change is made
+under a lock. Mail goes out from the sweep (Alerts.sweep), never from where the event happened. The day's
+counts are kept in memory and saved to the store every SAVE_SECS and with each summary, so a restart loses at
+most a few minutes of them.
+
+Settings come from the admin store or the settings file, else from the environment (PARLOR_ALERTS_TO and so
+on, allowance.env_name), else the defaults here.
+"""
+import asyncio
+import calendar
+import json
+import sys
+import threading
+import time
+
+from . import auth, bots
+from .allowance import CLASSES, DIALIN, WORDS, month_of, setting
+
+# The events: name -> (group, what it is, for the docs and the admin menus).
+EVENTS = {
+    "signup.confirmed": ("accounts", "a new player signed up (the first sign-in with the mailed password)"),
+    "signup.limit": ("accounts", "sign-ups hit a limit: pending sign-ups, the mail caps or a cooldown"),
+    "signin.wrong": ("accounts", "many wrong passwords from one address, or wrong admin passwords"),
+    "signin.locked": ("accounts", "a player's name is locked for 15 minutes or more"),
+    "mail.blocked": ("accounts", "an address went on the blocked list: a bounce or a complaint"),
+    "call.started": ("calls", "a dial-in call came in"),
+    "call.ended": ("calls", "a dial-in call ended, with its minutes"),
+    "call.pool": ("calls", "the monthly pool reached 50%, 80% or 100%"),
+    "call.refused": ("calls", "a call was refused: the pool or the player's month is used up"),
+    "server.started": ("problems", "the server started"),
+    "extension.restarted": ("problems", "a server extension started again while the server ran"),
+    "plugin.failed": ("problems", "a game plugin or the plugin host failed and was started again"),
+    "mail.failed": ("problems", "mail could not be sent"),
+}
+NOW_DEFAULT = ("signup.limit", "signin.wrong", "signin.locked", "mail.blocked", "call.pool", "call.refused",
+               "extension.restarted", "plugin.failed")
+DAILY_DEFAULT = ("signup.confirmed", "call.started", "call.ended", "server.started", "mail.failed")
+TO, NOW, DAILY, HOUR, CAP = "alerts.to", "alerts.now", "alerts.daily", "alerts.daily_hour", "alerts.max_per_day"
+SETTINGS = (TO, NOW, DAILY, HOUR, CAP)
+HOUR_DEFAULT = 8            # the daily summary at 08:00 UTC
+CAP_DEFAULT, CAP_MOST = 24, 200
+TO_MOST = 5                 # addresses in alerts.to
+HOLD_SECS = 3600            # a problem is mailed at most this often
+SAVE_SECS = 300             # the day's counts are saved this often
+KIND = "alert"              # their kind in email_log
+POOL_MARKS = (50, 80, 100)  # the pool's alerts, in percent of the month's minutes
+LINES_MOST = 30             # the most events of one group the summary lists
+def names(text, default):
+    """An event list setting -> the set of its names: the default when it is not set, none for "none"."""
+    text = (text or "").strip().lower()
+    if not text:
+        return set(default)
+    if text == "none":
+        return set()
+    return {x.strip() for x in text.split(",") if x.strip() in EVENTS}
+
+
+def check_names(v):
+    """alerts.now and alerts.daily, as the admin menus check them: event names separated by commas, or none."""
+    v = v.strip().lower()
+    if v in ("", "none"):
+        return v
+    items = [x.strip() for x in v.split(",") if x.strip()]
+    bad = [x for x in items if x not in EVENTS]
+    if bad:
+        raise ValueError("%s is not an event; the events are %s" % (bad[0], ", ".join(EVENTS)))
+    return ",".join(sorted(set(items), key=list(EVENTS).index))
+
+
+def check_to(v):
+    """alerts.to: one address or up to TO_MOST of them, separated by commas. Empty clears it."""
+    items = [x.strip().lower() for x in v.split(",") if x.strip()]
+    if len(items) > TO_MOST or any(not auth.EMAIL_RE.match(x) for x in items):
+        raise ValueError("up to %d addresses like ops@example.org, separated by commas" % TO_MOST)
+    return ",".join(items)
+
+
+def check_hour(v):
+    v = v.strip()
+    if v and (not v.isdigit() or int(v) > 23):
+        raise ValueError("an hour from 0 to 23 (UTC)")
+    return str(int(v)) if v else ""
+
+
+def check_cap(v):
+    v = v.strip()
+    if v and (not v.isdigit() or not 1 <= int(v) <= CAP_MOST):
+        raise ValueError("a whole number from 1 to %d" % CAP_MOST)
+    return str(int(v)) if v else ""
+
+
+CHECKS = {TO: check_to, NOW: check_names, DAILY: check_names, HOUR: check_hour, CAP: check_cap}
+
+
+def number(text, default, least, most):
+    return int(text) if text.isdigit() and least <= int(text) <= most else default
+
+
+def clock_text(at):
+    return time.strftime("%H:%M UTC", time.gmtime(at))
+
+
+def date_text(at):
+    t = time.gmtime(at)
+    return "%d %s %d" % (t.tm_mday, time.strftime("%B", t), t.tm_year)
+
+
+def plural(n, one, many=None):
+    return "%s %s" % ("{:,}".format(n), one if n == 1 else (many or one + "s"))
+
+
+def and_list(items):
+    items = list(items)
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def span_text(secs):
+    secs = int(secs)
+    if secs < 120:
+        return plural(max(secs, 1), "second")
+    if secs < 7200:
+        return plural(secs // 60, "minute")
+    return plural(secs // 3600, "hour")
+
+
+def at_time(sentence, at):
+    """A sentence with its time first: "At 14:02 UTC, the server started." The sentences of events start with
+    a common word, never a name, so the first letter can go to lower case."""
+    return "At %s, %s%s" % (clock_text(at), sentence[:1].lower(), sentence[1:])
+
+
+def new_day(start):
+    return {"start": start, "signups": [], "seen": [], "games": {}, "calls": [0, 0.0], "events": [], "held": [],
+            "sent": 0}
+
+
+class Off:
+    """No alerts: what the accounts component holds until the core gives it its Alerts. Every call does
+    nothing."""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class Alerts:
+    """The alerts of one server (parlord/core.py): srv gives the settings, the store, the server's name, the
+    plugins (for the games' names) and the allowance (for the pool). clock: the wall clock (tests give theirs)."""
+
+    def __init__(self, srv, clock=time.time):
+        self.srv, self.clock = srv, clock
+        self.lock = threading.Lock()
+        self.queue = []             # events to mail at once: (at, name, key, subject, sentence, more)
+        self.last = {}              # "name key" -> when that problem was last mailed
+        self.ext = {}               # server extension -> when its last declaring connection closed, or None
+        self.pools = {}             # "class month" -> the highest POOL_MARKS reported
+        self.sending = False
+        self.task = None            # the mail being sent
+        self.saved = 0.0
+        self.started = clock()
+        self.mailer = auth.Mailer(srv.settings)
+        self.day = new_day(self.started)
+        self.load()
+
+    # ---- settings ----------------------------------------------------------------------------------------
+    @property
+    def settings(self):
+        return self.srv.settings
+
+    def recipients(self):
+        return [x for x in setting(self.settings, TO).lower().replace(" ", "").split(",") if auth.EMAIL_RE.match(x)]
+
+    def now_list(self):
+        return names(setting(self.settings, NOW), NOW_DEFAULT)
+
+    def daily_list(self):
+        return names(setting(self.settings, DAILY), DAILY_DEFAULT)
+
+    def hour(self):
+        return number(setting(self.settings, HOUR), HOUR_DEFAULT, 0, 23)
+
+    def cap(self):
+        return number(setting(self.settings, CAP), CAP_DEFAULT, 1, CAP_MOST)
+
+    def sent_today(self, now=None):
+        """Alert mails in the last 24 hours (email_log, kind "alert")."""
+        now = self.clock() if now is None else now
+        return self.srv.store.email_count(now - 86400, kind=KIND)[0]
+
+    def next_summary(self, after=None):
+        """When the daily summary after the time `after` (by default the day's start) goes out."""
+        after = self.day["start"] if after is None else after
+        t = time.gmtime(after)
+        at = calendar.timegm((t.tm_year, t.tm_mon, t.tm_mday, self.hour(), 0, 0))
+        return at if at > after else at + 86400
+
+    def status(self):
+        """For the admin menus."""
+        return {"to": self.recipients(), "now": sorted(self.now_list(), key=list(EVENTS).index),
+                "daily": sorted(self.daily_list(), key=list(EVENTS).index), "daily_hour": self.hour(),
+                "max_per_day": self.cap(), "sent_day": self.sent_today(), "next_summary": int(self.next_summary()),
+                "events": {k: v[1] for k, v in EVENTS.items()}, "held": len(self.day["held"])}
+
+    # ---- what happened -----------------------------------------------------------------------------------
+    def event(self, name, sentence, subject=None, key="", more=()):
+        """An event: sentence says what happened (one sentence that starts with a common word, never a name);
+        subject is the mail's subject after "ParlorNet: " (by default the sentence); key tells one problem
+        of the event from another (an address, a name); more: sentences for the mail at once."""
+        at = self.clock()
+        subject = subject or sentence.rstrip(".")
+        with self.lock:
+            if name in self.now_list():
+                self.queue.append((at, name, key, subject, sentence, list(more)))
+                del self.queue[:-200]
+            elif name in self.daily_list():
+                self.day["events"].append([at, name, sentence])
+                del self.day["events"][:-500]
+
+    def extension(self, name, up):
+        """A server extension's connection that declares its protocols (PRO) opened (up) or the last of them
+        closed. An extension that comes back after it was gone is the event extension.restarted."""
+        now = self.clock()
+        with self.lock:
+            gone = self.ext.get(name)
+            self.ext[name] = None if up else now
+        if up and gone:
+            self.event("extension.restarted", "The server extension %s came back after %s." % (
+                name, span_text(now - gone)), "the server extension %s started again" % name, name)
+
+    def signup(self, name):
+        with self.lock:
+            if len(self.day["signups"]) < 1000:
+                self.day["signups"].append(name)
+
+    def seen(self, p):
+        if bots.is_bot(p):
+            return
+        with self.lock:
+            s = self.day["seen"]
+            if p.name not in s and len(s) < 10000:
+                s.append(p.name)
+
+    def game(self, gtype, which):
+        """A table of gtype started (which 0) or its game finished (1)."""
+        with self.lock:
+            g = self.day["games"].setdefault(gtype, [0, 0])
+            g[which] += 1
+
+    def call(self, secs):
+        with self.lock:
+            self.day["calls"][0] += 1
+            self.day["calls"][1] += secs
+
+    # ---- the pool ----------------------------------------------------------------------------------------
+    def check_pools(self, now=None):
+        """The monthly pool of each class with one: an alert at each of POOL_MARKS, once a month."""
+        al = self.srv.allowance
+        now = self.clock() if now is None else now
+        for cls in CLASSES:
+            pool = al.limits(cls)[2]
+            if not pool:
+                continue
+            used = al.pool_used(cls, now)
+            pct = 100.0 * used / pool
+            mark = max([m for m in POOL_MARKS if pct >= m] or [0])
+            key = "%s %s" % (cls, month_of(now))
+            if mark <= self.pools.get(key, 0):
+                continue
+            self.pools[key] = mark
+            for k in [k for k in self.pools if not k.endswith(month_of(now))]:
+                del self.pools[k]
+            what = "%spool" % (WORDS[cls][1] or "time ")
+            minutes = "%d of %d minutes" % (min(used, pool) // 60, pool // 60)
+            more = ("At 100%, every new call is refused until the month ends." if mark < 100 else
+                    "Every new call is refused until the month ends or the pool's setting grows.")
+            self.event("call.pool", "The %s has used %d%% of its minutes this month (%s)." % (what, mark, minutes),
+                       "%s at %d%% (%s)" % (what, mark, minutes), key, [more])
+
+    # ---- the sweep: mail ----------------------------------------------------------------------------------
+    async def sweep(self):
+        """From the server's sweep: the pools, the mail at once, the daily summary, and saving the day."""
+        now = self.clock()
+        try:
+            self.check_pools(now)
+            if not self.sending:
+                mail = self.take(now)
+                if mail is None and now >= self.next_summary():
+                    mail = self.summary(now)
+                if mail is not None:
+                    self.sending = True
+                    self.task = asyncio.ensure_future(self.deliver(*mail))
+            if now - self.saved >= SAVE_SECS:
+                self.save(now)
+        except Exception as e:      # never let the alerts take the sweep down
+            print("alerts: the sweep failed: %s" % type(e).__name__, file=sys.stderr, flush=True)
+
+    def take(self, now):
+        """The mail at once, as (subject, body, summary): the queued problems not mailed within the hour, with
+        what was held. A problem mailed within the hour, or held back by the cap, goes to the held list.
+        None when nothing is to go."""
+        with self.lock:
+            queue, self.queue = self.queue, []
+            to_send = []
+            for item in queue:
+                at, name, key, subject, sentence, more = item
+                k = "%s %s" % (name, key)
+                if now - self.last.get(k, 0) < HOLD_SECS or any("%s %s" % (x[1], x[2]) == k for x in to_send):
+                    self.day["held"].append([at, name, sentence])
+                else:
+                    to_send.append(item)
+            del self.day["held"][:-500]
+            if not to_send:
+                return None
+            if not self.recipients() or self.sent_today(now) >= self.cap() - 1:
+                if self.recipients():
+                    for at, name, _, _, sentence, _ in to_send:
+                        self.day["held"].append([at, name, sentence])
+                return None
+            for at, name, key, _, sentence, _ in to_send:
+                self.last["%s %s" % (name, key)] = now
+                self.day["events"].append([at, name, sentence])        # the summary lists what was mailed too
+            del self.day["events"][:-500]
+            self.last = {k: t for k, t in self.last.items() if now - t < HOLD_SECS}
+            held, self.day["held"] = self.day["held"], []
+            self.day["sent"] += 1
+        first = to_send[0][3]
+        subject = first if len(to_send) == 1 else "%s, and %s" % (first, plural(len(to_send) - 1, "more alert"))
+        body = ["This alert comes from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
+                                                                                date_text(now)), ""]
+        for _, _, _, _, sentence, more in to_send:
+            body += [sentence] + list(more) + [""]
+        if held:
+            body += ["These came again since the last alert:"] + [at_time(s, at) for at, _, s in held] + [""]
+        body += [self.footer()]
+        return "ParlorNet: " + subject, "\n".join(body) + "\n", False
+
+    @staticmethod
+    def footer():
+        return ("You get these alerts because your address is in the setting alerts.to. The Alerts screen of "
+                "the admin menus says which alerts come at once and which wait for the daily summary.")
+
+    async def deliver(self, subject, body, summary):
+        """Send one alert mail to alerts.to. Returns None when it went, else why not."""
+        try:
+            to = self.recipients()
+            if not to:
+                return "no address is set in alerts.to"
+            if self.sent_today() >= self.cap():
+                print("alerts: a mail was not sent, because alerts.max_per_day is reached", file=sys.stderr,
+                      flush=True)
+                return "the daily cap of alerts (alerts.max_per_day) is reached"
+            self.srv.store.email_sent(",".join(to), "-alert-", False, KIND)
+            mailer = self.mailer = auth.Mailer(self.settings)
+            if not await asyncio.to_thread(mailer.send, ", ".join(to), subject, body):
+                why = mailer.error or "unknown error"
+                self.event("mail.failed", "An alert mail could not be sent: %s." % why, "mail could not be sent",
+                           "alert")
+                return why
+            return None
+        finally:
+            self.sending = False
+
+    async def test(self):
+        """The admin menus' test alert, sent now: None when it went, else why not."""
+        if not self.recipients():
+            return "no address is set in alerts.to"
+        if self.sent_today() >= max(1, self.cap() - 1):
+            return "the daily cap of alerts (alerts.max_per_day) is reached"
+        if self.sending:
+            return "an alert is being sent; try again in a moment"
+        now = self.clock()
+        body = ("This test alert comes from the ParlorNet server %s at %s on %s. The alert settings work.\n\n%s\n"
+                % (self.srv.name, clock_text(now), date_text(now), self.footer()))
+        self.sending = True
+        return await self.deliver("ParlorNet: test alert", body, False)
+
+    # ---- the daily summary ---------------------------------------------------------------------------------
+    def summary(self, now):
+        """The daily summary as (subject, body, True), and a new day begins."""
+        with self.lock:
+            day, self.day = self.day, new_day(now)
+        self.save(now)
+        if not self.recipients():
+            return None
+        end = self.next_summary(day["start"])
+        end = end if end <= now else now
+        title = "the 24 hours to %s on %s" % (clock_text(end), date_text(end))
+        body = self.summary_lines(day, now)
+        subject = "ParlorNet: daily summary, %s" % date_text(end)
+        if not body:
+            return (subject + ", a quiet day",
+                    "Nothing happened on the ParlorNet server %s in %s. Nobody signed up or signed in, no game "
+                    "was played and no call came in.\n" % (self.srv.name, title), True)
+        head = ["Here is the daily summary of the ParlorNet server %s for %s." % (self.srv.name, title), ""]
+        return subject, "\n".join(head + body + [self.footer()]) + "\n", True
+
+    def summary_lines(self, day, now):
+        """The lines of the summary: each section of SECTIONS that has something to say, with its title. []
+        for a day when nothing happened."""
+        out = []
+        for title, fn in SECTIONS:
+            lines = fn(self, day, now)
+            if lines:
+                out.extend([title, ""] + lines + [""])
+        return out
+
+    @staticmethod
+    def day_events(day, group):
+        """The sentences of the day's events of one group, each with its time, at most LINES_MOST of them."""
+        out = [at_time(sentence, at) for at, name, sentence in day["events"]
+               if EVENTS.get(name, ("problems",))[0] == group]
+        return out if len(out) <= LINES_MOST else out[:LINES_MOST] + ["...and %d more." % (len(out) - LINES_MOST)]
+
+
+    # ---- saving --------------------------------------------------------------------------------------------
+    def save(self, now=None):
+        self.saved = self.clock() if now is None else now
+        with self.lock:
+            state = json.dumps({"day": self.day, "last": self.last, "pools": self.pools},
+                               separators=(",", ":"))
+        self.srv.store.set("alerts:state", state)
+
+    def load(self):
+        try:
+            state = json.loads(self.srv.store.get("alerts:state") or "{}")
+        except ValueError:
+            state = {}
+        day = state.get("day")
+        if isinstance(day, dict) and isinstance(day.get("start"), (int, float)):
+            base = new_day(day["start"])
+            base.update({k: v for k, v in day.items() if k in base and isinstance(v, type(base[k]))})
+            self.day = base
+        for k in ("last", "pools"):
+            if isinstance(state.get(k), dict):
+                setattr(self, k, state[k])
+
+
+# The sections of the daily summary, in order: (title, function). The function gets the Alerts, the day (new_day)
+# and the time, and gives the lines of its section, or none when it has nothing to say.
+def players_section(al, day, now):
+    su, seen = day["signups"], day["seen"]
+    out = []
+    if su:
+        out.append("%s signed up: %s." % (plural(len(su), "new player"),
+                                          and_list(su[:20]) + (" and others" if len(su) > 20 else "")))
+    if seen:
+        out.append("%s signed in." % plural(len(seen), "player"))
+    return out + al.day_events(day, "accounts")
+
+
+def games_section(al, day, now):
+    out = []
+    for gtype in sorted(day["games"]):
+        started, done = day["games"][gtype]
+        p = al.srv.plugins.get(gtype)
+        out.append("%s had %s started and %s finished." % (p.info["name"] if p else gtype,
+                                                          plural(started, "table"), plural(done, "game")))
+    return out
+
+
+def calls_section(al, day, now):
+    out = []
+    n, secs = day["calls"]
+    if n:
+        out.append("%s came in, for %s in all." % (plural(n, "call"), plural(int(round(secs / 60.0)), "minute")))
+    events = al.day_events(day, "calls")
+    pool = al.srv.allowance.limits(DIALIN)[2]
+    if pool and (n or events):
+        used = al.srv.allowance.pool_used(DIALIN, now)
+        out.append("The dial-in pool has used %d of its %d minutes this month." % (min(used, pool) // 60,
+                                                                                    pool // 60))
+    return out + events
+
+
+def problems_section(al, day, now):
+    out = al.day_events(day, "problems")
+    if day["sent"]:
+        out.append("%s went out at once." % plural(day["sent"], "alert mail"))
+    return out
+
+
+def held_section(al, day, now):
+    if not day["held"]:
+        return []
+    return (["These came again within the hour of an alert about the same thing, or came while the daily cap of "
+             "alert mail was reached:"] + [at_time(s, at) for at, _, s in day["held"]])
+
+
+SECTIONS = [("Players and sign-ins", players_section), ("Games", games_section), ("Dial-in calls", calls_section),
+            ("Problems", problems_section), ("Alerts held back", held_section)]

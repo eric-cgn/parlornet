@@ -186,6 +186,16 @@ That page is `pages/dial-in.htm`:
 <p>On the Internet, telnet to <tt>{host}</tt> port {port:TELNET} instead.</p>
 ```
 
+## Alerts by email
+
+The parlor can mail you when something needs a look, and once a day it mails a summary. Give it an address in the admin menus (Alerts) or in the environment:
+
+```
+PARLOR_ALERTS_TO=ops@example.org
+```
+
+Without an address, no alerts go out. The mail uses the same relay and From address as the sign-up mail. Problems are mailed at once, once an hour for each, and everything else waits for the summary at 08:00 UTC. At most 24 alert mails go out in a day. docs/alerts.md lists the events and the other settings (`PARLOR_ALERTS_NOW`, `PARLOR_ALERTS_DAILY`, `PARLOR_ALERTS_DAILY_HOUR` and `PARLOR_ALERTS_MAX_PER_DAY`).
+
 ## Administration
 
 The admin menus listen on port 6510 on the host's loopback address. From another machine, open an SSH tunnel to the host and connect through it:

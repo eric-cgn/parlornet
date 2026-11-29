@@ -1,0 +1,136 @@
+# Admin alerts
+
+A parlor can mail its operator when something needs a look, and once a day it can mail a summary of what happened. Every alert is plain text. No alert holds a password, a key or a session. A caller ID or a player's email address may appear in it, because the operator needs it.
+
+Alerts are off until you give them an address. They use the server's mail transport and its From address (docs/accounts.md, Email), so the parlor needs the same SMTP settings that sign-up by email needs. With the log transport, which is the default, each alert is written to the server's log as one line with its subject, and nobody gets the mail.
+
+## Settings
+
+The settings go in the admin menus (Alerts), in the settings file, or in the environment as `PARLOR_` and the key in capitals with `_` for the dot, such as `PARLOR_ALERTS_TO`. A value set in the admin menus wins over the settings file, and the settings file wins over the environment. Empty means the default.
+
+| Setting | Default | What it is |
+|---|---|---|
+| `alerts.to` | none | One address or up to five, separated by commas, such as `ops@example.org`. Without it, no alerts go out. |
+| `alerts.now` | the list under Events | The events that are mailed at once. `none` means no event is mailed at once. |
+| `alerts.daily` | the list under Events | The events that wait for the daily summary. `none` means the summary lists no event, and it still has its counts. |
+| `alerts.daily_hour` | 8 | The hour of the day, from 0 to 23 in UTC, when the daily summary goes out. |
+| `alerts.max_per_day` | 24 | The most alert mails in any 24 hours, from 1 to 200. The summary is one of them. |
+
+An event is named in one of the two lists. An event in both lists is mailed at once. An event in neither list is not reported. Moving an event from one list to the other takes effect at once, with no restart.
+
+## Events
+
+Each event has a name, which is what `alerts.now` and `alerts.daily` list.
+
+| Event | Starts in | What happened |
+|---|---|---|
+| `signup.confirmed` | daily | A new player signed up. This is the player's first sign-in with the mailed password, or a sign-up that needs no mail. |
+| `signup.limit` | now | A sign-up was refused or held back by a limit: `signup.max_pending`, the mail caps in `email.limit.*`, the address cooldown, or the number of sign-ups one address may start. |
+| `signin.wrong` | now | One client address used up its wrong passwords for the day, or the addresses the server does not trust did, or wrong admin passwords locked the admin sign-in. |
+| `signin.locked` | now | A player's name was locked for 15 minutes or more by wrong passwords. |
+| `mail.blocked` | now | An address went on the blocked list, because the mail server refused it or because the blocked file (`email.blocked_file`) named it. |
+| `call.started` | daily | A dial-in call came in, with its caller ID if the gateway sent one, its modulation and its rate. |
+| `call.ended` | daily | A dial-in call ended. The alert gives the minutes it lasted, the player who signed in on it, and which limit closed it, if one did. |
+| `call.pool` | now | The monthly pool of dial-in minutes reached 50%, 80% or 100%. Each mark is told once a month. |
+| `call.refused` | now | A call was refused or closed because the pool, or the player's own month, was used up. |
+| `extension.restarted` | now | A server extension that declares a protocol came back after its connection to the core was gone. |
+| `plugin.failed` | now | A game plugin, or the plugin host that runs the games, failed a call and was started again. |
+| `server.started` | daily | The server started. |
+| `mail.failed` | daily | A mail could not be sent. |
+
+The event `call.started` is told when the call makes its first request, so that the caller ID and the modulation are known by then. A call that never makes a request is told when it ends.
+
+## When an alert is mailed
+
+**Problems come at once, once an hour.** A problem is an event together with what it is about, such as `signin.wrong` for one address, or `plugin.failed` for one plugin process. The first time it comes, it is mailed by the server's next sweep, which runs every 10 seconds. When the same problem comes again within the hour, it is not mailed again. It goes into the next alert mail, which lists it under "These came again since the last alert", or into the daily summary, whichever goes out first. Problems that come together go out in one mail, with the first one in the subject.
+
+**Everything else waits.** An event that is in `alerts.daily` and not in `alerts.now` is kept and listed in the next daily summary, with its time. An event mailed at once is listed in the summary as well.
+
+**The daily cap.** Alert mail has its own count in the server's mail log, apart from the mail that sign-up needs, so alerts never use up the budget for sign-up mail. Mail at once stops one short of `alerts.max_per_day`, so the daily summary always has a place. What the cap holds back is listed in the summary under "Alerts held back". A test alert counts too.
+
+**A restart.** The day's counts and the hour already used for each problem are saved to the database every five minutes and with each summary. A restart loses at most a few minutes of counts. A server that was down at the summary hour sends the summary when it is back.
+
+## The daily summary
+
+The summary goes out at `alerts.daily_hour` UTC and covers the time since the last one. Its subject is `ParlorNet: daily summary, ` and the date. It is a list of sections, and a section with nothing to say is left out:
+
+- Players and sign-ins: the new players and how many players signed in, and the accounts events of the day.
+- Games: each game's tables started and games finished.
+- Dial-in calls: the calls and their minutes, the pool used so far this month, and the call events of the day.
+- Problems: the events of the day that went wrong, and how many alert mails went out at once.
+- Alerts held back: the alerts that did not go out at once, because they came again within the hour or because the daily cap was reached.
+
+The counts in the first three sections are there whatever the two lists say. The lists decide which events are listed.
+
+**A day with nothing to report** still gets a short mail, whose subject ends with `, a quiet day`. The mail tells the operator that the server is up and nobody came. The server sends nothing when `alerts.to` is empty.
+
+Each section is one small function in `parlord/alerts.py`. The function gets the day's record and gives the lines of its section. `SECTIONS` lists them in order, so a new kind of count is one more function and one more entry, and the rest of the summary stays as it is.
+
+## Samples
+
+An alert at once:
+
+```
+Subject: ParlorNet: dial-in pool at 80% (240 of 300 minutes)
+
+This alert comes from the ParlorNet server games.example.org at 14:02 UTC on 29 November 2026.
+
+The dial-in pool has used 80% of its minutes this month (240 of 300 minutes).
+At 100%, every new call is refused until the month ends.
+
+You get these alerts because your address is in the setting alerts.to. The Alerts screen of the admin menus says which alerts come at once and which wait for the daily summary.
+```
+
+Two problems together:
+
+```
+Subject: ParlorNet: too many wrong passwords from 203.0.113.5, and 1 more alert
+
+This alert comes from the ParlorNet server games.example.org at 14:03 UTC on 29 November 2026.
+
+The address 203.0.113.5 made 12 wrong password tries in a day, which is its limit. Its sign-ins wait.
+
+The player ann is locked for 15 minutes after 5 wrong passwords from 203.0.113.5.
+
+You get these alerts because your address is in the setting alerts.to. The Alerts screen of the admin menus says which alerts come at once and which wait for the daily summary.
+```
+
+The daily summary:
+
+```
+Subject: ParlorNet: daily summary, 30 November 2026
+
+Here is the daily summary of the ParlorNet server games.example.org for the 24 hours to 08:00 UTC on 30 November 2026.
+
+Players and sign-ins
+
+2 new players signed up: ann and bea.
+3 players signed in.
+At 14:03 UTC, a new player, ann, signed up with ann@example.org.
+At 14:03 UTC, a new player, bea, signed up with bea@example.org.
+
+Games
+
+Checkers had 1 table started and 1 game finished.
+Reversi had 3 tables started and 2 games finished.
+
+Dial-in calls
+
+2 calls came in, for 24 minutes in all.
+The dial-in pool has used 240 of its 300 minutes this month.
+At 14:03 UTC, a call from 5551234 (V.34, 28800 bps) came in.
+At 14:03 UTC, a call from 5551234 (V.34, 28800 bps) ended after 14 minutes with ann signed in.
+
+Problems
+
+At 14:03 UTC, a sign-up mail to dee@example.org could not be sent: the relay is down.
+1 alert mail went out at once.
+
+You get these alerts because your address is in the setting alerts.to. The Alerts screen of the admin menus says which alerts come at once and which wait for the daily summary.
+```
+
+## In the admin menus
+
+The Alerts screen shows the addresses, how many events are in each list, the summary hour, and how many alert mails went out in the last 24 hours. It sets each of them. The two event lists are checklists, with a line about each event. The last item, Test alert, sends a test alert to the addresses now. It says why when nothing could be sent, such as when no address is set or the daily cap is reached.
+
+The admin socket has two requests for it, `alerts` and `test_alert` (parlord/admin.py).

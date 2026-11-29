@@ -37,6 +37,11 @@
 #                     minutes: one call, one player in a month, the whole parlor in a month (75, 60, 150)
 #   PARLOR_DEFAULT_CALL_MINS, PARLOR_DEFAULT_USER_MONTH_MINS, PARLOR_DEFAULT_POOL_MONTH_MINS  the same for
 #                     every other connection to 6501 (none by default)
+#   PARLOR_ALERTS_TO  the address (or up to five, comma-separated) that gets the admin alerts and the daily
+#                     summary; there are no alerts without it (docs/alerts.md)
+#   PARLOR_ALERTS_NOW, PARLOR_ALERTS_DAILY, PARLOR_ALERTS_DAILY_HOUR, PARLOR_ALERTS_MAX_PER_DAY  which events
+#                     are mailed at once, which wait for the summary, the summary's hour (UTC) and the most
+#                     alert mails a day
 #   PARLOR_ADAPTERS   the server extensions the container starts, comma-separated, until the admin menus
 #                     choose them (default: every one)
 # The admin menus and /etc/parlornet/settings.conf can set them too, and take precedence.
@@ -113,7 +118,8 @@ docker run -d --name parlornet --restart unless-stopped --network parlor \
 		PARLOR_WEB_PROXIES PARLOR_PLAY_URL PARLOR_PLAY_PROXIES \
 		PARLOR_PLAY_PUSH_CONTACT PARLOR_DIALIN_GATEWAYS PARLOR_DIALIN_CALL_MINS PARLOR_DIALIN_USER_MONTH_MINS \
 		PARLOR_DIALIN_POOL_MONTH_MINS PARLOR_DEFAULT_CALL_MINS PARLOR_DEFAULT_USER_MONTH_MINS \
-		PARLOR_DEFAULT_POOL_MONTH_MINS; do
+		PARLOR_DEFAULT_POOL_MONTH_MINS PARLOR_ALERTS_TO PARLOR_ALERTS_NOW PARLOR_ALERTS_DAILY \
+		PARLOR_ALERTS_DAILY_HOUR PARLOR_ALERTS_MAX_PER_DAY; do
 		eval "x=\${$v:-}"; [ -n "$x" ] && echo "-e $v=$x"; done) \
 	-v /srv/parlornet:/data \
 	$([ -f /etc/parlornet/settings.conf ] && echo "-v /etc/parlornet/settings.conf:/run/parlornet/settings.conf:ro") \
