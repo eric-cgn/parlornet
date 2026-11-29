@@ -1031,9 +1031,12 @@ class Web(WordList):
         self.assertIn("Starting at <b>k6</b>, down.", html)
         self.assertIn((G.IMG + "gov.gif", G.MARGIN + 10 * G.CELL, G.MARGIN + 5 * G.CELL),
                       board_image(self, G, lines, 0, sel="11.6.V").used)
-        self.assertIn('Start <input name="sq" size="3" maxlength="3" value="k6"> <select name="dir"><option '
-                      'value="H">across<option value="V" selected>down</select> letters <input name="letters" '
-                      'size="16" maxlength="30" value="">', html)
+        self.assertIn('<label for="play-sq">Start</label> <input name="sq" size="3" maxlength="3" value="k6" '
+                      'id="play-sq" title="The square your word starts on"> <label for="play-dir">direction</label> '
+                      '<select name="dir" id="play-dir" title="Across or down"><option value="H">across'
+                      '<option value="V" selected>down</select> <label for="play-letters">letters</label> '
+                      '<input name="letters" size="16" maxlength="30" value="" id="play-letters" '
+                      'title="The letters from your rack, in order">', html)
         self.assertEqual(html.count('name="letters"'), 2)          # the Play form and the Check score form
         self.assertIn('<form action="/check.htm" method="get">', html)
         self.assertNotIn('name="mv" size="30"', html)
@@ -1187,7 +1190,7 @@ class Web(WordList):
                         page.index("<b>Mine rules.</b> The bag holds 100 tiles"))
         self.assertIn('<img src="/games/gridwords/standard.gif"', page)
         self.assertIn('<img src="/games/gridwords/mine.gif"', page)
-        self.assertIn("<tr><th align=\"left\">Points</th><td>1</td><td>3</td><td>2</td>", page)   # A B C
+        self.assertIn("<tr><th scope=\"row\" align=\"left\">Points</th><td>1</td><td>3</td><td>2</td>", page)   # A B C
         self.assertNotIn("Standard rules.", W.game_page("gridwords", hosted).decode("latin-1"))
         b = W.ruleset_board(G, "mine", geo[("gridwords/1", "mine")])
         self.assertEqual(b.gif[:3], b"GIF")

@@ -13,6 +13,7 @@ from ..telnet import (A_AXIS, A_BRIGHT, A_DIM, A_RED, A_SEL, A_TEXT, A_YELLOW, A
 from ..telnet import box, describe_event as describe_common
 from ..board import SMALL, Canvas as Picture, text_size
 from ..web import BG_HOME_PAGE, a, board_html, esc, hidden_fields, make_gif
+from ..webstyle import ident, label as field_label
 from ..common import BG_HOME_PREF, BG_HOMES
 
 # ---- what the game is ------------------------------------------------------------
@@ -289,9 +290,10 @@ def board_image(v, seat, sel):
         c.text(x + BG_W // 2, 3 if is_top else h - BG_LABEL + 3, str(p), INK, SMALL, align="center")
         box = (x, y_top, x + BG_W - 1, y_mid - 1) if is_top else (x, y_bot, x + BG_W - 1, y_bot + half_h - 1)
         if str(p) in targets:
-            c.area("rect", box, "%s to %d" % (sel, p), "/move.htm", mv="%s-%d" % (sel, p))
+            c.area("rect", box, "move from %s to point %d" % ("the bar" if sel == "bar" else "point " + sel, p),
+                   "/move.htm", mv="%s-%d" % (sel, p))
         elif my_turn and str(p) in froms and str(p) != sel:
-            c.area("rect", box, "from %d" % p, "/table.htm", sel=p)
+            c.area("rect", box, "pick up a checker on point %d" % p, "/table.htm", sel=p)
     for i, p in enumerate(top):
         point(p, i, True)
     for i, p in enumerate(bottom):
@@ -313,8 +315,8 @@ def board_image(v, seat, sel):
         if n > 3:
             stands_for(bar_x + 12, (y_bot + 10 + 19 * 2) if mine else (y_mid - 10 - 19 * 2), s, n - 2)
     if my_turn and "bar" in froms and sel != "bar":
-        c.area("rect", (bar_x, y_top, bar_x + BG_W - 1, y_bot + half_h - 1), "enter from the bar", "/table.htm",
-               sel="bar")
+        c.area("rect", (bar_x, y_top, bar_x + BG_W - 1, y_bot + half_h - 1), "pick up a checker on the bar",
+               "/table.htm", sel="bar")
 
     # the trays: the other side's at the top, yours at the bottom, by your home board; a slab per checker off
     c.fill(x_tray, y_top, BG_TRAY, half_h, (60, 44, 28))
@@ -329,7 +331,8 @@ def board_image(v, seat, sel):
         c.text(x_tray + BG_TRAY // 2, h - BG_LABEL + 3 if mine else 3, str(n), INK, SMALL, align="center")
     if "off" in targets:
         c.frame(x_tray, y_bot, BG_TRAY, half_h, YELLOW, 2)
-        c.area("rect", (x_tray, y_bot, x_tray + BG_TRAY - 1, y_bot + half_h - 1), "%s off" % sel, "/move.htm",
+        c.area("rect", (x_tray, y_bot, x_tray + BG_TRAY - 1, y_bot + half_h - 1), "bear off from point %s" % sel,
+               "/move.htm",
                mv="%s-off" % sel)
 
     # the middle strip: pip counts, the dice, the cube (by its owner's tray, or in the middle)
@@ -348,6 +351,15 @@ def board_image(v, seat, sel):
     c.fill(cx + 1, cy + 1, 20, 20, WHITE)
     c.text(cx + 11, cy + 8, str(cube if owner >= 0 or cube > 1 else 64), INK, align="center")
     return c
+
+
+def position_text(v):
+    """The points with checkers, the bar and the checkers borne off: "Point 1: 2 white. Point 6: 5 black."
+    White's points are numbered from its own home board, as on the board's labels."""
+    held = ["point %d: %d %s" % (p, abs(n), "white" if n > 0 else "black") for p, n in enumerate(v["pts"], 1) if n]
+    return "%s. On the bar: %d white, %d black. Borne off: %d white, %d black." % (
+        "; ".join(held).capitalize() if held else "No checkers on the points", v["bar"][0], v["bar"][1],
+        v["off"][0], v["off"][1])
 
 
 def web_parts(v, tid, link, seat, names, sel):
@@ -385,13 +397,15 @@ def web_parts(v, tid, link, seat, names, sel):
             if steps:
                 side += "<p><font size=\"2\">Moves: %s</font></p>" % " ".join(
                     a(link("/move.htm", t=tid, mv=m), esc(m)) for m in steps)
-                side += ('\n<form action="/move.htm" method="get">\n%s\nOr type a move (like %s): '
-                         '<input name="mv" size="7" maxlength="7"> <input type="submit" value="Move">\n</form>'
-                         % (hidden_fields(link("/move.htm", t=tid)), esc(steps[0])))
+                side += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
+                         '<input name="mv" size="7" maxlength="7"%s> <input type="submit" value="Move">\n</form>'
+                         % (hidden_fields(link("/move.htm", t=tid)), field_label("mv", "Or type a move"),
+                            esc(steps[0]), ident("mv", "A move to type")))
     hint = ""
     if my_turn and v["phase"] == "move" and v["moves"]:
         hint = " - click a checker, then where it goes" if not sel else " - click a yellow dot (or another checker)"
-    board = board_html(board_image, v, tid, link, seat, sel, "Backgammon board", text=False)
+    board = board_html(board_image, v, tid, link, seat, sel, "Backgammon board", text=False,
+                       position=position_text(v) if v["rows"] else "")
     return board, side, hint, " | ".join(actions)
 
 

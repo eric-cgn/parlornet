@@ -18,7 +18,7 @@ Before this change, the web board and the telnet screen used exactly the colors 
 
 ## The default palette: Slate
 
-| Element | Color | |
+| Element | Color | Name |
 |---|---|---|
 | Board (empty squares) | `#2F343B` | dark slate gray |
 | Triple word | `#E07B00` | amber |

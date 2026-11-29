@@ -15,6 +15,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 
 from test_core import ROOT
+from html32 import problems as markup_problems  # noqa: E402
 from test_site import check
 
 sys.path.insert(0, ROOT)
@@ -26,10 +27,10 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 BUDGETS = {"index.html": 60 * 1024, "browsers.html": 20 * 1024, "telnet.html": 18 * 1024,
            "protocols.html": 22 * 1024, "docs.html": 16 * 1024, "eclipse-68k-fix.html": 11 * 1024,
            "parlornet-rulebook.html": 9 * 1024, "gamemaster-rulebooks.html": 22 * 1024,
-           "running.html": 52 * 1024}
+           "running.html": 52 * 1024 + 256}
 CLIENT_BUDGET = 12 * 1024 + 512    # a client's page with its ratings (its screenshots come on top), an old setup address
 GAME_GROWTH = 768                   # more for each game a client plays beyond four: its links and its ratings' lines
-DOC_GROWTH = (1.5, 2048)        # a rendered doc: at most its Markdown times this, plus this
+DOC_GROWTH = (1.5, 2304)        # a rendered doc: at most its Markdown times this, plus this
 
 
 def plain(html):
@@ -204,6 +205,7 @@ class SiteWide(Built):
         for name, page in self.pages.items():
             c = check(page)
             self.assertEqual(c.problems, [], name)
+            self.assertEqual(markup_problems(page), [], name)      # lang, labels, th scope, table summary, alt
             low = page.lower()
             for bad in ("<style", "&#x", "<div", "<span"):
                 self.assertNotIn(bad, low, name)
@@ -555,9 +557,9 @@ class ClientsPage(Built):
         html = self.content(self.pages["index.html"])
         grid = html[html.index("<table"):html.index("</table>")]
         games = build.games()
-        self.assertEqual(re.findall(r'<th><a href="#([a-z]+)">([^<]+)</a></th>', grid),
+        self.assertEqual(re.findall(r'<th scope="col"><a href="#([a-z]+)">([^<]+)</a></th>', grid),
                          [(t, C.abbr(t)) for _, t in games])
-        rows = re.findall(r'<tr align="center"><td align="left"><a href="([^"]+)">([^<]+)</a></td>(.*?)</tr>', grid)
+        rows = re.findall(r'<tr align="center"><th scope="row" align="left"><a href="([^"]+)">([^<]+)</a></th>(.*?)</tr>', grid)
         self.assertEqual([r[1] for r in rows], [C.esc(m[0]) for m in C.MACHINES])
         for (href, _, cells), (label, plat, arch) in zip(rows, C.MACHINES):
             u = urlsplit(href.replace("&amp;", "&"))

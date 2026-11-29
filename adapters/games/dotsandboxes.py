@@ -17,6 +17,7 @@ from ..telnet import (A_AXIS, A_AXIS_HI, A_DIM, A_RED, A_TEXT, AnsiGame, COLS, C
 from ..telnet import describe_event as describe_common
 from ..board import Canvas as Picture
 from ..web import board_html, esc, hidden_fields, make_gif
+from ..webstyle import ident, label as field_label
 
 # ---- what the game is ------------------------------------------------------------
 
@@ -283,8 +284,26 @@ def board_image(v, seat, sel):
                 else:
                     cx, cy = x0 + THIN // 2, y0 + CELL // 2
                     pts = (cx, y0 - THIN // 2, cx + STEP // 2, cy, cx, y0 + CELL + THIN // 2, cx - STEP // 2, cy)
-                c.area("poly", pts, tok, "/move.htm", mv=tok)
+                c.area("poly", pts, "draw " + tok, "/move.htm", mv=tok)
     return c
+
+
+def position_text(v, names):
+    """The lines drawn, then the boxes each player has, a box named by its top left dot:
+    "Lines drawn: a1-b1 a1-a2. ann has the boxes a1 b3." """
+    drawn, boxes = [], {}
+    for r in range(2 * v["h"] + 1):
+        for c in range(2 * v["w"] + 1):
+            st = state_at(v, r, c)
+            if st in ("drawn", "last"):
+                drawn.append(line_at(r, c))
+            elif isinstance(st, int) and st >= 0:
+                boxes.setdefault(st, []).append(dot(c // 2, r // 2))
+    out = ["Lines drawn: %s." % (" ".join(drawn) or "none")]
+    for s in sorted(boxes):
+        out.append("%s has the box%s %s." % (seat_name(names, s), "es" if len(boxes[s]) > 1 else "",
+                                             " ".join(boxes[s])))
+    return " ".join(out) + (" A box is named by its top left dot." if boxes else "")
 
 
 def web_parts(v, tid, link, seat, names, sel):
@@ -309,10 +328,12 @@ def web_parts(v, tid, link, seat, names, sel):
     if my_turn:
         hint = " - click an orange line"
         hidden = hidden_fields(link("/move.htm", t=tid))
-        side += ('\n<form action="/move.htm" method="get">\n%s\nOr type a line (like %s): '
-                 '<input name="mv" size="7" maxlength="7"> <input type="submit" value="Draw">\n</form>'
-                 % (hidden, esc(sorted(v["moves"])[0])))
-    return board_html(board_image, v, tid, link, seat, sel, "Dots and Boxes board", text=False), side, hint, ""
+        side += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
+                 '<input name="mv" size="7" maxlength="7"%s> <input type="submit" value="Draw">\n</form>'
+                 % (hidden, field_label("mv", "Or type a line"), esc(sorted(v["moves"])[0]),
+                    ident("mv", "A line to draw")))
+    return board_html(board_image, v, tid, link, seat, sel, "Dots and Boxes board", text=False,
+                      position=position_text(v, names)), side, hint, ""
 
 
 # ---- telnet --------------------------------------------------------------------------

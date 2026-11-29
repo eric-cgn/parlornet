@@ -23,7 +23,7 @@ The numbers have to be dark enough to read on a light tile, so the yellow family
 
 ## The default palette: Slate
 
-| Element | Color | |
+| Element | Color | Name |
 |---|---|---|
 | Table | `#24313C` | dark slate blue |
 | Tiles | `#E0E8F5` | cool light gray |

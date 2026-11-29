@@ -9,7 +9,7 @@ The rulesets:
 
 Options: `seeds=` (kalah only, 3 to 6, default 4); `rules=kalah|oware` (see Choosing the ruleset); `turn=` and `vis=` are the server's.
 
-### Choosing the ruleset
+## Choosing the ruleset
 
 The ruleset is the word after the type on `NEW` (`NEW mancala oware`). The plugin reads it from the `rules` field of the plugin's `new` request. The option `rules=` is only for a core that does not pass that field (draft 0 of docs/plugins.md had none): such a core starts every table with `kalah` unless the table has `rules=oware`. When the core passes the ruleset, as this one does, the ruleset wins and the option is ignored. The view's `RU` line always says which ruleset the table plays.
 

@@ -386,7 +386,7 @@ class WebPage(unittest.TestCase):
         self.assertNotIn("h8", mvs)
         self.assertIn("g7", mvs)
         self.assertIn("click an empty point", html)
-        self.assertIn('<input name="mv" size="4" maxlength="3">', html)      # or type the point
+        self.assertIn('<input name="mv" size="4" maxlength="3" id="mv"', html)      # or type the point
         used = [p for p, _, _ in board_image(self, F, MIDGAME, 0).used]
         self.assertEqual(sum(p.endswith("-y.gif") for p in used), 1)         # the last stone, marked
         self.assertIn("Move 5: g8", html)
