@@ -20,6 +20,10 @@ A player can choose to accept invitations only from players they have shared a t
 
 The bot (docs/bot.md) is invited like anyone else. It sees the invitation in its own `IVL` and sits down within a few seconds.
 
+## Mail
+
+A server can email an invited player who is not online (docs/accounts.md, Invitation mail). The core does it at the next sweep, after an invitation is stored and not turned down for the invited player, so no frontend sends or handles it. Every frontend sets the player's option the same way, with `PRV`.
+
 ## IOS
 
 IOS serves Reversi on port 6503, for Reversi The Eclipse and for terminals. IOS has no tables. One player challenges another by name with `match`, and the other answers with `accept name` or `decline name`. Eclipse takes the name from its player list, which is the reply to `who`. It shows an Accept dialog when it reads a line of the form `<ios> MATCH ... FROM name ...`.

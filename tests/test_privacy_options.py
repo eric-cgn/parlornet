@@ -536,6 +536,7 @@ class WebSettings(Stack):
         st, _, _, page = self.cy.act("/profile.htm")
         self.assertEqual(st, 200)
         self.assertEqual(check(page).problems, [])
+        self.assertNotIn('name="mi"', page, "no email box while the server does not mail invitations")
         for field in ("ik", "sh"):
             self.assertRegex(page, r'<input type="checkbox" name="%s" value="1" id="%s" title="[^"]+">' % (field, field))
             self.assertIn('<label for="%s">' % field, page, "each field has its label, id and title")
