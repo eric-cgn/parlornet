@@ -84,7 +84,7 @@ On the extension channel the time allowance's notices come in front of the reply
 
 ## Greeting
 
-After the client's opening (public port), or straight after the TLS handshake (extension channel), the server sends one line: `PARLORNET/1 name AUTH=signin SIGNUP=signup [LABEL=label]`, where `name` is the server's short name, `signin` the sign-in method (`none` or `password`; parlornet.org sends `AUTH=password SIGNUP=email`), `signup` the sign-up method (`none`, `password` or `email`) and `label`, if the operator set one, the printable name of the credential, with `_` for spaces (shortened, or left out, so the line fits 80 bytes). A client checks the first word and the version before anything else, and signs in as the server asks (docs/accounts.md): `USER name` to sign in, `REG name` to sign up (or `HELO name` for either), then answers each `ASK` with `AUT`.
+After the client's opening (public port), or straight after the TLS handshake (extension channel), the server sends one line: `PARLORNET/1 name AUTH=signin SIGNUP=signup CHAT=mode [LABEL=label]`, where `name` is the server's short name, `signin` the sign-in method (`none` or `password`; parlornet.org sends `AUTH=password SIGNUP=email`), `signup` the sign-up method (`none`, `password` or `email`), `mode` what players may say (`open`, `preset` or `off`; Chat modes, below) and `label`, if the operator set one, the printable name of the credential, with `_` for spaces (shortened, or left out, so the line fits 80 bytes; `CHAT=` comes before it and is left out only when even it does not fit, which a long server name can cause, so a client that needs the mode then asks `CHL`). A client checks the first word and the version before anything else, and signs in as the server asks (docs/accounts.md): `USER name` to sign in, `REG name` to sign up (or `HELO name` for either), then answers each `ASK` with `AUT`.
 
 ## Two listeners
 
@@ -159,7 +159,9 @@ A reply is any number of data lines (`GAM`, `TAB`, `V`, `EVT` ...) ending with e
 | `END table` | Commit a staged turn (`ERR NOSTAGE` likewise). |
 | `SIN table [n]` | Events since sequence number n (polling); without n, the events this connection has not seen. |
 | `WAT table [n] [secs]` | As SIN, but wait up to secs (default 20, at most 30) for something (optional; polling clients may ignore). |
-| `CHT table text` | Table chat, by a seated player or a watcher: printable ASCII, at most 56 characters kept. `OK`; the line comes back as the event `CHT`. A player whose chat the operator turned off (muting, in docs/accounts.md) gets `ERR MUTED Your chat is turned off.`, and nobody sees the line. A player who ignores the speaker is the only one who does not get the line (Ignoring, below). |
+| `CHT table text` | Table chat, by a seated player or a watcher: printable ASCII, at most 56 characters kept, and held to the chat mode (Chat modes, below): in preset mode only a phrase or its number goes through, and the event carries the phrase's text. `OK`; the line comes back as the event `CHT`. A player whose chat the operator turned off (muting, in docs/accounts.md) gets `ERR MUTED Your chat is turned off.`, and nobody sees the line. A player who ignores the speaker is the only one who does not get the line (Ignoring, below). |
+| `CHL` | The chat mode and, in preset mode, the phrases (Chat modes, below): `CHL MODE open|preset|off`, then `CHL n text` for each phrase, then `OK n`. Allowed before signing in. |
+| `CHC text` | May the player say this in a chat that the server extension carries itself? The same check as `CHT`. `OK text` with the text to show, or the `ERR` that says why not (Chat modes, below). Nothing is said or kept. |
 | `RPT table [NAME] [text]` | Report a player or a problem to the operator (Reports, below). `table` is a table the player sits at or watches, or `-` for the table the player was at most recently. `OK`, or `ERR LIMIT` when the player has sent 10 in the last hour. Nobody else is told. |
 | `RPM text` | One more line of the reason for the next `RPT` on this connection, for a reason too long for one request. `OK`. |
 | `IGN ADD name`, `IGN DEL name`, `IGN LST` | The players this player ignores (Ignoring, below). `IGN LST` answers `IGN name` lines, then `OK n`. |
@@ -540,6 +542,32 @@ PRD PARLORNET/1 ParlorNet's own protocol, for programs written for it
 PRO IOS 6503 Internet Othello Server (IOS)
 PRD IOS Reversi for clients of the Internet Othello Server
 OK
+```
+
+## Chat modes (`CHL`, `CHC`)
+
+The setting `chat.mode` (docs/accounts.md) says what players may say. The greeting names it as `CHAT=open`, `CHAT=preset` or `CHAT=off`. A client that does not know the field ignores it, and a server that is older sends none, which is `open`. The mode can change while a connection is open, so a client that cares asks `CHL`.
+
+- `open` is the default: any line of printable ASCII, cut to 56 characters.
+- `preset` lets through only the phrases of a numbered list, from 1. A line that is only a number N says phrase N, and a line that matches a phrase in any case says that phrase. The event carries the phrase as it is written in the list, so a client shows it as it shows any chat line. Any other line is `ERR PRESET Chat here uses set phrases. Type /phrases to see them.` The list has the 20 phrases that come with ParlorNet, or up to 40 phrases of at most 56 characters from the operator's `phrases.txt`.
+- `off` refuses every line with `ERR CHATOFF Chat is turned off on this server.`
+
+The mode holds for `CHT`, for `NOTE` with a text, which is free text too (a phrase or its number in preset mode, `ERR CHATOFF` when chat is off), and for every channel a server extension carries itself, which asks `CHC text` first. A bare number is therefore chat in every chat box and a phrase in preset mode, and a client that also types moves must play a line that is a move before it says one. `ERR MUTED` is checked in every mode but off. The bot's own lines are not held to the mode. `RPT` takes free text in every mode.
+
+`CHL` answers `CHL MODE mode`, then in preset mode `CHL n text` for each phrase, then `OK n` with the number of phrases, which is 0 in the other modes:
+
+```
+CHL
+CHL MODE preset
+CHL 1 Hello!
+CHL 2 Good luck!
+...
+CHL 20 You're welcome.
+OK 20
+CHT 5 3
+OK                      (the table sees: CHT 0 Have fun!)
+CHT 5 hello there
+ERR PRESET Chat here uses set phrases. Type /phrases to see them.
 ```
 
 ## Reports (`RPT`, `RPM`) and ignoring (`IGN`)

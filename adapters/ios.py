@@ -66,6 +66,7 @@ from . import botflag, declare
 from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, CoreError, Gate, keepalive, err_text,
                      client_change_sentence, client_sentence, loggable, parse_client, parse_invites, parse_players, parse_reversi_view, parse_tables, peer_addr,
                      sign_in_lines, uninvite_of)
+from .common import check_say, say_at_table
 from .telnet import TelnetIO
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,7}\Z")
@@ -879,6 +880,10 @@ class Session:
         target = self.hub.sessions.get(who.lower())
         tr = self.tracks.get(self.table) if self.table else None
         if target:
+            text, why = await check_say(self.core_req, text)
+            if why:
+                await self.send([why])
+                return
             # "<name>: <text>" goes to Eclipse's Talk window for that name
             target.post(["%s: %s" % (self.name[:8], text)])
             await self.send(["(told %s)" % who])
@@ -891,8 +896,8 @@ class Session:
         if not self.table:
             await self.send(["You are not playing a game."])
             return
-        await self.core_req("CHT %s %s" % (self.table, text[:56]))
-        await self.send(["(told your table)"])
+        _, why = await say_at_table(self.core_req, self.table, text)
+        await self.send([why or "(told your table)"])
 
     def game_no(self, word):
         n = word.lstrip("#")

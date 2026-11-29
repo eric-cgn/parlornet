@@ -248,6 +248,7 @@ class CoreClient:
         self.sid = None          # the session handle: never shown to a player, never logged
         self.name = None
         self.auth, self.label, self.signup = "password", "Password", "password"   # from the greeting
+        self.chat = "open"       # chat.mode, from the greeting's CHAT=: open, preset or off
         self.input_at = self.act_at = 0.0     # the player's last input; the last ACT sent for it
         self.act_ok = True                     # False on a core without ACT
 
@@ -276,7 +277,9 @@ class CoreClient:
         c.greeting = await c.readline()
         for f in c.greeting.split()[2:]:
             k, _, v = f.partition("=")
-            if k == "AUTH":
+            if k == "CHAT":
+                c.chat = v
+            elif k == "AUTH":
                 c.auth = v
                 c.label = {"none": "", "password": "Password"}.get(v, v)
             elif k == "SIGNUP":
@@ -840,3 +843,33 @@ def describe_bg_event(text, names):
     """Backgammon events -> human text, None if not a backgammon event (adapters/games/backgammon.py)."""
     from .games.backgammon import describe_event
     return describe_event(text, names)
+
+
+# ---- free text: every channel asks the core's one check (docs/chat-commands.md, Chat modes) -------------------
+
+def chat_reason(final):
+    """The reply to a refused chat request (ERR CODE text) as a sentence for the player: "Chat here uses set
+    phrases. Type /phrases to see them."."""
+    text = err_text(final).strip()
+    return text[:1].upper() + text[1:] + ("" if text.endswith((".", "!", "?")) else ".")
+
+
+async def check_say(req, text):
+    """May the player say text in a channel this extension carries itself (a lobby chat, a private tell)? Asks
+    the core (CHC), which applies chat.mode and muting as it does to a table's chat. req(line) is the
+    extension's request to the core on the player's connection -> (data, final). Returns (the text to show, ""),
+    which is the phrase when the player typed its number, or ("", why not, as a sentence)."""
+    _, final = await req("CHC " + " ".join(text.split())[:70])
+    if final.startswith("OK"):
+        return final[2:].strip(), ""
+    return "", chat_reason(final)
+
+
+async def say_at_table(req, tid, text):
+    """A line said at a table with CHT, after the same check: -> (the text said, ""), or ("", why not). The
+    text is what the table gets, so an echo shows the phrase when the player typed a number."""
+    shown, why = await check_say(req, text)
+    if why:
+        return "", why
+    _, final = await req("CHT %s %s" % (tid, shown))
+    return (shown, "") if final.startswith("OK") else ("", chat_reason(final))

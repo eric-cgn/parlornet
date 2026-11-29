@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import agreement, alerts, allowance, auth
+from . import agreement, alerts, allowance, auth, phrases
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -90,9 +90,10 @@ def _turn(v):
     return str(secs)
 
 
-def _choice(*allowed):
+def _choice(*allowed, clear=False):
+    """One of the values given. clear: an empty value is allowed too, and removes the setting."""
     def check(v):
-        if v not in allowed:
+        if v not in allowed and not (clear and v == ""):
             raise ValueError("one of: " + ", ".join(allowed))
         return v
     return check
@@ -216,6 +217,7 @@ def _mins(v):
 SETTINGS = {
     "presence.idle": _idle,
     "scores.show": _choice("on", "off"),
+    "chat.mode": _choice(*phrases.MODES, clear=True),
     "server.name": _name,
     "server.motd": _motd,
     "site.contribute_url": _url,
@@ -453,6 +455,8 @@ class Admin:
                               **{k: str(self.srv.limit(k)) for k in SETTING_LIMITS},
                               **{k: str(self.srv.points(k.split(".")[1])) for k in SCORE_SETTINGS},
                               "scores.show": "on" if self.srv.scores_shown() else "off",
+                              "chat.mode": self.srv.chat_mode(),
+                              "chat.phrases": str(len(self.srv.phrases)),
                               "auth.signin": self.srv.auth.signin.name,
                               "auth.signup": self.srv.auth.signup.name,
                               "auth.label": self.srv.auth.label,

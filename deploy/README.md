@@ -148,6 +148,7 @@ When you set up a server, go through these items. Each is a file or a feature of
 - `pages/NAME.htm` is an extra page of your own at `/NAME.htm`. Without such files, the site has no extra pages, and nothing links to one.
 - `pages/terms.htm` is your terms of use and privacy statement. No text for it ships with ParlorNet, because it has to describe how you run your server. [What this server records](../docs/accounts.md#what-this-server-records) lists the facts to start from. While the file is missing, the footer and the new-account form carry no link to it, Play has no link either, and the admin menus show a notice on their Status and Server screens. While it exists, each new player must answer yes to a question that names it, before the account is made.
 - `signup.min_age` is a setting and not a file. It is 13, 16 or 18, and it adds an age to the question that each new player answers at sign-up. Set it in the admin menus (Sign-in, then Age and terms), in the settings file or with `PARLOR_SIGNUP_MIN_AGE`. At 0, the default, the question has no age. Without a terms page and without an age, sign-up asks nothing. [The agreement step](../docs/accounts.md#the-agreement-step) has the wording and what happens when a client can't answer.
+- `phrases.txt` is the list of phrases that players may say when `chat.mode` is `preset`. Without it, the 20 phrases that come with ParlorNet are used.
 - `rules/GAME/ID.json` is an extra ruleset for a game, such as Grid Words. Without such files, players get the standard rules that every release has.
 - The placeholders, such as `{name}`, `{host}` and `{port:TELNET}`, put the server's own name and ports into these files. Without them, you write the names and ports into the files yourself, and you change the files when a name or a port changes.
 
@@ -157,6 +158,7 @@ When you set up a server, go through these items. Each is a file or a feature of
 - `welcome.htm` is a piece of HTML 3.2 that the welcome page shows right after the message of the day, in its Welcome section. Write it as you would write the inside of a page's body, with paragraphs, lists, links and tables, and leave out `<html>`, `<head>` and `<body>`.
 - `pages/NAME.htm` is a page of its own at `/NAME.htm` on the web site. NAME is 1 to 32 lower-case letters, digits and hyphens. The file's first line is the page's title, written as `<title>Dial-in access</title>`, and the rest of the file is the page's body, in HTML 3.2 as in `welcome.htm`. The page comes in the site's frame with its navigation bar, with the breadcrumb line Welcome > its title under the bar and its title as its heading. Nothing links to it on its own, so link to it from `welcome.htm`.
 - `pages/terms.htm` is the terms of use and the privacy statement of your server, in one document. It is written like any extra page, with the title line first, and the web site serves it at `/terms.htm` in the same frame. The name `terms` is reserved for it. While the file exists, every page of the web site has a link to it in the footer, the new-account form has a box to check, with the words linked to the page, telnet's sign-up asks the question and names the page's address (`{web}terms.htm`), and ParlorNet Play can link to it from its sign-in and Settings screens. The admin menus stop showing their notice. ParlorNet ships no text for this page. The extension that serves the files reads it, so when the web extension runs on another host, as [Server extensions on another host](#server-extensions-on-another-host) describes, the file belongs in that host's directory.
+- `phrases.txt` is the list of phrases for chat mode `preset` (Chat modes, below), one phrase on each line. It may hold up to 40 phrases of at most 56 printable ASCII characters each, and blank lines are skipped. The server reads it when it starts and numbers the phrases from 1 in the order of the file. If the file cannot be read or breaks one of these limits, the log says why and the server uses the 20 default phrases. The core reads it, so it must be readable by uid 10042 too.
 - `rules/gridwords/ID.json` adds a Grid Words ruleset whose rules id is ID, next to the standard rules that every release has. ID is a lower-case letter and then up to 11 lower-case letters or digits. The file gives what each letter is worth, how many of each the bag holds and where the bonus squares are on the 15 by 15 board, and it may set how many turns without a word end a game. The Ruleset files part of docs/types/gridwords-1.md describes the format. Players can then pick the ruleset wherever they start a table, by its id with a capital letter. A period client that draws its own board plays only the rulesets its server extension names.
 
 The web extension refuses a page whose name the site already uses, such as `lobby` or `login`, and a page without its title line. That holds for `terms` too when its file has no title line. It also refuses a file that is larger than 32 KB or that is not UTF-8 text. `docker logs parlornet` names each file it leaves out and says why. The game does the same for a ruleset file it can't use, with a line that starts `parlord: plugin gridwords:`.
@@ -224,6 +226,20 @@ alerts.max_reports_per_day=50
 ```
 
 `reports.keep_days` is how many days a report is kept before the server deletes it. `ignore.max` is how many players one player may ignore. `alerts.max_reports_per_day` is the most report mails in a day, apart from the cap on other alerts. The environment name of the last is `PARLOR_ALERTS_MAX_REPORTS_PER_DAY`. The report form at `/report.htm` is a last resort that works for people who are not signed in. Link to it from your terms page if you have one, for example `<a href="/report.htm">report a problem</a>`.
+
+## Chat modes
+
+By default players may say anything of up to 56 printable ASCII characters at a table. A public server may want less. The setting `chat.mode` has three values, and you can change it in the admin menus (Server, Chat), in `/etc/parlornet/settings.conf` or with `PARLOR_CHAT_MODE` in the environment:
+
+```
+chat.mode=preset
+```
+
+- `open` is the default. Any line goes through, so a closed event or a private server needs no setup.
+- `preset` lets through only phrases from a numbered list. A player types the phrase's number, or the phrase itself, and `/phrases` lists them. Every other line is refused with "Chat here uses set phrases. Type /phrases to see them." `/report` still takes free text.
+- `off` turns chat off. A chat line is refused with "Chat is turned off on this server.", and so is a note at a table. `/report` still takes free text.
+
+The list is the 20 phrases that come with ParlorNet, or the lines of `phrases.txt` in your site directory. The mode applies to every client, including the chat boxes that the extensions carry themselves, and it takes effect at once when you change it in the admin menus. docs/chat-commands.md, Chat modes, has the details.
 
 ## Administration
 

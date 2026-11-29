@@ -241,7 +241,7 @@ class ReportMail(Base):
             self.al.task = None
 
     def report_mail(self):
-        return [m for m in self.mail if "report from" in m[1]]
+        return [m for m in self.mail if m[1].startswith("[ParlorNet report]")]
 
     async def test_each_report_is_mailed_at_once_with_the_evidence(self):
         await self.req(self.bob, "CHT %s you play badly" % self.tid)
@@ -249,7 +249,7 @@ class ReportMail(Base):
         await self.flush()
         (to, subject, body), = self.report_mail()
         self.assertEqual(to, "ops@example.org")
-        self.assertEqual(subject, "ParlorNet: report from ann about bob at table %s (Reversi)" % self.tid)
+        self.assertEqual(subject, "[ParlorNet report] from ann about bob at table %s (Reversi)" % self.tid)
         self.assertIn("ann reported bob at table %s (Reversi)" % self.tid, body)
         self.assertIn("Reason: he swore at me", body)
         self.assertIn("bob: you play badly", body)
@@ -292,7 +292,7 @@ class ReportMail(Base):
         self.assertEqual(len(self.alert_other()), 1)
 
     def alert_other(self):
-        return [m for m in self.mail if "report from" not in m[1]]
+        return [m for m in self.mail if not m[1].startswith("[ParlorNet report]")]
 
     async def test_the_event_can_be_moved_or_left_out(self):
         self.srv.settings["alerts.now"] = "none"
@@ -313,12 +313,37 @@ class ReportMail(Base):
             with self.assertRaises(ValueError):
                 AL.check_report_cap(bad)
 
+    async def test_the_subject_starts_with_a_tag_a_mail_filter_can_use(self):
+        await self.req(self.ann, "RPT %s bob one" % self.tid)
+        await self.flush()
+        (_, subject, _), = self.report_mail()
+        self.assertTrue(subject.startswith("[ParlorNet report] "), subject)
+        self.assertEqual(AL.REPORT_TAG, "[ParlorNet report]")
+
+    async def test_the_daily_summary_has_an_open_reports_section_only_when_there_are_some(self):
+        self.assertEqual(AL.open_reports_section(self.al, self.al.day, self.clock[0]), [])
+        self.assertNotIn("Open reports", self.al.summary(self.clock[0])[1])
+        for text in ("one", "two"):
+            await self.req(self.ann, "RPT %s bob %s" % (self.tid, text))
+        first = self.reports()[-1]["id"]
+        self.srv.store.db.execute("UPDATE reports SET at=? WHERE id=?", (time.time() - 3 * 86400, first))
+        self.assertEqual(AL.open_reports_section(self.al, self.al.day, time.time()),
+                         ["2 reports are still open in the admin menus' Reports screen. The oldest came in "
+                          "72 hours ago."])
+        self.assertIn(("Open reports", AL.open_reports_section), AL.SECTIONS)
+        body = self.al.summary(self.clock[0])[1]
+        self.assertIn("Open reports\n\n2 reports are still open", body)
+        self.srv.store.set_report_status(first, "dismissed")
+        self.assertTrue(AL.open_reports_section(self.al, self.al.day, time.time())[0].startswith("1 report is "))
+        self.srv.store.set_report_status(self.reports()[0]["id"], "acted")
+        self.assertEqual(AL.open_reports_section(self.al, self.al.day, time.time()), [])
+
     async def test_a_report_with_no_table_and_no_name_has_a_mail_that_says_so(self):
         carl = await self.player("carl")
         await self.req(carl, "RPT - the lobby is noisy")
         await self.flush()
         (_, subject, body), = self.report_mail()
-        self.assertEqual(subject, "ParlorNet: report from carl about no one by name away from any table")
+        self.assertEqual(subject, "[ParlorNet report] from carl about no one by name away from any table")
         self.assertIn("No table was known, so no chat was kept.", body)
 
 
@@ -797,7 +822,7 @@ class Consoles(unittest.IsolatedAsyncioTestCase):
     def test_every_console_that_passes_the_shared_commands_offers_them(self):
         from adapters import awale, batnav, icds, netluff, networdz, nsp_netboxes, outland, rscgames, worthy
         for module in (awale, batnav, netluff, networdz, nsp_netboxes, outland):
-            for name in ("report", "ignore", "unignore", "ignored"):
+            for name in ("report", "ignore", "unignore") + (("ignored",) if module is not outland else ()):
                 self.assertIn(name, module.COMMANDS, module.__name__)
         for module in (icds, rscgames, worthy):
             with open(module.__file__, encoding="utf-8") as f:

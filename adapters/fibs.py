@@ -62,6 +62,7 @@ from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, clai
                      client_change_sentence, client_sentence, keepalive, err_text, parse_client, with_program,
                      loggable, parse_backgammon_view, parse_invites, parse_players, parse_tables, peer_addr,
                      sign_in_lines, uninvite_of)
+from .common import check_say, say_at_table
 from .telnet import TelnetIO
 
 BG = "backgammon/1"
@@ -1043,10 +1044,17 @@ class Session:
         target = self.hub.sessions.get(who.lower())
         tr = self.tracks.get(self.table) if self.table else None
         if target:
+            text, why = await check_say(self.core_req, text)
+            if why:
+                await self.send(["** " + why])
+                return
             target.hear("says", self.name, text)
             await self.echo("tell", target.name, text)
         elif tr and who.lower() in [n.lower() for n in tr.names]:
-            await self.core_req("CHT %s %s" % (tr.tid, text[:56]))
+            text, why = await say_at_table(self.core_req, tr.tid, text)
+            if why:
+                await self.send(["** " + why])
+                return
             await self.echo("tell", who, text)
         else:
             await self.send(["** %s is not logged in on this service and not at your table." % who])
@@ -1060,7 +1068,10 @@ class Session:
         if not text:
             await self.send(["** say what?"])
             return
-        await self.core_req("CHT %s %s" % (tr.tid, text[:56]))
+        text, why = await say_at_table(self.core_req, tr.tid, text)
+        if why:
+            await self.send(["** " + why])
+            return
         await self.echo("say", tr.names[1 - tr.seat], text)
 
     async def cmd_kibitz(self, args, line):
@@ -1072,7 +1083,12 @@ class Session:
             return
         if tr.seat < 0:
             tr.own_cht += 1
-        await self.core_req("CHT %s %s" % (tr.tid, text[:56]))
+        text, why = await say_at_table(self.core_req, tr.tid, text)
+        if why:
+            if tr.seat < 0:
+                tr.own_cht -= 1
+            await self.send(["** " + why])
+            return
         await self.echo("kibitz", None, text)
 
     async def cmd_whisper(self, args, line):
@@ -1081,6 +1097,10 @@ class Session:
         text = " ".join(args)
         if not tid or not text:
             await self.send(["** You're not playing or watching." if not tid else "** whisper what?"])
+            return
+        text, why = await check_say(self.core_req, text)
+        if why:
+            await self.send(["** " + why])
             return
         for s in list(self.hub.sessions.values()):
             if s is not self and s.watching == tid:
@@ -1091,6 +1111,10 @@ class Session:
         text = " ".join(args)
         if not text:
             await self.send(["** shout what?"])
+            return
+        text, why = await check_say(self.core_req, text)
+        if why:
+            await self.send(["** " + why])
             return
         for s in list(self.hub.sessions.values()):
             if s is not self and not s.toggles["silent"]:

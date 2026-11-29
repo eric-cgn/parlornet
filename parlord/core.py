@@ -14,7 +14,7 @@ import sys
 import time
 import zlib
 
-from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, sitetext
+from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, phrases, sitetext
 from .accounts import KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
 from .store import Store
 
@@ -27,7 +27,7 @@ PREF_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")   # and at most Limits.pref_key_l
 NATIVE_NS = ":native"     # the public port's namespace for PRF: never an extension's key name (no colon there)
 PREF_SHARED = {"play": "web"}  # extensions whose PRF data is kept under another's name (pref_ns)
 SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT", "SES", "CAN", "SRC", "BYE", "MOTD", "GAM", "GEO",  # before signing in
-                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM")
+                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM", "CHL")
 # The dial-in extension (adapters/dialin.py): the key name of the one server extension that may say what a call
 # is with DIA (docs/protocol.md, Dial-in gateways), and the call's text fields that DIA takes from it.
 DIALIN_EXTENSION = "dialin"
@@ -135,6 +135,7 @@ class Limits:
     report_text_len = 600    # the most characters of a reason, RPM lines included
     report_more_lines = 10   # RPM lines waiting for the next RPT
     ignore_decline_secs = (4, 24)    # an ignored player's invitation is turned down after this long, by chance
+    chat_len = 56            # a chat line (CHT, CHC): printable ASCII, cut to this many characters
     # Scores and the leaderboard (TOP, PFL SCORE; docs/protocol.md, Scores).
     top_default = 10         # TOP without a number
     top_max = 50             # TOP n: at most this many
@@ -556,6 +557,7 @@ class Server:
         self.notice_cond = asyncio.Condition()
         self.allowance = allowance.Allowance(self.settings, self.store)
         self.allowance_month = None       # the month the allowance last forgot old months in
+        self.phrases = phrases.DEFAULT    # the preset phrases (chat.mode preset); the site's phrases.txt replaces them
         self.reports_swept = 0.0          # when the reports past reports.keep_days were last forgotten
         self.alerts = alerts.Alerts(self)       # the admin alerts and the daily summary (docs/alerts.md)
         self.accounts.alerts = self.alerts
@@ -674,6 +676,34 @@ class Server:
         if on:
             self.kick(name)
         return True
+
+    def chat_mode(self):
+        """chat.mode (the admin menus, the settings file or PARLOR_CHAT_MODE): open, the default, preset or off
+        (parlord/phrases.py). Anything else is open."""
+        mode = allowance.setting(self.settings, "chat.mode").lower()
+        return mode if mode in phrases.MODES else phrases.DEFAULT_MODE
+
+    def chat_check(self, player, text, most=Limits.chat_len):
+        """The one check every free-text channel at a table or on a server extension asks (CHT, NOTE and CHC):
+        may this player say this now? -> (the text to show, None), or (None, the ERR line). The text is cleaned
+        to printable ASCII and cut to most characters. In off mode nothing goes through (ERR CHATOFF), and a
+        muted player's line is refused in every mode (ERR MUTED); in preset mode the text must be a phrase or
+        its number, and what goes through is the phrase (ERR PRESET otherwise). The bots' own lines are exempt
+        from the mode, since the server writes them."""
+        text = "".join(c for c in (text or "") if " " <= c <= "~").strip()
+        if bots.is_bot(player):
+            return text[:most], None
+        mode = self.chat_mode()
+        if mode == "off":
+            return None, err("CHATOFF", phrases.CHAT_OFF)
+        if player.muted:
+            return None, err("MUTED", phrases.MUTED)
+        if mode == "preset":
+            say = phrases.pick(self.phrases, text)
+            if say is None:
+                return None, err("PRESET", phrases.ONLY_PHRASES)
+            text = say
+        return text[:most], None
 
     def mute_player(self, name, on=True):
         """Turn a player's chat off (CHT is refused: "Your chat is turned off."), or on again. The player stays
@@ -1472,13 +1502,19 @@ class Server:
                           subject, key)
 
     def greeting(self):
-        """PARLORNET/1 name AUTH=... SIGNUP=... [LABEL=...], within the protocol's
-        line limit: a long label is shortened (the name is at most 32)."""
+        """PARLORNET/1 name AUTH=... SIGNUP=... CHAT=open|preset|off [LABEL=...], within the protocol's
+        line limit: a long label is shortened or left out first, and CHAT is left out only when even it does
+        not fit (the name is at most 32)."""
         g = "PARLORNET/%d %s %s" % (VERSION, self.name, self.auth.greeting())
-        if len(g) > MAXLINE - 2 and " LABEL=" in g:
-            head, label = g.rsplit(" LABEL=", 1)
-            room = MAXLINE - 2 - len(head) - len(" LABEL=")
-            g = head + (" LABEL=" + label[:room] if room >= 4 else "")
+        label = ""
+        if " LABEL=" in g:
+            g, label = g.rsplit(" LABEL=", 1)
+        chat = " CHAT=%s" % self.chat_mode()
+        if len(g + chat) <= MAXLINE - 2:        # a field is never cut: it is there whole or left out
+            g += chat
+        room = MAXLINE - 2 - len(g) - len(" LABEL=")
+        if label and room >= 4:
+            g += " LABEL=" + label[:room]
         return g[:MAXLINE - 2]
 
     async def send(self, sess, lines):
@@ -2683,11 +2719,11 @@ class Server:
         if seat is None:
             return [err("NOTAT", "sit or watch first")]
         text = line.split(None, 2)[2].strip() if len(args) > 1 else ""
-        text = "".join(c for c in text if " " <= c <= "~")[:56]
-        if not text:
+        if not "".join(c for c in text if " " <= c <= "~").strip():
             return [err("SYNTAX", "CHT table text")]
-        if sess.player.muted:
-            return [err("MUTED", "Your chat is turned off.")]
+        text, refused = self.chat_check(sess.player, text)
+        if refused:
+            return [refused]
         async with t.cond:
             if seat >= 0 and t.status != "done" and self.seat_client(t, seat, sess):
                 self.save(t)
@@ -2824,6 +2860,27 @@ class Server:
         self.store.add_ignore(me.name, key)
         return [ok(target.name)]
 
+    async def cmd_chl(self, sess, args, line):
+        """CHL: what the server lets players say (chat.mode): CHL MODE open|preset|off, then in preset mode
+        CHL n text for each phrase, numbered from 1, then OK n with the number of phrases (0 in the other
+        modes). For a client that offers a picker. Allowed before signing in."""
+        mode = self.chat_mode()
+        out = ["CHL MODE " + mode]
+        if mode == "preset":
+            out += ["CHL %d %s" % (n, p) for n, p in enumerate(self.phrases, 1)]
+        return out + [ok(len(self.phrases) if mode == "preset" else 0)]
+
+    async def cmd_chc(self, sess, args, line):
+        """CHC text: may the signed-in player say this in a channel the server extension carries itself (a
+        lobby chat, a private tell), where the line never reaches a table's CHT? The same check as CHT
+        (Server.chat_check): OK text, with the text to show (the phrase, for a number in preset mode), or the
+        ERR that says why not. Nothing is said or kept."""
+        text = line.split(None, 1)[1] if len(args) else ""
+        if not "".join(c for c in text if " " <= c <= "~").strip():
+            return [err("SYNTAX", "CHC text")]
+        text, refused = self.chat_check(sess.player, text)
+        return [refused] if refused else [ok(text)]
+
     # ---- commands: a slash line run for any frontend (CMD; docs/protocol.md, Commands) ------------------
     async def cmd_cmd(self, sess, args, line):
         """CMD [table] [YES] /line: run a slash command line as the player typed it, at the table named or in the
@@ -2907,6 +2964,11 @@ class Server:
             return [err("NOTSEATED", "only a player seated at the table can add a note")]
         text = line.strip().split(None, 2)[2].strip()
         if len(text) > Limits.note_len or not printable(text):
+            return [err("BADNOTE", "a note is 1 to %d printable ASCII characters" % Limits.note_len)]
+        text, refused = self.chat_check(sess.player, text, Limits.chat_len)     # a note is free text too
+        if refused:
+            return [refused]
+        if len(text) > Limits.note_len:
             return [err("BADNOTE", "a note is 1 to %d printable ASCII characters" % Limits.note_len)]
         if len(t.notes) >= Limits.notes:
             return [err("LIMIT", "this table has %d notes, as many as it keeps" % Limits.notes)]
@@ -3092,7 +3154,7 @@ class Server:
 
 async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", auth_label=None, admin_port=None,
                 motd="", extra_settings=None, admin_telnet=None, frontend_host="127.0.0.1", frontend_port=None,
-                keys=None, signup=None, admin_host="127.0.0.1"):
+                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None):
     """frontend_port: the frontend channel (TLS 1.3, a pre-shared key per frontend
     from the keys directory); admin_port: the admin socket (parlord/admin.py), on
     127.0.0.1, also TLS 1.3 but only for keys with the admin role; admin_telnet:
@@ -3100,6 +3162,7 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     from .admin import ADMIN_TELNET_PORT, Admin
     srv = Server(plugin_dir, name, db, auth, auth_label, signup)
     srv.default_motd = motd
+    srv.phrases = phrases.load(phrases_file)
     for k, v in (extra_settings or {}).items():
         srv.settings.setdefault(k, v)       # from a settings file (secrets): not written to the database
     srv.name = srv.accounts.server_name = srv.settings.get("server.name") or name

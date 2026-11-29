@@ -51,7 +51,7 @@ The event `call.started` is told when the call makes its first request, so that 
 
 **The daily cap.** Alert mail has its own count in the server's mail log, apart from the mail that sign-up needs, so alerts never use up the budget for sign-up mail. Mail at once stops one short of `alerts.max_per_day`, so the daily summary always has a place. What the cap holds back is listed in the summary under "Alerts held back". A test alert counts too.
 
-**Reports.** `abuse.report` works differently from the rest. Each report goes out in a mail of its own at the next sweep, so within 10 seconds, and the hour of hold that other problems have does not apply. Report mail has its own count in the mail log and its own cap, `alerts.max_reports_per_day`, so a flood of reports never uses up the other alerts' cap and the other alerts never use up the reports'. A report the cap holds back is kept in the reports table and in the admin menus, and the summary lists it under "Alerts held back". The mail's subject says who reported whom and where. It names the admin menus' Reports screen, where the operator can mute or suspend the player, dismiss the report or delete it (docs/accounts.md, Handling reports). A report mail never goes to the reported player or to anyone at the table.
+**Reports.** `abuse.report` works differently from the rest. Each report goes out in a mail of its own at the next sweep, so within 10 seconds, and the hour of hold that other problems have does not apply. Report mail has its own count in the mail log and its own cap, `alerts.max_reports_per_day`, so a flood of reports never uses up the other alerts' cap and the other alerts never use up the reports'. A report the cap holds back is kept in the reports table and in the admin menus, and the summary lists it under "Alerts held back". The mail's subject starts with `[ParlorNet report]`, so a mail filter can pick the reports out and send them to a phone, and then says who reported whom and where. It names the admin menus' Reports screen, where the operator can mute or suspend the player, dismiss the report or delete it (docs/accounts.md, Handling reports). A report mail never goes to the reported player or to anyone at the table.
 
 **A restart.** The day's counts and the hour already used for each problem are saved to the database every five minutes and with each summary. A restart loses at most a few minutes of counts. A server that was down at the summary hour sends the summary when it is back.
 
@@ -63,6 +63,7 @@ The summary goes out at `alerts.daily_hour` UTC and covers the time since the la
 - Games: each game's tables started and games finished.
 - Dial-in calls: the calls and their minutes, the pool used so far this month, and the call events of the day.
 - Reports and ignoring: the reports of the day and the players who hit the ignore limit.
+- Open reports: how many reports nobody has acted on or dismissed yet, and how long ago the oldest came in. It is left out when there are none.
 - Problems: the events of the day that went wrong, and how many alert mails went out at once.
 - Alerts held back: the alerts that did not go out at once, because they came again within the hour or because the daily cap was reached.
 - Setup: a note that the server has no terms or privacy page, and where to add one. It is there only while the page is missing.
@@ -139,7 +140,7 @@ You get these alerts because your address is in the setting alerts.to. The Alert
 A report mail:
 
 ```
-Subject: ParlorNet: report from ann about bob at table 12 (Reversi)
+Subject: [ParlorNet report] from ann about bob at table 12 (Reversi)
 
 This report comes from the ParlorNet server games.example.org at 14:02 UTC on 29 November 2026.
 

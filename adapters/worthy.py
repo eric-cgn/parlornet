@@ -1418,7 +1418,7 @@ class Console(chatcmd.Console):
         self.s = s
         super().__init__(s.say, s.req, lambda: s.name,
                          ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables",
-                          "top", "score", "note", "report", "ignore", "unignore", "ignored", "motd", "time", "signin",
+                          "top", "score", "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "signin",
                           "quit", "help"],
                          kinds=list(KEYS_OF.values()), label="", new="standard",
                          notes=["Pick the game on the PC first (F8): CornerStone, Checkers or Quinte.",
