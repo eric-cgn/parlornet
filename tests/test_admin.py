@@ -290,6 +290,20 @@ class Requests(Base):
         self.assertIn("reversi/1:standard", s["games"])
         self.assertIn("uptime", s)
 
+    async def test_terms_page_notice(self):
+        """The Server and Status screens' data say whether the site lacks a terms and privacy page, until a
+        server extension declares one (TRM)."""
+        await self.admin()
+        self.assertTrue(self.srv.terms_page_missing())
+        self.assertTrue((await self.req("get"))["terms_missing"])
+        self.assertTrue((await self.req("status"))["terms_missing"])
+        ext = Session(FakeWriter(("127.0.0.1", 1)))
+        ext.frontend = "web"
+        self.assertEqual(await self.srv.dispatch(ext, "TRM"), ["OK"])
+        self.assertFalse(self.srv.terms_page_missing())
+        self.assertFalse((await self.req("get"))["terms_missing"])
+        self.assertFalse((await self.req("status"))["terms_missing"])
+
     async def test_with_invitations_and_games_table(self):
         """The admin work together with invitations, private tables and GAM before sign-in."""
         await self.admin()
@@ -525,7 +539,8 @@ class LiveTUI(unittest.TestCase):
             self.assertIn("┌", screen)
             self.assertIn("<Select>", screen)
             c.send("\r")                                    # Server
-            c.until("Turn time", screen=True)
+            screen = c.until("Turn time", screen=True)
+            self.assertIn("No terms or privacy page is set up. This server keeps", screen)
             c.send("\r")                                    # Name
             c.until("Server name", screen=True)
             c.send("\x7f" * 12 + "festival.lan\r")
@@ -544,7 +559,7 @@ class LiveTUI(unittest.TestCase):
             c.send("\x1b[A\r")                              # password -> none
             c.until("Sign-up is now none, which sign-in none needs.", screen=True)
             c.send("\r")
-            c.until("Sign-in  none", screen=True)
+            c.until("Sign-in        none", screen=True)
             self.assertIn("AUTH=none", self.greeting())
             c.send("\x1b")
             c.until("Main menu", screen=True)
@@ -583,8 +598,11 @@ class LiveTUI(unittest.TestCase):
             c.send("\x1b[F\x1b[A\x1b[A\x1b[A\r")           # Status
             screen = c.until("Up for", screen=True)
             self.assertIn("festival.lan (sign-in: none, sign-up: none)", screen)
+            self.assertIn("Notice        No terms or privacy page is set up. This server", screen)   # no web: no page
+            self.assertIn("call details.", screen)
+            c.send("\x1b[B\x1b[B\x1b[B")                     # the lines past the box scroll into view
+            screen = c.until("0 addresses in cooldown (one email in 7 days)", screen=True)
             self.assertIn("Sign-ups      0 of 60 pending (each deleted after 24 hours)", screen)
-            self.assertIn("0 addresses in cooldown (one email in 7 days)", screen)
             c.send("s")                                     # Sign-ups: clear address cooldowns
             c.until("Clearing lets", screen=True)
             c.send("\x1b[B\r")                              # All addresses: asked first

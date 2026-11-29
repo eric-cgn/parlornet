@@ -45,6 +45,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
 
     def make(self, *args):
         self.srv = server(*(args or ("password", "email")))
+        self.srv.terms.add(object())            # a terms page is set up, so the summary has no Setup section
+        self.srv.accounts.terms = lambda: (False, "", "")     # and sign-up does not ask about it (tests/test_agreement.py)
         self.clock = Clock(time.time())
         self.al = self.srv.alerts
         self.al.clock = self.clock
@@ -739,7 +741,18 @@ class Summary(Base):
         self.assertIn("Traffic\n\nThe public port had 3 connections.\n", body)
         self.assertNotIn("Empty", body)
         self.assertEqual([t for t, _ in AL.SECTIONS], ["Players and sign-ins", "Games", "Dial-in calls", "Problems",
-                                                       "Alerts held back"])
+                                                       "Alerts held back", "Setup"])
+
+    async def test_setup_is_in_the_summary_only_while_the_terms_page_is_missing(self):
+        self.al.signup("ann")
+        body = self.al.summary(self.clock.at)[1]
+        self.assertNotIn("Setup", body)
+        self.al.signup("bea")
+        self.srv.terms.clear()
+        body = self.al.summary(self.clock.at)[1]
+        self.assertIn("Setup\n\nNo terms or privacy page is set up. This server keeps sign-up emails, the addresses "
+                      "of recent connections and, for dial-in, call details. Add pages/terms.htm to your site "
+                      "directory.\n", body)
 
     async def test_a_long_list_is_cut(self):
         for i in range(40):

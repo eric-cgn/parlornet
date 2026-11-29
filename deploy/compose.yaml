@@ -16,7 +16,7 @@ name: parlornet
 
 services:
   parlornet:
-    image: ${PARLOR_IMAGE:-ghcr.io/eric-cgn/parlornet:0.3.19}
+    image: ${PARLOR_IMAGE:-ghcr.io/eric-cgn/parlornet:0.3.20}
     container_name: parlornet
     restart: unless-stopped
     user: "10042:10042"
@@ -63,6 +63,7 @@ services:
       - PARLOR_NAME
       - PARLOR_AUTH
       - PARLOR_SIGNUP
+      - PARLOR_SIGNUP_MIN_AGE
       - PARLOR_ADAPTERS
       - PARLOR_WEB_HOSTS
       - PARLOR_WEB_URL

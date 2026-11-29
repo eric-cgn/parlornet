@@ -16,14 +16,14 @@ import time
 import unittest
 from unittest import mock
 
-from test_adapters import Stack, plain
+from test_adapters import Browser, Client, Stack, plain
 from test_site import check
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from adapters import sitefiles, telnet as T, web as W  # noqa: E402
 from adapters.common import Where  # noqa: E402
-from parlord import PROJECT_URL, sitetext  # noqa: E402
+from parlord import PROJECT_URL, agreement, sitetext  # noqa: E402
 
 
 def read(*parts):
@@ -125,11 +125,27 @@ class Files(unittest.TestCase):
         self.assertNotIn("hidden", said)
         self.assertEqual(self.log[-1], "site: %s has welcome.htm, /dial-in.htm" % self.d)
 
+    def test_terms_page(self):
+        """pages/terms.htm is the site's terms page: read like any page, kept apart from the others, and not
+        counted among the extra pages. A terms page without its title is left out, as any page is."""
+        write(os.path.join(self.d, "pages", "terms.htm"), "<title>Terms and privacy</title>\n<p>We keep {name}.</p>\n")
+        write(os.path.join(self.d, "pages", "dial-in.htm"), "<title>Dial-in</title>\n<p>Call.</p>\n")
+        site = self.load()
+        self.assertEqual(site.terms, ("Terms and privacy", "<p>We keep {name}.</p>\n"))
+        self.assertEqual(list(site.pages), ["/dial-in.htm"])
+        self.assertEqual(self.log, ["site: %s has /dial-in.htm, /terms.htm" % self.d])
+        self.log.clear()
+        write(os.path.join(self.d, "pages", "terms.htm"), "<p>No title.</p>\n")
+        site = self.load()
+        self.assertIsNone(site.terms)
+        self.assertIn("site: pages/terms.htm does not start with its title", "\n".join(self.log))
+        self.assertIsNone(sitefiles.load("", W.builtin_pages(), self.log.append).terms)
+
     def test_no_page_takes_a_built_in_address(self):
         for path in ("/welcome.htm", "/index.htm", "/login.htm", "/signup.htm", "/lobby.htm", "/table.htm",
                      "/move.htm", "/out.htm", "/leaderboard.htm", "/credits.htm", "/player.htm", "/profile.htm",
                      "/activity.htm", "/colours.htm", "/bghome.htm", "/games.htm", "/frontends.htm",
-                     "/telnet.htm"):
+                     "/telnet.htm", "/terms.htm"):
             self.assertIn(path, W.builtin_pages())
 
 
@@ -188,6 +204,36 @@ class Wording(unittest.TestCase):
         self.assertNotIn('"parlornet.org"', read("adapters", "web.py"))
 
 
+class TermsLinks(unittest.TestCase):
+    """The footer's link and the new-account form's agreement box show only while the site has a terms page."""
+
+    def render(self, terms):
+        site = sitefiles.Site(terms=("Terms and privacy", "<p>Text.</p>\n") if terms else None)
+        ag = agreement.Agreement(0, True) if terms else None
+        with mock.patch.object(W, "SITE", [site]), mock.patch.object(W.S, "TERMS", [bool(terms)]), \
+                mock.patch.object(W, "AGREE", [ag]):
+            return W.S.footer(), W.signup_form()
+
+    def test_without_a_terms_page(self):
+        foot, form = self.render(False)
+        self.assertNotIn("terms", foot.lower())
+        self.assertNotIn("terms", form.lower())
+        self.assertNotIn("agree", form)
+
+    def test_with_a_terms_page(self):
+        foot, form = self.render(True)
+        self.assertIn('<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.', foot)
+        self.assertIn('<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>', form)
+        self.assertNotIn("By creating an account", form)
+        self.assertEqual(check("<body>%s</body>" % form).problems, [])
+        self.assertEqual(check("<body>%s</body>" % foot).problems, [])
+
+    def test_the_footer_link_costs(self):
+        """The link adds a fixed number of bytes to every page of the site (docs/site.md, Rules the pages keep)."""
+        with_, without = self.render(True)[0], self.render(False)[0]
+        self.assertEqual(len(with_) - len(without), 45)
+
+
 class StartScript(unittest.TestCase):
     """deploy/start.py: the site directory's motd.txt comes before PARLOR_MOTD_FILE, the web gets --site when
     the directory is there, and --contribute-url as the core has it."""
@@ -239,6 +285,8 @@ class StartScript(unittest.TestCase):
 SITE_MOTD = "Welcome to {name}.\nTelnet to {host} port {port:TELNET}.\nPlay at {play}\n"
 SITE_WELCOME = ('<p>Telnet to <tt>{host}</tt> port {port:TELNET}, or browse <a href="{web}">{web}</a>. '
                 '{{Braces}} stay. {nosuch} and {play} show as written.</p>\n')
+SITE_TERMS = ("<title>Terms and privacy</title>\n<p>{name} keeps sign-up emails and the addresses of recent "
+              "connections.</p>\n")
 SITE_PAGE = "<title>Dial-in access</title>\n<p>{name} answers modem calls. Telnet port {port:TELNET}.</p>\n"
 
 
@@ -252,6 +300,7 @@ class Live(Stack):
         write(os.path.join(cls.site, "welcome.htm"), SITE_WELCOME)
         write(os.path.join(cls.site, "pages", "dial-in.htm"), SITE_PAGE)
         write(os.path.join(cls.site, "pages", "login.htm"), "<title>Mine</title>\n<p>Not served.</p>\n")
+        write(os.path.join(cls.site, "pages", "terms.htm"), SITE_TERMS)
         cls.core_extra = ("--motd", os.path.join(cls.site, "motd.txt"))
         with mock.patch.dict(os.environ, {"PARLOR_SITE": cls.site}):
             super().setUpClass()
@@ -319,6 +368,90 @@ class Live(Stack):
         self.assertTrue([l for l in self.output if "pages/login.htm would take the place" in l])
         self.assertEqual(self.get("/nosuch.htm")[0], 200)                       # anything else: sign in
         self.assertNotIn("Dial-in access", self.get("/nosuch.htm")[3])
+
+    def terms_url(self):
+        want = "http://parlornet:%d/terms.htm" % self.web_port
+        return want, self.until(lambda: "\n".join(prl_lines(self.core)), "TRM ")
+
+    def test_terms_page(self):
+        """/terms.htm is served in the site's frame with its title, the footer of every page links it, the
+        new-account pages say an account means agreeing to it, and the core lists its address (PRL's TRM)."""
+        st, _, ct, page = self.get("/terms.htm")
+        self.assertEqual((st, ct), (200, "text/html"))
+        self.assertEqual(check(page).problems, [])
+        self.assertIn("<title>ParlorNet: Terms and privacy</title>", page)
+        self.assertIn('<a href="/welcome.htm">Welcome</a> &gt; Terms and privacy</p>\n<h1>Terms and privacy</h1>\n'
+                      "<p>parlornet keeps sign-up emails", plain(page))
+        foot = '<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.'
+        for path in ("/terms.htm", "/welcome.htm", "/login.htm", "/signup.htm", "/dial-in.htm"):
+            self.assertIn(foot, self.get(path)[3][-700:], path)
+        line = '<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>'
+        for path in ("/welcome.htm", "/signup.htm"):
+            self.assertIn(line, self.get(path)[3], path)
+        self.assertNotIn("agree to the", self.get("/login.htm")[3])
+        want, got = self.terms_url()
+        self.assertIn("TRM " + want, got)
+
+    def test_web_sign_up_needs_the_box(self):
+        """The new-account form has the box with the question's words, and an account is made only with it
+        checked: without it the page says so, and nothing is made. A checked box answers the question."""
+        want, got = self.terms_url()
+        self.assertIn("AGR terms", got)
+        b = Browser(self.web_port)
+        form = b.get("/signup.htm")[3]
+        self.assertIn('<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>', form)
+        st, _, _, page = b.post("/signup.htm", {"n": "webno"})
+        self.assertEqual(st, 200)
+        self.assertIn("Check the box to create an account.", page)
+        self.assertIn('name="agree"', page)
+        st, loc, _, page = b.post("/login.htm", {"n": "webno"})       # nothing was made
+        self.assertIn("There is no account named webno", page)
+        st, loc, _, page = b.signup("webyes", "Abcdefg1")
+        self.assertEqual(st, 200)
+        self.assertIn("Lobby", page)
+
+    def test_telnet_sign_up_asks_the_question(self):
+        """Telnet's sign-up asks the agreement question with the page's address, after the password steps and
+        before the account is made. n makes nothing, and y makes the account."""
+        want, got = self.terms_url()
+        self.assertIn("TRM " + want, got)       # the core knows it before the first telnet visitor asks
+        self.assertIn("AGR terms", got)
+        for answer, ends in (("n", "No account was made"), ("y", "Press Enter for the lobby")):
+            c = Client(self.tel_port, display="4")
+            try:
+                c.until("Login")
+                c.send("new\r\n")
+                c.until("Name you want")
+                c.send("tel%s\r\n" % answer)
+                c.until("Choose a password")
+                c.send("Abcdefg1\r\n")
+                c.until("Type it again")
+                c.send("Abcdefg1\r\n")
+                c.until("I agree (y/n, or press Enter to stop)")
+                said = " ".join(c.raw.decode("latin-1").split())
+                c.send(answer + "\r\n")
+                c.until(ends)
+            finally:
+                c.s.close()
+            self.assertIn("To create an account you must agree to the terms and privacy statement at", said)
+            self.assertIn(want, said)
+
+
+def prl_lines(core_port):
+    """PRL on the core's public port, before signing in."""
+    s = socket.create_connection(("127.0.0.1", core_port), timeout=5)
+    try:
+        s.sendall(b"PARLORNET/1\r\nPRL\r\n")
+        f = s.makefile("rb")
+        f.readline()
+        out = []
+        while True:
+            l = f.readline().decode().rstrip("\r\n")
+            if l.startswith(("OK", "ERR")) or not l:
+                return out
+            out.append(l)
+    finally:
+        s.close()
 
 
 if __name__ == "__main__":

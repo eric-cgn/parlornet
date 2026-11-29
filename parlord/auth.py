@@ -47,10 +47,12 @@ import threading
 import time
 from email.message import EmailMessage
 
+from . import agreement
+
 YES, NO = ("y", "yes"), ("n", "no")
 
 
-def ask(field, label, secret=False, info=None, yn=False, note=None, cred=False, new=False):
+def ask(field, label, secret=False, info=None, yn=False, note=None, cred=False, new=False, agree=False):
     """An ask step: info lines the player needs before it (a frontend that
     cannot show them is refused the step), note lines that help but are not
     needed (shown where the frontend can), whether it is yes/no, and whether a
@@ -66,6 +68,8 @@ def ask(field, label, secret=False, info=None, yn=False, note=None, cred=False, 
         extra["cred"] = True     # asks for the account's credential: a client's password field may answer
     if new:
         extra["new"] = True      # a new password: never the one a client keeps, which may not answer it
+    if agree:
+        extra["agree"] = True    # the agreement question: a client that cannot show it is refused (ERR AGREE)
     return ("ask", field, label, secret, extra)
 
 
@@ -853,15 +857,59 @@ class PasswordSignIn(Part):
 
 # ---- sign-up methods: make the account and what the sign-in method needs ------------------
 
+AGREE_TRIES = 3             # answers that are neither yes nor no before the sign-up ends
+
+
+def agree_ask(acc, pend, again=False):
+    """The agreement question, an ask step with its lines before it, or None when the server asks nothing
+    (no terms page and no signup.min_age). The dialog's step becomes "agree". again: the answer was neither
+    yes nor no, so the question is asked once more without its lines."""
+    ag = acc.agreement()
+    if ag is None:
+        return None
+    pend["step"] = "agree"
+    return ask("agree", ag.label, yn=True, info=None if again else ag.lines, agree=True)
+
+
+def agree_answer(acc, conn, pend, field, value):
+    """The answer to the agreement question: ("yes", (time, hash of the terms)) to go on and make the account,
+    an ask step when the answer was neither yes nor no, or the refusal. Only y or yes goes on; no, or anything
+    else after AGREE_TRIES tries, ends the sign-up and makes nothing."""
+    if field != "agree":
+        conn.pending = None
+        return ("err", "STATE", "not what was asked")
+    v = value.strip().lower()
+    if v in YES:
+        ag = acc.agreement()
+        return ("yes", (time.time(), ag.hash if ag else ""))
+    if v in NO:
+        conn.pending = None
+        return ("err", "CANCELLED", agreement.text("declined"))
+    pend["tries"] = pend.get("tries", 0) + 1
+    if pend["tries"] >= AGREE_TRIES:
+        conn.pending = None
+        return ("err", "AGREE", agreement.text("unanswered"))
+    return agree_ask(acc, pend, again=True) or ("err", "STATE", "not what was asked")
+
+
 class NoneSignUp(Part):
     """Claim a free name: nothing is asked (with sign-in none)."""
     name = "none"
 
     def begin(self, conn, name, given, explicit=False):
-        return create(self.acc, name)
+        conn.pending = {"flow": "signup", "name": name}
+        return agree_ask(self.acc, conn.pending) or self.made(conn, name)
+
+    def made(self, conn, name, agreed=None):
+        conn.pending = None
+        return create(self.acc, name, agreed=agreed)
 
     def answer(self, conn, field, value):
-        return ("err", "STATE", "nothing was asked")
+        pend = conn.pending
+        if pend.get("step") != "agree":
+            return ("err", "STATE", "nothing was asked")
+        r = agree_answer(self.acc, conn, pend, field, value)
+        return self.made(conn, pend["name"], r[1]) if r[0] == "yes" else r
 
 
 class PasswordSignUp(Part):
@@ -878,19 +926,29 @@ class PasswordSignUp(Part):
 
     def answer(self, conn, field, value):
         pend = conn.pending
+        if pend["step"] == "agree":
+            r = agree_answer(self.acc, conn, pend, field, value)
+            if r[0] != "yes":
+                return r
+            conn.pending = None
+            return create(self.acc, pend["name"], cred=pend["cred"], agreed=r[1])
         r = choose_password(pend, field, value, "Choose a password")
         if r[0] != "chosen":
             if r[0] == "err":
                 conn.pending = None
             return r
+        pend["cred"] = r[1]
+        asked = agree_ask(self.acc, pend)
+        if asked:
+            return asked
         conn.pending = None
         return create(self.acc, pend["name"], cred=r[1])
 
 
-def create(acc, name, cred="", email=None, temp="", pending=0.0):
+def create(acc, name, cred="", email=None, temp="", pending=0.0, agreed=None):
     """The new account, unless the name was taken while its sign-up ran, is a reserved word or breaks the rule.
     pending: a sign-up email's account, kept until then unless someone signs in with its temporary password
-    (temp)."""
+    (temp). agreed: (time, hash of the terms page) when the player answered the agreement question."""
     refusal = new_name_refusal(name, getattr(acc, "server_name", None))
     if refusal:
         return refusal
@@ -898,6 +956,8 @@ def create(acc, name, cred="", email=None, temp="", pending=0.0):
         return ("err", "NAMEINUSE", "that name was just taken")
     p = acc.player(name, create=True)
     p.cred, p.temp, p.email, p.pending = cred, temp, email, pending
+    if agreed:
+        p.agreed_at, p.agreed_hash = agreed
     acc.save_player(p)
     if not pending:
         signed_up(acc, p)
@@ -1033,19 +1093,36 @@ class EmailSignUp(Part):
             if self.acc.player(name):
                 conn.pending = None
                 return ("err", "NAMEINUSE", "that name was just taken")
-            refused = self.mail_step(conn, name, addr)
-            if refused:
+            pend["addr"] = addr
+            asked = agree_ask(self.acc, pend)
+            if asked:
+                return asked
+            return self.send_mail(conn, name, addr)
+        if step == "agree":
+            r = agree_answer(self.acc, conn, pend, field, value)
+            if r[0] != "yes":
+                return r
+            if self.acc.player(pend["name"]):
                 conn.pending = None
-                return refused
-            conn.pending = {"flow": "signin", "name": name, "step": "password"}
-            return ask("password", "Password from the email", True,
-                       info=["We emailed a password for %s to %s." % (name, addr),
-                             "It works for %s. Type it here, or sign in with it later." % TEMP_TEXT]
-                       + self.acc.signups.again_lines())
+                return ("err", "NAMEINUSE", "that name was just taken")
+            return self.send_mail(conn, pend["name"], pend["addr"], r[1])
         conn.pending = None
         return ("err", "STATE", "not what was asked")
 
-    def mail_step(self, conn, name, addr):
+    def send_mail(self, conn, name, addr, agreed=None):
+        """The address is given (and the agreement, if the server asks one): the mail and the pending
+        account, then the question for the mailed password."""
+        refused = self.mail_step(conn, name, addr, agreed)
+        if refused:
+            conn.pending = None
+            return refused
+        conn.pending = {"flow": "signin", "name": name, "step": "password"}
+        return ask("password", "Password from the email", True,
+                   info=["We emailed a password for %s to %s." % (name, addr),
+                         "It works for %s. Type it here, or sign in with it later." % TEMP_TEXT]
+                   + self.acc.signups.again_lines())
+
+    def mail_step(self, conn, name, addr, agreed=None):
         """The address step's mail and the pending account, within the sign-up limits: None, or the
         refusal. Every path answers alike, makes a pending account the same way and does the same hashing
         work, so the requester learns neither whether the address has a name (finding 5) nor whether a
@@ -1080,7 +1157,8 @@ class EmailSignUp(Part):
                 sig.unhold(h)                   # nothing went: the address may have its email later
             return refused
         mailed = first and owner is None
-        r = create(self.acc, name, temp=temp, email=addr if mailed else None, pending=time.time() + PENDING_SECS)
+        r = create(self.acc, name, temp=temp, email=addr if mailed else None, pending=time.time() + PENDING_SECS,
+                   agreed=agreed)
         return None if r[0] == "ok" else r
 
 

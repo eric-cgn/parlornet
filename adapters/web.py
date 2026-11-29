@@ -36,12 +36,12 @@ import re
 import sys
 from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 
-from parlord import DOCS_URL, PROJECT_URL, sitetext
+from parlord import DOCS_URL, PROJECT_URL, agreement, sitetext
 from parlord.accounts import as_ip, proxy_list, trusted_proxy
 from parlord.auth import NEW_NAME_RULE
 from parlord.frontends import read_key
 
-from .common import (BG_HOME_PREF, BG_HOMES, CoreClient, CoreError, NeedAuth, Refused, addr_key, claim_text,
+from .common import (BG_HOME_PREF, agreement_of, BG_HOMES, CoreClient, CoreError, NeedAuth, Refused, addr_key, claim_text,
                      describe_invite_event, err_text, on_machine, parse_profile, parse_turns, turn_sentence,
                      turn_time, with_program,
                      group_games, more_tables, parse_games, parse_invites, parse_players, parse_tables, pending_invites)
@@ -681,6 +681,7 @@ HOSTS = []      # web.hosts: the names this site answers to ("name" or "name:por
 PROXIES = []    # web.proxies: the reverse proxies (ip_networks) whose X-Forwarded-For and -Proto are believed
 PUBLIC_URL = [""]   # web.public_url: the site's own address (https://games.example.org/), for canonical links
 CONTRIBUTE_URL = [PROJECT_URL]      # site.contribute_url as it was when this extension started ("" when cleared)
+AGREE = [None]                      # the core's agreement question for sign-up (PRL's AGR), or None
 SITE = [sitefiles.Site()]           # the operator's welcome.htm and pages (--site; adapters/sitefiles.py)
 
 
@@ -812,6 +813,17 @@ def hidden_fields(href):
                    for k, v in parse_query(urlsplit(href).query).items())
 
 
+async def agreeing(agreed, core, call, *args):
+    """call(*args), and when the server then asks the agreement question and the form's box was checked, the
+    answer yes (the question's words are the box's)."""
+    try:
+        return await call(*args)
+    except NeedAuth as ask:
+        if not (agreed and ask.field == "agree"):
+            raise
+        return await core.aut("agree", "y")
+
+
 def err_reason(text):
     """'wait=60 Wrong code; ...' -> 'Wrong code; ...' (the wait is for programs). Only the first letter is
     made a capital, so a second sentence and a name keep theirs."""
@@ -841,10 +853,17 @@ def signin_form(auth, name=""):
 
 
 def signup_form(name=""):
-    """The new-account form: the name wanted; the server's sign-up steps follow, a page each."""
-    return ('<form action="%s" method="post">\n<p>%s</p>\n</form>\n'
+    """The new-account form: the name wanted; the server's sign-up steps follow, a page each. While the server
+    asks the agreement question, a checkbox with its words is under the name, and the words link to the site's
+    terms page when it has one. Without the box checked no account is made."""
+    ag = AGREE[0]
+    words = esc(ag.label) if ag else ""
+    if ag and ag.terms and SITE[0].terms:
+        words = a(sitefiles.TERMS_URL, words)
+    terms = p('<input type="checkbox" name="agree" value="1"> %s' % words, 2) if ag else ""
+    return ('<form action="%s" method="post">\n<p>%s</p>\n%s</form>\n'
             % (SIGNUP_PAGE, font('Name you want: <input name="n" value="%s" size="12" maxlength="12"> '
-                                 '<input type="submit" value="Make the account">' % esc(name))))
+                                 '<input type="submit" value="Make the account">' % esc(name)), terms))
 
 
 def signup_steps(auth):
@@ -1617,13 +1636,14 @@ class Dialogue:
     """A sign-in, sign-up or password change waiting for its next answer;
     born: when its first page was made (kept across its steps); kind: signin,
     signup or change (the heading of its pages, and where a refusal goes)."""
-    __slots__ = ("core", "name", "until", "done", "addr", "born", "kind", "stay")
+    __slots__ = ("core", "name", "until", "done", "addr", "born", "kind", "stay", "agreed")
 
-    def __init__(self, core, name, until, done, addr, born=None, kind="signin", stay=False):
+    def __init__(self, core, name, until, done, addr, born=None, kind="signin", stay=False, agreed=False):
         self.core, self.name, self.until, self.done, self.addr = core, name, until, done, addr
         self.born = born or time.time()
         self.kind = kind
         self.stay = stay            # Stay signed in was checked: a sign-in key when the dialog ends
+        self.agreed = agreed        # the new-account form's agreement box was checked: answers the question yes
 
 
 class Web:
@@ -1697,7 +1717,7 @@ class Web:
         """One of the operator's pages (pages/<name>.htm in the site directory): its title as the heading,
         then its body, in the frame with the breadcrumb line Welcome > its title."""
         await self.protocols()
-        title, body = SITE[0].pages[path]
+        title, body = SITE[0].terms if path == sitefiles.TERMS_URL else SITE[0].pages[path]
         where = sitefiles.PAGES + path
         title = sitetext.expand(title, self.site_values(), where)
         return respond(200, page("ParlorNet: %s" % title, h1(html_text(title)) + self.site_html(body, where),
@@ -1764,6 +1784,7 @@ class Web:
         data, final = await core.req("PRL")
         if final.startswith("OK"):
             S.DOCS[0], self.protocols_seen = parse_protocols(data)
+            AGREE[0] = agreement_of(data)
         self.protocols_when = time.time()
 
     async def signin_page(self, req, message="", name="", raw=False, extra=""):
@@ -1907,7 +1928,7 @@ class Web:
             return await self.leaderboard(req, (q.get("g") or [""])[0])
         if path == PIC.CREDITS_PAGE:
             return credits_page(self.visitor_nav(req, None))
-        if path in SITE[0].pages:
+        if path in SITE[0].pages or (path == sitefiles.TERMS_URL and SITE[0].terms):
             return await self.site_page(req, path)
         if moved_to(path) is not None:          # the documentation's old addresses: the docs site
             await self.refresh_info()
@@ -1980,9 +2001,9 @@ class Web:
                 return redirect(req, done) if done else await self.flow_page(
                     req, kind, "New account canceled." if kind == "signup" else "Sign-in canceled.", name)
             try:
-                sid = await core.aut(field, value)
+                sid = await agreeing(entry.agreed, core, core.aut, field, value)
             except NeedAuth as ask:
-                return self.ask(req, core, name, ask, done, entry.born, kind, entry.stay)
+                return self.ask(req, core, name, ask, done, entry.born, kind, entry.stay, entry.agreed)
             except CoreError as e:
                 core.close()
                 if done:
@@ -2052,15 +2073,20 @@ class Web:
         carried on through /login.htm like a sign-in's. A taken name is told so; nothing signs in to it."""
         self.sweep_signins()
         name = (q.get("n") or [""])[0].strip()
+        agreed = (q.get("agree") or [""])[0] == "1"
         if not NAME_RE.match(name):
             return await self.signup_page(req, NEW_NAME_RULE)
         if not self.make_room(req["src"]):
             return notice(BUSY[0], BUSY[1], BUSY[2], status=503)
         core = await self.connect(req)
         try:
-            sid = await core.reg(name)
+            await self.read_protocols(core)         # whether the server asks the agreement question now
+            if AGREE[0] and not agreed:
+                core.close()
+                return await self.signup_page(req, agreement.text("unchecked"), name)
+            sid = await agreeing(agreed, core, core.reg, name)
         except NeedAuth as ask:
-            return self.ask(req, core, name, ask, kind="signup")
+            return self.ask(req, core, name, ask, kind="signup", agreed=agreed)
         except CoreError as e:
             core.close()
             if e.code == "NAMEINUSE":
@@ -2069,7 +2095,7 @@ class Web:
         core.close()
         return self.signed_in(req, sid)
 
-    def ask(self, req, core, name, ask, done=None, born=None, kind=None, stay=False):
+    def ask(self, req, core, name, ask, done=None, born=None, kind=None, stay=False, agreed=False):
         """Keep the dialog (and its core connection) for the next answer."""
         if not self.make_room(req["src"]):
             core.close()
@@ -2077,7 +2103,7 @@ class Web:
         kind = kind or ("change" if done else "signin")
         lid = secrets.token_urlsafe(16)
         self.signins[lid] = Dialogue(core, name, time.time() + SIGNIN_IDLE_SECS, done, req["src"], born, kind,
-                                     stay)
+                                     stay, agreed)
         return ask_page(lid, ask, kind=kind)
 
     def signed_in(self, req, sid, extra=""):
@@ -2624,14 +2650,15 @@ def builtin_pages():
     """The addresses of the site's own pages and actions, which no page of the operator's may take."""
     return ({"/", "/index.htm", "/welcome.htm", "/games.htm", SIGNIN_PAGE, SIGNUP_PAGE, "/lobby.htm", "/table.htm",
              "/seq.htm", LEADERBOARD_PAGE, PIC.CREDITS_PAGE, PLAYER_PAGE, PROFILE_PAGE, ACTIVITY_PAGE, COLOURS_PAGE,
-             BG_HOME_PAGE} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
+             BG_HOME_PAGE, sitefiles.TERMS_URL} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
 
 
 async def serve(args):
     SITE[0] = sitefiles.load(args.site, builtin_pages())
+    S.TERMS[0] = bool(SITE[0].terms)
     w = Web(args.core_host, args.core_port, args.key)
     server = await asyncio.start_server(w.handle, args.host, args.port, limit=8192)
-    declare.start(args, PROTOCOL, w.key_file)
+    declare.start(args, PROTOCOL, w.key_file, terms=sitefiles.terms_hash(SITE[0].terms) if SITE[0].terms else False)
     print("web adapter on %s:%d -> core %s:%d" % (args.host, args.port, args.core_host, args.core_port),
           flush=True)
     async with server:

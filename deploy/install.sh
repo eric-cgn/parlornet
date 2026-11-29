@@ -19,6 +19,8 @@
 #   PARLOR_AUTH       how players sign in: none or password (default password)
 #   PARLOR_SIGNUP     how they sign up: none, password, or email, which mails them a password
 #                     (default: the one PARLOR_AUTH goes with, none or password)
+#   PARLOR_SIGNUP_MIN_AGE  the age a new player confirms at sign-up: 13, 16 or 18 (default 0: none). With a
+#                     terms page in the site directory the player is also asked to agree to it
 #   PARLOR_WEB_HOSTS  the names the web answers to, comma-separated (default: any name)
 #   PARLOR_WEB_URL    the web site's own address when a proxy serves it on the usual ports, such as
 #                     https://games.example.org/; its pages name their address there as canonical
@@ -59,8 +61,10 @@
 #                     of every key in /srv/parlornet-keys. Copy those files to the other host.
 #   PARLOR_SITE_DIR   a directory on the host with the site's own files, such as /srv/parlornet-site, mounted
 #                     read-only at /run/parlornet/site. motd.txt there is the message of the day, welcome.htm
-#                     goes on the welcome page, and pages/NAME.htm are pages of their own (deploy/README.md,
-#                     "A site of your own"). Without it the container uses the image's own message of the day.
+#                     goes on the welcome page, pages/NAME.htm are pages of their own and pages/terms.htm is the
+#                     terms and privacy page, which each new player must agree to (deploy/README.md, "A site
+#                     of your own").
+#                     Without it the container uses the image's own message of the day.
 set -eu
 IMAGE=${1:?usage: install.sh IMAGE}
 SITE=
@@ -114,7 +118,7 @@ docker run -d --name parlornet --restart unless-stopped --network parlor \
 	-p "${IP}6506:4000" -p "${IP}1744:6517" -p "${PLAY_IP}6513:6513" -p 127.0.0.1:6510:6510 \
 	$([ -n "${PARLOR_FRONTEND_PUBLISH:-}" ] && echo "-p $PARLOR_FRONTEND_PUBLISH:6590:6590 -e PARLOR_FRONTEND_HOST=0.0.0.0") \
 	-e PARLOR_MOTD_FILE=/app/deploy/motd.txt \
-	$(for v in PARLOR_NAME PARLOR_AUTH PARLOR_SIGNUP PARLOR_ADAPTERS PARLOR_WEB_HOSTS PARLOR_WEB_URL \
+	$(for v in PARLOR_NAME PARLOR_AUTH PARLOR_SIGNUP PARLOR_SIGNUP_MIN_AGE PARLOR_ADAPTERS PARLOR_WEB_HOSTS PARLOR_WEB_URL \
 		PARLOR_WEB_PROXIES PARLOR_PLAY_URL PARLOR_PLAY_PROXIES \
 		PARLOR_PLAY_PUSH_CONTACT PARLOR_DIALIN_GATEWAYS PARLOR_DIALIN_CALL_MINS PARLOR_DIALIN_USER_MONTH_MINS \
 		PARLOR_DIALIN_POOL_MONTH_MINS PARLOR_DEFAULT_CALL_MINS PARLOR_DEFAULT_USER_MONTH_MINS \

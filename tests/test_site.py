@@ -6,8 +6,10 @@ redirect to the docs site, which tests/test_docs_site.py checks).
 """
 import os
 import re
+import shutil
 import tempfile
 import unittest
+from unittest import mock
 from html.parser import HTMLParser
 
 from test_adapters import Browser, Stack, plain
@@ -44,13 +46,18 @@ EXTERNAL_IMG = '<img src="/img/external.gif" width="9" height="9" alt="(external
 SIGNED_NAV = ["Welcome", "Lobby", "Docs", "Sign Out"]
 
 # Byte budgets: the target modems run at 2400 to 14,400 bit/s. (page, most bytes of HTML)
+# The site's terms page adds a link to every page's footer, and the agreement box to the welcome page and the
+# new-account page (docs/site.md, Rules the pages keep). The test server has a terms page, so each budget has
+# room for them.
+TERMS_FOOTER = 45       # bytes: <a href="/terms.htm">Terms and privacy</a> | in the footer
+TERMS_SIGNUP = 160      # bytes: the box "I am 13 or older and agree" (the longest) with its link to the terms page
 # welcome: the forms and the guide by machine, with each machine's picture; credits: the pictures' sources
-BUDGETS = {"/welcome.htm": 24 * 1024, "/credits.htm": 6 * 1024}
-GAME_PAGE_BUDGET = 8 * 1024         # a game's page
-SMALL_BUDGET = 3 * 1024             # sign-in steps, notices, the resign question
-LOBBY_BUDGET = (18 * 1024, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
-TABLE_FRAME_BUDGET = 3 * 1024       # a table page less the game's own parts
-PAGE_BUDGETS = {"/activity.htm": 9 * 1024, "/player.htm": 6 * 1024}     # the activity, a profile
+BUDGETS = {"/welcome.htm": 24 * 1024 + TERMS_FOOTER + TERMS_SIGNUP, "/credits.htm": 6 * 1024 + TERMS_FOOTER}
+GAME_PAGE_BUDGET = 8 * 1024 + TERMS_FOOTER         # a game's page
+SMALL_BUDGET = 3 * 1024 + TERMS_FOOTER             # sign-in steps, notices, the resign question
+LOBBY_BUDGET = (18 * 1024 + TERMS_FOOTER, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
+TABLE_FRAME_BUDGET = 3 * 1024 + TERMS_FOOTER       # a table page less the game's own parts
+PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER}   # the activity, a profile
 
 # The test server's message of the day: characters HTML must escape, an indented line, the contribute marker.
 MOTD = ("Welcome to the <test> parlor: Ann & Bob's \"club\".\n"
@@ -118,7 +125,12 @@ class Site(Stack):
         cls.motd.write(MOTD)
         cls.motd.close()
         cls.core_extra = ("--motd", cls.motd.name)
-        super().setUpClass()
+        cls.site = tempfile.mkdtemp(prefix="pnsite")       # a terms page, so every page is checked with its link
+        os.makedirs(os.path.join(cls.site, "pages"))
+        with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
+            f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
+        with mock.patch.dict(os.environ, {"PARLOR_SITE": cls.site}):
+            super().setUpClass()
         cls.ann, cls.bob = Browser(cls.web_port), Browser(cls.web_port)
         cls.ann.login("ann", "ann-Pass-word")
         cls.bob.login("bob", "bob-Pass-word")
@@ -135,6 +147,7 @@ class Site(Stack):
     def tearDownClass(cls):
         super().tearDownClass()
         os.unlink(cls.motd.name)
+        shutil.rmtree(cls.site, True)
 
     @classmethod
     def act(cls, path):
@@ -167,7 +180,7 @@ class Site(Stack):
 
     def other_pages(self):
         out = {}
-        st, _, _, out["sign-up step"] = self.browser().post("/signup.htm", {"n": "newcomer"})
+        st, _, _, out["sign-up step"] = self.browser().post("/signup.htm", {"n": "newcomer", "agree": "1"})
         out["sign-in refused"] = self.browser().post("/login.htm", {"n": "ann", "k": "wrong-password"})[3]
         out["no such account"] = self.browser().post("/login.htm", {"n": "nobody", "k": "new-Pass-word"})[3]
         out["sign-in page"] = self.get("/login.htm")[3]
@@ -194,6 +207,7 @@ class Site(Stack):
             self.assertRegex(page[:1200], r">(?:<b>)?ParlorNet(?:</b>)?</font>", name)
             self.assertIn("Server: <b>parlornet</b>", page[-700:], name)
             self.assertIn('<a href="/welcome.htm#motd">Message of the day</a>', page[-700:], name)
+            self.assertIn('<a href="/terms.htm">Terms and privacy</a>', page[-700:], name)   # the test site has one
 
     @staticmethod
     def nav_labels(page):
@@ -314,7 +328,7 @@ class Site(Stack):
             elif not name.startswith("/table.htm"):
                 self.assertLessEqual(len(page), PAGE_BUDGETS.get(name, SMALL_BUDGET), name)
         for name, page in self.other_pages().items():       # sign-in and new-account pages and their steps
-            self.assertLessEqual(len(page), SMALL_BUDGET, name)
+            self.assertLessEqual(len(page), SMALL_BUDGET + (TERMS_SIGNUP if name == "new account page" else 0), name)
         # a table page: the frame and the page's own text, less the game's board and panels (the game module
         # draws those: one board image per page, which the browser keeps)
         for key, tid in self.tables.items():
@@ -492,10 +506,10 @@ class Site(Stack):
         self.assertIn('<a href="/signup.htm">New account</a>', page)
         self.assertNotIn('name="lid"', page)
         self.assertNotIn("pn", b.jar)
-        st, _, _, page = b.post("/signup.htm", {"n": "ann"})               # a taken name: no sign-in from here
+        st, _, _, page = b.post("/signup.htm", {"n": "ann", "agree": "1"})               # a taken name: no sign-in from here
         self.assertIn("The name ann is taken: choose another, or", page)
         self.assertNotIn('name="lid"', page)
-        st, _, _, page = b.post("/signup.htm", {"n": "stranger"})           # New account: the sign-up steps
+        st, _, _, page = b.post("/signup.htm", {"n": "stranger", "agree": "1"})           # New account: the sign-up steps
         self.assertIn("<h1>New account</h1>", plain(page))
         self.assertIn("New account stranger: choose a password.", page)
         self.assertIn('name="f" value="password"', page)

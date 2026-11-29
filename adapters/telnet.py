@@ -3384,7 +3384,7 @@ async def answer_asks(io, core, ask, login=False):
     while True:
         for line in ask.info:
             say(io, line)
-        io.write("%s (or press Enter to stop): " % ask.label)
+        io.write("%s (%sor press Enter to stop): " % (ask.label, "y/n, " if ask.yn and "(y/n)" not in ask.label else ""))
         await io.flush()
         value = await (io.read_secret() if ask.secret else io.readline())
         if not value:

@@ -35,6 +35,9 @@ Environment (all optional):
     PARLOR_SIGNUP      sign-up method until the admin panel sets one: none, password, or email (a
                        password mailed to the player; with sign-in password); by default the sign-in
                        method's own (none, password)
+    PARLOR_SIGNUP_MIN_AGE  signup.min_age until the admin menus or the settings file set it: the age a new
+                       player confirms at sign-up, 13, 16 or 18 (0: none). The core reads it from the
+                       environment it inherits. Another value is ignored, and the log says so
     PARLOR_ADAPTERS    frontends until the admin panel sets them, e.g. web,telnet,admin (all installed)
     PARLOR_FRONTEND_HOST  the address the core's extension channel (6590) listens on in the container:
                        127.0.0.1 (the default), or 0.0.0.0 so that Docker can publish it for server
@@ -48,8 +51,8 @@ Environment (all optional):
     PARLOR_SITE        the operator's site directory, mounted read-only (/run/parlornet/site, where
                        install.sh mounts PARLOR_SITE_DIR). All of its files are optional. motd.txt is the
                        message of the day until the admin panel sets one, and the web extension (--site) shows
-                       welcome.htm on the welcome page and serves pages/<name>.htm at /<name>.htm
-                       (deploy/README.md, A site of your own)
+                       welcome.htm on the welcome page and serves pages/<name>.htm at /<name>.htm,
+                       pages/terms.htm being the terms and privacy page (deploy/README.md, A site of your own)
     PARLOR_CONTRIBUTE_URL  the address that {contribute} stands for until the admin panel sets one
                        (https://github.com/eric-cgn/parlornet; empty: the message of the day leaves out its
                        line). The web extension gets the value it has at start (--contribute-url)

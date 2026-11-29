@@ -52,6 +52,7 @@ SIGNUP_METHODS = [("none", "claim a free name (with sign-in none)"),
                   ("password", "choose a password, type it again (with sign-in password)"),
                   ("email", "mail a password to an address; the player then chooses one (with sign-in "
                             "password)")]
+AGE_CHOICES = [("0", "no age rule"), ("13", "13 or older"), ("16", "16 or older"), ("18", "18 or older")]
 LIMIT_TAGS = {"per_address_hour": "Address/hour", "per_address_day": "Address/day",
               "per_name_hour": "Name/hour", "per_name_day": "Name/day", "per_connection": "Connection",
               "per_minute": "Server/minute", "per_hour": "Server/hour", "per_day": "Server/day",
@@ -143,6 +144,19 @@ class AdminCore:
             self.w.close()
         except Exception:
             pass
+
+
+# The notice the Status and Server screens show while the site has no terms and privacy page (docs/accounts.md,
+# What this server records).
+TERMS_NUDGE = ("No terms or privacy page is set up. This server keeps sign-up emails, the addresses of recent "
+               "connections and, for dial-in, call details.")
+
+
+def agreement_text(age, terms):
+    """The Sign-in menu's line for the agreement question: what a new player is asked to confirm."""
+    parts = (["being %s or older" % age] if age not in ("", "0") else []) + (
+        ["agreeing to the terms and privacy page"] if terms else [])
+    return "asks new players to confirm " + " and ".join(parts) if parts else "no question at sign-up"
 
 
 def wrap(text, width):
@@ -264,7 +278,7 @@ class UI:
         w = self.width_for(text if lines is None else "\n".join(lines),
                            len(title) + 8, sum(max(6, len(b)) + 4 for b in buttons) + 4)
         body = wrap(text, w - 4) if lines is None else [l[:w - 4] for l in lines]
-        rows = min(len(body), 14)
+        rows = min(len(body), 15)
         h = rows + 5
         top, focus = 0, default + 1
         hint = H_MSG + (", arrows scroll" if len(body) > rows else "")
@@ -683,7 +697,7 @@ class Admin:
                      ("Web names", g["settings"].get("web.hosts") or "(any)"),
                      ("Idle time", length_text(int(e.get("presence.idle") or 1800)) + " until a player is idle")]
             items += self.count_items(g, ["players.online_max"])
-            tag = await ui.menu("Server", "", items, sel)
+            tag = await ui.menu("Server", TERMS_NUDGE if g.get("terms_missing") else "", items, sel)
             if tag is None:
                 return
             sel = [t for t, _ in items].index(tag)
@@ -760,7 +774,8 @@ class Admin:
             method, signup = e["auth.signin"], e["auth.signup"]
             items = [("Sign-in", "%s: %s" % (method, dict(SIGNIN_METHODS).get(method, ""))),
                      ("Sign-up", "%s: %s" % (signup, dict(SIGNUP_METHODS).get(signup, ""))),
-                     ("Label", s.get("auth.label") or "(the method's own: %s)" % (e["auth.label"] or "none"))]
+                     ("Label", s.get("auth.label") or "(the method's own: %s)" % (e["auth.label"] or "none")),
+                     ("Age and terms", agreement_text(e.get("signup.min_age", "0"), not g.get("terms_missing")))]
             mail = signup == "email"
             if mail:
                 st = (await self.core.req("email"))["email"]
@@ -795,6 +810,13 @@ class Admin:
                                        "email with password.", SIGNUP_METHODS, signup)
                 if v is not None:
                     await self.set_auth("auth.signup", v)
+            elif tag == "Age and terms":
+                v = await ui.radiolist("Age and terms", "A new player must answer yes to one question, and no "
+                                       "account is made without it. It asks for the terms and privacy page "
+                                       "while the site has one, and for an age when you choose one here.",
+                                       AGE_CHOICES, e.get("signup.min_age", "0"))
+                if v is not None:
+                    await self.set("signup.min_age", v)
             elif tag == "Label":
                 v = await ui.inputbox("Label", "What players are asked for, as their programs show it. Empty "
                                       "for the method's own label.", s.get("auth.label", ""), maxlen=40)
@@ -1046,6 +1068,9 @@ class Admin:
         if a.get("pending"):
             text += (" Nobody has signed in with the password mailed at sign-up yet; the account is deleted in %s"
                      " unless someone does." % fmt_secs(a["pending"]))
+        if a.get("agreed_at"):
+            text += " Agreed to the age and terms %s%s." % (ago(a["agreed_at"]), (
+                " (terms text %s)" % a["agreed_hash"]) if a.get("agreed_hash") else "")
         kept = a.get("prefs") or {}         # what server extensions keep for the player (PRF): counts only
         if kept:
             text += " Kept by extensions: %s." % ", ".join("%s %d key%s, %d bytes" % (n, k, "" if k == 1 else "s", b)
@@ -1150,6 +1175,8 @@ class Admin:
             signin, _, signup = r["auth"].partition("+")
             lines = ["Server        %s (sign-in: %s, sign-up: %s)" % (r["name"], signin, signup),
                      "Up for        %s" % fmt_secs(r["uptime"]),
+                     *(["Notice        " + l if i == 0 else " " * 14 + l
+                        for i, l in enumerate(wrap(TERMS_NUDGE, 50))] if r.get("terms_missing") else []),
                      "Connections   %d to the core, %d admin" % (r["connections"], r["admin_connections"]),
                      "Players       %d accounts, %d online" % (r["players"], r["online"]),
                      "Tables        %d open, %d playing, %d finished" % (t["open"], t["playing"], t["done"]),

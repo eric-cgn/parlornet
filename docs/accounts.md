@@ -134,7 +134,7 @@ A second word on `HELO name x` is refused under sign-in `password` (`ERR SYNTAX`
 
 **Server extensions never volunteer a credential.** A server extension signs in with the name alone. If its client supplied a password with the login (the IOS or FIBS password, the Outland Gateway's password, the web form's field), that value answers only a question flagged `cred`, and only the first one; every other question is asked with the server's own label. If the server asks nothing (sign-in `none`) or nothing flagged `cred` (the confirm, the address and the mailed password of an email sign-up), the supplied value is dropped: never sent to the core, logged or kept.
 
-**What a server extension can show.** A server extension declares the kinds it can show with `CAN kind[,kind...]` (`text`, `secret`, `yn`, `info`) before `HELO` (or `USER`, `REG`); without `CAN` all four are assumed. When the next step needs a kind the server extension did not declare, the server refuses it with `ERR CANNOT this client cannot show the next step; use the web or telnet`. When that step is the new password after a temporary one, the refusal is `ERR NEWPASS Sign in on the web or by telnet first to choose your password.` instead.
+**What a server extension can show.** A server extension declares the kinds it can show with `CAN kind[,kind...]` (`text`, `secret`, `yn`, `info`) before `HELO` (or `USER`, `REG`); without `CAN` all four are assumed. When the next step needs a kind the server extension did not declare, the server refuses it with `ERR CANNOT this client cannot show the next step; use the web or telnet`. When that step is the agreement question (The agreement step, above), the refusal is `ERR AGREE To create an account, sign up on the web or by telnet first.` When that step is the new password after a temporary one, the refusal is `ERR NEWPASS Sign in on the web or by telnet first to choose your password.` instead.
 
 | Server extension | Declares | Sign-in | Sign-up and recovery |
 |---|---|---|---|
@@ -156,6 +156,58 @@ A second word on `HELO name x` is refused under sign-in `password` (`ERR SYNTAX`
 | native clients (6501) | all unless they send `CAN` | as the protocol | as the protocol |
 
 The shared helper for line-based adapters is `sign_in_lines` in `adapters/common.py`: an adapter gives it the name, the client's password, a `prompt(label, secret)` and a `show(lines)`, or neither if its client cannot be asked anything after its login.
+
+## The agreement step
+
+A server can ask each new player one yes or no question before it makes the account. The question says that the player must be of an age, or must agree to the site's terms and privacy statement, or both. The step comes after the other sign-up questions, such as the password or the email address, and before the account exists. Under sign-up `email` it comes after the address and before the mail goes, so an answer of no sends no mail and leaves no pending account.
+
+**When the server asks.** It asks when the site has a terms page (`pages/terms.htm`, deploy/README.md, A site of your own) or when the setting `signup.min_age` is 13, 16 or 18. It asks nothing otherwise, so a server without site data signs people up exactly as before. The setting `signup.min_age` is 0 by default, which means no age wording. It accepts only 0, 13, 16 and 18. The admin menus offer those four in a list (Sign-in, then Age and terms). In the settings file and in the environment (`PARLOR_SIGNUP_MIN_AGE`) any other value is ignored, the log says so, and 0 stays. The menus come first, then the settings file, then the environment, as for the other settings.
+
+**The words.** The wording is fixed. It is one table in `parlord/agreement.py`, keyed by language, and the operator cannot write a question of their own. The table has three templates. Only the age and the terms page's address are put into them. An `INF` line comes for each fact, and the question follows.
+
+| The server has | `INF` lines | Question label |
+|---|---|---|
+| a terms page and an age | `To create an account you must be 13 or older` and `and agree to the terms and privacy statement at ADDRESS` | `I am 13 or older and agree` |
+| a terms page and no age | `To create an account you must agree to the terms and privacy statement at ADDRESS` | `I agree` |
+| an age and no terms page | `To create an account you must be 13 or older` | `I am 13 or older` |
+
+ADDRESS is the terms page's address as `PRL` gives it in its `TRM` line (docs/protocol.md, Terms page). When the web site has no address to give, the lines leave out " at ADDRESS". The question is `ASK agree label yn`, so a client answers it as any yes or no question:
+
+    > REG tia
+    < INF New account: tia.
+    < ASK password Choose_a_password secret cred new
+    > AUT password Tia plays 1997
+    < ASK confirm Type_it_again secret cred new
+    > AUT confirm Tia plays 1997
+    < INF To create an account you must be 13 or older
+    < INF and agree to the terms and privacy statement at https://games.example.org/terms.htm
+    < ASK agree I_am_13_or_older_and_agree yn
+    > AUT agree y
+    < OK -
+
+**The answers.** `y` or `yes` makes the account. `n` or `no` ends the sign-up with `ERR CANCELLED No account was made. An account needs the answer yes.` and makes nothing. Anything else is asked again, and after three such answers the sign-up ends with `ERR AGREE No account was made. The question needs the answer y or n.` A connection that stops answering makes no account either. So a client that never declared what it can show, and then does not answer a yes or no question, cannot sign anyone up by accident.
+
+**Clients that cannot answer.** A client that declared with `CAN` that it cannot show a yes or no step, or lines of information, gets `ERR AGREE To create an account, sign up on the web or by telnet first.` where the question would be. It works as `ERR NEWPASS` does for a new password. The client shows the text, and the player signs up on the web or by telnet, then signs in from the client as usual.
+
+**The record.** The account keeps the time of the agreement and a short hash of the terms page's text, 12 hexadecimal digits of its SHA-256, in the columns `agreed_at` and `agreed_hash` of the `players` table. The web extension sends the hash with `TRM`, and a server with an age and no terms page records the time and no hash. A database from before the step gains the columns when the server starts and keeps everything it held. Accounts made before the step are not asked again, and a sign-in asks nothing. The admin menus show the time and the hash on the account's screen (Accounts), and deleting the account deletes them.
+
+**Which clients can sign up with it.** Checked in the source of each program that the server's documents list, and of the server extensions that speak for the others. Only the clients that sign up at all are affected. A client that only signs in is unaffected, because its players already sign up on the web or by telnet.
+
+| Client | Signs up here | With the agreement step |
+|---|---|---|
+| web (6500) | the New account form | yes: the form has a box with the question's words, linked to the terms page, and makes no account without it |
+| telnet (6502) | `new` at the login | yes: it shows the lines, asks `I agree (y/n, or press Enter to stop):` and reads the answer |
+| ParlorNet Play (6513) | its sign-up form | yes: the server carries `ASK agree` and the answer over the WebSocket, and Play's step screen already shows the `INF` lines, the label and Yes and No buttons for a `yn` question (docs/modern-client.md) |
+| ParlorNet for the C64, C128, Apple IIe and Apple IIgs (6501) | `new` at the name prompt | yes: it shows every `INF` line, and for an `ASK` with `yn` it waits for the `y` or `n` key |
+| ParlorNet rulebook in GameMaster (6508) | only under sign-in `none` (`HELO`) | yes there: it shows the `INF` lines as notes and the player types `y` or `n` in the answer field. With sign-in `password` it only signs in. |
+| IOS clients such as Reversi The Eclipse (6503) | a free name at the login | yes: the lines and the question appear in the client's window, and the player types the answer |
+| FIBS clients: MacFIBS, FIBS/W, xfibs, CLIP (6505) | `guest` | yes: the lines and the question are prompts in the client's window |
+| xcheckers by ICDS (6518) | `guest` | yes: the lines and the question are prompts in its terminal |
+| DOoM clients such as BobGrid (6507) | `request name` | yes: the lines and the question are prompts |
+| RSCARDS (6520) | a free name in the first field | yes: the lines show above the field, and the player types the answer into it |
+| Outland (6506), NetBoxes (6512), batnav (6514), Awale (6515), NetLuff (6517), Networdz (6516), Worthy Opponent (6519) | no, on the web or by telnet | unaffected, because they only sign in. Under sign-in `none` a free name would start a sign-up, and they would get `ERR AGREE` with the pointer to the web or telnet. |
+
+The ones that show the question in a text window have not all been tried with the program itself. They ask it as they already ask the first sign-up question ("Sign up as x? (y/n)").
 
 ## Credentials and sessions
 
@@ -231,8 +283,8 @@ An invitation to a player who is not online is kept like any other. It waits in 
 
 Blue-screen menus over telnet, in the manner of dialog and whiptail (a blue screen, gray dialog boxes with shadows, highlighted buttons; arrow keys, Tab, Enter and Esc), served by their own operator extension (`adapters/admin.py`) on the admin port, **6510**. They are 80x24, in the pc (CP437), utf8 and ASCII character sets with ANSI color. The menus are:
 
-- **Server**: name (in the greeting and in the mail the server sends), message of the day (a small text editor; its placeholders, such as `{contribute}` for the contribute address, are filled in as deploy/README.md, A site of your own, describes), the contribute address (`site.contribute_url`, below), the docs address (`site.docs_url`: the docs site the web pages link to, for Docs and each protocol's key; the setting, else `PARLOR_DOCS_URL`, else http://docs.parlornet.org/; empty: the web links no docs, and the old documentation addresses answer Not found), default time per turn, and the names the web answers to (`web.hosts`; a redirect for any other Host goes to the first; empty: any; read when the container starts). It also sets the idle time after which a player no longer counts as online (`presence.idle`, described under "Who is online" above), and the most players signed in at once (`players.online_max`, below).
-- **Sign-in**: the sign-in method (`none`, `password`) and the sign-up method (`none`, `password`, `email`), each explained, and the label; for sign-up `email`, the SMTP relay (host, port, user, a password typed hidden and never shown, From), the caps below with their counters, the sign-up limits (below), pause and resume sending, and a test email to an address the operator types.
+- **Server**: name (in the greeting and in the mail the server sends), message of the day (a small text editor; its placeholders, such as `{contribute}` for the contribute address, are filled in as deploy/README.md, A site of your own, describes), the contribute address (`site.contribute_url`, below), the docs address (`site.docs_url`: the docs site the web pages link to, for Docs and each protocol's key; the setting, else `PARLOR_DOCS_URL`, else http://docs.parlornet.org/; empty: the web links no docs, and the old documentation addresses answer Not found), default time per turn, and the names the web answers to (`web.hosts`; a redirect for any other Host goes to the first; empty: any; read when the container starts). It also sets the idle time after which a player no longer counts as online (`presence.idle`, described under "Who is online" above), and the most players signed in at once (`players.online_max`, below). While the site has no terms and privacy page, the Server and Status screens show the notice "No terms or privacy page is set up. This server keeps sign-up emails, the addresses of recent connections and, for dial-in, call details." It is only a notice, and it goes away once `pages/terms.htm` is loaded. The core's `Server.terms_page_missing()` says whether the page is missing.
+- **Sign-in**: the sign-in method (`none`, `password`) and the sign-up method (`none`, `password`, `email`), each explained, the label, and Age and terms, a list of 0 (no age rule), 13, 16 and 18 for `signup.min_age` (The agreement step); for sign-up `email`, the SMTP relay (host, port, user, a password typed hidden and never shown, From), the caps below with their counters, the sign-up limits (below), pause and resume sending, and a test email to an address the operator types.
 - **Games**: which installed games and rulesets are offered (Offered: `GAM` lists only those and `NEW` refuses the others; running tables play on), and the limits on tables and games (below).
 - **Adapters**: which server extensions the container starts (web 6500, telnet 6502, IOS 6503, FIBS 6505, Outland 6506, DOoM 6507, GameMaster 6508, admin 6510, NetSprocket 6512, Play 6513, batnav 6514, Awale 6515, Networdz 6516, NetLuff 6517, ICDS 6518, Worthy Opponent 6519, RSCARDS 6520, dial-in 6521, and the bot, which has no port); a change takes effect when the container restarts.
 - **Accounts**: search by name or address; suspend (ends every session) and unsuspend; reset (`password`: a temporary password shown to the operator to give the player, who signs in with it within 24 hours and chooses a new password, while the old password stops working at once; any method: the lockout is cleared, every session ends and every sign-in key is forgotten); delete (every session ends, and the player's profile, its counts, their recorded turns, their score, the programs and machines kept with their moves, and what the tables were told they played with are deleted too). All of these go through the accounts component.
@@ -241,7 +293,7 @@ Blue-screen menus over telnet, in the manner of dialog and whiptail (a blue scre
 - **Status**: uptime, connections, players, tables, email counters, the budgets (Clear budgets), and the sign-ups: the pending accounts as "n of max", how long each may wait (24 hours), and how many addresses are in their cooldown and for how long. Its Sign-ups button clears the cooldown of one address, typed by the operator (hashed for the lookup, never stored or logged), or of every address after a confirmation ("Clear address cooldowns"). The admin socket's requests are `signups`, `clear_cooldown` (with `address`) and `clear_cooldowns`.
 - **Alerts**: the addresses that get mail when something needs a look and a summary once a day, which events are mailed at once and which wait for the summary, the summary's hour, the daily cap, and a test alert (docs/alerts.md).
 
-Settings live in the SQLite database and take effect at once; the command line (`--auth`, `--signup`) and the container's environment (`PARLOR_AUTH`, `PARLOR_SIGNUP`) only give defaults. A settings file (`--settings-file`) can supply secrets such as `email.smtp_password` without writing them to the database; a value set in the menus takes precedence. The limits above can go there too, as `games.active_max=30` and the like.
+Settings live in the SQLite database and take effect at once; the command line (`--auth`, `--signup`) and the container's environment (`PARLOR_AUTH`, `PARLOR_SIGNUP`) only give defaults. A settings file (`--settings-file`) can supply secrets such as `email.smtp_password` without writing them to the database; a value set in the menus takes precedence. The limits above can go there too, as `games.active_max=30` and the like. `signup.min_age` (0, 13, 16 or 18) can too, and so can the environment's `PARLOR_SIGNUP_MIN_AGE`, which gives a default.
 
 **Limits on players, tables and games.** Each is a whole number, set in the admin menus (Players online under Server, the rest under Games) or in the settings file; 0 or empty means the default.
 
@@ -280,6 +332,16 @@ The server keeps the minutes used in the table `allowance`, by month, class and 
 There is no protection against cheating, by design: on a public server any score is easy to get, so the leaderboard is meant for conferences, festivals and LAN parties, where the operator can reset it when the event starts. A public server may prefer to turn it off.
 
 The two player limits on games are checked when a player sits down (`JON`, taking up an invitation, and `NEW`) and exempt bots. A game that starts is never refused or ended for them, so a player whose waiting tables fill up can be playing more than `games.active_max`, by at most those tables.
+
+**Setting up your site.** When you set up a server, give it its own words and pages. Each item is a file in the site directory (deploy/README.md, A site of your own, has the formats), and none is required. The admin menus do not edit these files, apart from the message of the day.
+
+- `motd.txt` is the message of the day. It says what the server is and how to reach it. Without it, the server shows the image's message of the day until you save one in the Server menu.
+- `welcome.htm` is the insert after the message of the day on the welcome page. Without it, the welcome page shows only the message of the day.
+- `pages/NAME.htm` is an extra page at `/NAME.htm`, such as how to dial in. Without such files, the site has no extra pages.
+- `pages/terms.htm` is your terms of use and privacy statement, as one page. ParlorNet ships no text for it, and What this server records, below, lists the facts to start from. While the page is missing, the Status and Server screens show a notice and the web pages and Play carry no link to it. While it exists, every new account is asked to agree to it (The agreement step), and you can add an age with `signup.min_age`.
+- `signup.min_age` is the age a new player confirms, 13, 16 or 18. It is a setting and not a file: set it in the admin menus (Sign-in, then Age and terms), in the settings file or with `PARLOR_SIGNUP_MIN_AGE`. At 0, the default, sign-up asks about no age. With a terms page, the question covers the page too. Without either, sign-up asks nothing.
+- `rules/GAME/ID.json` is an extra ruleset for a game. Without such files, only the standard rules every release has are offered.
+- The placeholders, such as `{name}`, `{web}` and `{port:TELNET}`, put the server's own name, addresses and ports into these files. Without them, you type those into the files and change them when they change.
 
 **The message of the day** is plain ASCII, at most 20 lines; a line of up to 73 characters is shown as written on every frontend (the web shows it in `<pre>`, telnet before the login prompt, the protocol's `MOTD`), so it can hold an ASCII layout. The image's is `deploy/motd.txt`, an ASCII box 39 columns wide (a 40-column screen shows it whole, without wrapping onto blank lines) that names no address, and last two lines that say it is a server setting, the file's path and when it last changed (plain text: an operator who writes their own message drops them). A server's own message goes in `motd.txt` in its site directory (deploy/README.md, A site of your own), which comes before the image's. The web shows it in an ivory box under a light green "Message of the Day" header. It is given with `--motd` (the site directory's `motd.txt`, else `PARLOR_MOTD_FILE`) until the menus set one. Its placeholders are filled in from the server's configuration, such as `{host}` and `{port:TELNET}`. Where it says `{contribute}`, the contribute address goes: the setting `site.contribute_url` from the menus (Server, Contribute) or the settings file, else the environment's `PARLOR_CONTRIBUTE_URL`, else the project's home, https://github.com/eric-cgn/parlornet, where anyone can get the source to run a server or contribute. Set to nothing in any of those places, it is cleared, and every line holding `{contribute}` is left out, as is every line holding another placeholder with no value, so no such placeholder ever shows.
 
@@ -326,6 +388,53 @@ The cap for new addresses bounds how many bounces a flood of made-up addresses c
 **Never send again** to an address in parlord's `email_blocked` table. It is filled by permanent failures at submission (SMTP 5xx for that recipient) and from a plain file named by the setting `email.blocked_file` (one address a line, `#` for comments), read when it changes. The public release only reads the file; filling it from a provider's bounce and complaint list is the operator's own, separate service. Bounces are counted by who asked for the mail: the client address that asked for the latest mail to a blocked address, or the address itself when that is not known. One client address whose sign-ups bounce is refused sign-up mail for the day (above). If bounces come from more than 3 such requesters in 24 hours, parlord holds sign-up mail until the operator resumes sending in the admin menus; recovery mail to addresses on file is never held.
 
 **Message content** is fixed. A sign-up's mail gives the server name, the account's name and its temporary password, where to sign in (the web and telnet addresses the server speaks at the time, under its name), that the password works for 24 hours and that the first sign-in asks for a password of the player's own, and ends: "Nothing is kept until you sign in with this password. If you did not sign up for an account, you can ignore this message and it will expire shortly." A forgotten password's mail gives the same, says the old password keeps working until then, and that nothing changes if the reader did not ask. Of what the requester typed, a message holds only the name (at most 12 letters, digits, `-` and `_`) and the address it goes to, so the sign-up form cannot be used to send someone a message. One recipient per message, in plain text.
+
+## What this server records
+
+This section lists what a ParlorNet server keeps and for how long, to help you write your own terms and privacy statement for your players. It is a list of facts and not legal text, and it does not say what the law asks of you. Several facts depend on how you set the server up, and the last part names them. Check each one against your own server.
+
+**Accounts and email.**
+
+- An account is a name, a password hash (scrypt, with its salt), when it was made and last seen, whether it is suspended, a count of wrong answers with the time its lock ends, and, when the server asked the agreement question at sign-up, when the player agreed and a short hash of the terms page's text then. Names are kept in the clear. The account stays until a player or an operator deletes it. Deleting it removes its sessions, sign-in keys, saved settings, profile, scores, played turns and time used.
+- With sign-up by email, the account also holds the player's email address, in the clear, for as long as the account exists. An account that nobody signs into within 24 hours of its sign-up mail is deleted, and its address with it. With sign-up by password or by name alone, no address is asked for or kept.
+- Each mail the server sends adds a line to the mail log with a keyed hash of the address, the account name, the time, the kind of mail and the client address that asked for it. The log keeps a line for 3 days. A hash cannot be turned back into an address, but a copy of the database can test an address it is given.
+- An address that the mail relay refuses is kept as a keyed hash with the reason and the time. That list has no end date.
+- The sign-up cooldown keeps a keyed hash of each address that got a sign-up mail, for 7 days (`signup.address_cooldown`).
+
+**Passwords, sessions and sign-in keys.**
+
+- Passwords and temporary passwords are kept only as scrypt hashes. A temporary password stops working after 24 hours. The server never logs a password.
+- A session is kept as the SHA-256 of its id, with the player, the server extension it belongs to and its times. It ends after at most 24 hours (`session.max_secs`) or after 2 hours without use (`session.idle_secs`).
+- A sign-in key, which a player asks for with Stay signed in, is kept as a SHA-256 hash with the player, the server extension, a label such as the program's name, and when it was made and last used. It is forgotten after 90 days unused (`keys.idle_secs`), when the player signs out there, when the password changes and when the account is deleted. The player's browser keeps the key in a cookie (`pnkey` on the web pages, `pnplaykey` in Play).
+
+**Tables, turns and scores.**
+
+- A table holds its game state and its events, which include the lines players say at the table. An open table nobody touches goes after 24 hours (`games.open_hours`) and a finished table 24 hours after it ends. A table's notes, invitations and data go with it.
+- Every turn played at any table adds a row with the table, the time, the game, the player's name, the program and machine the player said they used, and the turn in words. The server keeps the latest 5000 turns. The profile counts of games, programs and machines go on after a turn is forgotten.
+- Scores (points, wins, draws, losses and resignations, and the points each game gave) stay until the operator resets the scores or deletes the account. A player's profile holds the preferred machine the player typed. Each server extension may keep a few small settings with the account, such as colors, which go when the account does.
+
+**What the server keeps for abuse limits.**
+
+- A client address that signed in as a name is trusted for that name for 30 days. The table `trusted` holds the name and the address (an IPv6 address as its /48) for that time. Deleting the account removes its lines.
+- The counts that limit wrong answers, sign-ups, mail and connections per client address and for the whole server are kept in memory and are gone when the server restarts. The server uses the client addresses that the server extensions pass on.
+- The admin menus' wrong passwords are counted per client address, in memory.
+- The mail log's client address (above) is the client address the sign-up or recovery came from.
+
+**Dial-in calls.**
+
+- The caller ID, the number dialed, the modulation and the rate of a call stay with the connection in memory. The server never stores or logs them, and they are gone when the call ends.
+- A call's source address counts for the per-address limits in memory, as any client address does.
+- The server keeps the seconds of call time used, for each player and for the parlor's pool, by month. It forgets months older than the one before.
+
+**What depends on your configuration.**
+
+- The mail transport decides where mails go. With `smtp`, your relay receives each mail with its address and keeps whatever its own policy says. With `log`, which is the default when no relay is set, the server writes each mail's address and subject to its log.
+- The sign-up and sign-in methods decide what an account holds. Under `none` an account is a name and nothing more. Under `email` it holds an address.
+- Play's notifications, when a player turns them on, make the Play extension keep the push service's address and the browser's two public keys in `push.db` in its data directory, with the account's name, until the player turns the notifications off or the account is deleted.
+- The log of the container (`docker logs`) holds lines the programs print. They include wrong admin passwords with the client address, the names of the server extensions, counts of failed resumes, and, for the IOS and FIBS extensions, each command that a signed-in player types, though not what players say to each other. The host decides how long Docker keeps that log.
+- The web pages set the cookie `pn` for a session and `pnkey` for Stay signed in, and Play sets `pnplay`, `pnplaykey` and `pnmotd`, on the player's computer. Play also keeps the layout of Rummy Tile tables in the browser's local storage.
+- A reverse proxy, a firewall or a hosting provider in front of the server keeps its own logs, usually with every request's address. ParlorNet does not control them, and they are not in this list.
+- The database is one file, and so are your backups of it. They keep everything above for as long as you keep them.
 
 ## The database
 

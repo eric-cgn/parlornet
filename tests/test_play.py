@@ -8,8 +8,10 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import sys
+import tempfile
 import time
 import unittest
 
@@ -397,6 +399,7 @@ class Play(PlayStack):
         self.assertIsNone(r.getheader("Strict-Transport-Security"))         # never HSTS
         self.assertIn("<canvas", body)
         self.assertIn('<meta name="pn-classic" content="">', body)    # no web extension: no classic pages
+        self.assertNotIn("pn-terms", body)                            # and no terms page to name
         for src in re.findall(r'(?:src|href)="([^"]+)"', body):
             if src == "/welcome.htm":                                   # hidden by the script without it
                 continue
@@ -499,6 +502,58 @@ class PlayEmail(MailCapture, PlayStack):
             app = f.read()
         self.assertIn('isNew: f.indexOf("new") > 2', net)
         self.assertIn('a.isNew ? "new-password"', app)
+
+
+class PlayAgree(PlayStack):
+    """The agreement question through the WebSocket bridge (docs/modern-client.md): the page's sign-up gets
+    ASK agree after the password steps, answers y or n, and PRL, which the page may send before signing in,
+    says that sign-up asks it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        path = os.path.join(cls.tmp.name, "settings.conf")
+        with open(path, "w") as f:
+            f.write("signup.min_age=13\n")
+        cls.core_extra = ("--settings-file", path)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.tmp.cleanup()
+
+    def opened(self):
+        w = self.ws()
+        self.assertEqual(w.status, 101)
+        self.assertTrue(w.recv().startswith("PARLORNET/1 "))
+        return w
+
+    def at_the_question(self, w, name):
+        self.assertTrue(w.req("REG %s" % name)[-1].startswith("ASK password"))
+        self.assertTrue(w.req("AUT password Wsag own 1")[-1].startswith("ASK confirm"))
+        r = w.req("AUT confirm Wsag own 1")
+        self.assertIn("INF To create an account you must be 13 or older", r)
+        self.assertEqual(r[-1], "ASK agree I_am_13_or_older yn")
+
+    def test_prl_before_signing_in(self):
+        self.assertIn("AGR 13", self.opened().req("PRL"))
+
+    def test_y_makes_the_account(self):
+        w = self.opened()
+        self.at_the_question(w, "wsagy")
+        r = w.req("AUT agree y")
+        self.assertEqual(r[-1], "OK -")
+        self.assertEqual(len([l for l in r if l.startswith("HND ")]), 1)
+        v = self.opened()
+        self.assertEqual(v.req("USER wsagy")[-1], "ASK password Password secret cred")
+
+    def test_n_ends_sign_up(self):
+        w = self.opened()
+        self.at_the_question(w, "wsagn")
+        self.assertEqual(w.req("AUT agree n")[-1],
+                         "ERR CANCELLED No account was made. An account needs the answer yes.")
+        self.assertTrue(self.opened().req("USER wsagn")[-1].startswith("ERR NOPLAYER"))
 
 
 class BehindProxy(PlayStack):
@@ -925,12 +980,17 @@ class WebAndPlay(unittest.TestCase):
         cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password"))
         cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play")))
         cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web")))
+        cls.site = tempfile.mkdtemp(prefix="pnsite")        # the second web extension has a terms page
+        os.makedirs(os.path.join(cls.site, "pages"))
+        with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
+            f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
         cls.procs.append(spawn(*adapter_args("adapters.web", cls.web2_port, cls.fe, cls.keys, "web"),
-                               "--play-url", PUBLIC))
+                               "--play-url", PUBLIC, "--site", cls.site))
 
     @classmethod
     def tearDownClass(cls):
         kill_all(cls.procs)
+        shutil.rmtree(cls.site, True)
 
     def get(self, port, path):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -971,6 +1031,22 @@ class WebAndPlay(unittest.TestCase):
         self.assertIn('<meta name="pn-classic" content="%s">' % base, body)
         self.assertIn('href="%swelcome.htm"' % base, body)
         self.assertNotIn("protocols.htm", body)                         # no list of protocols on either site
+
+    def test_play_names_the_terms_page(self):
+        """While a web extension serves the site's terms page, Play's index.html has the meta tag pn-terms with
+        its address (the core's PRL names it); Play's own page and the client's files stay as they are."""
+        deadline = time.time() + 40
+        while True:
+            c = http.client.HTTPConnection("127.0.0.1", self.play_port, timeout=5)
+            c.request("GET", "/play/", headers={"Host": "parlornet.org:6513"})
+            body = c.getresponse().read().decode()
+            if "pn-terms" in body or time.time() > deadline:
+                break
+            time.sleep(1)
+        m = re.search(r'<meta name="pn-terms" content="(http://parlornet:(\d+)/terms\.htm)">', body)
+        self.assertTrue(m, body[:600])
+        self.assertIn(int(m.group(2)), (self.web_port, self.web2_port))
+        self.assertIn('<meta name="pn-classic" content="http://parlornet.org:', body)    # the classic pages too
 
     def test_redirect_to_the_public_url(self):
         for path in ("/play", "/play/", "/play/ws"):

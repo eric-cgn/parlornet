@@ -10,11 +10,11 @@ import unittest
 from test_adapters import Browser, Stack
 from test_adapters import query_of  # noqa: E402
 from test_core import ROOT  # noqa: F401  (puts the repository on the path)
-from test_site import check
+from test_site import TERMS_FOOTER, check
 
 NETSCAPE = "Mozilla/3.0 (Macintosh; I; PPC)"
-PROFILE_BUDGET = 6 * 1024           # a profile page (docs/site.md)
-ACTIVITY_BUDGET = 9 * 1024          # the Activity page, with its 20 turns
+PROFILE_BUDGET = 6 * 1024 + TERMS_FOOTER     # a profile page (docs/site.md)
+ACTIVITY_BUDGET = 9 * 1024 + TERMS_FOOTER    # the Activity page, with its 20 turns
 
 
 class BrowserNames(unittest.TestCase):
