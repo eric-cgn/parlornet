@@ -4,7 +4,7 @@
 
 (function () {
   var COL = {felt: "#1d6b4e", felt2: "#14533b", line: "#0c2f22", frame: "#3a2617", seat: ["#1b1c1f", "#f3efe6"],
-             hint: "#f3c56b"};
+             hint: "#0d0f0e", hintRing: "#f3efe6"};
   var CELL = 1, BORDER = 0.55, R = 0.42, HD = 0.16;
 
   function ease(t) { return t < 0 ? 0 : t > 1 ? 1 : 1 - Math.pow(1 - t, 3); }
@@ -14,6 +14,7 @@
     var n = 8, cells = [], moves = [], counts = [2, 2], turn = -1, last = null;
     var anim = {};          // "x,y" -> {kind: "drop"|"flip", start, dur, from (seat shown before), axis}
     var hover = null, cursor = null, nextAt = 0;
+    var aimed = false;      // the arrow keys moved the cursor during this turn: only then do Enter and Space play
     function W() { return n * CELL + 2 * BORDER; }
     function sq(x, y) { return String.fromCharCode(97 + x) + (y + 1); }
     function parseSq(s) { return [s.charCodeAt(0) - 97, parseInt(s.slice(1), 10) - 1]; }
@@ -26,7 +27,7 @@
         if (f[0] === "BRD") n = +f[1];
         else if (f[0] === "R") rows[+f[1] - 1] = f[2];
         else if (f[0] === "C") counts = [+f[1], +f[2]];
-        else if (f[0] === "W") turn = +f[1];
+        else if (f[0] === "W") { if (+f[1] !== turn) aimed = false; turn = +f[1]; }
         else if (f[0] === "M") mv.push(f[1]);
       });
       if (rows.length) {
@@ -95,10 +96,16 @@
       if (d) {
         cursor = [Math.max(0, Math.min(n - 1, cursor[0] + d[0])), Math.max(0, Math.min(n - 1, cursor[1] + d[1]))];
         var s = at(cursor[0], cursor[1]);
+        aimed = true;
         api.announce(sq(cursor[0], cursor[1]) + ": " + (s < 0 ? (legal(cursor[0], cursor[1]) ? "empty, a legal move" : "empty") : s === api.seat() ? "your disc" : "opponent's disc"));
         return true;
       }
-      if (e.key === "Enter" || e.key === " ") { play(cursor[0], cursor[1]); return true; }
+      // A cursor left from before this turn plays nothing, so a stray Enter at the start of a turn does nothing.
+      if (e.key === "Enter" || e.key === " ") {
+        if (aimed) play(cursor[0], cursor[1]);
+        else api.announce("Move the cursor with the arrow keys first, then press Enter.");
+        return true;
+      }
       return false;
     }
     function panel() {
@@ -149,7 +156,12 @@
       var mine = api.myTurn(), animating = false;
       if (mine) moves.forEach(function (m) {
         var q = parseSq(m), c = centre(q[0], q[1]), hl = hover && hover[0] === q[0] && hover[1] === q[1];
-        items.push({t: "quad", x: c.x, y: c.y, w: hl ? 0.8 : 0.26, h: hl ? 0.8 : 0.26, shape: hl ? "ring" : "dot", color: COL.hint, alpha: hl ? 0.95 : 0.55});
+        // a legal square: a dark dot in a light ring, which reads on the felt in its light and dark parts
+        if (hl) items.push({t: "quad", x: c.x, y: c.y, w: 0.8, h: 0.8, shape: "ring", color: COL.hintRing, alpha: 0.95});
+        else {
+          items.push({t: "quad", x: c.x, y: c.y, w: 0.36, h: 0.36, shape: "dot", color: COL.hintRing, alpha: 0.9});
+          items.push({t: "quad", x: c.x, y: c.y, z: 0.002, w: 0.28, h: 0.28, shape: "dot", color: COL.hint, alpha: 0.95});
+        }
       });
       if (last && cells[last[1]] && at(last[0], last[1]) >= 0) {
         var lc = centre(last[0], last[1]);

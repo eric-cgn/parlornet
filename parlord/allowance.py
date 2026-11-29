@@ -237,6 +237,14 @@ class Allowance:
             out["pool"] = pool - self.used_secs(month, m.cls) - sum(pending(x) for x in self.meters if x.cls == m.cls)
         return {k: max(0, int(v)) for k, v in out.items()}
 
+    def pool_used(self, cls, now=None):
+        """The seconds a class's pool has used this month, with the time its connections have not yet been
+        charged (the admin alerts, parlord/alerts.py)."""
+        now = self.clock() if now is None else now
+        since = month_start(now)
+        return int(self.used_secs(month_of(now), cls) + sum(now - max(x.charged, since)
+                                                            for x in self.meters if x.cls == cls))
+
     def left(self, m, now=None):
         """The time left for a meter -> (seconds, which): the smallest of parts(), and which of "call", "user"
         and "pool" it is. (None, None) when none of them has a limit."""

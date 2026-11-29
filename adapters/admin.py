@@ -646,6 +646,7 @@ class Admin:
             ("Tables", "List the tables, end one"),
             ("Scores", "Leaderboard, points per result, reset"),
             ("Status", "Uptime, connections, players, email"),
+            ("Alerts", "Mail to you: problems at once, and a daily summary"),
             ("Password", "Change the admin password"),
             ("Exit", "Sign out")]
 
@@ -660,7 +661,8 @@ class Admin:
             sel = [t for t, _ in self.MAIN].index(tag)
             await {"Server": self.server, "Sign-in": self.signin, "Games": self.games,
                    "Adapters": self.adapters, "Accounts": self.accounts, "Tables": self.tables,
-                   "Scores": self.scores, "Status": self.status, "Password": self.new_password}[tag]()
+                   "Scores": self.scores, "Status": self.status, "Alerts": self.alerts,
+                   "Password": self.new_password}[tag]()
 
     # ---- server -----------------------------------------------------------------------------
     async def server(self):
@@ -1185,6 +1187,66 @@ class Admin:
                 continue
             if pressed != 1:
                 return
+
+    # ---- the admin alerts (docs/alerts.md) ---------------------------------------------------------------
+    async def alerts(self):
+        ui, sel = self.ui, 0
+        while True:
+            r = await self.call("alerts")
+            if not r:
+                return
+            a = r["alerts"]
+            hour = "%02d:00 UTC" % a["daily_hour"]
+            items = [("Send to", ", ".join(a["to"]) or "(nobody, so no alerts go out)"),
+                     ("At once", "%d of %d events are mailed when they happen" % (len(a["now"]), len(a["events"]))),
+                     ("Daily", "%d of %d events wait for the summary" % (len(a["daily"]), len(a["events"]))),
+                     ("Summary hour", hour),
+                     ("Daily cap", "%d mails a day, %d sent in the last 24 hours"
+                      % (a["max_per_day"], a["sent_day"])),
+                     ("Test alert", "send a test alert now")]
+            tag = await ui.menu("Alerts", "Mail to you when something needs a look, and a summary each day. "
+                                "A problem is mailed at most once an hour.", items, sel)
+            if tag is None:
+                return
+            sel = [t for t, _ in items].index(tag)
+            if tag == "Send to":
+                v = await ui.inputbox("Send to", "The addresses that get the alerts, separated by commas, at most "
+                                      "5, like ops@example.org. Empty: no alerts are sent.",
+                                      ", ".join(a["to"]), maxlen=200)
+                if v is not None:
+                    await self.set("alerts.to", v)
+            elif tag in ("At once", "Daily"):
+                key, chosen = ("alerts.now", a["now"]) if tag == "At once" else ("alerts.daily", a["daily"])
+                text = ("The events mailed as soon as they happen. An event in both lists is mailed at once."
+                        if tag == "At once" else
+                        "The events listed in the daily summary. Its counts of players, games and calls "
+                        "are always there.")
+                on = await ui.checklist(tag, text, [(k, d, k in chosen) for k, d in a["events"].items()])
+                if on is not None:
+                    await self.set(key, ",".join(on) or "none")
+            elif tag == "Summary hour":
+                v = await ui.inputbox("Summary hour", "The hour of the day, in UTC, when the daily summary goes "
+                                      "out: 0 to 23. Empty: 8.", str(a["daily_hour"]), maxlen=2)
+                if v is not None:
+                    await self.set("alerts.daily_hour", v)
+            elif tag == "Daily cap":
+                v = await ui.inputbox("Daily cap", "The most alert mails in 24 hours, the summary included: 1 "
+                                      "to 200. Alerts past it wait for the summary, which always has a place. "
+                                      "Empty: 24.", str(a["max_per_day"]), maxlen=3)
+                if v is not None:
+                    await self.set("alerts.max_per_day", v)
+            elif tag == "Test alert":
+                if not a["to"]:
+                    await ui.msgbox("Test alert", "Set the addresses in Send to first.")
+                    continue
+                await ui.infobox("Test alert", "Sending to %s ..." % ", ".join(a["to"]))
+                t = await self.core.req("test_alert")
+                if t.get("ok"):
+                    await ui.msgbox("Test alert", "Sent to %s%s." % (", ".join(t["to"]), "" if t.get("transport")
+                                                                     == "smtp" else " (to the container log, "
+                                                                     "because no SMTP host is set)"))
+                else:
+                    await ui.msgbox("Test alert", t.get("error", "not sent"))
 
     async def cooldowns(self, su):
         """Clear the sign-up cooldown of one address, or of every address."""

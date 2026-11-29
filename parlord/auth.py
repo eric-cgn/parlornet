@@ -146,6 +146,7 @@ def transport(settings):
 
 
 LOCK_MAX = 4 * 3600         # the longest wait after wrong answers
+LOCK_ALERT_SECS = 900       # a lockout this long is the admin alert signin.locked (docs/alerts.md)
 FREE_TRIES = 2              # wrong answers a name may make before the first wait
 DECAY_SECS = 8 * 3600       # each such quiet stretch since the last wrong answer halves the count
 
@@ -402,6 +403,10 @@ class Part:
         secs = lock_secs(p.fails)
         p.locked_until = now + secs
         self.acc.save_player(p)
+        if secs >= LOCK_ALERT_SECS:
+            self.acc.alerts.event("signin.locked", "The player %s is locked for %s after %d wrong passwords%s." % (
+                p.name, wait_text(secs), p.fails, " from %s" % conn.source if getattr(conn, "source", None) else ""),
+                "%s is locked for %s after wrong passwords" % (p.name, wait_text(secs)), p.name.lower())
         return secs
 
     def missed(self, p, what, conn=None):
@@ -469,13 +474,21 @@ class MailOut:
             stamp = os.stat(path).st_mtime_ns
             if stamp == self.blocked_seen:
                 return
+            added = []
             with open(path, encoding="ascii", errors="replace") as f:
                 for line in f:
                     addr = line.strip().lower()
                     if addr and not addr.startswith("#") and EMAIL_RE.match(addr) \
                             and not self.acc.store.email_blocked(addr):
                         self.acc.store.block_email(addr, "listed in the blocked file")
+                        added.append(addr)
             self.blocked_seen = stamp
+            if added:
+                shown = ", ".join(added[:5]) + (" and %d more" % (len(added) - 5) if len(added) > 5 else "")
+                self.acc.alerts.event("mail.blocked", "The blocked file added %s to the blocked list: %s." % (
+                    "an address" if len(added) == 1 else "%d addresses" % len(added), shown),
+                    "%s added to the blocked list" % ("an address" if len(added) == 1 else "%d addresses" % len(added)),
+                    "file")
         except OSError:
             pass
 
@@ -511,12 +524,15 @@ class MailOut:
         if getattr(conn, "mails", 0) >= L("per_connection"):
             return ("err", "BUSY", "wait=0 too many emails on this connection; reconnect to try again")
         if source:
+            refusal = None
             if st.email_count(now - 3600, source=source)[0] >= L("per_source_hour"):
-                return ("err", "BUSY", "wait=3600 Too many emails asked from your address; try again in an hour")
-            if st.email_count(now - 86400, source=source)[0] >= L("per_source_day"):
-                return ("err", "BUSY", "wait=86400 Too many emails asked from your address today")
-            if kind == "signup" and st.blocked_for_source(source, now - 86400) >= SOURCE_BOUNCES:
-                return ("err", "BUSY", "wait=86400 Mail asked from your address bounced; try again tomorrow")
+                refusal = ("err", "BUSY", "wait=3600 Too many emails asked from your address; try again in an hour")
+            elif st.email_count(now - 86400, source=source)[0] >= L("per_source_day"):
+                refusal = ("err", "BUSY", "wait=86400 Too many emails asked from your address today")
+            elif kind == "signup" and st.blocked_for_source(source, now - 86400) >= SOURCE_BOUNCES:
+                refusal = ("err", "BUSY", "wait=86400 Mail asked from your address bounced; try again tomorrow")
+            if refusal:
+                return refusal
         if kind == "recovery":
             # Recovery is counted against the asking client address first: at most
             # RECOVERY_PER_REQUESTER for one name from one address a day. An address the
@@ -549,14 +565,29 @@ class MailOut:
             return ("err", "BUSY", "wait=3600 Too many emails for this name; try again later")
         if kind == "recovery":
             return self.server_recovery_caps(st, now, L)
-        if st.email_count(self.since(now, 60), kind="signup")[0] >= L("per_minute") or \
-                st.email_count(self.since(now, 3600), kind="signup")[0] >= L("per_hour"):
-            return ("err", "BUSY", "wait=300 Sign-up is busy just now; try again in a few minutes")
-        if st.email_count(self.since(now, 86400), kind="signup")[0] >= L("per_day"):
+        alert = self.acc.alerts.event
+        for key, secs, word in (("per_minute", 60, "minute"), ("per_hour", 3600, "hour")):
+            n = st.email_count(self.since(now, secs), kind="signup")[0]
+            if n >= L(key):
+                alert("signup.limit", "Sign-up mail was refused, because %d went out in the last %s and "
+                      "email.limit.%s is %d." % (n, word, key, L(key)),
+                      "sign-up mail is full for this %s (%d sent)" % (word, n), word)
+                return ("err", "BUSY", "wait=300 Sign-up is busy just now; try again in a few minutes")
+        n = st.email_count(self.since(now, 86400), kind="signup")[0]
+        if n >= L("per_day"):
+            alert("signup.limit", "Sign-up mail was refused, because %d went out today and email.limit.per_day "
+                  "is %d." % (n, L("per_day")), "sign-up mail is full for today (%d sent)" % n, "day")
             return ("err", "BUSY", "wait=86400 Email sign-up is full for today; try again tomorrow")
-        if st.email_count(now - 86400, new=True)[0] >= L("new_per_day"):
+        n = st.email_count(now - 86400, new=True)[0]
+        if n >= L("new_per_day"):
+            alert("signup.limit", "Sign-up mail was refused, because %d went to new addresses today and "
+                  "email.limit.new_per_day is %d." % (n, L("new_per_day")),
+                  "sign-up mail to new addresses is full for today (%d sent)" % n, "new")
             return ("err", "BUSY", "wait=86400 New sign-ups are full for today; try again tomorrow")
         if self.acc.new_signups_held():
+            alert("signup.limit", "New sign-up mail is held, because mail asked for from more than 3 client "
+                  "addresses bounced in a day. Resume it in the admin menus, under Sign-in, Sending.",
+                  "new sign-up mail is held after bounces", "held")
             return ("err", "PAUSED", "new email sign-ups are paused; try again later")
         return None
 
@@ -611,7 +642,12 @@ class MailOut:
             return None
         if getattr(self.mailer, "permanent", False):
             self.acc.store.block_email(addr, "refused by the mail server")
+            self.acc.alerts.event("mail.blocked", "Mail to %s went on the blocked list, because the mail server "
+                                  "refused that address." % addr, "mail to %s was refused" % addr, addr)
             return ("err", "NOMAIL", "mail to that address cannot be delivered")
+        self.acc.alerts.event("mail.failed", "A %s mail to %s could not be sent: %s." % (
+            "sign-up" if kind == "signup" else "recovery", addr, self.mailer.error or "unknown error"),
+            "mail could not be sent", kind)
         return ("err", "NOMAIL", "the email could not be sent; try again later")
 
     def welcome(self, conn, name, addr, pw):
@@ -796,6 +832,7 @@ class PasswordSignIn(Part):
             other = self.acc.player_by_email(p.email)
             if other is not None and other is not p:
                 p.email = None              # an address belongs to one account: the one confirmed first
+            signed_up(self.acc, p)
         else:
             self.acc.store.recovery_done(p.name)    # the owner's: off the strangers' budget, onto the owners'
         p.fails, p.locked_until, p.missed_at = 0, 0.0, 0.0
@@ -862,7 +899,17 @@ def create(acc, name, cred="", email=None, temp="", pending=0.0):
     p = acc.player(name, create=True)
     p.cred, p.temp, p.email, p.pending = cred, temp, email, pending
     acc.save_player(p)
+    if not pending:
+        signed_up(acc, p)
     return ("ok", p, None)
+
+
+def signed_up(acc, p):
+    """A new account is confirmed: made by a sign-up without mail, or signed into with its mailed password.
+    The daily summary counts it, and it is the admin alert signup.confirmed."""
+    acc.alerts.signup(p.name)
+    acc.alerts.event("signup.confirmed", "A new player, %s, signed up%s." % (
+        p.name, " with %s" % p.email if p.email else ""), "%s signed up" % p.name, p.name.lower())
 
 
 class Signups:
@@ -902,6 +949,10 @@ class Signups:
         if len(waiting) < self.setting("signup.max_pending"):
             return None
         left = int(min(waiting) - now) + 1
+        waits = "%d sign-up%s waiting" % (len(waiting), " is" if len(waiting) == 1 else "s are")
+        self.acc.alerts.event("signup.limit", "Sign-ups were refused, because %s to be confirmed and "
+                              "signup.max_pending is %d." % (waits, self.setting("signup.max_pending")),
+                              "sign-ups refused, %s to be confirmed" % waits, "pending")
         return ("err", "BUSY", "wait=%d Too many sign-ups in progress; try again in %s" % (left, wait_text(left)))
 
     def first_mail(self, h, now=None):
@@ -1016,6 +1067,10 @@ class EmailSignUp(Part):
         temp = temp_cred(pw)
         if not first:
             refused = self.mail.held(conn, name, addr)
+            if not refused:
+                self.acc.alerts.event("signup.limit", "A sign-up mail to %s was held back, because that address "
+                                      "had one within %s (signup.address_cooldown)." % (addr, period_text(sig.cooldown)),
+                                      "a sign-up mail was held by the address cooldown", "cooldown")
         elif owner is not None:
             refused = self.mail.notice(conn, name, addr, owner)
         else:
@@ -1101,6 +1156,9 @@ class Auth:
         if p is not None:
             return ("err", "NAMEINUSE", "the name %s is taken; choose another" % name)
         if not self.signup_allowed(getattr(conn, "source", None)):
+            self.acc.alerts.event("signup.limit", "Sign-ups from %s were refused, because that address already "
+                                  "started %d in %d minutes." % (conn.source, SIGNUPS_PER_SOURCE[0], SIGNUPS_PER_SOURCE[1] // 60),
+                                  "too many sign-ups from %s" % conn.source, "source " + conn.source)
             return ("err", "BUSY", "wait=600 Too many sign-ups from your address; try again later")
         if self.signup.name == "email" and not given:
             full = self.acc.signups.full()

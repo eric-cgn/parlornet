@@ -73,6 +73,10 @@ Environment (all optional):
                        may start each with a PROXY header. The core reads it, with PARLOR_DIALIN_CALL_MINS
                        and the other limits of the time allowance (parlord/allowance.py), from the
                        environment it inherits, and the dial-in extension asks the core
+    PARLOR_ALERTS_TO   alerts.to until the admin menus or the settings file set it: the address that gets the
+                       admin alerts and the daily summary (docs/alerts.md). The core reads it, with
+                       PARLOR_ALERTS_NOW, PARLOR_ALERTS_DAILY, PARLOR_ALERTS_DAILY_HOUR and
+                       PARLOR_ALERTS_MAX_PER_DAY, from the environment it inherits
     PARLOR_DB          the SQLite database (/data/parlord.db)
     PARLOR_KEYS        the frontend key directory (frontends/ beside the database)
 """

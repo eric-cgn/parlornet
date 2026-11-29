@@ -446,6 +446,51 @@ class LiveTUI(unittest.TestCase):
             w.close()
         asyncio.run(go())
 
+    def sign_in_by_keys(self, c):
+        c.until("Choice [")
+        c.send("\r\n")
+        c.until("one-time setup password", screen=True)
+        c.send(self.setup + "\r")
+        c.until("Choose the permanent admin password", screen=True)
+        c.send("tablesforall\r")
+        c.until("Type it again", screen=True)
+        c.send("tablesforall\r")
+        c.until("The admin password is set", screen=True)
+        c.send("\r")
+        return c.until("Main menu", screen=True)
+
+    def test_the_alerts_screen(self):
+        c = Client(self.tui)
+        try:
+            self.assertIn("Alerts", self.sign_in_by_keys(c))
+            c.send("\x1b[B" * 8 + "\r")                         # Alerts
+            screen = c.until("send a test alert now", screen=True)
+            self.assertIn("(nobody, so no alerts go out)", screen)
+            self.assertIn("8 of 13 events are mailed when they happen", screen)
+            self.assertIn("5 of 13 events wait for the summary", screen)
+            self.assertIn("24 mails a day, 0 sent in the last 24 hours", screen)
+            c.send("\x1b[B" * 5 + "\r")                        # Test alert: nobody to send to
+            c.until("Set the addresses in Send to first.", screen=True)
+            c.send("\r")
+            c.send("\x1b[A" * 5 + "\r")                        # Send to
+            c.until("The addresses that get the alerts", screen=True)
+            c.send("ops@example.org\r")
+            c.until("ops@example.org", screen=True)
+            c.send("\x1b[B\r")                                 # At once: a checklist of the events
+            c.until("signup.limit", screen=True)
+            c.send("\x1b")
+            c.send("\x1b[B" * 2 + "\r")                        # Summary hour
+            c.until("The hour of the day, in UTC", screen=True)
+            c.send("\x7f\x7f" + "25\r")
+            c.until("an hour from 0 to 23", screen=True)         # refused with the reason
+            c.send("\r")
+            c.send("\x1b[B" * 2 + "\r")                        # Test alert: the log transport, to the log
+            c.until("to the container log", screen=True)
+            c.send("\r")
+            self.assertEqual(c.vt.errors, [])
+        finally:
+            c.close()
+
     def test_setup_by_keys(self):
         self.assertIn("ParlorNet is not set up yet", self.banner)
         self.assertIn("telnet <host> %d" % self.tui, self.banner)
@@ -535,7 +580,7 @@ class LiveTUI(unittest.TestCase):
             screen = c.until("Main menu", screen=True)
             self.assertIn("+----", screen)
             self.assertNotIn("┌", screen)
-            c.send("\x1b[F\x1b[A\x1b[A\r")                   # Status
+            c.send("\x1b[F\x1b[A\x1b[A\x1b[A\r")           # Status
             screen = c.until("Up for", screen=True)
             self.assertIn("festival.lan (sign-in: none, sign-up: none)", screen)
             self.assertIn("Sign-ups      0 of 60 pending (each deleted after 24 hours)", screen)

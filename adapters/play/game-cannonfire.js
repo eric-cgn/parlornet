@@ -233,7 +233,7 @@
       ui.drive.appendChild(el("label", {cls: "row"}, [el("span", {cls: "small", text: "Distance"}), ui.dist, ui.distText]));
       ui.driveNote = ui.drive.appendChild(el("p", {cls: "small muted"}));
       ui.keys = p.appendChild(el("p", {cls: "small muted", text: "On the board: Left and Right turn the barrel, Up and Down set the power " +
-        "(with Shift, by 5), Space or Enter fires, A or [ drives left and D or ] drives right. Or drag from your tank: " +
+        "(with Shift, by 5), Space or Enter fires once you have set the aim this turn, A or [ drives left and D or ] drives right. Or drag from your tank: " +
         "the direction is the angle and the length the power; then Fire."}));
     }
     function syncInputs() {
@@ -330,7 +330,11 @@
         case "ArrowDown": setAim(aim[0], aim[1] - step); return true;
         case "PageUp": setAim(aim[0], aim[1] + 10); return true;
         case "PageDown": setAim(aim[0], aim[1] - 10); return true;
-        case " ": case "Enter": fire(); return true;
+        // Space and Enter fire only after the aim was set during this turn, so a stray press at the start of a
+        // turn fires nothing. The Fire button fires the aim as it stands.
+        case " ": case "Enter":
+          if (touched) fire(); else api.announce("Set the aim with the arrow keys first, then press Space or Enter to fire.");
+          return true;
         case "a": case "A": case "[": drive("L"); return true;
         case "d": case "D": case "]": drive("R"); return true;
       }

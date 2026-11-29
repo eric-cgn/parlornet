@@ -11,6 +11,11 @@
              tray: "#163d31", seat: ["#f4efe5", "#b3261e"], rim: ["#cfc6b4", "#7e1a14"], ink: ["#2a2420", "#f4efe5"],
              label: "#e6c98f"};
   var CUBE_FACE = {1: 1, 64: 1, 2: 2, 4: 3, 32: 4, 16: 5, 8: 6};
+  var MARK = {dot: "#14110d", ring: "#f4efe5"};     // where a checker may go
+  function target(items, x, y, z, big) {
+    items.push({t: "quad", x: x, y: y, z: z, w: 1.35 * R * big, h: 1.35 * R * big, shape: "ring", color: MARK.ring, alpha: 0.95});
+    items.push({t: "quad", x: x, y: y, z: z + 0.002, w: 1.1 * R * big, h: 1.1 * R * big, shape: "dot", color: MARK.dot, alpha: 0.9});
+  }
 
   function ease(t) { return t < 0 ? 0 : t > 1 ? 1 : 1 - Math.pow(1 - t, 3); }
 
@@ -237,7 +242,8 @@
     function key(e) {
       if (e.key === "r" && api.myTurn() && v.phase === "roll") { cmd("roll"); return true; }
       if (e.key === "u" && api.myTurn() && v.phase === "move") { api.und(); done = false; return true; }
-      if (e.key === "Enter" && done) { confirm(); return true; }
+      // Enter and Space only move the checker the arrow keys picked this turn. They never confirm the move, so a
+      // stray press can't end the turn: Confirm move is a button of its own.
       if (!canMove()) return false;
       var srcs = [], seen = {};
       v.moves.forEach(function (m) { var s = m.split("-")[0]; if (!seen[s]) { seen[s] = 1; srcs.push(s); } });
@@ -279,7 +285,7 @@
         row.appendChild(el("button", {type: "button", cls: "primary", text: "Accept", on: {click: function () { cmd("accept"); }}}));
         row.appendChild(el("button", {type: "button", text: "Reject", on: {click: function () { cmd("reject"); }}}));
       } else if (mine && v.phase === "move") {
-        if (done) row.appendChild(el("button", {type: "button", cls: "primary", text: "Confirm move (Enter)", on: {click: confirm}}));
+        if (done) row.appendChild(el("button", {type: "button", cls: "primary", text: "Confirm move", on: {click: confirm}}));
         row.appendChild(el("button", {type: "button", text: "Undo step (U)", on: {click: function () { done = false; api.und(); }}}));
       }
       if (row.children.length) p.appendChild(row);
@@ -365,6 +371,23 @@
         ctx.fillText(String(flipView() ? 25 - bot2 : bot2), mx(colX(c)), (BOT + (H - BOT) / 2) * k);
       }
     }
+    // The dice as drawn, each with whether it has been played. The dice still to play (D) are matched to the dice
+    // rolled by their pips, so the die grayed is the one whose number the step used. On doubles four dice are
+    // drawn, and as many stay white as there are steps left. The grayed ones are those on the left.
+    function diceShown() {
+      var dv = dice.vals || [];
+      var show = dv.length === 2 && dv[0] === dv[1] && dice.seat !== -1 ? [dv[0], dv[0], dv[0], dv[0]] : dv.slice();
+      var out = show.map(function (n) { return {n: n, used: false}; });
+      var same = v.rolled && dv.length === 2 &&
+                 Math.min(dv[0], dv[1]) === Math.min(v.rolled[0], v.rolled[1]) && Math.max(dv[0], dv[1]) === Math.max(v.rolled[0], v.rolled[1]);
+      if (!same) return out;
+      var left = (v.dice || []).slice();
+      for (var i = out.length - 1; i >= 0; i--) {
+        var at = left.indexOf(out[i].n);
+        if (at >= 0) left.splice(at, 1); else out[i].used = true;
+      }
+      return out;
+    }
     function frame(now) {
       var items = [{t: "board", w: W, h: H, d: 0.5, frame: "#3c2615", key: "bg" + viewer() + (mirror() ? "m" : ""), paint: paint}];
       // the frame's raised rim and the bar, for depth
@@ -384,17 +407,17 @@
           var hl = s === sel || s === hover || s === kbd;
           items.push({t: "quad", x: tp.x, y: tp.y, z: (tp.z || 0) + CH + 0.01, w: 2 * R * 1.25, h: 2 * R * 1.25, shape: "ring", color: hl ? "#ffd27a" : "#e3a83c", alpha: hl ? 0.95 : 0.55});
         });
+        // Where the picked checker may go: a dark dot in a light ring. The dot reads on the light points, and the
+        // ring on the dark points and the felt. The step the keyboard picked is drawn larger.
         if (sel) movesFrom(sel).forEach(function (t) {
-          var to = t.split("-")[1];
+          var to = t.split("-")[1], big = t === kbd ? 1.3 : 1;
           if (to === "off") {
             var own = viewer();
-            items.push({t: "quad", x: (TRAY_L + TRAY_R) / 2, y: own === viewer() ? (H / 2 + BOT) / 2 + 0.1 : (TOP + H / 2) / 2, z: 0.02, w: TRAY_R - TRAY_L - 0.1, h: BOT - H / 2 - 0.3, shape: "round", color: "#ffd27a", alpha: t === kbd ? 0.5 : 0.28});
+            items.push({t: "quad", x: (TRAY_L + TRAY_R) / 2, y: own === viewer() ? (H / 2 + BOT) / 2 + 0.1 : (TOP + H / 2) / 2, z: 0.02, w: TRAY_R - TRAY_L - 0.1, h: BOT - H / 2 - 0.3, shape: "round", color: MARK.ring, alpha: t === kbd ? 0.5 : 0.3});
           } else {
             var tk = "p" + to, n = count(m, tk), pos = stackPos(tk, n, n + 1);
-            if (n >= MAX)             // a full stack: the checker lands on its last one, so a ring goes round that
-              items.push({t: "quad", x: pos.x, y: pos.y, z: CH + 0.01, w: 2 * R * 1.25, h: 2 * R * 1.25, shape: "ring", color: "#ffd27a", alpha: t === kbd ? 0.95 : 0.6});
-            else
-              items.push({t: "quad", x: pos.x, y: pos.y, z: 0.01, w: 2 * R, h: 2 * R, shape: "dot", color: "#ffd27a", alpha: t === kbd ? 0.95 : 0.6});
+            // on a full stack the checker lands on its last one, so the mark goes on top of that
+            target(items, pos.x, pos.y, n >= MAX ? CH + 0.01 : 0.01, big);
           }
         });
       }
@@ -438,8 +461,7 @@
       var dv = dice.vals || [], dt = dice.dur ? (now - dice.start) / dice.dur : 1;
       if (dt < 1) animating = true;
       var seatSide = dice.seat === -1 ? null : dice.seat === viewer() ? "right" : "left";
-      var used = v.rolled && v.dice ? (v.rolled[0] === v.rolled[1] ? 4 : 2) - v.dice.length : 0;
-      var show = dv.length === 2 && dv[0] === dv[1] && dice.seat !== -1 ? [dv[0], dv[0], dv[0], dv[0]] : dv;
+      var shownDice = diceShown(), show = shownDice.map(function (d) { return d.n; });
       show.forEach(function (n, i) {
         var cx = seatSide === "left" ? (FIELD_L + BAR_L) / 2 : seatSide === "right" ? (BAR_R + BAR_R + 6) / 2 : (i ? (BAR_R + BAR_R + 6) / 2 : (FIELD_L + BAR_L) / 2);
         var off = show.length === 4 ? (i - 1.5) * 0.8 : seatSide ? (i - 0.5) * 0.95 : 0;
@@ -453,7 +475,7 @@
           x = tx + (1 - e) * (seatSide === "left" ? -2.5 : 2.5); y = ty + (1 - e) * (i ? 1.2 : -1.0);
           z = Math.abs(Math.sin(dt * Math.PI * 3)) * (1 - dt) * 1.4;
         } else if (dt < 1) return;
-        var dim = v.rolled && dice.seat !== -1 && i < used;
+        var dim = shownDice[i].used;
         items.push({t: "shadow", x: x, y: y, r: size * 0.6, alpha: 0.7});
         items.push({t: "die", x: x, y: y, z: z, s: size, q: q, ink: "#1d1d1d", face: dim ? "#9d978b" : "#f7f3ea"});
       });
@@ -489,6 +511,7 @@
       return mirror() ? {x: W - s.x, y: s.y, z: s.z} : s;
     }
     return {view: view, event: event, describe: describe, frame: frame, pointer: pointer, key: key, status: status, spot: spot,
+            diceShown: diceShown,
             animating: function () { return animatingNow || Object.keys(arrivals).length > 0; },
             seatColour: function (s) { return COL.seat[s]; }, paletteChanged: function () { api.redraw(); }};
   }

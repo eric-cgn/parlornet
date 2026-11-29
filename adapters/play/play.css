@@ -182,7 +182,6 @@ table.scores tbody tr:first-child td { color: var(--accent2); }
   background: rgba(12, 14, 17, 0.72); border-color: #3a434d; color: #f2f2f2; font-size: 1rem; }
 .zoom-ctl button:hover { background: rgba(40, 46, 54, 0.9); }
 .stage.has-zoom .stage-status { max-width: calc(100% - 300px); }
-.is-full .zoom-ctl { top: 64px; }
 .toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); background: #3a2321; border: 1px solid #6d3530;
   color: #ffe1dc; padding: 8px 14px; border-radius: 10px; max-width: 90%; }
 .toast.ok { background: #1f3a2d; border-color: #2f6b4f; color: #d7f7e6; }
@@ -248,30 +247,31 @@ legend { color: #f6e7c8; padding: 0 6px; }
 .letters { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; margin: 10px 0; }
 .letters button { padding: 0; min-height: 44px; font-weight: 700; }
 
-/* full screen: the board and its panels take the whole screen */
-.is-full .bar { position: fixed; top: 8px; right: 8px; left: auto; padding: 4px; min-height: 0; border: 1px solid #2a3139;
-  border-radius: 12px; background: rgba(16, 19, 23, 0.7); }
-.is-full .bar .brand, .is-full .bar .crumbs, .is-full .bar .who, .is-full #b-out { display: none; }
-.is-full .table-layout { height: 100dvh; }
-.is-full .side { padding-top: 60px; }
+/* full screen: the board's stage takes the whole screen (or the window, where the browser can't do more) and the
+   board is drawn at the largest size that fits */
+.stage-exit { display: none; }
+.stage.full { position: fixed; inset: 0; z-index: 40; width: 100vw; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg); }
+.stage.full .stage-status { max-width: calc(100% - 130px); }
+.stage.full .stage-exit { display: inline-grid; position: absolute; right: 10px; top: 10px; z-index: 3; background: rgba(12, 14, 17, 0.72); }
+.stage.full.has-zoom .zoom-ctl { right: 60px; }
+body.is-full { overflow: hidden; }
 
 /* narrow screens and phones held upright: the board on top, the panels under it */
 @media (max-width: 900px), (max-aspect-ratio: 4/5) {
   .lobby { grid-template-columns: 1fr; padding: 12px; }
   .table-layout { display: block; height: auto; }
   .stage { height: calc(min(calc(100vw / var(--board-aspect, 1)), 72dvh) + 46px); padding-top: 46px; }
+  .stage.full { height: 100dvh; padding-top: max(46px, env(safe-area-inset-top)); }
   .stage-status { top: 8px; }
   .zoom-ctl { top: 6px; right: 8px; }
   .stage.has-zoom .stage-status { left: 10px; transform: none; max-width: calc(100% - 170px); }
-  .is-full .zoom-ctl { top: 6px; left: 8px; right: auto; }
-  .is-full .stage.has-zoom .stage-status { left: 150px; max-width: calc(100% - 300px); }
   .who, .brand span em { display: none; }
   .brand { font-size: 1.05rem; white-space: nowrap; }
   button.text { white-space: nowrap; padding: 0.5em 0.4em; }
   .side { border-left: 0; overflow: visible; }
   .bar { gap: 0.5rem; }
   .crumbs { display: none; }
-  .is-full .side { padding-top: 12px; }
 }
 /* big and wide screens: the panels in two columns beside the board, and text that does not run too wide */
 @media (min-width: 1800px) and (min-aspect-ratio: 16/9) {

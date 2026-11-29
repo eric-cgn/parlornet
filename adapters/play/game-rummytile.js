@@ -282,7 +282,8 @@
       var rackSame = n.rack.join(" ") === v.rack.join(" "), tableSame = JSON.stringify(n.sets) === JSON.stringify(v.sets);
       if (!rackSame) sel.rack = [];
       if (!tableSame) { sel.tile = null; sel.set = 0; }
-      if (n.turn !== lastTurn) { steps = 0; armed = 0; lastTurn = n.turn; }
+      // a new turn: the keyboard frame goes back to the rack, so it never waits on a button
+      if (n.turn !== lastTurn) { steps = 0; armed = 0; lastTurn = n.turn; cursor = -1; }
       if (!rackSame || !tableSame) version++;
       // which set is which
       var keys = n.sets.map(function (s) { return s.tiles; }), keyStr = function (t) { return t.join(" "); };
@@ -418,7 +419,10 @@
       return o;
     }
     function layout() {
-      var cv = board(), narrow = window.matchMedia && matchMedia("(max-width: 900px), (max-aspect-ratio: 4/5)").matches;
+      // on a narrow screen the stage's height follows the board's, so the window says how much room there is, except
+      // in full screen, where the stage has the whole screen
+      var st = document.getElementById("stage"), full = !!(st && st.classList && st.classList.contains("full"));
+      var cv = board(), narrow = !full && window.matchMedia && matchMedia("(max-width: 900px), (max-aspect-ratio: 4/5)").matches;
       var cw = narrow ? window.innerWidth : (cv && cv.clientWidth) || 900, ch = narrow ? window.innerHeight * 0.72 : (cv && cv.clientHeight) || 700;
       var key = [version, sortMode, cw, ch, me(), v.sets.length, v.rack.length, api.over(), layoutRev].join(":") + chipTexts().map(function (c) { return c.text; }).join("|");
       if (L && key === layoutKey) return L;
@@ -613,9 +617,18 @@
       api.und().then(function (final) { if (final.indexOf("OK") === 0) { steps = Math.max(0, steps - 1); clearSel(); api.announce("Took a step back."); } panel(); });
     }
     function reset() { send("reset", "Started the turn over"); }
-    function done() {
+    // Done, from a click (byKey false) or from the keyboard. From the keyboard it ends only a turn that is ready
+    // to count, so a stray Enter or D never draws a tile, passes or takes a turn back. Shift and D do that, as a
+    // click on the button does.
+    function done(byKey) {
       if (!mine()) { api.toast("Wait for your turn."); return; }
       var ready = v.tp && v.tp.code === "ok";
+      if (byKey && !ready) {
+        var what = v.pool ? "draw a tile" : "pass";
+        api.toast(staged() ? "This turn does not count yet: " + turnText() + " To take it all back and " + what + ", press Shift and D." :
+                  "You have played nothing this turn. To " + what + ", press Shift and D.");
+        return;
+      }
       if (!ready && staged() && Date.now() - armed > 5000) {
         armed = Date.now();
         api.toast("This turn does not count yet: " + turnText() + " Press Done again to take it all back and " + (v.pool ? "draw a tile." : "pass."));
@@ -631,15 +644,15 @@
       if (at >= 0) sel.rack.splice(at, 1); else sel.rack.push(i);
       api.announce((at >= 0 ? "Put down " : "Picked ") + tileName(face) + ". " + plural(sel.rack.length, "tile") + " picked.");
     }
-    function button(id) {
-      if (id === "done") done(); else if (id === "undo") undo(); else if (id === "reset") reset(); else if (id === "split") split();
+    function button(id, byKey) {
+      if (id === "done") done(byKey); else if (id === "undo") undo(); else if (id === "reset") reset(); else if (id === "split") split();
       else if (id === "sort-colour") setSort("colour"); else if (id === "sort-number") setSort("number");
     }
     // a click (or Enter on the keyboard cursor) on what h names
-    function click(h) {
+    function click(h, byKey) {
       if (!h || h.type === "table") { clearSel(); return; }
       switch (h.type) {
-        case "btn": button(h.id); return;
+        case "btn": button(h.id, byKey); return;
         case "rack": if (sel.tile) moveTile("r"); else toggleRack(h.i); return;
         case "tray": if (sel.tile) moveTile("r"); else clearSel(); return;
         case "new":
@@ -850,13 +863,13 @@
           });
           if (best >= 0) moveTo(best);
           return true;
-        case "Enter": case " ": click(c.h); panel(); return true;
+        case "Enter": case " ": click(c.h, true); panel(); return true;
         case "Escape": clearSel(); panel(); api.announce("Nothing picked."); return true;
         case "n": case "N": if (sel.rack.length) put("n"); else if (sel.tile) moveTile("n"); else api.toast("Pick tiles first."); return true;
         case "s": case "S": split(); return true;
         case "r": case "R": if (sel.tile) moveTile("r"); else api.toast("Pick a tile on the table that you played this turn."); return true;
         case "u": case "U": undo(); return true;
-        case "d": case "D": done(); return true;
+        case "d": case "D": done(!e.shiftKey); return true;
         case "o": case "O": setSort(sortMode === "colour" ? "number" : "colour"); return true;
       }
       return false;
@@ -1049,7 +1062,7 @@
         el("p", {cls: "small", text: "On the table, a set that is not valid yet lies on a red mat with a red edge, a set made or changed this turn has a thin light edge, and the sets you may not touch before your first meld are dimmed. The line over the buttons says how the turn stands, and the first press of Done says why a turn would not count. On the racks line, ✓ after a name: that player has made the first meld."}),
         el("p", {cls: "small muted", text: "On the board: click tiles on your rack to pick them, then a set or the new set (or drag them there, or onto a free part of the table to start a new set there). Click a tile on the table, then another set, the new set or your rack. Click a set by the space around its tiles, then another set, to join them."}),
         el("p", {cls: "small muted", text: "Drag a set by the space around its tiles to put it anywhere on the table; the layout is yours, kept in this browser for each table. Zoom with the + and − buttons, Ctrl or ⌘ with the scroll wheel, or two fingers; drag the free table, or scroll, to look around; Fit shows the whole table again."}),
-        el("p", {cls: "small muted", text: "Keys: arrows move, Enter or Space picks or places, Shift and the arrows move the set at the frame, + and − zoom, 0 fits, N new set, S split, R back to the rack, U undo, D done, O sort, Escape puts down."})]);
+        el("p", {cls: "small muted", text: "Keys: arrows move, Enter or Space picks or places, Shift and the arrows move the set at the frame, + and − zoom, 0 fits, N new set, S split, R back to the rack, U undo, D ends a turn that is ready (Shift and D draws, passes or takes a turn back), O sort, Escape puts down."})]);
       d.style.marginTop = "8px";
       p.appendChild(d);
       p.appendChild(el("p", {cls: "small muted"}, ["Colors: ", el("a", {href: "#", text: "Settings", on: {click: function (e) { e.preventDefault(); document.getElementById("b-settings").click(); }}}), "."]));

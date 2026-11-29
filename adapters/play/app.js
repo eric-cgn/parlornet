@@ -195,6 +195,7 @@ var PN = (function () {
   function show(name) {
     ["connect", "signin", "lobby", "table", "activity", "scores"].forEach(function (v) { $("v-" + v).hidden = v !== name; });
     S.view = name;
+    $("b-full").hidden = name !== "table";
     if (name !== "lobby" && S.lobbyTimer) { clearInterval(S.lobbyTimer); S.lobbyTimer = null; }
     if (name !== "activity" && S.feedTimer) { clearInterval(S.feedTimer); S.feedTimer = null; }
   }
@@ -218,6 +219,7 @@ var PN = (function () {
   // ---- connecting and signing in -------------------------------------------------------------------------
   function start() {
     $("b-full").addEventListener("click", toggleFull);
+    $("b-unfull").addEventListener("click", function () { setFull(false); });
     $("b-settings").addEventListener("click", openSettings);
     $("b-motd").addEventListener("click", function () { showMotd(); });
     $("d-motd").addEventListener("close", motdSeen);
@@ -234,12 +236,13 @@ var PN = (function () {
     });
     setupProfile();
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && document.body.classList.contains("is-full") && !fullscreenElement()) { setFull(false); }
+      if (e.key === "Escape" && !e.defaultPrevented && isFull() && !fullscreenElement()) { setFull(false); }
       if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && S.view === "table" &&
           document.activeElement === $("board")) { toggleFull(); e.preventDefault(); }
     });
     ["fullscreenchange", "webkitfullscreenchange"].forEach(function (ev) {
-      document.addEventListener(ev, function () { document.body.classList.toggle("is-full", !!fullscreenElement()); if (S.table) S.table.stage.dirty = true; });
+      // the browser left full screen by itself (Escape, a gesture): the stage goes back in its place
+      document.addEventListener(ev, function () { if (!fullscreenElement() && isFull()) markFull(false); });
     });
     window.addEventListener("hashchange", route);
     if (!CLASSIC) Array.prototype.forEach.call(document.querySelectorAll(".classic"), function (e) { e.hidden = true; });
@@ -850,6 +853,7 @@ var PN = (function () {
     S.table.open();
   }
   function closeTable() {
+    if (isFull()) setFull(false);
     if (S.table) { S.table.close(); S.table = null; }
     S.stage.game = null;
   }
@@ -1228,23 +1232,33 @@ var PN = (function () {
   }
 
   // ---- full screen ---------------------------------------------------------------------------------------------
+  // The board's own container (the stage) takes the screen, through the Fullscreen API where the browser has it
+  // for an element. Elsewhere, as on an iPhone, the stage fills the window instead. The board is drawn at the
+  // largest size that fits, in its own proportions, and the stage follows the screen when it turns.
   function fullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
-  function setFull(on) {
-    var root = document.documentElement;
-    if (on) {
-      var rq = root.requestFullscreen || root.webkitRequestFullscreen;
-      if (rq) {
-        try { var pr = rq.call(root); if (pr && pr.catch) pr.catch(function () { document.body.classList.add("is-full"); }); }
-        catch (e) { document.body.classList.add("is-full"); }
-      } else document.body.classList.add("is-full");     // no Fullscreen API: the page fills the window
-    } else {
-      if (fullscreenElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-      document.body.classList.remove("is-full");
-    }
+  function isFull() { return $("stage").classList.contains("full"); }
+  function markFull(on) {
+    $("stage").classList.toggle("full", on);
+    document.body.classList.toggle("is-full", on);
     $("b-full").setAttribute("aria-pressed", String(on));
     if (S.stage) S.stage.redraw();
   }
-  function toggleFull() { setFull(!(fullscreenElement() || document.body.classList.contains("is-full"))); }
+  function setFull(on) {
+    var st = $("stage");
+    if (on) {
+      markFull(true);
+      var rq = st.requestFullscreen || st.webkitRequestFullscreen;
+      if (rq) {
+        try { var pr = rq.call(st); if (pr && pr.catch) pr.catch(function () { /* the window is filled instead */ }); }
+        catch (e) { /* the window is filled instead */ }
+      }
+    } else {
+      if (fullscreenElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      markFull(false);
+    }
+    if (S.stage) S.stage.cv.focus({preventScroll: true});
+  }
+  function toggleFull() { setFull(!isFull()); }
 
   // ---- the message of the day ---------------------------------------------------------------------------------
   // Shown when it has changed since this browser last closed it: the cookie pnmotd holds a hash of the text.

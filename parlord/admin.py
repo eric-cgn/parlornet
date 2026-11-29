@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import allowance, auth
+from . import alerts, allowance, auth
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -240,6 +240,7 @@ SETTINGS.update({k: _points for k in SCORE_SETTINGS})
 SETTINGS.update({"email.limit." + k: _limit(k) for k in auth.EMAIL_LIMITS})
 SETTINGS.update({k: _signup_limit(k) for k in auth.SIGNUP_LIMITS})
 SETTINGS.update({k: _gateways if k == allowance.GATEWAYS else _mins for k in allowance.setting_keys()})
+SETTINGS.update(alerts.CHECKS)
 SECRET = ("email.smtp_password",)
 
 
@@ -411,6 +412,11 @@ class Admin:
                 self.fails = {k: v for k, v in self.fails.items() if v[2] > now}
             self.fails[source] = (fails, now, now + secs)
             print("admin: wrong admin password from %s (%d)" % (source or "?", fails), file=sys.stderr, flush=True)
+            if secs:
+                where = source or "an unknown address"
+                self.srv.alerts.event("signin.wrong", "Wrong admin passwords from %s locked the admin sign-in there "
+                                      "for %s, after %d of them." % (where, auth.wait_text(secs), fails),
+                                      "wrong admin passwords from %s" % where, "admin " + (source or "?"))
             return {"ok": False, "wait": secs,
                     "error": "Wrong password; try again" + (" in %s" % auth.wait_text(secs) if secs else "")}
         self.fails.pop(source, None)
@@ -551,6 +557,17 @@ class Admin:
                 "online": sum(1 for p in srv.players.values() if p.conns > 0), "tables": tables,
                 "auth": srv.auth.name, "games": sorted(srv.offered()), "email": self.email_counts(),
                 "budgets": self.budgets(), "signups": srv.accounts.signups.status()}
+
+    # ---- the admin alerts (docs/alerts.md) ---------------------------------------------------------------------
+    def op_alerts(self, conn, req):
+        return {"ok": True, "alerts": self.srv.alerts.status()}
+
+    async def op_test_alert(self, conn, req):
+        """A test alert to the addresses of alerts.to, now. It counts against the alerts' daily cap."""
+        why = await self.srv.alerts.test()
+        if why:
+            return {"ok": False, "error": "not sent: %s" % why}
+        return {"ok": True, "to": self.srv.alerts.recipients(), "transport": auth.transport(self.srv.settings)}
 
     def op_email(self, conn, req):
         return {"ok": True, "email": self.email_counts()}
