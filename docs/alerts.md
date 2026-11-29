@@ -15,6 +15,7 @@ The settings go in the admin menus (Alerts), in the settings file, or in the env
 | `alerts.daily` | the list under Events | The events that wait for the daily summary. `none` means the summary lists no event, and it still has its counts. |
 | `alerts.daily_hour` | 8 | The hour of the day, from 0 to 23 in UTC, when the daily summary goes out. |
 | `alerts.max_per_day` | 24 | The most alert mails in any 24 hours, from 1 to 200. The summary is one of them. |
+| `alerts.max_reports_per_day` | 50 | The most report mails (the event `abuse.report`) in any 24 hours, from 1 to 1000. It is counted apart from `alerts.max_per_day`. |
 
 An event is named in one of the two lists. An event in both lists is mailed at once. An event in neither list is not reported. Moving an event from one list to the other takes effect at once, with no restart.
 
@@ -37,6 +38,8 @@ Each event has a name, which is what `alerts.now` and `alerts.daily` list.
 | `plugin.failed` | now | A game plugin, or the plugin host that runs the games, failed a call and was started again. |
 | `server.started` | daily | The server started. |
 | `mail.failed` | daily | A mail could not be sent. |
+| `abuse.report` | now | A player sent a report, with `/report` or the report form. Each report is mailed at once as a mail of its own, with no hold of an hour, and has its own cap (below). |
+| `ignore.limit` | now | A player tried to ignore more players than `ignore.max` allows. It is a problem like any other, so it is mailed once an hour for each account. Nothing happens to the player. |
 
 The event `call.started` is told when the call makes its first request, so that the caller ID and the modulation are known by then. A call that never makes a request is told when it ends.
 
@@ -48,6 +51,8 @@ The event `call.started` is told when the call makes its first request, so that 
 
 **The daily cap.** Alert mail has its own count in the server's mail log, apart from the mail that sign-up needs, so alerts never use up the budget for sign-up mail. Mail at once stops one short of `alerts.max_per_day`, so the daily summary always has a place. What the cap holds back is listed in the summary under "Alerts held back". A test alert counts too.
 
+**Reports.** `abuse.report` works differently from the rest. Each report goes out in a mail of its own at the next sweep, so within 10 seconds, and the hour of hold that other problems have does not apply. Report mail has its own count in the mail log and its own cap, `alerts.max_reports_per_day`, so a flood of reports never uses up the other alerts' cap and the other alerts never use up the reports'. A report the cap holds back is kept in the reports table and in the admin menus, and the summary lists it under "Alerts held back". The mail's subject says who reported whom and where. It names the admin menus' Reports screen, where the operator can mute or suspend the player, dismiss the report or delete it (docs/accounts.md, Handling reports). A report mail never goes to the reported player or to anyone at the table.
+
 **A restart.** The day's counts and the hour already used for each problem are saved to the database every five minutes and with each summary. A restart loses at most a few minutes of counts. A server that was down at the summary hour sends the summary when it is back.
 
 ## The daily summary
@@ -57,6 +62,7 @@ The summary goes out at `alerts.daily_hour` UTC and covers the time since the la
 - Players and sign-ins: the new players and how many players signed in, and the accounts events of the day.
 - Games: each game's tables started and games finished.
 - Dial-in calls: the calls and their minutes, the pool used so far this month, and the call events of the day.
+- Reports and ignoring: the reports of the day and the players who hit the ignore limit.
 - Problems: the events of the day that went wrong, and how many alert mails went out at once.
 - Alerts held back: the alerts that did not go out at once, because they came again within the hour or because the daily cap was reached.
 - Setup: a note that the server has no terms or privacy page, and where to add one. It is there only while the page is missing.
@@ -130,8 +136,29 @@ At 14:03 UTC, a sign-up mail to dee@example.org could not be sent: the relay is 
 You get these alerts because your address is in the setting alerts.to. The Alerts screen of the admin menus says which alerts come at once and which wait for the daily summary.
 ```
 
+A report mail:
+
+```
+Subject: ParlorNet: report from ann about bob at table 12 (Reversi)
+
+This report comes from the ParlorNet server games.example.org at 14:02 UTC on 29 November 2026.
+
+ann reported bob at table 12 (Reversi) at 14:02 UTC on 29 November 2026.
+Reason: he keeps swearing at me
+
+The last 3 chat lines at that table, oldest first and in UTC:
+  11-29 14:01:05 bob: you play badly
+  11-29 14:01:21 ann: please stop
+  11-29 14:01:40 bob: make me
+
+To act on it, sign in to the admin menus and choose Reports, then report 17. There you can mute or suspend bob, dismiss the report or delete it.
+
+The reported player was not told, and nobody at the table saw the report.
+You get these mails because your address is in the setting alerts.to. Each report is mailed at once, with a daily cap of its own, alerts.max_reports_per_day.
+```
+
 ## In the admin menus
 
-The Alerts screen shows the addresses, how many events are in each list, the summary hour, and how many alert mails went out in the last 24 hours. It sets each of them. The two event lists are checklists, with a line about each event. The last item, Test alert, sends a test alert to the addresses now. It says why when nothing could be sent, such as when no address is set or the daily cap is reached.
+The Alerts screen shows the addresses, how many events are in each list, the summary hour, how many alert mails went out in the last 24 hours, and the report cap with how many report mails went out in that time. It sets each of them. The two event lists are checklists, with a line about each event. The last item, Test alert, sends a test alert to the addresses now. It says why when nothing could be sent, such as when no address is set or the daily cap is reached.
 
 The admin socket has two requests for it, `alerts` and `test_alert` (parlord/admin.py).

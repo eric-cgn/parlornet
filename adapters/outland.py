@@ -1938,7 +1938,8 @@ class Session:
 # and the lobby says on entering. Invitations come and go through the client's own windows, so /invite,
 # /join and /accept answer with a pointer to them (inviting a player who waits at an open table sits you
 # down there).
-COMMANDS = ["list", "resume", "open", "close", "decline", "who", "tables", "top", "score", "motd", "time", "help"]
+COMMANDS = ["list", "resume", "open", "close", "decline", "who", "tables", "top", "score", "report", "ignore",
+            "unignore", "ignored", "motd", "time", "help"]
 COMMANDS_LINE = chatcmd.commands_line(COMMANDS)
 HELP_LINES = chatcmd.help_lines(COMMANDS)
 BG_INVITE_HERE = "Not available here. Pick the player in the player list and click Invite."

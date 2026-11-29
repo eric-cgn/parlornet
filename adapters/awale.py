@@ -98,7 +98,7 @@ PING_SECS = 60.0            # IRC PING to the Mac
 LOBBY_SECS = 3600.0         # a lobby with no typing and no game closes
 MAX_CHOICE = 32767          # Awale's choice numbers are 0 to 32767
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "motd", "time", "signin", "quit", "help"]
+            "score", "note", "report", "ignore", "unignore", "ignored","motd", "time", "signin", "quit", "help"]
 BEFORE_SIGNIN = ("signin", "help", "motd", "quit")
 NOTES = ["Commands start with !, since Awale refuses /. Challenge a player in the list, or !invite bot."]
 WELCOME = "Welcome, %s. Challenge a player in the list, or the bot. !help for the commands."
