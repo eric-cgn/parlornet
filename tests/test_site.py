@@ -162,7 +162,7 @@ class Site(Stack):
 
     def other_pages(self):
         out = {}
-        st, _, _, out["sign-up step"] = self.browser().post("/signup.htm", {"n": "newcomer", "agree": "1"})
+        st, _, _, out["sign-up step"] = self.browser().post("/signup.htm", {"n": "newcomer", "agree": "yes"})
         out["sign-in refused"] = self.browser().post("/login.htm", {"n": "ann", "k": "wrong-password"})[3]
         out["no such account"] = self.browser().post("/login.htm", {"n": "nobody", "k": "new-Pass-word"})[3]
         out["sign-in page"] = self.get("/login.htm")[3]
@@ -351,7 +351,7 @@ class Site(Stack):
         for path, ids in (("/login.htm", ("in-n", "in-k", "in-stay")), ("/signup.htm", ("up-n", "up-agree"))):
             got = [a["id"] for _, a in self.fields(self.get(path)[3])]
             self.assertEqual(got, list(ids), path)
-        st, _, _, step = self.browser().post("/signup.htm", {"n": "labelled", "agree": "1"})      # a step's field
+        st, _, _, step = self.browser().post("/signup.htm", {"n": "labelled", "agree": "yes"})      # a step's field
         self.assertIn('<label for="v">', step)
         self.assertEqual([a["id"] for _, a in self.fields(step)], ["v"])
 
@@ -617,10 +617,10 @@ class Site(Stack):
         self.assertIn('<a href="/signup.htm">New account</a>', page)
         self.assertNotIn('name="lid"', page)
         self.assertNotIn("pn", b.jar)
-        st, _, _, page = b.post("/signup.htm", {"n": "ann", "agree": "1"})               # a taken name: no sign-in from here
+        st, _, _, page = b.post("/signup.htm", {"n": "ann", "agree": "yes"})               # a taken name: no sign-in from here
         self.assertIn("The name ann is taken: choose another, or", page)
         self.assertNotIn('name="lid"', page)
-        st, _, _, page = b.post("/signup.htm", {"n": "stranger", "agree": "1"})           # New account: the sign-up steps
+        st, _, _, page = b.post("/signup.htm", {"n": "stranger", "agree": "yes"})           # New account: the sign-up steps
         self.assertIn("<h1>New account</h1>", plain(page))
         self.assertIn("New account stranger: choose a password.", page)
         self.assertIn('name="f" value="password"', page)

@@ -396,7 +396,7 @@ class Session:
         self.console = chatcmd.Console(
             self.reply, self.core_req, lambda: self.name,
             ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "top", "score",
-             "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "quit", "help"],
+             "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"],
             kinds=[CHECKERS], label="Checkers", new=RULES, handlers={"quit": self.slash_quit},
             seated=self.seated, current=lambda: self.table)
         motd = await self.core.motd()

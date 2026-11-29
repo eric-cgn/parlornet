@@ -15,7 +15,7 @@ with (the CLIENT event that follows JOIN, and LST clients; docs/protocol.md, Cli
 """
 from parlord.commands import (ALIASES, COMMANDS, IDLE_SECS, NAME_RE, NAMES, NEEDS_NAME, NO_SCORES,  # noqa: F401
                               NOT_HERE, RESIGN_SECS, TABLE_RE, TOP_ROWS, USAGE, Command, Console, clock_text,
-                              commands_line, framed_motd, game_lines, help_lines, names_with, note_lines,
+                              commands_line, framed_motd, framed_terms, game_lines, help_lines, names_with, note_lines,
                               open_lines, parse, time_text, who_plays, wrap)
 from parlord.replies import parse_client, parse_clients, parse_tables  # noqa: F401
 

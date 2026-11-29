@@ -99,8 +99,8 @@ PING_SECS = 60.0            # IRC PING to the Mac
 LOBBY_SECS = 3600.0         # a lobby with no typing and no game closes
 MAX_CHOICE = 32767          # Awale's choice numbers are 0 to 32767
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "time", "signin", "quit", "help"]
-BEFORE_SIGNIN = ("signin", "help", "motd", "quit")
+            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "terms", "time", "signin", "quit", "help"]
+BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["Commands start with !, since Awale refuses /. Challenge a player in the list, or !invite bot."]
 WELCOME = "Welcome, %s. Challenge a player in the list, or the bot. !help for the commands."
 ids = iter(range(1, 1 << 30))
@@ -650,6 +650,8 @@ class Session:
             await self.say(chatcmd.help_lines(BEFORE_SIGNIN))
         elif cmd.name == "motd":
             await self.say(chatcmd.framed_motd(await self.motd()) or ["There is no message of the day."])
+        elif cmd.name == "terms":
+            await self.say(chatcmd.framed_terms(await self.core.text("terms")) or ["There is no terms page."])
 
     # ---- challenges ---------------------------------------------------------------------------------------
     async def mac_challenge(self, m):

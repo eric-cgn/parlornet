@@ -303,8 +303,8 @@ LOBBY_SECS = 1800.0         # no game and no typing: goodbye
 CHAT_WIDTH = 48             # the X client's message pane shows 49 columns
 WIN_WIDTH = 80              # btwin shows one message at a time, in a status line about this wide
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "time", "quit", "help"]
-BEFORE_SIGNIN = ("signin", "help", "motd", "quit")
+            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "terms", "time", "quit", "help"]
+BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["Send your board, then /invite bot or /invite NAME; the game starts when every fleet is in."]
 SIGNIN_LINE = "Sign in: send the message /signin NAME PASSWORD"
 SLASH_RE = re.compile(r"(?<![\w:/])/(?=[a-z])")     # a command's slash in a line of text, not one in an address
@@ -549,6 +549,8 @@ class Session:
                 await self.say(chatcmd.help_lines(BEFORE_SIGNIN, compact=True, width=self.width))
             elif cmd.name == "motd":
                 await self.say(chatcmd.framed_motd(await self.core.motd()) or "There is no message of the day.")
+            elif cmd.name == "terms":
+                await self.say(chatcmd.framed_terms(await self.core.text("terms")) or "There is no terms page.")
             elif cmd.name == "quit":
                 await self.say("Goodbye.")
                 self.closing = True

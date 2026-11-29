@@ -12,12 +12,14 @@ import os
 import re
 import sys
 
+from parlord import sitetext
+
 WELCOME = "welcome.htm"
 PAGES = "pages"
 TERMS = "terms"             # pages/terms.htm: the site's terms of use and privacy statement
 TERMS_URL = "/%s.htm" % TERMS
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
-TITLE_RE = re.compile(r"\A[ \t\n]*<title>([^<>\n]{1,60})</title>[ \t]*(?:\n|\Z)", re.I)
+TITLE_RE = sitetext.TITLE_RE
 MOST_BYTES = 32 * 1024      # a file larger than this is left out
 MOST_PAGES = 64
 

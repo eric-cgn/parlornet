@@ -490,7 +490,7 @@ class PlayEmail(MailCapture, PlayStack):
 
 class PlayAgree(PlayStack):
     """The agreement question through the WebSocket bridge (docs/modern-client.md): the page's sign-up gets
-    ASK agree after the password steps, answers y or n, and PRL, which the page may send before signing in,
+    ASK agree after the password steps, answers yes or no, and PRL, which the page may send before signing in,
     says that sign-up asks it."""
 
     @classmethod
@@ -517,22 +517,27 @@ class PlayAgree(PlayStack):
         self.assertTrue(w.req("REG %s" % name)[-1].startswith("ASK password"))
         self.assertTrue(w.req("AUT password Wsag own 1")[-1].startswith("ASK confirm"))
         r = w.req("AUT confirm Wsag own 1")
-        self.assertIn("INF To create an account you must be 13 or older", r)
-        self.assertEqual(r[-1], "ASK agree I_am_13_or_older yn")
+        self.assertEqual(r[-2:], ["INF You must be 13 or older.", "ASK agree Type_yes_to_agree"])
 
     def test_prl_before_signing_in(self):
         self.assertIn("AGR 13", self.opened().req("PRL"))
 
-    def test_y_makes_the_account(self):
+    def test_y_is_not_yes(self):
+        w = self.opened()
+        self.at_the_question(w, "wsagx")
+        self.assertEqual(w.req("AUT agree y")[-1], "ASK agree Type_yes_to_agree")
+        self.assertTrue(self.opened().req("USER wsagx")[-1].startswith("ERR NOPLAYER"))
+
+    def test_yes_makes_the_account(self):
         w = self.opened()
         self.at_the_question(w, "wsagy")
-        r = w.req("AUT agree y")
+        r = w.req("AUT agree yes")
         self.assertEqual(r[-1], "OK -")
         self.assertEqual(len([l for l in r if l.startswith("HND ")]), 1)
         v = self.opened()
         self.assertEqual(v.req("USER wsagy")[-1], "ASK password Password secret cred")
 
-    def test_n_ends_sign_up(self):
+    def test_no_ends_sign_up(self):
         w = self.opened()
         self.at_the_question(w, "wsagn")
         self.assertEqual(w.req("AUT agree n")[-1],

@@ -81,7 +81,7 @@ After the greeting the frontend speaks again, and the server only ever answers: 
 
 A frontend sends a line, then reads lines until one starts with `OK`, `ERR` or `ASK`. Data lines before it start with a tag that says what they are (`GAM`, `TAB`, `EVT`, `V`, `INF` and the view lines).
 
-Requests allowed before signing in are `HELO`, `USER`, `REG`, `AUT`, `CAN`, `MOTD`, `GAM`, `PRL`, `TIM`, `CLI`, `TOP`, `PAG`, `CNT`, `BYE`, and on the extension channel `SES`, `SRC`, `PRO`, `PRD` and `NFY`. Anything else is refused with `ERR NOHELO`. This sample connects, reads the message of the day and the list of games, and signs in on a server with sign-in `none`:
+Requests allowed before signing in are `HELO`, `USER`, `REG`, `AUT`, `CAN`, `MOTD`, `TXT`, `GAM`, `PRL`, `TIM`, `CLI`, `TOP`, `PAG`, `CNT`, `BYE`, and on the extension channel `SES`, `SRC`, `PRO`, `PRD` and `NFY`. Anything else is refused with `ERR NOHELO`. This sample connects, reads the message of the day and the list of games, and signs in on a server with sign-in `none`:
 
 ```pnp greeting
 A> PARLORNET/1
@@ -201,6 +201,7 @@ Each starts a dialog the server drives one step at a time, with these kinds of s
 | `ASK field label` | The server wants a value. `label` is what to show, with `_` for spaces (`Choose_a_password`). | Show the label, read a line, send `AUT field value`. |
 | `ASK ... secret` | The same, but the value must not be echoed (a password). | Read without echo. |
 | `ASK ... yn` | A yes or no question. | Send `AUT field y` or `AUT field n`. |
+| `ASK agree label` | The agreement question at sign-up, a plain text question. | Send `AUT agree yes`. Only the word `yes` agrees (docs/protocol.md, The agreement step). |
 | `ASK ... cred` | It asks for the account's credential, or for a password being chosen at sign-up. | A frontend that took a password at its own login screen may answer this question with it, and no other. |
 | `ASK ... new` | A new password is being chosen. | Never answer it with a password kept from a login screen unless it is also flagged `cred` (a sign-up); a password manager may offer to make one. |
 | `OK -` | Signed in. | Go to the lobby. |
@@ -324,7 +325,7 @@ C> REG guest
 C< ERR RESERVED guest is a reserved word here; choose another name
 ```
 
-**`CAN`.** A frontend that cannot show some kinds of step says which kinds it can show, before `HELO`: `CAN kind[,kind...]` with the kinds `text` (an ordinary question), `secret`, `yn` and `info` (`INF` lines). Without `CAN` all four are assumed. When the next step needs a kind the frontend did not declare, the server refuses it with `ERR CANNOT` instead of sending it, as at the end of the sample above. `INF` lines that only help (such as "Forgot it? Answer reset ...") are sent to a frontend without `info` anyway, and it may skip them; only lines the player needs before the question make `info` necessary.
+**`CAN`.** A frontend that cannot show some kinds of step says which kinds it can show, before `HELO`: `CAN kind[,kind...]` with the kinds `text` (an ordinary question), `secret`, `yn` and `info` (`INF` lines). Without `CAN` all four are assumed. A fifth word, `more`, says that the frontend reads a long text a page at a time; it is never assumed. When the next step needs a kind the frontend did not declare, the server refuses it with `ERR CANNOT` instead of sending it, as at the end of the sample above. `INF` lines that only help (such as "Forgot it? Answer reset ...") are sent to a frontend without `info` anyway, and it may skip them; only lines the player needs before the question make `info` necessary.
 
 **Sign-in `password`, sign-up `email`.** This is how parlornet.org signs players up. The player confirms the name and gives an email address. The server then makes a pending account and mails it a temporary password of three groups of four letters and digits, such as `abcd-efgh-jkmn`, which works for 24 hours (case, spaces and dashes do not matter when it is typed). The dialog goes on with a question for that password, so a player can type it at once or sign in with it later. The first sign-in with it confirms the account and asks straight away for a password of the player's own, typed twice; only then is the player signed in. A pending account that nobody signs into within 24 hours is deleted, and its name is free again.
 
@@ -1169,7 +1170,7 @@ An `ERR` line is `ERR CODE text`. A frontend acts on the code and shows the text
 
 | Code | Meaning |
 |---|---|
-| `AGREE` | The agreement question at sign-up cannot be answered: the frontend declared with `CAN` that it cannot show a yes or no step or lines of information (sign up on the web or by telnet first), or it did not answer yes or no after three tries. |
+| `AGREE` | The agreement question at sign-up cannot be answered: the frontend declared with `CAN` that it cannot show a text step or lines of information (sign up on the web or by telnet first), or it did not answer yes, show or no after three tries. |
 | `BADKEY` | `PRF` with a key that is not 1 to 12 of letters, digits, `_` and `-`, or `TDS` or `TDD` with a key that is not 1 to 8 of them. |
 | `BADNOTE` | `NOTE` with a note that is not 1 to 48 printable ASCII characters. |
 | `BADOPT` | An option on `NEW` that the server or the game refuses; the text says why. |

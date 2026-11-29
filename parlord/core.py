@@ -6,6 +6,7 @@ subprocesses speaking JSON lines. Replies are any number of data lines ending
 with exactly one OK or ERR line.
 """
 import asyncio
+import html
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import time
 import zlib
 
 from . import DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, frontends, native, phrases, sitetext
-from .accounts import KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
+from .accounts import CAN_KINDS, KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
 from .store import MET_MAX, Store
 
 VERSION = 1
@@ -26,7 +27,7 @@ SRC_RE = re.compile(r"^[0-9A-Fa-f:.]{2,45}\Z")       # an IPv4 or IPv6 address (
 PREF_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")   # and at most Limits.pref_key_len
 NATIVE_NS = ":native"     # the public port's namespace for PRF: never an extension's key name (no colon there)
 PREF_SHARED = {"play": "web"}  # extensions whose PRF data is kept under another's name (pref_ns)
-SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT", "SES", "CAN", "SRC", "BYE", "MOTD", "GAM", "GEO",  # before signing in
+SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT", "SES", "CAN", "SRC", "BYE", "MOTD", "TXT", "GAM", "GEO",  # before signing in
                 "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM", "CHL", "ANL")
 # The dial-in extension (adapters/dialin.py): the key name of the one server extension that may say what a call
 # is with DIA (docs/protocol.md, Dial-in gateways), and the call's text fields that DIA takes from it.
@@ -56,7 +57,7 @@ UNINVITE_WHY = ("declined", "withdrawn", "expired", "started", "left")
 # the order PRV lists them, and what turning it on does. Off for every player until they turn it on.
 PRIVACY_OPTIONS = ("invites.known", "stats.hidden")
 # The requests that are the player's own activity (docs/accounts.md, Who is online): what a player does.
-# Looking (LST, IVL, WHO, VUE, SIN, WAT, SEE, GAM, GEO, MOTD, TIM, PRF GET and LST) is what frontends also do on their
+# Looking (LST, IVL, WHO, VUE, SIN, WAT, SEE, GAM, GEO, MOTD, TXT, TIM, PRF GET and LST) is what frontends also do on their
 # own, every few seconds, so it never counts; a frontend reports the commands a player types that need no
 # other request with ACT. Signing in counts as well.
 ACTIVE_VERBS = frozenset(("ACT", "CMD", "NEW", "JON", "LVE", "INV", "UNV", "RES", "MOV", "CHK", "UND", "END", "CHT",
@@ -241,7 +242,8 @@ def parse_duration(text):
 
 
 MOTD_WIDTH = MAXLINE - 2 - len("MOTD ")       # 73: "MOTD text" fits the 80-byte line with its CR LF
-MOTD_LINES = 20                               # a 24-line terminal shows the whole message with the login prompt
+TEXT_NAMES = ("motd", "terms")               # the named texts (TXT, MOTD): lines of at most MOTD_WIDTH characters
+TEXT_FILE_BYTES = 32 * 1024                  # a site text file is read as the web site reads its files: no more
 
 
 def wrap(lines, width=76):
@@ -556,6 +558,7 @@ class Server:
         self.accounts.terms = self.terms_info          # the terms page, for the agreement step
         self.players = self.accounts.players
         self.default_motd = ""
+        self.default_terms = ""           # the terms page's HTML (--terms), the text of TXT terms
         self.keyring = None
         self.public_port = None           # the public port (PARLORNET/1 in PRL), once serve() listens on it
         self.protocols = {}               # extension connection -> {key: [port, name, description]} (PRO, PRD)
@@ -642,16 +645,39 @@ class Server:
                                url("web.public_url", "PARLOR_WEB_URL"), url("play.public_url", "PARLOR_PLAY_URL"),
                                self.docs_url(), self.contribute_url())
 
-    def motd_lines(self):
-        """The message of the day as every frontend shows it: its placeholders filled in (sitetext), and every
-        line that holds one with no value left out, such as {contribute} once the operator cleared it; then
-        cut to lines of at most MOTD_WIDTH characters, at most MOTD_LINES of them, without trailing blank
-        lines."""
-        lines = sitetext.expand_lines(self.motd().split("\n"), self.site_values(), "the message of the day")
-        out = wrap(lines, MOTD_WIDTH)
+    def text_source(self, name):
+        """What the operator wrote for a named text, and what to call it in the log: the lines of the message of
+        the day, or for terms the page's title and its HTML body ([] when the page is missing or has no title).
+        text_lines turns it into the lines players read."""
+        if name == "motd":
+            return self.motd().split("\n"), "the message of the day"
+        title, body = sitetext.split_title(self.default_terms)
+        return ([title, body] if title else []), "the terms page"
+
+    def text_lines(self, name):
+        """A named text (TEXT_NAMES) as every frontend shows it, lines of at most MOTD_WIDTH characters, and
+        as many lines as the text has: a client that asks for pages (PAG) gets a long one in pages. motd: its
+        placeholders filled in (sitetext), every line that holds one with no value left out, such as
+        {contribute} once the operator cleared it, then cut at spaces, without trailing blank lines. terms: the
+        page's title as the first line, then its body as plain text (sitetext.html_to_text) with its
+        placeholders filled in as the web page fills them. [] when there is no such text."""
+        lines, where = self.text_source(name)
+        if name == "motd":
+            out = wrap(sitetext.expand_lines(lines, self.site_values(), where), MOTD_WIDTH)
+        elif lines:
+            values = self.site_values()
+            title = sitetext.expand(lines[0], values, where)
+            body = sitetext.expand(lines[1], values, where, escape=html.escape)
+            out = [sitetext.ascii_text(title), ""] + sitetext.html_to_text(body, MOTD_WIDTH)
+        else:
+            out = []
         while out and not out[-1]:
             out.pop()
-        return out[:MOTD_LINES]
+        return out
+
+    def motd_lines(self):
+        """The message of the day as every frontend shows it (text_lines)."""
+        return self.text_lines("motd")
 
     def turn_default(self):
         """server.turn_default, at most games.turn_max_days."""
@@ -1677,11 +1703,12 @@ class Server:
         return await self.cmd_helo(sess, args, line, "REG", "signup")
 
     async def cmd_can(self, sess, args, line):
-        """The sign-in step kinds this client can show: text, secret, yn, info.
-        A step it cannot show is refused (ERR CANNOT) instead of sent."""
+        """The sign-in step kinds this client can show: text, secret, yn, info. A step it cannot show is
+        refused (ERR CANNOT) instead of sent. The word more says that the client reads a long text a page at a
+        time, so the agreement question offers it the answer show."""
         kinds = set(",".join(args).lower().split(",")) - {""}
-        if not kinds or not kinds <= STEP_KINDS:
-            return [err("SYNTAX", "CAN kind[,kind...]; kinds are text, secret, yn, info")]
+        if not kinds or not kinds <= CAN_KINDS:
+            return [err("SYNTAX", "CAN kind[,kind...]; kinds are text, secret, yn, info, more")]
         sess.can = frozenset(kinds)
         return [ok(",".join(sorted(kinds)))]
 
@@ -1770,6 +1797,15 @@ class Server:
         """The operator's message of the day, as lines of at most MOTD_WIDTH
         characters (so each MOTD line fits the protocol's 80 bytes)."""
         return ["MOTD " + l if l else "MOTD" for l in self.motd_lines()] + [ok()]
+
+    async def cmd_txt(self, sess, args, line):
+        """TXT name: a named text, motd or terms (text_lines), as TXT text lines (TXT alone for a blank one,
+        so no line is over MOTD_WIDTH characters of text), then OK; just OK when the server has no such text.
+        MOTD is the message of the day in its own lines. A long text pages like any reply (PAG, CNT). Allowed
+        before signing in."""
+        if len(args) != 1 or args[0].lower() not in TEXT_NAMES:
+            return [err("SYNTAX", "TXT %s" % "|".join(TEXT_NAMES))]
+        return ["TXT " + l if l else "TXT" for l in self.text_lines(args[0].lower())] + [ok()]
 
     async def cmd_tim(self, sess, args, line):
         """TIM: how long the player has been signed in and the server's time, for a client with no clock of
@@ -1926,9 +1962,10 @@ class Server:
 
     def terms_info(self):
         """The terms page for the agreement step (parlord/agreement.py): (served now, its address, a short hash
-        of its text)."""
+        of its text, and a function that gives the page's text as lines when the core has it, else None)."""
         hashes = sorted(getattr(s, "terms_hash", "") for s in self.terms)
-        return (bool(self.terms), self.terms_url(), next((h for h in hashes if h), ""))
+        text = (lambda: self.text_lines("terms")) if self.text_source("terms")[0] else None
+        return (bool(self.terms), self.terms_url(), next((h for h in hashes if h), ""), text)
 
     def terms_page_missing(self):
         """True when no server extension serves a terms and privacy page now. The admin menus say so, and so
@@ -1963,6 +2000,8 @@ class Server:
     async def cmd_aut(self, sess, args, line):
         """The answer to an ASK: sign-in, sign-up, or a password change. The value
         is the rest of the line as typed (a password may hold spaces)."""
+        if len(args) == 1 and args[0].lower() == "agree":
+            return self.signed(sess, await self.accounts.answer(sess, "agree", ""))     # an empty answer
         if len(args) < 2:
             return [err("SYNTAX", "AUT field value")]
         return self.signed(sess, await self.accounts.answer(sess, args[0].lower(), line.split(None, 2)[2][:64]))
@@ -1994,8 +2033,9 @@ class Server:
         if r[0] == "ask":
             field, label, secret = r[1:4]
             extra = r[4] if len(r) > 4 else {}
-            out = ["INF " + l if l else "INF" for l in wrap(extra.get("info", []) + extra.get("note", []),
-                                                              MAXLINE - 6)]
+            out = ["TXT " + l if l else "TXT" for l in extra.get("text", [])]    # a long text: a paging client's
+            out += ["INF " + l if l else "INF" for l in wrap(extra.get("info", []) + extra.get("note", []),
+                                                               MAXLINE - 6)]
             return out + [("ASK %s %s%s%s%s%s" % (field, label.replace(" ", "_"), " secret" if secret else "",
                                                   " yn" if extra.get("yn") else "",
                                                   " cred" if extra.get("cred") else "",
@@ -3331,7 +3371,7 @@ class Server:
 
 async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", auth_label=None, admin_port=None,
                 motd="", extra_settings=None, admin_telnet=None, frontend_host="127.0.0.1", frontend_port=None,
-                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None):
+                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms=""):
     """frontend_port: the frontend channel (TLS 1.3, a pre-shared key per frontend
     from the keys directory); admin_port: the admin socket (parlord/admin.py), on
     127.0.0.1, also TLS 1.3 but only for keys with the admin role; admin_telnet:
@@ -3339,6 +3379,7 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     from .admin import ADMIN_TELNET_PORT, Admin
     srv = Server(plugin_dir, name, db, auth, auth_label, signup)
     srv.default_motd = motd
+    srv.default_terms = terms
     srv.phrases = phrases.load(phrases_file)
     for k, v in (extra_settings or {}).items():
         srv.settings.setdefault(k, v)       # from a settings file (secrets): not written to the database
