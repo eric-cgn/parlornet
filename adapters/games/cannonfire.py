@@ -470,7 +470,7 @@ def move_html(v, tid, link, seat):
             links.append("Move %s: blocked" % word)
     hidden = hidden_fields(link("/move.htm", t=tid))
     return ("<p>%s, one a turn before you fire; each up to %s columns along the ground (less up or down a "
-            "slope).<br>\n%s<br>\nOr click the ground marked in yellow to drive there.</p>\n"
+            "slope).<br>\n%s<br>\nOr click the ground you can reach to drive there.</p>\n"
             "<form action=\"/move.htm\" method=\"get\">\n%s\n%s <select name=\"dir\"%s><option value=\"left\">left"
             "<option value=\"right\">right</select> <input name=\"dist\" size=\"3\" maxlength=\"3\" value=\"%d\"%s> "
             "%s <input type=\"submit\" value=\"Move\">\n</form>\n"
@@ -518,7 +518,7 @@ def web_parts(v, tid, link, seat, names, sel):
                        position=position_text(v, names))
     if my_turn:
         board += '<br><font size="2">Click the sky to aim there%s.</font>' % (
-            ", or the yellow ground to drive there" if mobile else "")
+            ", or the ground you can reach to drive there" if mobile else "")
     return board, side, hint, actions
 
 

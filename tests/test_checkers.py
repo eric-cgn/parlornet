@@ -417,7 +417,7 @@ class Web(unittest.TestCase):
         self.assertEqual([p for p, _, _ in c.used].count("/img/checkers/bmc.gif"), 4)
         self.assertIn("Moves: ", html)
         self.assertIn("mv=draw", html)
-        self.assertIn("click a piece with a yellow rim", html)
+        self.assertIn("click a piece that can move", html)
         html = web_page(self, C, view_lines(OPENING, 0), 0, sel="11")
         used = [p for p, _, _ in board_image(self, C, view_lines(OPENING, 0), 0, sel="11").used]
         self.assertIn("/img/checkers/bms.gif", used)

@@ -403,7 +403,7 @@ def web_parts(v, tid, link, seat, names, sel):
                             esc(steps[0]), ident("mv", "A move to type")))
     hint = ""
     if my_turn and v["phase"] == "move" and v["moves"]:
-        hint = " - click a checker, then where it goes" if not sel else " - click a yellow dot (or another checker)"
+        hint = " - click a checker, then where it goes" if not sel else " - click where it goes (or another checker)"
     board = board_html(board_image, v, tid, link, seat, sel, "Backgammon board", text=False,
                        position=position_text(v) if v["rows"] else "")
     return board, side, hint, " | ".join(actions)

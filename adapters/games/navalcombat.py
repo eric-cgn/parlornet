@@ -11,7 +11,7 @@ from ..telnet import (A_AXIS, A_AXIS_HI, A_BORDER, A_DIM, A_HEAD, A_RED, A_TEXT,
                       GameBase, PlainGame, ROWS, and_list, title_bar, wrap)
 from ..telnet import describe_event as describe_common
 from ..board import Canvas as Picture
-from ..web import a, board_html, esc, hidden_fields, make_gif
+from ..web import BOARD_TEXT_MAX, a, board_html, esc, hidden_fields, make_gif
 from ..webstyle import ident, label as field_label
 
 # ---- what the game is ------------------------------------------------------------
@@ -38,8 +38,8 @@ ABOUT = (
      "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet). "
      "While the fleets are placed, the clock runs for the first player still placing."])
 
-RULE_NAMES = {"classic": "Classic: five ships", "batnav": "Batnav: ten ships, not touching",
-              "salvo": "Salvo: six shots a turn, fleets sent to programs"}
+RULE_NAMES = {"classic": "Classic: five ships", "batnav": "Batnav: ten ships",
+              "salvo": "Salvo: six shots a turn"}
 N = 10
 SQ_RE = re.compile(r"^[a-j](10|[1-9])\Z")
 PLACE_RE = re.compile(r"^[a-j](10|[1-9])-[a-j](10|[1-9])\Z")
@@ -317,9 +317,13 @@ def web_parts(v, tid, link, seat, names, sel):
                 actions.append(a(link("/move.htm", t=tid, mv=m), "<b>%s</b> (%s)" % (
                     "Across" if across else "Down", esc(m))))
             actions.append(a(link("/table.htm", t=tid), "Cancel"))
-            hint = " - click a yellow ring, or choose Across or Down"
+            hint = " - click where it ends, or choose Across or Down"
+        elif v["next"] == 1 and sel in starts:
+            actions.append(a(link("/move.htm", t=tid, mv=starts[sel][0]), "<b>Place the 1-square ship on %s</b>" % esc(sel)))
+            actions.append(a(link("/table.htm", t=tid), "Cancel"))
+            hint = " - place the ship, or click another square"
         elif v["next"]:
-            hint = (" - click a yellow dot: the %d-square ship starts there (then choose across or down), "
+            hint = (" - click a square: the %d-square ship starts there (then choose across or down), "
                     "or let the server place the rest" % v["next"])
         else:
             hint = " - Ready when you are"
@@ -339,6 +343,12 @@ def web_parts(v, tid, link, seat, names, sel):
         title(left, 0), title(right, 1), board_html(board_image, v, tid, link, seat, sel, alt.replace("&#39;", "'"),
                                                     text=not shooting(v, seat),
                                                     position=position_text(v, names, left, right)))
+    if placing(v, seat) and v["next"] and not picked and len(starts) > BOARD_TEXT_MAX:
+        # the squares are too many to list as links under the picture, and each is only 20 pixels wide
+        board += ('\n<form action="/table.htm" method="get">\n%s\n%s (like %s): '
+                  '<input name="sel" size="4" maxlength="3"%s> <input type="submit" value="Start">\n</form>'
+                  % (hidden_fields(link("/table.htm", t=tid)), field_label("sel", "Or type the square the ship starts on"),
+                     esc(sorted(starts, key=xy)[0]), ident("sel", "The square the ship starts on")))
     if shooting(v, seat):
         board += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
                   '<input name="mv" size="4" maxlength="3"%s> <input type="submit" value="Fire">\n</form>'

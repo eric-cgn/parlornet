@@ -310,11 +310,11 @@ def web_parts(v, tid, link, seat, names, sel):
     hint = ""
     if my_turn and v["phase"] == "move" and steps:
         if v["path"]:
-            hint = " - keep jumping: click a yellow dot"
+            hint = " - keep jumping: click where to land"
         elif pick:
-            hint = " - click a yellow dot%s" % (", or another piece with a yellow rim" if len(froms) > 1 else "")
+            hint = " - click where to land%s" % (", or another piece that can move" if len(froms) > 1 else "")
         else:
-            hint = " - click a piece with a yellow rim, then where it goes"
+            hint = " - click a piece that can move, then where it goes"
     elif my_turn and v["phase"] == "done":
         hint = " - click End turn, or Undo"
     board = board_html(board_image, v, tid, link, seat, sel, "Checkers board", text=False,

@@ -22,7 +22,7 @@ class Allowlist(unittest.TestCase):
         """Each addition to HTML 3.2 is an element or attribute an old browser skips. A new one is a decision:
         it changes this list, and docs/site.md, in the same change."""
         self.assertEqual(EXTENSIONS, {
-            "html": {"lang"}, "label": {"for"}, "input": {"id", "title"}, "select": {"id", "title"},
+            "html": {"lang"}, "label": {"for"}, "input": {"id", "title", "autocomplete"}, "select": {"id", "title"},
             "textarea": {"id", "title"}, "th": {"scope"}, "table": {"summary"}})
 
     def test_nothing_from_html_4_or_5_or_aria(self):
@@ -42,7 +42,7 @@ class Allowlist(unittest.TestCase):
         with open(os.path.join(ROOT, "docs", "site.md"), encoding="utf-8") as f:
             text = f.read()
         self.assertIn("Markup beyond HTML 3.2", text)
-        for words in ('`lang="en"`', "`<label for>`", "`id`", "`title`", "`scope`", "`summary`"):
+        for words in ('`lang="en"`', "`<label for>`", "`id`", "`title`", "`scope`", "`summary`", "`autocomplete`"):
             self.assertIn(words, text)
 
 
@@ -89,6 +89,28 @@ class Rules(unittest.TestCase):
                                '<table><tr><td>inner layout</td></tr></table></td></tr></table>'), [])
         self.assertEqual(check('<table><tr><td><table summary="s"><tr><th scope="col">A</th></tr></table>'
                                '</td></tr></table>'), [])
+
+    def test_autocomplete_has_three_values_each_on_its_own_kind_of_box(self):
+        box = '<input name="n" id="a" title="t"%s><label for="a">x</label>'
+        pw = '<input type="password" name="n" id="a" title="t"%s><label for="a">x</label>'
+        self.assertEqual(check(box % ' autocomplete="username"'), [])
+        self.assertEqual(check(pw % ' autocomplete="current-password"'), [])
+        self.assertEqual(check(pw % ' autocomplete="new-password"'), [])
+        for bad in ("email", "name", "off", "on", "one-time-code", "given-name", "username "):
+            self.assertEqual(check(box % (' autocomplete="%s"' % bad)),
+                             ["<input n> has autocomplete=%s" % bad], bad)
+            self.assertEqual(check(pw % (' autocomplete="%s"' % bad)),
+                             ["<input n> has autocomplete=%s" % bad], bad)
+        # a value on the wrong kind of box
+        self.assertEqual(check(box % ' autocomplete="new-password"'), ["<input n> has autocomplete=new-password"])
+        self.assertEqual(check(pw % ' autocomplete="username"'), ["<input n> has autocomplete=username"])
+        self.assertEqual(check('<input type="checkbox" name="n" id="a" title="t" autocomplete="username">'
+                               '<label for="a">x</label>'), ["<input n> has autocomplete=username"])
+        # any other element
+        self.assertEqual(check('<select name="s" id="a" title="t" autocomplete="username"></select>'
+                               '<label for="a">x</label>'), ["<select s> has autocomplete=username"])
+        self.assertEqual(check('<textarea name="s" id="a" title="t" autocomplete="username"></textarea>'
+                               '<label for="a">x</label>'), ["<textarea s> has autocomplete=username"])
 
     def test_pictures_and_areas_have_alt(self):
         self.assertEqual(check('<img src="x.gif">'), ["<img x.gif> without alt"])
