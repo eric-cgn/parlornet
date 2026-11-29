@@ -24,7 +24,9 @@
 #                     terms page in the site directory the player is also asked to agree to it
 #   PARLOR_WEB_HOSTS  the names the web answers to, comma-separated (default: any name)
 #   PARLOR_WEB_URL    the web site's own address when a proxy serves it on the usual ports, such as
-#                     https://games.example.org/; its pages name their address there as canonical
+#                     https://games.example.org/; its pages name their address there as canonical. The core
+#                     (in the sign-in mail) and the Play extension (in its links) give players this address
+#                     for the plain web pages too, with no port
 #   PARLOR_WEB_PROXIES  the proxy's address as the container sees it, whose X-Forwarded-For the web
 #                     believes: 172.30.4.1 (this network's gateway) for a proxy on the host
 #   PARLOR_PLAY_URL   the address players open for ParlorNet Play, through the proxy, such as

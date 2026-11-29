@@ -25,6 +25,7 @@ PAGE = """<!DOCTYPE html>
 <body>
 <canvas id="pn" tabindex="0"></canvas>
 <p id="pn-nogl" class="pn-msg" hidden>Needs WebGL. <a class="pn-plain" href="/welcome.htm">Use the plain web pages</a></p>
+<noscript><p class="pn-msg">Needs JavaScript and WebGL. <a class="pn-plain" href="/welcome.htm">Use the plain web pages</a></p></noscript>
 <script src="play.js"></script>
 </body>
 </html>

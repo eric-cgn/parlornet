@@ -286,6 +286,20 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
         await say(srv, c, "USER eli")
         self.assertTrue((await say(srv, c, "AUT password " + pw)).startswith("ERR WRONG"))   # used up
 
+    async def test_the_mail_names_the_web_address_without_a_port(self):
+        """With web.public_url the sign-up and the forgotten-password mail name that address, never the web
+        extension's port. Telnet still has its port, and without the setting the host-and-port form stays."""
+        srv = server("password", "email")
+        srv.protocols[object()] = {"HTTP": [6500, "HTTP", ""], "TELNET": [6502, "Telnet", ""]}
+        srv.settings["web.public_url"] = "https://games.example.org/"
+        await email_signup(srv, "gus", "gus@example.org")
+        body = srv.auth.mailer.last["body"]
+        self.assertIn("Sign in as gus on the web at https://games.example.org/ or by telnet to test port 6502.", body)
+        self.assertNotIn("6500", body)
+        srv.settings["web.public_url"] = ""
+        await email_signup(srv, "hal", "hal@example.org")
+        self.assertIn("Sign in as hal on the web at http://test:6500/ or", srv.auth.mailer.last["body"])
+
     async def test_signing_in_later_and_the_mail_names_where(self):
         srv = server("password", "email")
         srv.protocols[object()] = {"HTTP": [6500, "HTTP", ""], "TELNET": [6502, "Telnet", ""]}

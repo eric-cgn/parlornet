@@ -224,11 +224,12 @@ class Scripts(unittest.TestCase):
         self.assertIn(data + "/play:/data", play)
         self.assertIn("PARLOR_PLAY_DATA=/data", play)
         self.assertIn(["install", "-d", "-m", "700", "-o", "10055", "-g", "10055", data + "/play"], calls)
-        for v in ("PARLOR_PLAY_URL", "PARLOR_PLAY_PROXIES", "PARLOR_PLAY_PUSH_CONTACT"):
-            self.assertIn("%s=%s" % (v, env[v]), play)
+        for v in ("PARLOR_PLAY_URL", "PARLOR_WEB_URL", "PARLOR_PLAY_PROXIES", "PARLOR_PLAY_PUSH_CONTACT"):
+            self.assertIn("%s=%s" % (v, env[v]), play)       # Play takes web.public_url for its plain-pages links
         for v in ("PARLOR_WEB_HOSTS", "PARLOR_WEB_URL", "PARLOR_WEB_PROXIES", "PARLOR_PLAY_URL"):
             self.assertIn("%s=%s" % (v, env[v]), web)
-        self.assertNotIn("PARLOR_WEB_URL=https://games.example.org/", play)
+        self.assertNotIn("PARLOR_WEB_HOSTS=games.example.org", play)
+        self.assertNotIn("PARLOR_WEB_PROXIES=172.30.6.1", play)
         self.assertFalse([a for a in telnet if a.startswith("PARLOR_")])
         self.assertFalse([a for a in web if a.endswith(":/data")])
 

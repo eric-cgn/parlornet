@@ -27,7 +27,8 @@
 #   PARLOR_WEB_HOSTS, PARLOR_WEB_URL, PARLOR_WEB_PROXIES  the web's names, its own address behind a proxy,
 #                     and the proxies it believes, as for deploy/install.sh
 #   PARLOR_PLAY_URL, PARLOR_PLAY_PROXIES, PARLOR_PLAY_PUSH_CONTACT  the same for ParlorNet Play. The web
-#                     also takes PARLOR_PLAY_URL, for its links to Play.
+#                     also takes PARLOR_PLAY_URL, for its links to Play, and Play also takes
+#                     PARLOR_WEB_URL, for its links to the plain web pages.
 #   PARLOR_PLAY_OPEN=1  publish 6513 like the players' ports. Without it, Play is on the host's loopback
 #                     only, for a TLS proxy on this host.
 #   PARLOR_SITE_DIR   a directory on this host with the site's own files, mounted read-only into the web
@@ -149,7 +150,7 @@ EOF
 	if [ "$declare" != - ]; then extra="--public-port $declare"; fi
 	vars=
 	if [ "$name" = web ]; then vars="PARLOR_WEB_HOSTS PARLOR_WEB_URL PARLOR_WEB_PROXIES PARLOR_PLAY_URL PARLOR_CONTRIBUTE_URL"; fi
-	if [ "$name" = play ]; then vars="PARLOR_PLAY_URL PARLOR_PLAY_PROXIES PARLOR_PLAY_PUSH_CONTACT"; fi
+	if [ "$name" = play ]; then vars="PARLOR_PLAY_URL PARLOR_WEB_URL PARLOR_PLAY_PROXIES PARLOR_PLAY_PUSH_CONTACT"; fi
 	if [ "$name" = analytics ]; then
 		vars="PARLOR_ANALYTICS_KEEP_DAYS PARLOR_ANALYTICS_INTAKE PARLOR_ANALYTICS_INTAKE_KEY PARLOR_CUSTOM_DIR"
 	fi

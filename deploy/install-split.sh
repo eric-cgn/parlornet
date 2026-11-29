@@ -27,8 +27,9 @@
 # (leave key copies to the invoking user, mode 444: only for a test machine
 # where chown is not possible), PARLOR_WEB_HOSTS (web.hosts). ParlorNet Play (6513) is published on the
 # host's loopback only, for a TLS proxy on the host (deploy/README.md), or on PARLOR_PUBLISH_IP or every
-# address with PARLOR_PLAY_OPEN=1; PARLOR_PLAY_URL (play.public_url) and PARLOR_PLAY_PROXIES (play.proxies:
-# for a proxy on the host, the gateway of its own network, 172.30.18.1 by default) go to it. Play's push
+# address with PARLOR_PLAY_OPEN=1; PARLOR_PLAY_URL (play.public_url), PARLOR_PLAY_PROXIES (play.proxies:
+# for a proxy on the host, the gateway of its own network, 172.30.18.1 by default) and PARLOR_WEB_URL
+# (web.public_url, for its links to the plain web pages) go to it. Play's push
 # notifications are off here: its network has no way out to the push services. PARLOR_SITE_DIR, a directory
 # of the site's own files, is mounted read-only into the core's container for its motd.txt and into the web
 # extension's for welcome.htm and pages/ (deploy/README.md, "A site of your own").
@@ -142,6 +143,7 @@ echo "$EXTENSIONS" | while read -r n uid pub port num; do
 	if [ "$n" = play ]; then        # its port is its public URL's, else 6513
 		module=adapters.playserver
 		[ -n "${PARLOR_PLAY_URL:-}" ] && extra="--public-url $PARLOR_PLAY_URL"
+		[ -n "${PARLOR_WEB_URL:-}" ] && extra="$extra --web-url $PARLOR_WEB_URL"
 		[ -n "${PARLOR_PLAY_PROXIES:-}" ] && extra="$extra --proxies $PARLOR_PLAY_PROXIES"
 	elif [ "$n" != admin ]; then
 		extra="$extra --public-port $pub"     # the port players connect to, declared to the core
