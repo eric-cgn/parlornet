@@ -18,6 +18,8 @@ ap.add_argument("--signup", default=None, choices=["none", "password", "email"],
                 help="sign-up method (default: the sign-in method's own, none or password; email mails a password)")
 ap.add_argument("--auth-label", default=None, help="printable name of what the method asks for")
 ap.add_argument("--motd", default=None, help="file with the message of the day (the admin panel can set it)")
+ap.add_argument("--phrases", default=None,
+                help="file with the phrases of chat.mode preset, one a line (the default list is used without it)")
 ap.add_argument("--settings-file", default=None,
                 help="key=value lines added to the settings at start (for secrets such as email.smtp_password)")
 ap.add_argument("--db", default=":memory:", help="SQLite file for players, tables and games")
@@ -60,6 +62,6 @@ try:
     asyncio.run(serve(a.host, a.port, a.plugins, a.name, a.db, a.auth, a.auth_label, admin_port=a.admin_port,
                       motd=motd, extra_settings=extra, admin_telnet=a.admin_telnet,
                       frontend_host=a.frontend_host, frontend_port=a.frontend_port, keys=a.keys,
-                      signup=a.signup, admin_host=a.admin_host))
+                      signup=a.signup, admin_host=a.admin_host, phrases_file=a.phrases))
 except KeyboardInterrupt:
     pass

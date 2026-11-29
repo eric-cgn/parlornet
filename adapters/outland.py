@@ -80,6 +80,7 @@ from .chatcmd import game_lines, open_lines
 from .common import (CoreClient, CoreError, Gate, Where, keepalive, err_text, framed_motd, parse_backgammon_view,
                      parse_invites, parse_players, parse_reversi_view, parse_tables, peer_addr, sign_in_lines,
                      uninvite_of)
+from .common import check_say, say_at_table
 
 # ---- link layer ----------------------------------------------------------------
 
@@ -1827,13 +1828,20 @@ class Session:
             self.pvt("You are not at a table.")
             return
         for i in range(0, min(len(text), 280), 56):
-            await self.core_req("CHT %s %s" % (g.tid, text[i:i + 56]))
+            _, why = await say_at_table(self.core_req, g.tid, text[i:i + 56])
+            if why:
+                self.pvt(why)
+                break
         if g.state == "playing":
             await self.poll_game()
 
     async def on_lobby_chat(self, r):
         text = read_pstr(r, 2)
         if await self.chat.handle(text):
+            return
+        text, why = await check_say(self.core_req, text)
+        if why:
+            self.pvt(why)
             return
         out = record(S_LOBBYCHAT, self.pid)
         out[2:2 + 254] = pstr(text, 253).ljust(254, b"\0")
@@ -1938,8 +1946,8 @@ class Session:
 # and the lobby says on entering. Invitations come and go through the client's own windows, so /invite,
 # /join and /accept answer with a pointer to them (inviting a player who waits at an open table sits you
 # down there).
-COMMANDS = ["list", "resume", "open", "close", "decline", "who", "tables", "top", "score", "report", "ignore",
-            "unignore", "ignored", "motd", "time", "help"]
+COMMANDS = ["list", "resume", "open", "close", "decline", "who", "tables", "top", "score", "phrases", "report",
+            "ignore", "unignore", "motd", "time", "help"]
 COMMANDS_LINE = chatcmd.commands_line(COMMANDS)
 HELP_LINES = chatcmd.help_lines(COMMANDS)
 BG_INVITE_HERE = "Not available here. Pick the player in the player list and click Invite."
@@ -2366,6 +2374,10 @@ class ReversiService:
         text = self.text_of(cmd)
         if await self.chat.handle(text):
             return
+        text, why = await check_say(self.core_req, text)
+        if why:
+            self.line(why)
+            return
         for m in self.hub.members():           # the client prints its own line when it comes back
             pid = m.ids.get(self.name.lower())
             if pid is not None:
@@ -2410,7 +2422,10 @@ class ReversiService:
             self.notice("You are not at a table.")
             return
         for i in range(0, min(len(text), 280), 56):      # the line comes back as the table's CHT
-            await self.core_req("CHT %s %s" % (g.tid, text[i:i + 56]))
+            _, why = await say_at_table(self.core_req, g.tid, text[i:i + 56])
+            if why:
+                self.notice(why)
+                break
         if g.state == "playing":
             await self.poll_game()
 

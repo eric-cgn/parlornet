@@ -30,6 +30,7 @@ from collections import deque
 
 from . import nspwire as N
 from .common import AGREE_TEXT, NEWPASS_TEXT, CoreClient, CoreError, peer_addr, sign_in_lines
+from .common import chat_reason
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 JOIN_SECS = 30.0            # the join request after connecting
@@ -266,7 +267,9 @@ class GameSession(Wire):
             if await self.console.handle(text):
                 return
             if self.tid:
-                await self.req("CHT %s %s" % (self.tid, re.sub(r"[^ -~]", "?", text)[:56]))
+                _, final = await self.req("CHT %s %s" % (self.tid, re.sub(r"[^ -~]", "?", text)[:56]))
+                if not final.startswith("OK"):
+                    await self.say(chat_reason(final))
             else:
                 await self.say("Chat goes to your opponent once you have a table. /help for the commands.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:

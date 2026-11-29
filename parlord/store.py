@@ -268,6 +268,11 @@ class Store:
             a.append(source)
         return self.db.execute(q, a).fetchone()[0]
 
+    def open_reports(self):
+        """(how many reports are still new, when the oldest came in)."""
+        n, oldest = self.db.execute("SELECT COUNT(*), MIN(at) FROM reports WHERE status='new'").fetchone()
+        return n, oldest or 0.0
+
     def forget_reports(self, before):
         """The reports older than a time go. Returns how many."""
         n = self.db.execute("SELECT COUNT(*) FROM reports WHERE at < ?", (before,)).fetchone()[0]

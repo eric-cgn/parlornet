@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from parlord import core as C  # noqa: E402
 
-GREETING = b"PARLORNET/1 test AUTH=none SIGNUP=none"
+GREETING = b"PARLORNET/1 test AUTH=none SIGNUP=none CHAT=open"
 OPEN = b"PARLORNET/1"
 WRONG = b"ERR PROTOCOL wrong protocol; see http://docs.parlornet.org/docs/protocol.html\r\n"
 WRONG_VERSION = b"ERR VERSION wrong version; see http://docs.parlornet.org/docs/protocol.html\r\n"

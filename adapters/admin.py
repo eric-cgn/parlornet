@@ -44,6 +44,9 @@ D_FIELD = "0;1;37;46"
 D_NOTE = "0;34;47"
 SHADOW = "0;1;30;40"
 
+CHAT_MODES = {"open": ("any line, up to 56 characters", "Open: any line of up to 56 characters"),
+              "preset": ("only numbered phrases", "Preset: only the phrases on a numbered list"),
+              "off": ("no chat", "Off: no chat at all")}
 TURNS = [("5m", 300, "5 minutes"), ("15m", 900, "15 minutes"), ("1h", 3600, "1 hour"), ("1d", 86400, "1 day"),
          ("3d", 259200, "3 days"), ("5d", 432000, "5 days")]
 SIGNIN_METHODS = [("none", "a name alone: a LAN, a conference, a festival"),
@@ -696,7 +699,8 @@ class Admin:
                      ("Docs", docs[:40] + ("..." if len(docs) > 40 else "")),
                      ("Turn time", next((d for _, s, d in TURNS if s == turn), fmt_secs(turn)) + " per turn"),
                      ("Web names", g["settings"].get("web.hosts") or "(any)"),
-                     ("Idle time", length_text(int(e.get("presence.idle") or 1800)) + " until a player is idle")]
+                     ("Idle time", length_text(int(e.get("presence.idle") or 1800)) + " until a player is idle"),
+                     ("Chat", CHAT_MODES[e.get("chat.mode", "open")][0])]
             items += self.count_items(g, self.SERVER_COUNTS)
             tag = await ui.menu("Server", TERMS_NUDGE if g.get("terms_missing") else "", items, sel)
             if tag is None:
@@ -742,6 +746,16 @@ class Admin:
                                       length_text(int(e.get("presence.idle") or 1800)), maxlen=12)
                 if v is not None:
                     await self.set("presence.idle", v)
+            elif tag == "Chat":
+                v = await ui.radiolist("Chat", "What players may say at a table and in the chat boxes of the "
+                                       "extensions. In preset mode players type a number, or /phrases lists them; "
+                                       "the server has %d phrases (the file phrases.txt in the site directory, or "
+                                       "the 20 that come with ParlorNet). Muted players cannot chat in any mode, "
+                                       "and /report always takes free text. It takes effect at once."
+                                       % int(e.get("chat.phrases", 20)),
+                                       [(k, d) for k, (_, d) in CHAT_MODES.items()], e.get("chat.mode", "open"))
+                if v is not None:
+                    await self.set("chat.mode", v)
             elif tag in [c[0] for c in self.COUNTS if c[1] in self.SERVER_COUNTS]:
                 await self.count(g, tag)
             elif tag == "Web names":

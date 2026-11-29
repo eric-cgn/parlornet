@@ -72,6 +72,7 @@ HOLD_SECS = 3600            # a problem is mailed at most this often
 SAVE_SECS = 300             # the day's counts are saved this often
 KIND = "alert"              # their kind in email_log
 REPORT_KIND = "report"      # the report mails' kind in email_log
+REPORT_TAG = "[ParlorNet report]"      # the start of a report mail's subject, so a mail filter can pick them out
 POOL_MARKS = (50, 80, 100)  # the pool's alerts, in percent of the month's minutes
 LINES_MOST = 30             # the most events of one group the summary lists
 def names(text, default):
@@ -295,7 +296,7 @@ class Alerts:
         who = row["reporter"] or ("someone at the address %s" % row["source"] if row["source"] else "someone")
         about = row["reported"] or "no one by name"
         where = self.report_where(row, game_name)
-        subject = "ParlorNet: report from %s about %s %s" % (row["reporter"] or "a visitor", about, where)
+        subject = "%s from %s about %s %s" % (REPORT_TAG, row["reporter"] or "a visitor", about, where)
         lines = ["This report comes from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
                                                                                   date_text(now)), "",
                  "%s reported %s %s at %s on %s." % (who, about, where, clock_text(row["at"]), date_text(row["at"])),
@@ -621,6 +622,14 @@ def safety_section(al, day, now):
     return al.day_events(day, "safety")
 
 
+def open_reports_section(al, day, now):
+    n, oldest = al.srv.store.open_reports()
+    if not n:
+        return []
+    return ["%s %s still open in the admin menus' Reports screen. The oldest came in %s ago."
+            % (plural(n, "report"), "is" if n == 1 else "are", span_text(max(0, now - oldest)))]
+
+
 def held_section(al, day, now):
     if not day["held"]:
         return []
@@ -636,5 +645,5 @@ def setup_section(al, day, now):
 
 
 SECTIONS = [("Players and sign-ins", players_section), ("Games", games_section), ("Dial-in calls", calls_section),
-            ("Reports and ignoring", safety_section), ("Problems", problems_section),
-            ("Alerts held back", held_section), ("Setup", setup_section)]
+            ("Reports and ignoring", safety_section), ("Open reports", open_reports_section),
+            ("Problems", problems_section), ("Alerts held back", held_section), ("Setup", setup_section)]

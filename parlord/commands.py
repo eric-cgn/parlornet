@@ -28,6 +28,8 @@ The commands, in the order help lists them:
     /score [NAME]       your score, or NAME's: points, wins, draws, losses, resignations, rank
     /note [text]        the notes of the game you play now, or a note added to them
     /say TEXT           a line said at the table you are at (CHT)
+    /phrases            the phrases chat allows, numbered, when the server uses set phrases (chat.mode preset);
+                        /say N or just N says phrase N (CHL)
     /report [NAME] [TEXT]
                         tell the operator about a player or a problem (RPT). Nobody else sees it
     /ignore NAME        leave NAME's chat out of what you see, and turn down their invitations (IGN)
@@ -115,7 +117,7 @@ import re
 import time
 from collections import namedtuple
 
-from . import bots
+from . import bots, phrases
 from .replies import (bot_waits, err_text, parse_games, parse_invites, parse_players, parse_profile, parse_tables, parse_tim,
                       parse_top, pending_invites)
 
@@ -168,6 +170,7 @@ COMMANDS = [
     ("score", "/score [NAME]", "your score, or NAME's"),
     ("note", "/note [text]", "read or add a game note"),
     ("say", "/say TEXT", "say a line at the table"),
+    ("phrases", "/phrases", "the phrases you can say"),
     ("report", "/report [NAME] [TEXT]", "report a problem"),
     ("ignore", "/ignore NAME", "hide a player's chat"),
     ("unignore", "/unignore NAME", "stop ignoring a player"),
@@ -603,6 +606,22 @@ class Console:
         if not final.startswith("OK"):
             await self.say("Your line was not said at table %s. %s" % (tid, sentence(err_text(final))))
 
+    async def do_phrases(self, cmd):
+        """/phrases: the phrases the server allows in chat (CHL), numbered, or what chat is like when it has
+        none: free, or turned off."""
+        data, final = await self.req("CHL")
+        if not final.startswith("OK"):
+            await self.say(sentence(err_text(final)))
+            return
+        mode = next((l.split()[2] for l in data if l.startswith("CHL MODE ") and len(l.split()) > 2), "open")
+        if mode == "off":
+            await self.say(phrases.CHAT_OFF)
+        elif mode != "preset":
+            await self.say("Chat here is free: type what you want to say. There are no set phrases.")
+        else:
+            words = [l.split(" ", 2)[2] for l in data if l.startswith("CHL ") and l.split(" ", 2)[1].isdigit()]
+            await self.say(["Chat here uses set phrases. Type a number to say one, as 3 or /say 3."]
+                           + phrases.listing(words, (self.width or 78)))
     async def do_report(self, cmd):
         """/report [NAME] [TEXT]: tell the operator about a player or a problem (RPT). If the first word is the
         name of a player, that player is the one reported and the rest is the reason; otherwise the whole text
@@ -875,7 +894,7 @@ class Console:
 # The commands CMD offers, in help order. /resume and /signin belong to a frontend's own screens, and /accept
 # and /decline would answer an invitation, which a player answers in its dialog (docs/design.md).
 CORE_COMMANDS = ("list", "resign", "invite", "uninvite", "open", "join", "close", "who", "tables", "top", "score",
-                 "note", "say", "report", "ignore", "unignore", "ignored", "motd", "time", "quit", "help")
+                 "note", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "quit", "help")
 CONFIRM = "YES"     # CMD [table] YES /kind: the confirmed form, which a dialog's Yes button sends
 
 # The confirmations (docs/design.md, Dialogs): the words of each dialog. A command that asks first answers

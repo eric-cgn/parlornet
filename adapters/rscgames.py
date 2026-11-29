@@ -20,6 +20,7 @@ from . import games as registry
 from . import rscwire as R
 from .common import (client_change_sentence, client_sentence, err_text, fit, group_games, parse_client, parse_clients,
                      parse_games, parse_invites, parse_players, parse_tables)
+from .common import chat_reason
 from .rscards import TEXT_MAX, Scene, wrap_lines
 
 FIELD_AT = (8 * 20, 8 * 12)
@@ -154,7 +155,7 @@ class Lobby:
 
     def commands(self):
         return ["list", "resume", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-                "score", "report", "ignore", "unignore", "ignored", "motd", "quit", "help"]
+                "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "quit", "help"]
 
     def kinds(self):
         return [self.pick] + [k for k, _, _ in self.games if k != self.pick]
@@ -418,8 +419,8 @@ class GameScreen:
         self.bot_retry = False
         self.status_note = ""
         self.console = chatcmd.Console(self.s.say, self.s.req, lambda: self.s.name,
-                                       ["list", "resign", "invite", "who", "tables", "top", "score", "note", "report",
-                                        "ignore", "unignore", "ignored", "motd", "help", "quit"],
+                                       ["list", "resign", "invite", "who", "tables", "top", "score", "note", "phrases",
+                                        "report", "ignore", "unignore", "ignored", "motd", "help", "quit"],
                                        kinds=[self.KEY], label=GAME_NAMES.get(self.KEY, ""),
                                        handlers={"quit": self.do_quit, "invite": self.do_invite},
                                        width=80, current=lambda: self.tid)
@@ -799,7 +800,7 @@ class GameScreen:
                 return
         _, final = await self.s.req("CHT %s %s" % (self.tid, text[:56]))
         if not final.startswith("OK"):
-            self.s.say("Can't: %s" % err_text(final))
+            self.s.say(chat_reason(final))
         else:
             await self.poll()
 

@@ -1336,7 +1336,7 @@ DIALOG_TITLES = {"resign": "Resign", "pass": "Pass", "end": "End turn", "quit": 
 # A command whose answer is several lines shows them in a box under this title.
 BOX_TITLES = {"who": "Who is online", "tables": "Tables", "top": "Leaderboard", "score": "Score",
               "motd": "Message of the day", "list": "Your games and the open tables", "note": "Notes",
-              "time": "Time", "help": "Commands"}
+              "time": "Time", "phrases": "Phrases", "help": "Commands"}
 
 
 def box_title(line):
@@ -2221,6 +2221,7 @@ class GameBase:
         "invite": "/invite brings a player to this table, and /invite bot brings in the bot.",
         "uninvite": "/uninvite takes back an invitation you sent.",
         "note": "/note shows the table's notes, and /note with words adds one.",
+        "phrases": "/phrases lists what you can say, when this server uses set phrases.",
         "report": "/report tells the operator about a player or a problem. Nobody else sees it.",
         "ignore": "/ignore NAME hides a player's chat from you, and /unignore NAME brings it back.",
         "unignore": "/unignore NAME shows a player's chat again.",

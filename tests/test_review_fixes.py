@@ -1127,8 +1127,11 @@ class F15Informational(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(g, "PARLORNET/1 " + "n" * 32 + " AUTH=password SIGNUP=password")     # no room: no label
         srv.set_setting("server.name", "n" * 20)
         g = srv.greeting()
+        self.assertEqual(g, "PARLORNET/1 " + "n" * 20 + " AUTH=password SIGNUP=password CHAT=open")   # the label has no room
+        srv.set_setting("server.name", "n" * 10)
+        g = srv.greeting()
         self.assertEqual(len(g), 78)
-        self.assertTrue(g.startswith("PARLORNET/1 " + "n" * 20 + " AUTH=password SIGNUP=password LABEL=LLLL"))
+        self.assertTrue(g.startswith("PARLORNET/1 " + "n" * 10 + " AUTH=password SIGNUP=password CHAT=open LABEL=LLLL"))
         srv.set_setting("server.motd", "short line\n" + "x" * 200 + "\n\nwords " * 30)
         out = await srv.dispatch(public(), "MOTD")
         self.assertTrue(all(len(l) <= 78 for l in out), [len(l) for l in out])

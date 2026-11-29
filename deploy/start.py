@@ -79,7 +79,12 @@ Environment (all optional):
     PARLOR_ALERTS_TO   alerts.to until the admin menus or the settings file set it: the address that gets the
                        admin alerts and the daily summary (docs/alerts.md). The core reads it, with
                        PARLOR_ALERTS_NOW, PARLOR_ALERTS_DAILY, PARLOR_ALERTS_DAILY_HOUR and
-                       PARLOR_ALERTS_MAX_PER_DAY, from the environment it inherits
+                       PARLOR_ALERTS_MAX_PER_DAY and PARLOR_ALERTS_MAX_REPORTS_PER_DAY, from the
+                       environment it inherits
+    PARLOR_CHAT_MODE   chat.mode until the admin menus or the settings file set it: open (any line, the
+                       default), preset (only the numbered phrases) or off. The core reads it from the
+                       environment it inherits. The site directory's phrases.txt replaces the 20 phrases
+                       that come with ParlorNet (docs/chat-commands.md, Chat modes)
     PARLOR_DB          the SQLite database (/data/parlord.db)
     PARLOR_KEYS        the frontend key directory (frontends/ beside the database)
 """
@@ -418,6 +423,9 @@ def main():
         core += ["--signup", env("PARLOR_SIGNUP")]
     if ready["settings"]:
         core += ["--settings-file", ready["settings"]]      # readable by the core's user (checked as that user)
+    phrases = os.path.join(SITE, "phrases.txt")
+    if os.path.isfile(phrases):         # the site directory's phrases for chat.mode preset
+        core += ["--phrases", phrases]
     motd = os.path.join(SITE, "motd.txt")
     if os.path.isfile(motd):            # the site directory's message of the day comes first
         core += ["--motd", motd]
