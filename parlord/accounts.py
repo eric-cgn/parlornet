@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 
-from . import auth, bots
+from . import agreement, auth, bots
 
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{22}\Z")
 SES_TRIES = 3               # failed SES on one connection before SES is refused there
@@ -54,7 +54,7 @@ def step_kinds(r):
 
 class Player:
     def __init__(self, name, cred="", created=None, last_seen=None, email=None, verified=0, suspended=0,
-                 temp="", fails=0, locked_until=0.0, pending=0.0, missed_at=0.0):
+                 temp="", fails=0, locked_until=0.0, pending=0.0, missed_at=0.0, agreed_at=0.0, agreed_hash=""):
         self.name = name
         self.cred = cred or ""              # sign-in password: its scrypt hash ("" for none yet, or after an operator reset)
         self.temp = temp or ""              # a temporary password: "until$scrypt hash" (auth.temp_cred), else ""
@@ -62,6 +62,8 @@ class Player:
         self.email, self.verified, self.suspended = email, bool(verified), bool(suspended)
         self.fails, self.locked_until = fails, locked_until
         self.missed_at = missed_at or 0.0     # the last wrong answer (the count halves after quiet stretches)
+        self.agreed_at = agreed_at or 0.0   # when the player agreed to the age and terms at sign-up (0: not asked)
+        self.agreed_hash = agreed_hash or ""    # a short hash of the terms page's text then ("" if none)
         self.conns = 0
         self.active = 0.0                   # the last activity (parlord/core.py, ACTIVE_VERBS): who is online
         self.created = created or time.time()
@@ -146,6 +148,7 @@ class Accounts:
         self.rates = {}             # (what, client address) -> recent times (rate())
         self.signups = auth.Signups(self)       # how many pending accounts at once, the address cooldown
         self.places = lambda: []    # where to sign in, for mail ("on the web at ..."): the core sets it
+        self.terms = lambda: (False, "", "")    # the terms page: (served, its address, its hash): the core sets it
         from .alerts import Off
         self.alerts = Off()         # the admin alerts (parlord/alerts.py): the core gives its own
         self.use_method()
@@ -169,6 +172,11 @@ class Accounts:
             signup = auth.DEFAULT_SIGNUP[signin]
         label = self.settings.get("auth.label") or self.default_method[1]
         self.method = auth.Auth(self, signin, signup, label)
+
+    def agreement(self):
+        """The agreement step's question (parlord/agreement.py), or None while the server asks nothing: no
+        terms page and no signup.min_age."""
+        return agreement.get(self.settings, self.terms())
 
     def secs(self, key, default):
         try:
@@ -356,6 +364,8 @@ class Accounts:
             if missing:
                 conn.pending = None
                 extra = r[4] if len(r) > 4 else {}
+                if extra.get("agree"):
+                    return ("err", "AGREE", agreement.text("cannot"))
                 if extra.get("new") and not extra.get("cred"):
                     return ("err", "NEWPASS", auth.NEWPASS_TEXT)
                 return ("err", "CANNOT", "this client cannot show the next step; use the web or telnet")

@@ -45,6 +45,7 @@ PROTO_KEY_RE = re.compile(r"^[A-Z][A-Z0-9/-]{0,11}\Z")
 PROTO_NAME_LEN = 48       # PRO key port name: the name, printable ASCII
 PROTO_DESC_LEN = 56       # PRD key text: the one-line description
 PROTO_PER_CONN = 4        # protocols one connection may declare
+TERMS_HASH_RE = re.compile(r"^[0-9a-fA-F]{8,16}\Z")
 TERMS_PATH = "terms.htm"  # the terms and privacy page's place on the web site (TRM; adapters/sitefiles.py)
 NATIVE_PROTOCOL = ("PARLORNET/%d" % VERSION, "ParlorNet protocol (PARLORNET/%d)" % VERSION,
                    "ParlorNet's own protocol, for programs written for it")
@@ -517,6 +518,7 @@ class Server:
         self.name = self.settings.get("server.name") or name
         self.accounts = Accounts(self.store, self.settings, self.name, auth, auth_label, signup)
         self.accounts.places = self.signin_places      # where sign-in mail says to sign in
+        self.accounts.terms = self.terms_info          # the terms page, for the agreement step
         self.players = self.accounts.players
         self.default_motd = ""
         self.keyring = None
@@ -1662,12 +1664,23 @@ class Server:
         return [(k, p, n, d) for (k, p), (n, d) in sorted(out.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
 
     async def cmd_trm(self, sess, args, line):
-        """TRM (extension channel only): this connection serves the site's terms and privacy page, at
-        /terms.htm on the web site. PRL lists its address for as long as the connection is open."""
+        """TRM [hash] (extension channel only): this connection serves the site's terms and privacy page, at
+        /terms.htm on the web site. PRL lists its address for as long as the connection is open. hash is a
+        short hash of the page's text (8 to 16 hexadecimal digits), which the core keeps with each account
+        that agrees to the page."""
         if not sess.frontend:
             return [err("NOTFRONTEND", "TRM is only for server extensions")]
+        if len(args) > 1 or (args and not TERMS_HASH_RE.match(args[0])):
+            return [err("SYNTAX", "TRM [hash]; the hash is 8 to 16 hexadecimal digits")]
+        sess.terms_hash = args[0].lower() if args else ""
         self.terms.add(sess)
         return [ok()]
+
+    def terms_info(self):
+        """The terms page for the agreement step (parlord/agreement.py): (served now, its address, a short hash
+        of its text)."""
+        hashes = sorted(getattr(s, "terms_hash", "") for s in self.terms)
+        return (bool(self.terms), self.terms_url(), next((h for h in hashes if h), ""))
 
     def terms_page_missing(self):
         """True when no server extension serves a terms and privacy page now. The admin menus say so, and so
@@ -1683,12 +1696,16 @@ class Server:
 
     async def cmd_prl(self, sess, args, line):
         """The protocols this server speaks now: DOC url (the documentation site, unless the operator cleared
-        it), TRM url (the terms and privacy page, while the server has one), then PRO key port name and PRD
+        it), TRM url (the terms and privacy page, while the server has one), AGR age,terms (while sign-up asks the
+        agreement question), then PRO key port name and PRD
         key text for each, then OK. Allowed before signing in."""
         url = self.docs_url()
         out = ["DOC " + url] if url else []
         if self.terms_url():
             out.append("TRM " + self.terms_url())
+        ag = self.accounts.agreement()
+        if ag:
+            out.append("AGR " + ag.token())
         for key, port, name, desc in self.protocol_list():
             out.append("PRO %s %d %s" % (key, port, name))
             if desc:

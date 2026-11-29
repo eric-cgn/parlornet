@@ -14,7 +14,8 @@ goes away the connection is made again after RETRY seconds. A core that does not
 older than the declarations) is left alone.
 
 An extension that serves the site's terms and privacy page (the web extension, when pages/terms.htm exists) also
-sends TRM with each declaration. The core then lists the page's address (PRL's TRM line) and stops reporting the
+sends TRM with each declaration, followed by a short hash of the page's text (sitefiles.terms_hash), which the core
+keeps with each account that agrees to the page. The core then lists the page's address (PRL's TRM line) and stops reporting the
 page as missing.
 
 port is the port players connect to: --public-port when the extension listens on another one (a container
@@ -48,7 +49,7 @@ def requests(protocols):
 
 async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry=RETRY, terms=False):
     """Declare protocols to the core at host:port and keep them declared, until canceled. terms: this
-    extension serves the terms and privacy page, which TRM says."""
+    extension serves the terms and privacy page, which TRM says: the hash of its text, or True for none."""
     while True:
         core = None
         try:
@@ -59,7 +60,7 @@ async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry
                     if final.startswith("ERR UNKNOWN"):
                         return
                 if terms:
-                    await core.req("TRM")
+                    await core.req("TRM" + (" " + terms if isinstance(terms, str) else ""))
                 try:
                     got = await asyncio.wait_for(core.r.readline(), every)
                 except asyncio.TimeoutError:

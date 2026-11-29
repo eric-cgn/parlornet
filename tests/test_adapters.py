@@ -131,8 +131,9 @@ class Browser:
         return self.steps(st, loc, body, password, follow)
 
     def signup(self, name, password=None, follow=True):
-        """The New account form, then any password step (choose it, type it again) with password."""
-        st, loc, _, body = self.post("/signup.htm", {"n": name})
+        """The New account form with its agreement box checked (a server without the question has no box and
+        ignores it), then any password step (choose it, type it again) with password."""
+        st, loc, _, body = self.post("/signup.htm", {"n": name, "agree": "1"})
         return self.steps(st, loc, body, password, follow)
 
     def steps(self, st, loc, body, password, follow):

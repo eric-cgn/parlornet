@@ -559,7 +559,7 @@ class LiveTUI(unittest.TestCase):
             c.send("\x1b[A\r")                              # password -> none
             c.until("Sign-up is now none, which sign-in none needs.", screen=True)
             c.send("\r")
-            c.until("Sign-in  none", screen=True)
+            c.until("Sign-in        none", screen=True)
             self.assertIn("AUTH=none", self.greeting())
             c.send("\x1b")
             c.until("Main menu", screen=True)

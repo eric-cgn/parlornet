@@ -10,6 +10,7 @@ import ssl
 import time
 
 from parlord.accounts import as_ip, trusted_proxy
+from parlord.agreement import from_token, text as agreement_text
 from parlord.auth import NEWPASS_TEXT
 from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, score_text  # noqa: F401
 from parlord.frontends import client_context, read_key
@@ -410,11 +411,6 @@ class CoreClient:
         data, final = await self.req("MOTD")
         return [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
 
-    async def terms(self):
-        """The address of the site's terms and privacy page (PRL's TRM line), or "" when the server has none."""
-        data, final = await self.req("PRL")
-        return terms_of(data) if final.startswith("OK") else ""
-
     async def aut(self, field, value):
         data, final = await self.req("AUT %s %s" % (field, value))
         return self._signed(self.name, final, data)
@@ -597,6 +593,14 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
             ask = again
         except CoreError as e:
             return no_wait(str(e))
+
+
+AGREE_TEXT = agreement_text("cannot")      # ERR AGREE's text: the client cannot answer the agreement question
+
+
+def agreement_of(prl_lines):
+    """PRL's lines -> the agreement question (its AGR line, such as AGR 13,terms) as an Agreement, or None."""
+    return from_token(next((l[4:].strip() for l in prl_lines if l.startswith("AGR ")), ""))
 
 
 def terms_of(prl_lines):

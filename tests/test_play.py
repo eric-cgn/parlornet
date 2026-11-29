@@ -504,6 +504,58 @@ class PlayEmail(MailCapture, PlayStack):
         self.assertIn('a.isNew ? "new-password"', app)
 
 
+class PlayAgree(PlayStack):
+    """The agreement question through the WebSocket bridge (docs/modern-client.md): the page's sign-up gets
+    ASK agree after the password steps, answers y or n, and PRL, which the page may send before signing in,
+    says that sign-up asks it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        path = os.path.join(cls.tmp.name, "settings.conf")
+        with open(path, "w") as f:
+            f.write("signup.min_age=13\n")
+        cls.core_extra = ("--settings-file", path)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.tmp.cleanup()
+
+    def opened(self):
+        w = self.ws()
+        self.assertEqual(w.status, 101)
+        self.assertTrue(w.recv().startswith("PARLORNET/1 "))
+        return w
+
+    def at_the_question(self, w, name):
+        self.assertTrue(w.req("REG %s" % name)[-1].startswith("ASK password"))
+        self.assertTrue(w.req("AUT password Wsag own 1")[-1].startswith("ASK confirm"))
+        r = w.req("AUT confirm Wsag own 1")
+        self.assertIn("INF To create an account you must be 13 or older", r)
+        self.assertEqual(r[-1], "ASK agree I_am_13_or_older yn")
+
+    def test_prl_before_signing_in(self):
+        self.assertIn("AGR 13", self.opened().req("PRL"))
+
+    def test_y_makes_the_account(self):
+        w = self.opened()
+        self.at_the_question(w, "wsagy")
+        r = w.req("AUT agree y")
+        self.assertEqual(r[-1], "OK -")
+        self.assertEqual(len([l for l in r if l.startswith("HND ")]), 1)
+        v = self.opened()
+        self.assertEqual(v.req("USER wsagy")[-1], "ASK password Password secret cred")
+
+    def test_n_ends_sign_up(self):
+        w = self.opened()
+        self.at_the_question(w, "wsagn")
+        self.assertEqual(w.req("AUT agree n")[-1],
+                         "ERR CANCELLED No account was made. An account needs the answer yes.")
+        self.assertTrue(self.opened().req("USER wsagn")[-1].startswith("ERR NOPLAYER"))
+
+
 class BehindProxy(PlayStack):
     """Play behind a TLS proxy: play.public_url is https, and 127.0.0.1 (where the tests connect from) is a
     trusted proxy."""

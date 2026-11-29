@@ -63,6 +63,7 @@ services:
       - PARLOR_NAME
       - PARLOR_AUTH
       - PARLOR_SIGNUP
+      - PARLOR_SIGNUP_MIN_AGE
       - PARLOR_ADAPTERS
       - PARLOR_WEB_HOSTS
       - PARLOR_WEB_URL

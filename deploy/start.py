@@ -35,6 +35,9 @@ Environment (all optional):
     PARLOR_SIGNUP      sign-up method until the admin panel sets one: none, password, or email (a
                        password mailed to the player; with sign-in password); by default the sign-in
                        method's own (none, password)
+    PARLOR_SIGNUP_MIN_AGE  signup.min_age until the admin menus or the settings file set it: the age a new
+                       player confirms at sign-up, 13, 16 or 18 (0: none). The core reads it from the
+                       environment it inherits. Another value is ignored, and the log says so
     PARLOR_ADAPTERS    frontends until the admin panel sets them, e.g. web,telnet,admin (all installed)
     PARLOR_FRONTEND_HOST  the address the core's extension channel (6590) listens on in the container:
                        127.0.0.1 (the default), or 0.0.0.0 so that Docker can publish it for server
