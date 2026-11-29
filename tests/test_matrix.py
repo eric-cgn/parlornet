@@ -356,17 +356,32 @@ class TelnetFE:
         return c.vt.lines()[21]
 
     def select(self, c, *needles):
-        """The full-screen lobby: reload, then the arrow keys down the rows until the sentence line says it."""
-        c.send("/list\r")
-        self.settle(c)
-        c.send(HOME)
-        self.settle(c)
-        for _ in range(40):
-            if all(n in self.hint(c) for n in needles):
-                return
-            c.send(self.down)
-            self.settle(c, 0.04)
+        """The full-screen lobby: reload, then the arrow keys down the rows until the sentence line says it. Each
+        key waits for the sentence line to change before the next one, so a slow server (a loaded machine) never
+        has a row go by unseen. A pass that reaches the last row without finding it reloads and looks again."""
+        for _ in range(3):
+            c.send("/list\r")
+            self.settle(c)
+            c.send(HOME)
+            self.settle(c)
+            for _ in range(40):
+                if all(n in self.hint(c) for n in needles):
+                    return
+                if not self.hint_changes(c, self.hint(c)):
+                    break                   # the last row
         raise AssertionError("no menu row %r:\n%s" % (needles, self.dump(c)))
+
+    def hint_changes(self, c, was):
+        """Presses the down key, then waits up to two seconds for the sentence line to show another row. -> False
+        if it never does."""
+        c.send(self.down)
+        end = time.time() + 2
+        while self.hint(c) == was:
+            if c.closed or time.time() > end:
+                return False
+            c.pump()
+        self.settle(c, 0.02)
+        return True
 
     def mark(self, c):
         c.mark = len(c.raw)
@@ -499,14 +514,27 @@ class TelnetFE:
         c = p.c
         self.mark(c)
         c.send(self.cmd + "redraw\r")       # the screen catches up first, as a player's would
-        tiles = p.view(tid)[1]["tiles"] if key.startswith("gridwords/") else None
+        view = p.view(tid)[1]
+        tiles = view["tiles"] if key.startswith("gridwords/") else None
         c.send(self.cmd + typed(key, tok, tiles) + "\r")
         if tok == "PASS":                   # passing asks first
             c.send("y" if self.full else "y\r")
         elif tok == "END" and key.startswith("rummytile/"):     # ending a turn that won't count asks first
-            self.settle(c)
+            self.confirm_end(p, tid, view["seq"])
+
+    def confirm_end(self, p, tid, seq):
+        """Answers the question that ending a turn which won't count asks. A turn that counts ends with no
+        question, so this also stops once the game has moved on. It waits for one or the other, because a slow
+        server shows the question late and a fixed pause would look at the screen too soon."""
+        c = p.c
+        end = time.time() + WAIT
+        while time.time() < end:
             if "End your turn?" in (c.vt.text() if self.full else c.raw[c.mark:].decode("latin-1")):
                 c.send("y" if self.full else "y\r")
+                return
+            if p.view(tid)[1]["seq"] != seq:
+                return
+            c.pump()
 
     def snapshot(self, p):
         self.settle(p.c, 0.02)

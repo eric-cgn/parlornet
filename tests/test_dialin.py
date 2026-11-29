@@ -90,6 +90,14 @@ class Calls:
         self.fe.close()
         await asyncio.sleep(0.05)
 
+    async def until_true(self, pred, what, secs=5):
+        """Waits for something the core does after the call has ended (it charges the time when it sees the
+        connection close), instead of sleeping and hoping it is done."""
+        end = asyncio.get_running_loop().time() + secs
+        while not pred():
+            self.assertLess(asyncio.get_running_loop().time(), end, "timed out waiting for %s" % what)
+            await asyncio.sleep(0.02)
+
     async def call(self, first=b""):
         r, w = await asyncio.open_connection("127.0.0.1", self.ext.sockets[0].getsockname()[1])
         c = Line(r, w)
@@ -304,8 +312,8 @@ class Calls:
         self.clock.at += 5 * 60
         got = await c.closed()                                  # without a request
         self.assertTrue(got.endswith(b"ERR LIMIT closing: this call has had its 10 minutes\r\n"), got[-80:])
-        await asyncio.sleep(0.1)
-        self.assertGreaterEqual(self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann"), 10 * 60)
+        await self.until_true(lambda: self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann") >= 10 * 60,
+                              "the call's time to be charged")
 
     async def test_telnet_time_allowance(self):
         """A telnet call has the dial-in limits: the notices show on the screen by themselves, and ERR LIMIT
@@ -324,8 +332,7 @@ class Calls:
             self.clock.at += 60
             got = await c.closed()
         self.assertIn(b"This call has had its 10 minutes.", got)
-        await asyncio.sleep(0.1)
-        self.assertEqual(self.srv.allowance.meters, set())
+        await self.until_true(lambda: self.srv.allowance.meters == set(), "the call's meter to close")
         self.assertGreaterEqual(self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann"), 9 * 60)
 
     async def test_telnet_pool_used_up(self):
