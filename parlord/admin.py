@@ -663,8 +663,15 @@ class Admin:
         p, e = self._player(req)
         if e:
             return e
-        await self.srv.delete_player(p)
-        return {"ok": True}
+        notify = req.get("notify", False)
+        if not isinstance(notify, bool):
+            return {"ok": False, "error": "notify is true or false"}
+        mail, why = await self.srv.delete_player(p, notify)
+        print("admin: an admin deleted the account %s; %s" % (p.name, {
+            "none": "no email was sent" if not notify else "no email was sent, the account has no address",
+            "sent": "an email was sent", "failed": "an email was asked for but could not be sent"}[mail]),
+            file=sys.stderr, flush=True)
+        return dict({"ok": True, "mail": mail}, **({"mail_error": why} if why else {}))
 
     # ---- tables -----------------------------------------------------------------
     def op_tables(self, conn, req):
