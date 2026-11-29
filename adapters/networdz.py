@@ -130,8 +130,8 @@ CHAT_GAP = 0.3              # between lines in the chat (the instructions box sh
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 LOBBY_SEAT = 1              # the guest's seat on connecting, before a game (X); not 3, ParlorNet Link's
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "time", "signin", "quit", "help"]
-BEFORE_SIGNIN = ("signin", "help", "motd", "quit")
+            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "terms", "time", "signin", "quit", "help"]
+BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["/open 3 or /open 4 opens a table for more players.", "Your game starts in Networdz once everyone sits."]
 ids = itertools.count(1)
 
@@ -1076,6 +1076,8 @@ class Guest:
                     await self.say(chatcmd.help_lines(BEFORE_SIGNIN))
                 elif cmd is not None and cmd.name == "motd":
                     await self.say((await self.core.motd()) or "There is no message of the day.")
+                elif cmd is not None and cmd.name == "terms":
+                    await self.say((await self.core.text("terms")) or "There is no terms page.")
                 elif cmd is not None and cmd.name == "quit":
                     await self.do_quit(cmd)
                 else:

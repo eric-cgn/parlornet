@@ -40,14 +40,16 @@ KEY_IDLE_SECS = 90 * 86400  # the default of keys.idle_secs: a key unused this l
 KEY_LABEL_LEN = 32          # a key's label (KEY NEW label): printable ASCII, cleaned by the core
 
 
-STEP_KINDS = frozenset(("text", "secret", "yn", "info"))     # what a frontend may declare with CAN
+STEP_KINDS = frozenset(("text", "secret", "yn", "info"))     # the step kinds a frontend may declare with CAN
+MORE = "more"       # a fifth CAN word: the client reads a long text a page at a time (never assumed without CAN)
+CAN_KINDS = STEP_KINDS | {MORE}
 
 
 def step_kinds(r):
     """The kinds an ask step needs: text or secret (or yn), plus info if it has lines to show."""
     extra = r[4] if len(r) > 4 else {}
     kinds = {"yn" if extra.get("yn") else ("secret" if r[3] else "text")}
-    if extra.get("info"):
+    if extra.get("info") or extra.get("text"):
         kinds.add("info")
     return kinds
 
@@ -154,7 +156,7 @@ class Accounts:
         self.rates = {}             # (what, client address) -> recent times (rate())
         self.signups = auth.Signups(self)       # how many pending accounts at once, the address cooldown
         self.places = lambda: []    # where to sign in, for mail ("on the web at ..."): the core sets it
-        self.terms = lambda: (False, "", "")    # the terms page: (served, its address, its hash): the core sets it
+        self.terms = lambda: (False, "", "", None)  # the terms page: served, address, hash, text function: the core sets it
         from .alerts import Off
         self.alerts = Off()         # the admin alerts (parlord/alerts.py): the core gives its own
         self.analytics = Off()      # the analytics events (parlord/analytics.py): the core gives its own

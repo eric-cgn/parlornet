@@ -1000,9 +1000,11 @@ class Session:
             elif cmd.name == "signin":
                 await self.do_signin(cmd)
             elif cmd.name == "help":
-                await self.say(chatcmd.help_lines(("signin", "help", "motd", "quit")))
+                await self.say(chatcmd.help_lines(("signin", "help", "motd", "terms", "quit")))
             elif cmd.name == "motd":
                 await self.say((await self.core.motd()) or "There is no message of the day.")
+            elif cmd.name == "terms":
+                await self.say((await self.core.text("terms")) or "There is no terms page.")
             elif cmd.name == "quit":
                 await self.do_quit(cmd)
             else:
@@ -1418,7 +1420,7 @@ class Console(chatcmd.Console):
         self.s = s
         super().__init__(s.say, s.req, lambda: s.name,
                          ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables",
-                          "top", "score", "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "signin",
+                          "top", "score", "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "signin",
                           "quit", "help"],
                          kinds=list(KEYS_OF.values()), label="", new="standard",
                          notes=["Pick the game on the PC first (F8): CornerStone, Checkers or Quinte.",

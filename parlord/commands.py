@@ -39,6 +39,7 @@ The commands, in the order help lists them:
     /unignore NAME      stop ignoring NAME
     /ignored            the players you ignore
     /motd               the message of the day
+    /terms              the terms and privacy statement, as text (TXT terms)
     /time               how long you have been signed in, and the server's time (TIM)
     /signin NAME PASSWORD
                         sign in, where a console signs in through chat
@@ -106,7 +107,7 @@ The hooks a console gives Console:
                         RESIGN_SECS, or /resign TABLE yes, confirms it
 
 The defaults, from the core alone: /help, /who (WHO; with a name WHO, PFL, GAM and LST player=NAME),
-/tables (GAM, LST player=NAME clients), /top (TOP), /score (PFL), /privacy (PRV), /motd (MOTD), /time (TIM), /list (LST clients, VUE),
+/tables (GAM, LST player=NAME clients), /top (TOP), /score (PFL), /privacy (PRV), /motd (MOTD), /terms (TXT), /time (TIM), /list (LST clients, VUE),
 /invite (IVL and JON for NAME's own invitation, JON at NAME's open table, else NEW, JON and INV), /open (NEW,
 JON), /join (IVL and JON for NAME's invitation, else LST and JON), /close (LST, LVE), /accept (IVL, JON),
 /decline (IVL, UNV), /note (NOTE), /say (CHT), /uninvite (UNV), /report (RPM, RPT), /ignore, /unignore and
@@ -128,6 +129,15 @@ from .replies import (bot_waits, err_text, parse_games, parse_invites, parse_pla
 # like the message itself, so it is clear where it ends and the server's own instructions begin.
 MOTD_TOP = "========= Message of the Day =========="
 MOTD_BOTTOM = "==== End of the Message of the Day ===="
+
+
+TERMS_TOP = "========== Terms and Privacy =========="
+TERMS_BOTTOM = "====== End of Terms and Privacy ======="
+
+
+def framed_terms(lines):
+    """The terms and privacy statement between its two rules, or nothing when the server has none."""
+    return [TERMS_TOP] + list(lines) + [TERMS_BOTTOM] if lines else []
 
 
 def framed_motd(lines):
@@ -186,6 +196,7 @@ COMMANDS = [
     ("unignore", "/unignore NAME", "stop ignoring a player"),
     ("ignored", "/ignored", "the players you ignore"),
     ("motd", "/motd", "the message of the day"),
+    ("terms", "/terms", "the terms and privacy"),
     ("time", "/time", "time signed in, server time"),
     ("signin", "/signin NAME PASSWORD", "sign in"),
     ("quit", "/quit", "sign out (also /bye)"),
@@ -533,6 +544,11 @@ class Console:
         data, final = await self.req("MOTD")
         lines = [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
         await self.say(framed_motd(lines) or ["There is no message of the day."])
+
+    async def do_terms(self, cmd):
+        data, final = await self.req("TXT terms")
+        lines = [l[4:] for l in data if l.startswith("TXT")] if final.startswith("OK") else []
+        await self.say(framed_terms(lines) or ["There is no terms and privacy page."])
 
     async def do_time(self, cmd):
         """/time: TIM, as time_text says it."""
@@ -928,7 +944,7 @@ class Console:
 # The commands CMD offers, in help order. /resume and /signin belong to a frontend's own screens, and /accept
 # and /decline would answer an invitation, which a player answers in its dialog (docs/design.md).
 CORE_COMMANDS = ("list", "resign", "invite", "uninvite", "open", "join", "close", "who", "tables", "top", "score",
-                 "privacy", "note", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "quit",
+                 "privacy", "note", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit",
                  "help")
 CONFIRM = "YES"     # CMD [table] YES /kind: the confirmed form, which a dialog's Yes button sends
 

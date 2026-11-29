@@ -820,13 +820,13 @@ def hidden_fields(href):
 
 async def agreeing(agreed, core, call, *args):
     """call(*args), and when the server then asks the agreement question and the form's box was checked, the
-    answer yes (the question's words are the box's)."""
+    answer yes."""
     try:
         return await call(*args)
     except NeedAuth as ask:
         if not (agreed and ask.field == "agree"):
             raise
-        return await core.aut("agree", "y")
+        return await core.aut("agree", "yes")
 
 
 def wrap_report(text, width=70):
@@ -881,10 +881,10 @@ def signup_form(name=""):
     asks the agreement question, a checkbox with its words is under the name, and the words link to the site's
     terms page when it has one. Without the box checked no account is made."""
     ag = AGREE[0]
-    words = esc(ag.label) if ag else ""
+    words = esc(ag.box) if ag else ""
     read = (p("Read the %s first." % a(sitefiles.TERMS_URL, "terms and privacy statement"), 2)
             if ag and ag.terms and SITE[0].terms else "")
-    terms = read + p('<input type="checkbox" name="agree" value="1"%s> %s' % (
+    terms = read + p('<input type="checkbox" name="agree" value="yes"%s> %s' % (
         ident("up-agree", "Agree to make the account"), S.label("up-agree", words)), 2) if ag else ""
     return ('<form action="%s" method="post">\n<p>%s</p>\n%s</form>\n'
             % (SIGNUP_PAGE, font('%s: <input name="n" value="%s" size="12" maxlength="12"%s> '
@@ -2285,7 +2285,7 @@ class Web:
         carried on through /login.htm like a sign-in's. A taken name is told so; nothing signs in to it."""
         self.sweep_signins()
         name = (q.get("n") or [""])[0].strip()
-        agreed = (q.get("agree") or [""])[0] == "1"
+        agreed = (q.get("agree") or [""])[0] == "yes"
         if not NAME_RE.match(name):
             return await self.signup_page(req, NEW_NAME_RULE)
         if not self.make_room(req["src"]):

@@ -232,10 +232,11 @@ class NeedAuth(CoreError):
     """The server asks for a value during sign-in, sign-up or a reset (INF lines
     to show first, then ASK field label [secret] [yn] [cred] [new])."""
 
-    def __init__(self, field, label, secret, info=(), yn=False, cred=False, new=False):
+    def __init__(self, field, label, secret, info=(), yn=False, cred=False, new=False, text=()):
         super().__init__("needs %s" % label)
         self.field, self.label, self.secret = field, label, secret
         self.info, self.yn, self.cred, self.new = list(info), yn, cred, new
+        self.text = list(text)      # a long text to read first (TXT lines), sent only to a connection that pages
 
 
 class CoreClient:
@@ -342,8 +343,9 @@ class CoreClient:
         if final.startswith("ASK"):
             f = final.split()
             info = [l[4:] if l.startswith("INF ") else "" for l in data if l == "INF" or l.startswith("INF ")]
+            text = [l[4:] for l in data if l == "TXT" or l.startswith("TXT ")]
             raise NeedAuth(f[1], f[2].replace("_", " ") if len(f) > 2 else f[1], "secret" in f[3:], info,
-                           "yn" in f[3:], "cred" in f[3:], "new" in f[3:])
+                           "yn" in f[3:], "cred" in f[3:], "new" in f[3:], text)
         if not final.startswith("OK"):
             if final.startswith("ERR"):
                 raise CoreError(final[4:].split(" ", 1)[-1], (final.split() + [""])[1])
@@ -425,6 +427,11 @@ class CoreClient:
         """The message of the day as a list of lines ([] if none)."""
         data, final = await self.req("MOTD")
         return [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
+
+    async def text(self, name):
+        """A named text of the server, motd or terms (TXT name), as a list of lines ([] if it has none)."""
+        data, final = await self.req("TXT %s" % name)
+        return [l[4:] for l in data if l == "TXT" or l.startswith("TXT ")] if final.startswith("OK") else []
 
     async def aut(self, field, value):
         data, final = await self.req("AUT %s %s" % (field, value))

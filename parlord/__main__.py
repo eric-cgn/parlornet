@@ -4,7 +4,7 @@ import os
 import sys
 
 from . import frontends
-from .core import Limits, serve
+from .core import TEXT_FILE_BYTES, Limits, serve
 
 here = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser(prog="parlord", description="ParlorNet table host")
@@ -18,6 +18,8 @@ ap.add_argument("--signup", default=None, choices=["none", "password", "email"],
                 help="sign-up method (default: the sign-in method's own, none or password; email mails a password)")
 ap.add_argument("--auth-label", default=None, help="printable name of what the method asks for")
 ap.add_argument("--motd", default=None, help="file with the message of the day (the admin panel can set it)")
+ap.add_argument("--terms", default=None,
+                help="the terms and privacy page, pages/terms.htm of the site directory, which TXT terms shows as text")
 ap.add_argument("--phrases", default=None,
                 help="file with the phrases of chat.mode preset, one a line (the default list is used without it)")
 ap.add_argument("--settings-file", default=None,
@@ -52,7 +54,20 @@ Limits.rate_per_sec, Limits.rate_burst = a.rate, a.burst
 Limits.turn_min, Limits.sweep_secs = a.turn_min, a.sweep
 Limits.plugin_idle_secs = a.plugin_idle
 try:
-    motd = open(a.motd, encoding="utf-8").read() if a.motd else ""
+    def site_text(path, what):
+        """A site text file's contents, or "" when it is missing or larger than TEXT_FILE_BYTES (said in the
+        log), so a file cannot be endless."""
+        if not path or not os.path.isfile(path):
+            return ""
+        with open(path, "rb") as f:
+            data = f.read(TEXT_FILE_BYTES + 1)
+        if len(data) > TEXT_FILE_BYTES:
+            print("parlord: %s is larger than %d KB, so %s is left out" % (path, TEXT_FILE_BYTES // 1024, what),
+                  file=sys.stderr, flush=True)
+            return ""
+        return data.decode("utf-8", "replace").replace("\r\n", "\n")
+    motd = site_text(a.motd, "the message of the day") if a.motd else ""
+    terms = site_text(a.terms, "the terms text")
     extra = {}
     if a.settings_file:
         for line in open(a.settings_file, encoding="utf-8"):
@@ -62,6 +77,6 @@ try:
     asyncio.run(serve(a.host, a.port, a.plugins, a.name, a.db, a.auth, a.auth_label, admin_port=a.admin_port,
                       motd=motd, extra_settings=extra, admin_telnet=a.admin_telnet,
                       frontend_host=a.frontend_host, frontend_port=a.frontend_port, keys=a.keys,
-                      signup=a.signup, admin_host=a.admin_host, phrases_file=a.phrases))
+                      signup=a.signup, admin_host=a.admin_host, phrases_file=a.phrases, terms=terms))
 except KeyboardInterrupt:
     pass

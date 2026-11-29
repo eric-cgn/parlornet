@@ -66,8 +66,8 @@ def _motd(v):
     if any(not (" " <= c <= "~" or c == "\n") for c in v):
         raise ValueError("the message is plain ASCII text")
     lines = v.rstrip("\n").split("\n")
-    if len(lines) > 20 or len(v) > 2000:
-        raise ValueError("the message is at most 20 lines")
+    if len(v) > 32 * 1024:
+        raise ValueError("the message is at most 32 KB")
     return "\n".join(l.rstrip() for l in lines)
 
 

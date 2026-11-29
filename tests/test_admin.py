@@ -201,7 +201,8 @@ class Requests(Base):
         sess = await self.player("ann")
         out = await srv.cmd_motd(sess, [], "MOTD")
         self.assertEqual(out, ["MOTD Welcome to the club.", "MOTD", "MOTD Tables close at midnight.", "OK"])
-        self.assertFalse((await self.req("set", key="server.motd", value="\n".join("x" * 21)))["ok"])
+        self.assertFalse((await self.req("set", key="server.motd", value="x" * (32 * 1024 + 1)))["ok"])
+        self.assertTrue((await self.req("set", key="server.motd", value="\n".join("x" * 60)))["ok"])   # no line cap
         # games offered
         gam = await srv.cmd_gam(sess, [], "GAM")
         self.assertTrue(any(l.startswith("GAM reversi/1 standard") for l in gam))

@@ -52,7 +52,7 @@ from . import agreement
 YES, NO = ("y", "yes"), ("n", "no")
 
 
-def ask(field, label, secret=False, info=None, yn=False, note=None, cred=False, new=False, agree=False):
+def ask(field, label, secret=False, info=None, yn=False, note=None, cred=False, new=False, agree=False, text=()):
     """An ask step: info lines the player needs before it (a frontend that
     cannot show them is refused the step), note lines that help but are not
     needed (shown where the frontend can), whether it is yes/no, and whether a
@@ -68,6 +68,8 @@ def ask(field, label, secret=False, info=None, yn=False, note=None, cred=False, 
         extra["cred"] = True     # asks for the account's credential: a client's password field may answer
     if new:
         extra["new"] = True      # a new password: never the one a client keeps, which may not answer it
+    if text:
+        extra["text"] = list(text)   # a long text for a client that pages: TXT lines, never INF
     if agree:
         extra["agree"] = True    # the agreement question: a client that cannot show it is refused (ERR AGREE)
     return ("ask", field, label, secret, extra)
@@ -887,39 +889,60 @@ class PasswordSignIn(Part):
 
 # ---- sign-up methods: make the account and what the sign-in method needs ------------------
 
-AGREE_TRIES = 3             # answers that are neither yes nor no before the sign-up ends
+AGREE_TRIES = 3             # answers that are neither yes, show nor no before the sign-up ends
+AGREE_SHOWS = 5             # times a player may answer show (or view) to read the terms, for one question
+AGREE_SHOW = ("show", "view")
 
 
-def agree_ask(acc, pend, again=False):
-    """The agreement question, an ask step with its lines before it, or None when the server asks nothing
-    (no terms page and no signup.min_age). The dialog's step becomes "agree". again: the answer was neither
-    yes nor no, so the question is asked once more without its lines."""
+def reads_long(conn):
+    """True for a connection that reads a long text a page at a time: it sent PAG with a size (the public
+    port), or declared the word more with CAN (a server extension, which PAG is refused for)."""
+    return bool(getattr(conn, "pag", 0)) or "more" in getattr(conn, "can", ())
+
+
+def agree_ask(acc, conn, pend, text=()):
+    """The agreement question, a text ask step with its lines before it, or None when the server asks nothing
+    (no terms page and no signup.min_age). The dialog's step becomes "agree". The explanation comes with every
+    asking, so it is always the last thing shown before the question. The label offers the answer show to a
+    connection that asked for pages (PAG). text: the terms page's lines, sent ahead of the explanation as a
+    long text (TXT lines, which page) and never as INF lines."""
     ag = acc.agreement()
     if ag is None:
         return None
     pend["step"] = "agree"
-    return ask("agree", ag.label, yn=True, info=None if again else ag.lines, agree=True)
+    return ask("agree", ag.label_for(reads_long(conn)), info=ag.lines, agree=True, text=text)
 
 
 def agree_answer(acc, conn, pend, field, value):
     """The answer to the agreement question: ("yes", (time, hash of the terms)) to go on and make the account,
-    an ask step when the answer was neither yes nor no, or the refusal. Only y or yes goes on; no, or anything
-    else after AGREE_TRIES tries, ends the sign-up and makes nothing."""
+    an ask step when the answer was something else, or the refusal. Only the word yes goes on (any case, any
+    spaces around it). no, n or nothing ends the sign-up and makes nothing, and so does the third answer that
+    is none of these. show or view asks the question again after the terms page's text, when the connection
+    asked for pages and the server has the text, up to AGREE_SHOWS times and without counting as a wrong
+    answer. From a connection that does not page, show asks the question again with the explanation, which
+    has the page's address. A show past the limit, or with no text and no address to give, counts as a wrong
+    answer."""
     if field != "agree":
         conn.pending = None
         return ("err", "STATE", "not what was asked")
     v = value.strip().lower()
-    if v in YES:
+    if v == "yes":
         ag = acc.agreement()
         return ("yes", (time.time(), ag.hash if ag else ""))
-    if v in NO:
+    if v in ("", "n", "no"):
         conn.pending = None
         return ("err", "CANCELLED", agreement.text("declined"))
+    ag = acc.agreement()
+    if v in AGREE_SHOW and ag is not None and (ag.can_show or ag.address):
+        pend["shows"] = pend.get("shows", 0) + 1
+        if pend["shows"] <= AGREE_SHOWS:
+            paging = reads_long(conn) and ag.can_show
+            return agree_ask(acc, conn, pend, ag.shown() if paging else ()) or ("err", "STATE", "not what was asked")
     pend["tries"] = pend.get("tries", 0) + 1
     if pend["tries"] >= AGREE_TRIES:
         conn.pending = None
         return ("err", "AGREE", agreement.text("unanswered"))
-    return agree_ask(acc, pend, again=True) or ("err", "STATE", "not what was asked")
+    return agree_ask(acc, conn, pend) or ("err", "STATE", "not what was asked")
 
 
 class NoneSignUp(Part):
@@ -928,7 +951,7 @@ class NoneSignUp(Part):
 
     def begin(self, conn, name, given, explicit=False):
         conn.pending = {"flow": "signup", "name": name}
-        return agree_ask(self.acc, conn.pending) or self.made(conn, name)
+        return agree_ask(self.acc, conn, conn.pending) or self.made(conn, name)
 
     def made(self, conn, name, agreed=None):
         conn.pending = None
@@ -968,7 +991,7 @@ class PasswordSignUp(Part):
                 conn.pending = None
             return r
         pend["cred"] = r[1]
-        asked = agree_ask(self.acc, pend)
+        asked = agree_ask(self.acc, conn, pend)
         if asked:
             return asked
         conn.pending = None
@@ -1124,7 +1147,7 @@ class EmailSignUp(Part):
                 conn.pending = None
                 return ("err", "NAMEINUSE", "that name was just taken")
             pend["addr"] = addr
-            asked = agree_ask(self.acc, pend)
+            asked = agree_ask(self.acc, conn, pend)
             if asked:
                 return asked
             return self.send_mail(conn, name, addr)

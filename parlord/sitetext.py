@@ -19,6 +19,9 @@ every line that holds one (as it always has for a cleared {contribute}).
 """
 import re
 import sys
+import textwrap
+import unicodedata
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 NAMES = ("name", "host", "web", "play", "docs", "contribute")
@@ -26,6 +29,7 @@ NAMES = ("name", "host", "web", "play", "docs", "contribute")
 TOKEN_RE = re.compile(r"\{\{|\}\}|\{([A-Za-z][A-Za-z0-9_:/.-]{0,40})\}")
 PORT_RE = re.compile(r"^port:([A-Za-z][A-Za-z0-9/-]{0,11})\Z")
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252})\Z")
+TITLE_RE = re.compile(r"\A[ \t\n]*<title>([^<>\n]{1,60})</title>[ \t]*(?:\n|\Z)", re.I)   # a page's first line
 _logged = set()
 
 
@@ -117,3 +121,102 @@ def expand_lines(lines, vals, where, log=None):
             continue
         out.append(expand(line, vals, where, log=log))
     return out
+
+
+# ---- a page's HTML as plain text (the terms page for /terms and the agreement question's show) ---------
+
+SHAPES = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-",
+          "\u2026": "...", "\u00a0": " ", "\u2022": "-"}
+HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+SKIPPED = ("script", "style", "title", "head")
+
+
+def ascii_text(text):
+    """text with the usual typographic marks as their plain forms, and any other letter beyond ASCII without
+    its accent (a character with no plain form is left out)."""
+    text = "".join(SHAPES.get(c, c) for c in text)
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
+class _Blocks(HTMLParser):
+    """Reads a page into blocks: ("h", text) for a heading, ("p", text) for a paragraph or a loose line of
+    text, ("li", text) for a list item. Only <h1> to <h6>, <p>, <ul>, <ol>, <li>, <br> and <a href> mean
+    anything. The rest of the tags are dropped and their text stays."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.blocks, self.buf, self.kind, self.skip = [], [], "p", 0
+        self.links = []             # the open <a>'s address and where its text starts in buf
+
+    def flush(self):
+        text = "".join(self.buf).replace("\x00", "\n")
+        text = "\n".join(" ".join(part.split()) for part in text.split("\n")).strip("\n")
+        if text:
+            self.blocks.append((self.kind, text))
+        self.buf, self.kind = [], "p"
+
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIPPED:
+            self.skip += 1
+        elif tag in HEADINGS:
+            self.flush()
+            self.kind = "h"
+        elif tag in ("p", "ul", "ol"):
+            self.flush()
+        elif tag == "li":
+            self.flush()
+            self.kind = "li"
+        elif tag == "br":
+            self.buf.append("\x00")
+        elif tag == "a":
+            self.links.append(dict(attrs).get("href") or "")
+            self.links.append(len("".join(self.buf)))
+
+    def handle_endtag(self, tag):
+        if tag in SKIPPED:
+            self.skip = max(0, self.skip - 1)
+        elif tag in HEADINGS + ("p", "ul", "ol", "li"):
+            self.flush()
+        elif tag == "a" and len(self.links) >= 2:
+            start, href = self.links.pop(), self.links.pop()
+            shown = "".join(self.buf)[start:].strip()
+            if href and href != shown and href != "mailto:" + shown and not href.startswith("#"):
+                self.buf.append(" (%s)" % href)
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.buf.append(data.replace("\n", " "))
+
+
+def html_to_text(html, width=73):
+    """A page's HTML as lines of plain ASCII text of at most width characters, for a player who reads it on a
+    screen of text. A heading is a line of its own, a paragraph is wrapped, a list item starts with a dash, and
+    a link reads as its text and then its address in parentheses (a link whose text is its address says it
+    once). The blocks are one blank line apart. Every other tag is dropped, and its text stays. The result has
+    no blank line at its start or end."""
+    parser = _Blocks()
+    parser.feed(html)
+    parser.close()
+    parser.flush()
+    out = []
+    before = None
+    for kind, text in parser.blocks:
+        text = ascii_text(text)
+        if out and not (kind == before == "li"):
+            out.append("")
+        before = kind
+        first = True
+        for piece in text.split("\n"):
+            for line in textwrap.wrap(piece, width, break_on_hyphens=False,
+                                      initial_indent=("- " if first else "  ") if kind == "li" else "",
+                                      subsequent_indent="  " if kind == "li" else "") or [""]:
+                out.append(line)
+                first = False
+    return out
+
+
+def split_title(text):
+    """A page file's text -> (its title, the rest), or (None, text) when it does not start with its title as
+    <title>Its title</title>."""
+    m = TITLE_RE.match(text)
+    return (m.group(1).strip(), text[m.end():]) if m and m.group(1).strip() else (None, text)
