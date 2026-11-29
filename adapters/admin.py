@@ -1088,8 +1088,17 @@ class Admin:
         elif tag == "Delete":
             if await ui.yesno("Delete", "Delete the account %s? This cannot be undone; the name becomes free."
                               % a["name"]):
-                if await self.call("delete", name=a["name"]):
-                    await ui.msgbox("Delete", "%s is deleted." % a["name"])
+                notify = bool(a["email"]) and await ui.yesno(
+                    "Delete", "Email %s to say the account was deleted?" % a["name"])         # No unless chosen
+                r = await self.call("delete", name=a["name"], notify=notify)
+                if r:
+                    text = "%s is deleted." % a["name"]
+                    if r.get("mail") == "sent":
+                        text += " The email was sent."
+                    elif r.get("mail") == "failed":
+                        text = "%s is deleted, but the email could not be sent: %s." % (
+                            a["name"], r.get("mail_error") or "unknown error")
+                    await ui.msgbox("Delete", text)
 
     # ---- tables ------------------------------------------------------------------------------------
     async def tables(self):

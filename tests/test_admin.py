@@ -1,6 +1,8 @@
 """The admin interface (parlord/admin.py) and the admin adapter's blue-screen
 menus (adapters/admin.py): python3 -m unittest discover -s tests"""
 import asyncio
+import contextlib
+import io
 import json
 import os
 import re
@@ -392,6 +394,176 @@ class Requests(Base):
         g = Session(None)
         await srv.dispatch(g, "HELO dan")
         self.assertTrue((await srv.dispatch(g, "AUT password Dan-own-word"))[-1].startswith("ERR WRONG"))
+
+
+class DeleteNotice(Base):
+    """Deleting an account and, when the admin chose it, telling its address (docs/accounts.md, Admin panel)."""
+
+    async def with_address(self, name="bob", addr="bob@example.org"):
+        await self.admin()
+        await self.player(name)
+        self.srv.player(name).email = addr
+        self.sent = []
+        mailer = self.srv.auth.mailer
+        real = mailer.send
+
+        def send(to, subject, body):
+            self.sent.append((to, subject, body))
+            return real(to, subject, body)
+        mailer.send = send
+        return mailer
+
+    async def delete(self, **kw):
+        """The delete request and what the server wrote to its log."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            r = await self.req("delete", name="bob", **kw)
+        return r, err.getvalue()
+
+    async def test_no_flag_sends_nothing(self):
+        await self.with_address()
+        await self.player("cat")
+        self.srv.player("cat").email = "cat@example.org"
+        r, log = await self.delete()                                   # no notify: off
+        self.assertEqual((r["ok"], r["mail"]), (True, "none"))
+        self.assertEqual(log, "admin: an admin deleted the account bob; no email was sent\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            r = await self.req("delete", name="cat", notify=False)
+        self.assertEqual((r["ok"], r["mail"]), (True, "none"))
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.srv.store.email_count(0, kind="deleted")[0], 0)
+
+    async def test_yes_sends_one_mail_with_the_fixed_text(self):
+        await self.with_address()
+        r, log = await self.delete(notify=True)
+        self.assertEqual((r["ok"], r["mail"]), (True, "sent"))
+        self.assertNotIn("mail_error", r)
+        self.assertIsNone(self.srv.player("bob"))
+        self.assertEqual(self.sent, [(
+            "bob@example.org", "ParlorNet: your account was deleted",
+            "The account bob on the ParlorNet server test was deleted. Its games and profile were deleted as "
+            "well.\n\nIf you did not expect this, contact the operator of the server.\n")])
+        # its own kind: the sign-up and recovery budgets stay as they were
+        st = self.srv.store
+        self.assertEqual(st.email_count(0, kind="deleted")[0], 1)
+        self.assertEqual(st.email_count(0, kind=("signup", "recovery", "recovery-own"))[0], 0)
+        self.assertEqual(st.email_count(0, addr="bob@example.org", kind="deleted")[0], 1)
+
+    async def test_the_mail_gives_the_terms_page_when_there_is_one(self):
+        await self.with_address()
+        self.srv.settings["web.public_url"] = "https://games.example.org"
+        ext = Session(FakeWriter(("127.0.0.1", 1)))
+        ext.frontend = "web"
+        self.assertEqual(await self.srv.dispatch(ext, "TRM"), ["OK"])
+        await self.delete(notify=True)
+        body = self.sent[0][2]
+        self.assertIn("The terms and privacy page of the server is at https://games.example.org/terms.htm.", body)
+        for word in ("password", "key", "secret"):
+            self.assertNotIn(word, body.lower())
+
+    async def test_the_log_says_so_and_never_gives_the_address(self):
+        await self.with_address()
+        r, log = await self.delete(notify=True)
+        self.assertEqual(log, "admin: an admin deleted the account bob; an email was sent\n")
+        self.assertNotIn("example.org", log)
+
+    async def test_an_account_without_an_address_gets_no_mail(self):
+        await self.with_address(addr="")
+        r, log = await self.delete(notify=True)
+        self.assertEqual((r["ok"], r["mail"]), (True, "none"))
+        self.assertEqual(self.sent, [])
+        self.assertIn("the account has no address", log)
+
+    async def test_a_failed_mail_leaves_the_account_deleted(self):
+        mailer = await self.with_address()
+
+        def fail(to, subject, body):
+            mailer.error = "the relay is down"
+            return False
+        mailer.send = fail
+        r, log = await self.delete(notify=True)
+        self.assertEqual((r["ok"], r["mail"], r["mail_error"]), (True, "failed", "the relay is down"))
+        self.assertIsNone(self.srv.player("bob"))
+        self.assertNotIn("bob", [x[0] for x in self.srv.store.load_players()])
+        self.assertEqual(log, "admin: an admin deleted the account bob; an email was asked for but could not be "
+                              "sent\n")
+
+    async def test_a_blocked_address_is_not_mailed(self):
+        await self.with_address()
+        self.srv.store.block_email("bob@example.org", "bounced")
+        r, _ = await self.delete(notify=True)
+        self.assertEqual((r["ok"], r["mail"]), (True, "failed"))
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(self.srv.player("bob"))
+
+    async def test_notify_must_be_true_or_false(self):
+        await self.with_address()
+        r, _ = await self.delete(notify="yes")
+        self.assertFalse(r["ok"])
+        self.assertIsNotNone(self.srv.player("bob"))
+        self.assertEqual(self.sent, [])
+
+    async def test_the_menu_asks_only_when_there_is_an_address(self):
+        """After the confirmation the Accounts screen asks "Email NAME to say the account was deleted?", with No
+        as the default, only for an account with an address; its answer is the request's notify."""
+        await self.with_address()
+        await self.player("dot")                          # no address
+        outer = self
+
+        class Core:
+            async def req(self, op, **kw):
+                outer.asked.append((op, kw))
+                return await outer.adm.dispatch(outer.conn, dict(kw, op=op))
+
+        class UI:
+            backtitle = ""
+
+            async def menu(self, title, text, items, sel=0):
+                return "Delete"
+
+            async def yesno(self, title, text, default_yes=False):
+                outer.questions.append((text, default_yes))
+                return outer.answers.pop(0)
+
+            async def msgbox(self, title, text, *a):
+                outer.shown.append(text)
+                return 0
+
+        async def run(name, answers):
+            self.asked, self.questions, self.shown, self.answers = [], [], [], answers
+            await A.Admin(UI(), Core()).account(next(a for a in (await self.req("accounts"))["accounts"]
+                                                     if a["name"] == name))
+        await run("dot", [True])                           # the confirmation only
+        self.assertEqual(len(self.questions), 1)
+        self.assertEqual(self.asked[-1], ("delete", {"name": "dot", "notify": False}))
+        self.assertEqual(self.asked[0][0], "get")
+        self.assertEqual(self.shown[-1], "dot is deleted.")
+        await run("bob", [True, False])                    # confirm, then No
+        self.assertEqual(self.questions[1], ("Email bob to say the account was deleted?", False))
+        self.assertEqual(self.asked[-1], ("delete", {"name": "bob", "notify": False}))
+        self.assertEqual(self.sent, [])
+        await self.player("bob")
+        self.srv.player("bob").email = "bob@example.org"
+        await run("bob", [True, True])                     # confirm, then Yes
+        self.assertEqual(self.asked[-1], ("delete", {"name": "bob", "notify": True}))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.shown[-1], "bob is deleted. The email was sent.")
+        mailer = self.srv.auth.mailer
+        await self.player("bob")
+        self.srv.player("bob").email = "bob@example.org"
+
+        def fail(to, subject, body):
+            mailer.error = "the relay is down"
+            return False
+        mailer.send = fail
+        await run("bob", [True, True])
+        self.assertEqual(self.shown[-1], "bob is deleted, but the email could not be sent: the relay is down.")
+        await self.player("bob")
+        await run("bob", [False])                          # not confirmed: no second question, no request
+        self.assertEqual(len(self.questions), 1)
+        self.assertNotIn("delete", [op for op, _ in self.asked])
+        self.assertIsNotNone(self.srv.player("bob"))
 
 
 class Catalog(unittest.TestCase):
