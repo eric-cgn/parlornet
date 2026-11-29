@@ -47,7 +47,7 @@ import threading
 import time
 from email.message import EmailMessage
 
-from . import agreement
+from . import agreement, invitemail
 
 YES, NO = ("y", "yes"), ("n", "no")
 
@@ -96,6 +96,8 @@ EMAIL_LIMITS = {
     "recovery_per_day": (60, 200, "recovery asked by strangers, server-wide in a day"),
     "own_recovery_per_hour": (20, 200, "owners' own recovery, server-wide in an hour"),
     "own_recovery_per_day": (60, 200, "owners' own recovery, server-wide in a day"),
+    "total_per_day": (100, 10000, "all mail, server-wide in a day: what your relay allows (invitation mail uses "
+                                  "only part of it)"),
 }
 # Sign-up limits (docs/accounts.md, Sign-up limits): setting -> (default, least, most, what it is).
 SIGNUP_LIMITS = {
@@ -556,14 +558,17 @@ class MailOut:
                 return self.server_recovery_caps(st, now, L, own=True)
         # Recovery to an address on file counts only recovery mail to it, so sign-ups naming that
         # address (each sends its owner a notice) cannot use up its owner's recovery.
+        # Invitation mail is left out of what counts to an address here, so that it cannot hold up the
+        # address's own sign-up or recovery mail (it has caps of its own, invite_caps).
         ak = "recovery" if kind == "recovery" else None
-        n, last = st.email_count(now - 3600, addr=addr, kind=ak)
+        skip = None if ak else (invitemail.KIND,)
+        n, last = st.email_count(now - 3600, addr=addr, kind=ak, skip=skip)
         if now - last < 60:
             return ("err", "BUSY", "wait=%d An email just went to this address; try again in a minute"
                     % (60 - (now - last) + 1))
         if n >= L("per_address_hour"):
             return ("err", "BUSY", "wait=3600 Too many emails to this address; try again in an hour")
-        if st.email_count(now - 86400, addr=addr, kind=ak)[0] >= L("per_address_day"):
+        if st.email_count(now - 86400, addr=addr, kind=ak, skip=skip)[0] >= L("per_address_day"):
             return ("err", "BUSY", "wait=86400 Too many emails to this address today; try again tomorrow")
         shared = ("signup", "recovery", "admin")        # not the owners' own recovery mail
         # (recovery: no hourly cap per name; each asking address has its own two a day, so one
@@ -703,6 +708,66 @@ class MailOut:
         if terms_url:
             lines.append("The terms and privacy page of the server is at %s." % terms_url)
         return DELETED_SUBJECT, "\n".join(lines) + "\n"
+
+    def invite_caps(self, name, addr, inviter):
+        """None if an invitation mail to this player (name, at addr) about this inviter may go out now, else why
+        not, as a short phrase. The caps are in docs/accounts.md, Invitation mail. A cap only stops the mail, and
+        the invitation itself works. Every one of them is counted in the mail log (kind invite), so a restart
+        does not reset them, and invitation mail is the first to stop when the day's mail runs low."""
+        st, now = self.acc.store, time.time()
+        S = self.acc.settings
+        self.read_blocked_file()
+        if S.get("email.paused") == "1":
+            return "email is paused"
+        if st.email_blocked(addr):
+            return "the address is on the blocked list"
+        day = now - 86400
+        if st.email_count(day, addr=addr, kind=invitemail.KIND)[0] >= invitemail.per_day(S):
+            return "this player had their mails for the day"
+        if st.email_count(now - invitemail.PER_INVITER_SECS, addr=addr, kind=invitemail.KIND,
+                          inviter=inviter)[0] >= 1:
+            return "this player had a mail about this inviter in the last day"
+        since = self.since(now, 86400)
+        if st.email_count(since, kind=invitemail.KIND)[0] >= invitemail.total_per_day(S):
+            return "the server's invitation mail for the day is used up"
+        if st.email_count(since)[0] >= int(self.lim("total_per_day") * invitemail.BUDGET_SHARE):
+            return "the day's mail is running low, and sign-up and password mail come first"
+        return None
+
+    def invite(self, name, addr, inviter, game, web=""):
+        """The mail that tells a player someone invited them to a table, to the address on their account. It is
+        one fixed text (invite_text), and the caps are invite_caps. Counted in the mail log under its own kind,
+        invite, with the inviter's name. Returns None if it was sent, else why not."""
+        why = self.invite_caps(name, addr, inviter)
+        if why:
+            return why
+        self.acc.store.email_sent(addr, name, False, invitemail.KIND, inviter=inviter)
+        subject, body = self.invite_text(inviter, game, web)
+        if self.mailer.send(addr, subject, body):
+            return None
+        why = self.mailer.error or "unknown error"
+        if getattr(self.mailer, "permanent", False):
+            self.acc.store.block_email(addr, "refused by the mail server")
+        self.acc.alerts.event("mail.failed", "An invitation mail could not be sent: %s." % why,
+                              "mail could not be sent", invitemail.KIND)
+        return why
+
+    def invite_text(self, inviter, game, web=""):
+        """(subject, body) of the invitation mail. Nobody can add words to it: it holds the inviter's name (letters,
+        digits, - and _, at most 12), the game's name, the server's name and its web address, and nothing from the
+        table, such as chat or a note. It has no password or key. web: the web address of the server ("" when it
+        has none), where the player signs in and finds their profile settings."""
+        lines = ["%s invited you to a game of %s on the ParlorNet server %s." % (inviter, game, self.issuer), ""]
+        if web:
+            web = web if web.endswith("/") else web + "/"
+            lines += ["To answer the invitation, sign in at %s. It stays open for up to an hour." % web, "",
+                      "To stop these mails, open the profile settings page at %sprofile.htm and clear the "
+                      "box about email, or type /privacy mail off at a console." % web]
+        else:
+            lines += ["To answer the invitation, sign in to the server. It stays open for up to an hour.", "",
+                      "To stop these mails, type /privacy mail off at a console, or clear the box about email "
+                      "on the profile settings page of the server's web site."]
+        return "ParlorNet: %s invited you to play %s" % (inviter, game), "\n".join(lines) + "\n"
 
     def held(self, conn, name, addr):
         """A sign-up whose address had its one sign-up email within the cooldown: no mail, but the same

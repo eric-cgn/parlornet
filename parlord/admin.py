@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import agreement, alerts, allowance, analytics, auth, phrases
+from . import agreement, alerts, allowance, analytics, auth, invitemail, phrases
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -245,6 +245,7 @@ SETTINGS.update({k: _signup_limit(k) for k in auth.SIGNUP_LIMITS})
 SETTINGS.update({k: _gateways if k == allowance.GATEWAYS else _mins for k in allowance.setting_keys()})
 SETTINGS.update(alerts.CHECKS)
 SETTINGS.update(analytics.CHECKS)
+SETTINGS.update(invitemail.CHECKS)
 SECRET = ("email.smtp_password", analytics.INTAKE_KEY)
 
 
@@ -462,6 +463,9 @@ class Admin:
                               "auth.signup": self.srv.auth.signup.name,
                               "auth.label": self.srv.auth.label,
                               agreement.KEY: str(agreement.min_age(self.srv.settings)),
+                              invitemail.MAIL: "on" if self.srv.invites_mail_on() else "off",
+                              invitemail.PER_DAY: str(invitemail.per_day(self.srv.settings)),
+                              invitemail.TOTAL_PER_DAY: str(invitemail.total_per_day(self.srv.settings)),
                               "email.transport": auth.transport(self.srv.settings)},
                 "limits": {k: [int(self.srv.settings.get("email.limit." + k, d)), d, top, label]
                            for k, (d, top, label) in auth.EMAIL_LIMITS.items()},

@@ -1489,6 +1489,12 @@ def profile_page(link, pref, privacy, note=""):
                    "Your score, counts, rank and turns are left out of the leaderboard and the activity list, "
                    "and your profile shows only your name and preferred machine. The players at a table with "
                    "you still see you and your moves there.") +
+            (option("mi", "mail.invites", "Email me when someone invites me to a table",
+                    "Email me when someone invites me to a table",
+                    "The email goes to the address on your account, and only while you are not online. It names "
+                    "the player and the game, and it holds nothing they typed. The server limits how many "
+                    "you get in a day.")
+             if "mail.invites" in privacy else "") +
             '<p><input type="submit" value="Save"></p>\n</form>\n' +
             p(a(link(PLAYER_PAGE), "Your profile") + " | " + a(link("/lobby.htm"), "Back to the lobby")))
     return respond(200, page("Your profile settings", body, nav=signed_in_nav(link), compact=True,
@@ -2456,8 +2462,9 @@ class Web:
             note = ""
             if arg("save") == "1":
                 _, final = await core.req(("PFL SET PREF %s" % claim_text(arg("m"))).rstrip())
-                for key, field in (("invites.known", "ik"), ("stats.hidden", "sh")):
-                    if final.startswith("OK"):
+                offered, _ = await core.req("PRV")           # the options this server has: mail.invites may not be
+                for key, field in (("invites.known", "ik"), ("stats.hidden", "sh"), ("mail.invites", "mi")):
+                    if final.startswith("OK") and key in parse_privacy(offered):
                         _, final = await core.req("PRV SET %s %s" % (key, "on" if arg(field) == "1" else "off"))
                 note = "Saved." if final.startswith("OK") else "The server did not keep that; try again."
             pdata, _ = await core.req("PFL")

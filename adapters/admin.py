@@ -805,6 +805,8 @@ class Admin:
                           ("Sign-up limits", "%d pending at most, each for 24 hours; one email per address in %s"
                            % tuple(f(g["signup_limits"][k][0]) for f, k in (
                                (int, "signup.max_pending"), (period, "signup.address_cooldown")))),
+                          ("Invitation mail", "%s; %s a day to a player, %s a day in all" % (
+                              e["invites.mail"], e["invites.mail_per_day"], e["invites.mail_total_per_day"])),
                           ("Sending", ("paused" if st["paused"] else "on") +
                            ("; new addresses held after bounces" if st["new_held"] else "") +
                            ("; to the log" if log else "")),
@@ -859,6 +861,8 @@ class Admin:
                 await self.limits()
             elif tag == "Sign-up limits":
                 await self.signup_limits()
+            elif tag == "Invitation mail":
+                await self.invite_mail()
             elif tag == "Sending":
                 st = (await self.core.req("email"))["email"]
                 if st["paused"] or st["new_held"]:
@@ -935,6 +939,41 @@ class Admin:
             v = await ui.inputbox(tag, text, init, maxlen=10)
             if v is not None:
                 await self.set(key, v.strip())
+
+    async def invite_mail(self):
+        """The Invitation mail screen: whether the server mails a player who is invited to a table, and the caps
+        (docs/accounts.md, Invitation mail)."""
+        ui, sel = self.ui, 0
+        while True:
+            g = await self.get()
+            if not g:
+                return
+            e = g["effective"]
+            items = [("Mail", e["invites.mail"]),
+                     ("Per player", "%s a day" % e["invites.mail_per_day"]),
+                     ("In all", "%s a day" % e["invites.mail_total_per_day"])]
+            tag = await ui.menu("Invitation mail", "Players with an address are mailed when someone invites them "
+                                "to a table and they are not online. Each player can turn it off for themselves.",
+                                items, sel)
+            if tag is None:
+                return
+            sel = [t for t, _ in items].index(tag)
+            if tag == "Mail":
+                v = await ui.radiolist("Mail", "Whether the server mails invitations. Off, nobody is mailed. A "
+                                       "player's own choice only matters while this is on.",
+                                       [("on", "on"), ("off", "off")], e["invites.mail"])
+                if v is not None:
+                    await self.set("invites.mail", v)
+            else:
+                key, text = {"Per player": ("invites.mail_per_day", "The most invitation mails one player gets in "
+                                            "a day, from every inviter together. A whole number from 1 to 20; 0 "
+                                            "or empty for the default, 3."),
+                             "In all": ("invites.mail_total_per_day", "The most invitation mails the server sends "
+                                        "in a day. A whole number from 1 to 1000; 0 or empty for the default, "
+                                        "30.")}[tag]
+                v = await ui.inputbox(tag, text, e[key], maxlen=4)
+                if v is not None:
+                    await self.set(key, v.strip())
 
     # ---- games and adapters ----------------------------------------------------------------
     # The settings that are a whole number (parlord/core.py, SETTING_LIMITS): menu item, setting, default, the

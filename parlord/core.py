@@ -15,7 +15,8 @@ import sys
 import time
 import zlib
 
-from . import DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, frontends, native, phrases, sitetext
+from . import (DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, frontends, invitemail, native, phrases,
+               sitetext)
 from .accounts import CAN_KINDS, KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
 from .store import MET_MAX, Store
 
@@ -56,6 +57,8 @@ UNINVITE_WHY = ("declined", "withdrawn", "expired", "started", "left")
 # The privacy options a player turns on for themselves (PRV; docs/accounts.md, Privacy options): the name of each, in
 # the order PRV lists them, and what turning it on does. Off for every player until they turn it on.
 PRIVACY_OPTIONS = ("invites.known", "stats.hidden")
+# The option for mail about invitations (invitemail.OPTION) is offered too, but only while the server mails
+# invitations (invites.mail). Unlike the others it is on until the player turns it off, and PRV lists it last.
 # The requests that are the player's own activity (docs/accounts.md, Who is online): what a player does.
 # Looking (LST, IVL, WHO, VUE, SIN, WAT, SEE, GAM, GEO, MOTD, TXT, TIM, PRF GET and LST) is what frontends also do on their
 # own, every few seconds, so it never counts; a frontend reports the commands a player types that need no
@@ -905,6 +908,8 @@ class Server:
             t.vis, t.owner = d["vis"] or "public", d["owner"] or ""
             t.gone = set(d.get("gone") or [])
             t.invites = self.store.load_invites(t.id)
+            for inv in t.invites.values():
+                inv["looked"] = True        # not mailed again after a restart (mail_invites)
             t.events = self.store.load_events(t.id, Limits.event_keep)
             t.speakers = self.store.load_speakers(t.id, Limits.event_keep)
             t.notes = self.store.load_notes(t.id)
@@ -987,6 +992,61 @@ class Server:
                     self.drop_invite(t, key, "declined")
             self.save(t)
             t.cond.notify_all()
+
+    def invites_mail_on(self):
+        """Whether this server mails invitations (invites.mail; docs/accounts.md, Invitation mail)."""
+        return invitemail.enabled(self.settings)
+
+    def invite_mail_wanted(self, p):
+        """Whether this player gets mail about invitations: the server mails them (invites.mail) and the player
+        has not turned mail.invites off."""
+        return self.invites_mail_on() and self.privacy_choice(p.name, invitemail.OPTION)
+
+    def privacy_options(self):
+        """The options PRV lists and sets: the privacy options, and the mail option while the server mails
+        invitations."""
+        return PRIVACY_OPTIONS + ((invitemail.OPTION,) if self.invites_mail_on() else ())
+
+    def invite_mail_due(self, t, key, inv, now):
+        """The player the invitation's mail goes to, or None when none goes. This is the one place that says
+        so: the invitation is real and stored (the invited player is not turned away by invite_refusal, and the
+        inviter is not muted), the invited player has an address on the account and has not turned the mail
+        off, is not a bot, and is neither signed in nor active now, so that they would see the invitation
+        live."""
+        p, inviter = self.players.get(key), self.players.get(inv["from"].lower())
+        if p is None or bots.is_bot(p) or not p.email or p.pending or p.suspended or not self.invite_mail_wanted(p):
+            return None
+        if inviter is None or inviter.muted or self.invite_refusal(p, inv["from"]) is not None:
+            return None
+        return None if self.online(p, now) else p
+
+    async def mail_invites(self, now):
+        """Mail the players who were invited to a table since the last sweep (docs/accounts.md, Invitation
+        mail). It runs in the sweep, never in INV, so the request stays fast, and each invitation is looked at
+        once, at the first sweep after it was made: one that was withdrawn, declined or ended by then sends
+        nothing, and neither does one to a player who is online, and a renewal (INV again) is a new invitation.
+        Invitations from before a restart, and from while the server did not mail, are not looked at. A cap
+        (MailOut.invite_caps) only stops the mail."""
+        on = self.invites_mail_on()
+        due = []
+        for t in self.tables.values():
+            if t.status != "open":
+                continue
+            for key, inv in t.invites.items():
+                if inv.get("looked"):
+                    continue
+                inv["looked"] = True
+                p = self.invite_mail_due(t, key, inv, now) if on else None
+                if p is not None:
+                    due.append((t, key, inv, p))
+        for t, key, inv, p in due:
+            if t.invites.get(key) is not inv or t.status != "open":      # ended while the mails before it went
+                continue
+            web = self.site_values().get("web", "")
+            why = await asyncio.to_thread(self.auth.mail.invite, p.name, p.email, inv["from"],
+                                          t.plugin.info["name"], web)
+            if why:
+                print("invitation mail: none sent to a player, because %s" % why, file=sys.stderr, flush=True)
 
     def add_note(self, t, who, text):
         """A note on a table: who is the player who wrote it, or "" for the core. At Limits.notes the core's
@@ -1290,6 +1350,7 @@ class Server:
                         self.save(t)
                         t.cond.notify_all()
         await self.stop_idle_plugins()
+        await self.mail_invites(now)
         await self.alerts.sweep()
 
     async def leave_game(self, t, seat, why):
@@ -3311,21 +3372,31 @@ class Server:
 
     # ---- privacy options (PRV) ---------------------------------------------------------------------------
     async def cmd_prv(self, sess, args, line):
-        """PRV: the signed-in player's privacy options, one PRV key on|off line each (PRIVACY_OPTIONS), then OK.
-        PRV SET key on|off turns one on or off. Every option is off until the player turns it on. There is
-        no way to read or change another player's."""
+        """PRV: the signed-in player's options, one PRV key on|off line each (privacy_options), then OK.
+        PRV SET key on|off turns one on or off. The privacy options are off until the player turns them on,
+        and mail.invites, offered while the server mails invitations, is on until the player turns it off.
+        There is no way to read or change another player's."""
         who = sess.player.name
+        options = self.privacy_options()
         if not args:
-            return ["PRV %s %s" % (k, "on" if self.store.choice(who, k) else "off") for k in PRIVACY_OPTIONS] + [ok()]
+            return ["PRV %s %s" % (k, "on" if self.privacy_choice(who, k) else "off") for k in options] + [ok()]
         if args[0].upper() != "SET" or len(args) != 3:
             return [err("SYNTAX", "PRV or PRV SET key on|off")]
         key, value = args[1].lower(), args[2].lower()
-        if key not in PRIVACY_OPTIONS:
-            return [err("BADKEY", "the options are %s" % ", ".join(PRIVACY_OPTIONS))]
+        if key not in options:
+            return [err("BADKEY", "the options are %s" % ", ".join(options))]
         if value not in ("on", "off"):
             return [err("BADVALUE", "a value is on or off")]
-        self.store.set_choice(who, key, value == "on")
+        self.store.set_choice(who, key, value == "on", self.privacy_default(key))
         return [ok()]
+
+    @staticmethod
+    def privacy_default(key):
+        """What an option is for a player who never chose: off, except mail.invites."""
+        return invitemail.OPTION_DEFAULT if key == invitemail.OPTION else False
+
+    def privacy_choice(self, who, key):
+        return self.store.choice(who, key, self.privacy_default(key))
 
     # ---- a little data per extension and player (PRF) ------------------------------------
     @staticmethod
