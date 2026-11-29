@@ -18,12 +18,15 @@ sends TRM with each declaration, followed by a short hash of the page's text (si
 keeps with each account that agrees to the page. The core then lists the page's address (PRL's TRM line) and stops reporting the
 page as missing.
 
+Starting the declaration starts the extension's analytics reporting too (adapters/report.py).
+
 port is the port players connect to: --public-port when the extension listens on another one (a container
 port published under another number, as Outland's 4000 is published as 6506), else --port.
 """
 import asyncio
 import ssl
 
+from . import report
 from .common import CoreClient, CoreError
 
 EVERY = 300         # seconds between declarations: well under the core's idle limit (Limits.idle_secs, 900)
@@ -77,7 +80,9 @@ async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry
 
 def start(args, protocol, key_file=None, terms=False):
     """Start declaring protocol (key, name, description) for an extension with these arguments (--port,
-    --public-port, --core). terms: it also serves the terms and privacy page. Returns the task."""
+    --public-port, --core). terms: it also serves the terms and privacy page. It also starts the extension's
+    reporting of analytics events (adapters/report.py). Returns the task."""
+    report.start(args, key_file)
     key, name, desc = protocol
     port = getattr(args, "public_port", None) or args.port
     t = asyncio.ensure_future(keep_declared(args.core_host, args.core_port, [(key, port, name, desc)], key_file,

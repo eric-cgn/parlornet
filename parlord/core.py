@@ -14,7 +14,7 @@ import sys
 import time
 import zlib
 
-from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, phrases, sitetext
+from . import DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, frontends, native, phrases, sitetext
 from .accounts import KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
 from .store import Store
 
@@ -27,7 +27,7 @@ PREF_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")   # and at most Limits.pref_key_l
 NATIVE_NS = ":native"     # the public port's namespace for PRF: never an extension's key name (no colon there)
 PREF_SHARED = {"play": "web"}  # extensions whose PRF data is kept under another's name (pref_ns)
 SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT", "SES", "CAN", "SRC", "BYE", "MOTD", "GAM", "GEO",  # before signing in
-                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM", "CHL")
+                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM", "CHL", "ANL")
 # The dial-in extension (adapters/dialin.py): the key name of the one server extension that may say what a call
 # is with DIA (docs/protocol.md, Dial-in gateways), and the call's text fields that DIA takes from it.
 DIALIN_EXTENSION = "dialin"
@@ -422,6 +422,8 @@ class Table:
         self.steps = (-1, [])    # (seat, events) of a staged turn not yet ended, for its turn record (TRN)
         self.clients = {}        # seat -> (program, machine) its player said they play with (CLI; CLIENT events)
         self.speakers = {}       # event number -> the lower-case name of whoever said a CHT line, for ignoring
+        self.started_at = None   # when the game began, and how many turns have been played since (analytics only;
+        self.turn_count = 0      # kept in memory, so a table that was running at a restart counts from there)
 
     def seat_of(self, name):
         return self.seats.index(name) if name in self.seats else -1
@@ -492,6 +494,7 @@ class Session:
         self.signed_in = None             # when it signed in (TIM counts from here)
         self.signed_out = self.opened     # when it was last not signed in (the sign-in limit counts from here)
         self.closing = False
+        self.reader = None                # its stream, for a request that carries a body (ANL)
         # Paged replies (PAG; docs/protocol.md, Paged replies), on the public port only: the most bytes a page may
         # hold (0: no paging), and the rest of a reply that waits for the client's CNT (None: nothing waits).
         self.pag = 0
@@ -558,9 +561,12 @@ class Server:
         self.allowance = allowance.Allowance(self.settings, self.store)
         self.allowance_month = None       # the month the allowance last forgot old months in
         self.phrases = phrases.DEFAULT    # the preset phrases (chat.mode preset); the site's phrases.txt replaces them
+        self.presence_at = 0.0            # when analytics last got a presence sample
         self.reports_swept = 0.0          # when the reports past reports.keep_days were last forgotten
         self.alerts = alerts.Alerts(self)       # the admin alerts and the daily summary (docs/alerts.md)
         self.accounts.alerts = self.alerts
+        self.analytics = analytics.Hub(self)    # the events for the analytics extension (docs/analytics.md)
+        self.accounts.analytics = self.analytics
 
     # ---- settings and sign-in -----------------------------------------------
     # Every setting the admin panel changes (parlord/admin.py) takes effect at
@@ -960,6 +966,8 @@ class Server:
         if text.startswith("END ") and text != "END abandoned":
             self.score_game(t, text.split()[1:], tied)
             self.alerts.game("%s/%d" % (t.type, t.ver), 1)
+        if text.startswith("END"):
+            self.game_ended(t, text.split()[1:])
         if text.startswith("TURN "):
             t.turn_seat = int(text.split()[1])
             t.deadline = time.time() + t.turn_secs
@@ -969,6 +977,36 @@ class Server:
             t.status = "done"
             t.turn_seat = -1
             t.deadline = 0.0
+
+    def presence(self):
+        """One analytics sample of who is here: players signed in now (bots not counted), tables in play, and how many
+        players are signed in through each way in (ext_NAME, "native" for the public port). A player signed in
+        through two ways counts in each. Counts only."""
+        total, ways = 0, {}
+        for key, p in list(self.players.items()):
+            if bots.is_bot(p) or not self.signed_in(p):
+                continue
+            total += 1
+            for way in {r.frontend or "native" for r in self.accounts.by_player.get(key, ())} or {"native"}:
+                way = "ext_" + "".join(c if c.isalnum() else "_" for c in way.lower())[:16]
+                ways[way] = ways.get(way, 0) + 1
+        playing = sum(1 for t in self.tables.values() if t.status == "playing")
+        self.analytics.report("presence", players=total, tables=playing, **dict(sorted(ways.items())[:analytics.PROPS_MOST - 2]))
+
+    def has_bot(self, t):
+        """True when a bot sits at the table."""
+        return any(s and bots.is_bot(self.players.get(s.lower())) for s in t.seats)
+
+    OUTCOMES = {"win": "won", "draw": "draw", "resign": "resigned", "timeout": "resigned"}
+
+    def game_ended(self, t, end):
+        """The analytics event for a game that ended (END end): game.finished, with how it came out (won, draw,
+        resigned, which includes running out of time, or abandoned), the turns played, the minutes it lasted and
+        whether a bot sat at the table. No name is in it."""
+        minutes = round((time.time() - t.started_at) / 60) if t.started_at else None
+        self.analytics.report("game.finished", game=t.type, players=len(t.seats), turns=t.turn_count,
+                              outcome="abandoned" if end == ["abandoned"] else self.OUTCOMES.get(end[0] if end else "", "won"),
+                              minutes=minutes, vs_bot=self.has_bot(t))
 
     def clients_visible(self, sess, t):
         """May this connection see what a table's players play with (CLIENT events, VUE C, LST clients)? At a
@@ -1146,6 +1184,9 @@ class Server:
     async def sweep(self):
         now = time.time()
         self.accounts.sweep()
+        if now - self.presence_at >= analytics.PRESENCE_SECS:
+            self.presence_at = now
+            self.presence()
         if now - self.reports_swept >= 3600:
             self.reports_swept = now
             self.store.forget_reports(now - self.limit("reports.keep_days") * 86400)
@@ -1269,6 +1310,7 @@ class Server:
             loop = asyncio.get_running_loop()
             until = loop.time() + Limits.first_line_secs
             head = None
+            port = self.public_port or 6501
             try:
                 # a dial-in gateway's PROXY header first, then the opening, in the same 20 seconds
                 gateway = self.allowance.trusted(as_ip(addr) if addr else None)
@@ -1277,14 +1319,17 @@ class Server:
             except asyncio.TimeoutError:
                 eol = None
                 writer.write(native.opening_error(*native.WRONG, self.docs_url()))
+                self.analytics.report("conn.failed", addr=addr, ext="native", port=port, reason="timeout")
             except native.BadOpening as e:
                 eol = None
                 writer.write(native.opening_error(e.code, e.text, self.docs_url()))
+                self.analytics.report("conn.failed", addr=addr, ext="native", port=port, reason=e.code.lower())
             if eol is None:
                 writer.close()
                 return
             call = head if head is not None and not head.local else None      # a call the gateway carries
             source = call.src if call and call.src else addr
+            self.analytics.report("conn.open", addr=source, ext="native", port=port)
             sess = Session(writer, source=source_key(source), eol=eol)
             if call:
                 sess.cls, sess.call = allowance.DIALIN, call.call
@@ -1299,6 +1344,7 @@ class Server:
     async def serve_conn(self, reader, writer, sess, lines=None):
         """lines: the public port's reader (native.Lines); the extension channel reads CR LF lines."""
         self.sessions.add(sess)
+        sess.reader = reader
         try:
             await self.send(sess, [self.greeting()])
             while not sess.closing:
@@ -1469,12 +1515,15 @@ class Server:
         words = self.call_words(sess)
         self.alerts.event("call.started", "%s came in." % (words[:1].upper() + words[1:]),
                           "%s came in" % words, "")
+        self.analytics.report("call.started", addr=sess.source)
 
     def call_ended(self, sess):
         """A call ends: its minutes, and who was signed in on it."""
         self.call_started(sess)
         secs = max(0.0, self.alerts.clock() - (sess.call_at if sess.call_at is not None else self.alerts.clock()))
         self.alerts.call(secs)
+        self.analytics.report("call.ended", actor=sess.call_player, addr=sess.source,
+                              minutes=round(secs / 60.0, 1))
         mins = "less than a minute" if secs < 30 else "%d minute%s" % (round(secs / 60.0),
                                                                        "" if round(secs / 60.0) == 1 else "s")
         who = " with %s signed in" % sess.call_player if sess.call_player else " with nobody signed in"
@@ -1715,6 +1764,60 @@ class Server:
     @staticmethod
     def _printable(text, most):
         return 0 < len(text) <= most and all(" " <= c <= "~" for c in text)
+
+    async def anl_body(self, sess, n, most):
+        """The n bytes that follow an ANL request line: the bytes, or the ERR line when they are too many or
+        do not come (the connection then closes, since the stream is out of step)."""
+        if n > most:
+            sess.closing = True
+            return [err("TOOLONG", "at most %d bytes" % most)]
+        try:
+            return await asyncio.wait_for(sess.reader.readexactly(n), 10) if n else b""
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError):
+            sess.closing = True
+            return [err("SYNTAX", "the %d bytes did not come" % n)]
+
+    async def cmd_anl(self, sess, args, line):
+        """ANL (extension channel only; docs/protocol.md, Analytics): analytics events.
+            ANL bytes          the bytes after the line are events, one JSON object per line: a batch from
+                               any server extension. OK accepted refused. The core queues what it accepts.
+            ANL GET [most]     (the analytics extension only) the queued events, at most most (100), each as
+                               ANL json, and ANL CLEAR when the operator asked for the database to be
+                               cleared; then OK count dropped
+            ANL STAT bytes     (the analytics extension only) the extension's status as a JSON object in
+                               the bytes after the line. OK since want: the start of the period the next daily
+                               summary covers, for the digest the status may carry, and 1 when the digest
+                               is wanted now because the summary is due soon"""
+        if not sess.frontend:
+            return [err("NOTFRONTEND", "ANL is only for server extensions")]
+        sub = args[0].upper() if args else ""
+        if len(args) == 1 and re.match(r"^[0-9]{1,6}\Z", sub):
+            body = await self.anl_body(sess, int(sub), analytics.BATCH_BYTES)
+            if isinstance(body, list):
+                return body
+            return [ok(*self.analytics.ingest(body.decode("ascii", "replace").split("\n")))]
+        if sub in ("GET", "STAT") and sess.frontend != analytics.ANALYTICS_EXTENSION:
+            return [err("NOTFRONTEND", "ANL %s is only for the analytics extension" % sub)]
+        if sub == "GET" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
+            most = max(1, min(int(args[1]) if len(args) > 1 else 100, analytics.BATCH_EVENTS))
+            events, dropped = self.analytics.take(most)
+            out = ["ANL " + json.dumps(e, separators=(",", ":")) for e in events]
+            if self.analytics.take_clear():
+                out.append("ANL CLEAR")
+            return out + [ok(len(events), dropped)]
+        if sub == "STAT" and len(args) == 2 and re.match(r"^[0-9]{1,6}\Z", args[1]):
+            body = await self.anl_body(sess, int(args[1]), analytics.STATUS_BYTES)
+            if isinstance(body, list):
+                return body
+            try:
+                status = json.loads(body.decode("ascii", "replace"))
+                if not isinstance(status, dict):
+                    raise ValueError
+            except (ValueError, RecursionError):
+                return [err("SYNTAX", "the status is a JSON object")]
+            self.analytics.keep_status(status)
+            return [ok(self.analytics.digest_since(), int(self.analytics.digest_wanted()))]
+        return [err("SYNTAX", "ANL bytes, ANL GET [most] or ANL STAT bytes")]
 
     async def cmd_pro(self, sess, args, line):
         """PRO key port name (extension channel only): this connection serves the protocol key on the public
@@ -2186,7 +2289,10 @@ class Server:
                     self.drop_invite(t, k, "started")
                 t.state = r["state"]
                 t.status = "playing"
+                t.started_at, t.turn_count = time.time(), 0
                 self.alerts.game("%s/%d" % (t.type, t.ver), 0)
+                self.analytics.report("table.started", game=t.type, players=len(t.seats), vs_bot=self.has_bot(t),
+                                      public=t.vis == "public")
                 self.event(t, "START")
                 for ev in r.get("events", []):
                     self.event(t, ev)
@@ -2501,6 +2607,9 @@ class Server:
                "seat": seat, "name": name, "client": sess.prog, "machine": sess.mach,
                "say": await self.say(t, seat, evs)}
         self.store.add_turn(row, Limits.turns_keep)
+        t.turn_count += 1
+        self.analytics.report("turn.played", actor=name, game=t.type, players=len(t.seats),
+                              bot=bots.is_bot(sess.player))
         if t.vis == "public":
             self.store.bump_stat(name, "prog", sess.prog, row["at"])
             self.store.bump_stat(name, "mach", sess.mach, row["at"])
@@ -2811,6 +2920,9 @@ class Server:
         game = "%s/%d" % (t.type, t.ver) if t else ""
         self.keep_report(now, me.name if me else "", sess.source if me is None else "", reported,
                          t.id if t else "", game, text, self.chat_evidence(t) if t else "")
+        # the event holds neither the reason nor the chat, and not whom the report names
+        self.analytics.report("report.filed", actor=me.name if me else None, addr=sess.source,
+                              game=t.type if t else None, named=bool(reported))
         return [ok()]
 
     def keep_report(self, now, reporter, source, reported, tid, game, reason, evidence):

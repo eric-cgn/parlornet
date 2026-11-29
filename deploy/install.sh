@@ -11,7 +11,8 @@
 # can reach them.
 # ParlorNet Play (6513, plain HTTP) is published on the host's loopback only, for a reverse proxy on the host
 # that terminates TLS (deploy/README.md); PARLOR_PLAY_OPEN=1 publishes it like the players' ports instead, for
-# a parlor without a proxy.
+# a parlor without a proxy. The analytics intake (6522, plain HTTP, for events your own tools post) is published
+# on the host's loopback only as well. It listens when analytics.intake is set (docs/analytics.md).
 #
 # These settings come from this script's environment, for example
 #   sudo PARLOR_NAME=games.example.org PARLOR_AUTH=password PARLOR_SIGNUP=email sh install.sh IMAGE
@@ -50,6 +51,11 @@
 #                     (docs/chat-commands.md, Chat modes)
 #   PARLOR_ADAPTERS   the server extensions the container starts, comma-separated, until the admin menus
 #                     choose them (default: every one)
+#   PARLOR_ANALYTICS_ENABLED  on or off: whether events are collected (default on; docs/analytics.md)
+#   PARLOR_ANALYTICS_KEEP_DAYS  how many days the built-in provider keeps events, 1 to 90 (default 7)
+#   PARLOR_ANALYTICS_INTAKE  where the intake listens for events your own tools post, such as 0.0.0.0:6522
+#                     (default: off). It also needs analytics.intake_key in the settings file
+#   PARLOR_CUSTOM_DIR  where the directory of your own analytics providers is inside the container (/custom)
 # The admin menus and /etc/parlornet/settings.conf can set them too, and take precedence.
 #
 # These settings place the container on the host, and they are read on every run:
@@ -63,6 +69,9 @@
 #   PARLOR_REMOTE_EXTENSIONS  the server extensions that run on another host, comma-separated, such as
 #                     web,telnet,play. The script enrolls a key for each one that has none and puts a copy
 #                     of every key in /srv/parlornet-keys. Copy those files to the other host.
+#   PARLOR_CUSTOM_HOST_DIR  a directory on the host with your own analytics providers, mounted read-only at
+#                     PARLOR_CUSTOM_DIR (/custom). The analytics extension loads each *.py file in it that defines a
+#                     provider (docs/analytics.md). The core never loads it. Without it, only the built-in provider runs.
 #   PARLOR_SITE_DIR   a directory on the host with the site's own files, such as /srv/parlornet-site, mounted
 #                     read-only at /run/parlornet/site. motd.txt there is the message of the day, welcome.htm
 #                     goes on the welcome page, pages/NAME.htm are pages of their own and pages/terms.htm is the
@@ -80,6 +89,16 @@ if [ -n "${PARLOR_SITE_DIR:-}" ]; then
 	esac
 	[ -d "$PARLOR_SITE_DIR" ] || { echo "install.sh: PARLOR_SITE_DIR $PARLOR_SITE_DIR is not a directory" >&2; exit 2; }
 	SITE="-v $PARLOR_SITE_DIR:/run/parlornet/site:ro"
+fi
+CUSTOM=
+if [ -n "${PARLOR_CUSTOM_HOST_DIR:-}" ]; then
+	case $PARLOR_CUSTOM_HOST_DIR in
+	/*[!A-Za-z0-9/._-]* | [!/]*)
+		echo "install.sh: PARLOR_CUSTOM_HOST_DIR is an absolute path of letters, digits and / . _ -" >&2
+		exit 2 ;;
+	esac
+	[ -d "$PARLOR_CUSTOM_HOST_DIR" ] || { echo "install.sh: PARLOR_CUSTOM_HOST_DIR $PARLOR_CUSTOM_HOST_DIR is not a directory" >&2; exit 2; }
+	CUSTOM="-v $PARLOR_CUSTOM_HOST_DIR:${PARLOR_CUSTOM_DIR:-/custom}:ro"
 fi
 IP=${PARLOR_PUBLISH_IP:+$PARLOR_PUBLISH_IP:}
 PLAY_IP=127.0.0.1:
@@ -119,7 +138,7 @@ docker rm -f parlornet >/dev/null 2>&1 || true
 docker run -d --name parlornet --restart unless-stopped --network parlor \
 	$(for p in 6500 6501 6502 6503 6505 6507 6508 6512 6514 6515 6516 6517 6518 6519 6520 6521; do
 		echo "-p $IP$p:$p"; done) \
-	-p "${IP}6506:4000" -p "${IP}1744:6517" -p "${PLAY_IP}6513:6513" -p 127.0.0.1:6510:6510 \
+	-p "${IP}6506:4000" -p "${IP}1744:6517" -p "${PLAY_IP}6513:6513" -p 127.0.0.1:6510:6510 -p 127.0.0.1:6522:6522 \
 	$([ -n "${PARLOR_FRONTEND_PUBLISH:-}" ] && echo "-p $PARLOR_FRONTEND_PUBLISH:6590:6590 -e PARLOR_FRONTEND_HOST=0.0.0.0") \
 	-e PARLOR_MOTD_FILE=/app/deploy/motd.txt \
 	$(for v in PARLOR_NAME PARLOR_AUTH PARLOR_SIGNUP PARLOR_SIGNUP_MIN_AGE PARLOR_ADAPTERS PARLOR_WEB_HOSTS PARLOR_WEB_URL \
@@ -127,11 +146,12 @@ docker run -d --name parlornet --restart unless-stopped --network parlor \
 		PARLOR_PLAY_PUSH_CONTACT PARLOR_DIALIN_GATEWAYS PARLOR_DIALIN_CALL_MINS PARLOR_DIALIN_USER_MONTH_MINS \
 		PARLOR_DIALIN_POOL_MONTH_MINS PARLOR_DEFAULT_CALL_MINS PARLOR_DEFAULT_USER_MONTH_MINS \
 		PARLOR_DEFAULT_POOL_MONTH_MINS PARLOR_ALERTS_TO PARLOR_ALERTS_NOW PARLOR_ALERTS_DAILY \
-		PARLOR_ALERTS_DAILY_HOUR PARLOR_ALERTS_MAX_PER_DAY PARLOR_ALERTS_MAX_REPORTS_PER_DAY PARLOR_CHAT_MODE; do
+		PARLOR_ALERTS_DAILY_HOUR PARLOR_ALERTS_MAX_PER_DAY PARLOR_ALERTS_MAX_REPORTS_PER_DAY PARLOR_CHAT_MODE \
+		PARLOR_ANALYTICS_ENABLED PARLOR_ANALYTICS_KEEP_DAYS PARLOR_ANALYTICS_INTAKE PARLOR_CUSTOM_DIR; do
 		eval "x=\${$v:-}"; [ -n "$x" ] && echo "-e $v=$x"; done) \
 	-v /srv/parlornet:/data \
 	$([ -f /etc/parlornet/settings.conf ] && echo "-v /etc/parlornet/settings.conf:/run/parlornet/settings.conf:ro") \
-	$SITE \
+	$SITE $CUSTOM \
 	--user 10042:10042 --read-only --tmpfs /tmp:size=16m --cap-drop ALL --security-opt no-new-privileges \
 	--pids-limit 64 --memory "${PARLOR_MEMORY:-448m}" \
 	$([ -n "${PARLOR_MEMORY_SWAP:-}" ] && echo "--memory-swap $PARLOR_MEMORY_SWAP") \

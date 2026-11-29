@@ -53,7 +53,7 @@ from .telnet import clock_text, describe_event
 from . import games
 from . import botflag
 from . import clients as C
-from . import declare
+from . import declare, report
 from . import sitefiles
 from .medals import ICONS as MEDAL_ICONS
 from . import palette as PAL
@@ -1298,6 +1298,22 @@ UA_MACHINES = [
     (r"\b(?:MacWeb|Cyberdog)\b", "Macintosh"), (r"\bSunOS\b", "SunOS"), (r"\bLinux\b", "Linux"),
     (r"\bFreeBSD\b", "FreeBSD"), (r"\bX11\b", "Unix"),
 ]
+
+
+# The crawlers the analytics events name (web.page's crawler property), by what their User-Agent holds, in lower
+# case: search engines and the main AI crawlers. A short list of the well known ones, not a bot detector.
+CRAWLERS = [("googlebot", "Googlebot"), ("google-extended", "Google-Extended"), ("bingbot", "bingbot"),
+            ("duckduckbot", "DuckDuckBot"), ("yandexbot", "YandexBot"), ("baiduspider", "Baiduspider"),
+            ("applebot", "Applebot"), ("gptbot", "GPTBot"), ("chatgpt-user", "ChatGPT-User"),
+            ("oai-searchbot", "OAI-SearchBot"), ("claudebot", "ClaudeBot"), ("claude-user", "Claude-User"),
+            ("anthropic-ai", "anthropic-ai"), ("perplexitybot", "PerplexityBot"), ("ccbot", "CCBot"),
+            ("bytespider", "Bytespider"), ("amazonbot", "Amazonbot"), ("meta-externalagent", "Meta-ExternalAgent")]
+
+
+def crawler_of(ua):
+    """The name of the known crawler a User-Agent is, or "" when it is none of them."""
+    ua = (ua or "").lower()
+    return next((name for key, name in CRAWLERS if key in ua), "")
 
 
 def browser_claim(ua):
@@ -2804,6 +2820,9 @@ class Web:
         except (CoreError, OSError, asyncio.TimeoutError):
             out = notice("Busy", "The game server isn't answering.", links=[("/welcome.htm", "Try again")],
                          status=503)
+        report.event("web.page", addr=client, path=req["path"][:100],
+                     status=int(out[9:12]) if out[9:12].isdigit() else 0,
+                     crawler=crawler_of(headers.get("user-agent", "")), **report.here())
         keep = self.keep_alive(parts, headers, addr, served)
         head, _, body = out.partition(b"\r\n\r\n")
         link = canonical(req, head)

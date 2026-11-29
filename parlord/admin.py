@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import agreement, alerts, allowance, auth, phrases
+from . import agreement, alerts, allowance, analytics, auth, phrases
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -244,7 +244,8 @@ SETTINGS.update({"email.limit." + k: _limit(k) for k in auth.EMAIL_LIMITS})
 SETTINGS.update({k: _signup_limit(k) for k in auth.SIGNUP_LIMITS})
 SETTINGS.update({k: _gateways if k == allowance.GATEWAYS else _mins for k in allowance.setting_keys()})
 SETTINGS.update(alerts.CHECKS)
-SECRET = ("email.smtp_password",)
+SETTINGS.update(analytics.CHECKS)
+SECRET = ("email.smtp_password", analytics.INTAKE_KEY)
 
 
 # ---- passwords ------------------------------------------------------------------
@@ -575,6 +576,18 @@ class Admin:
         if why:
             return {"ok": False, "error": "not sent: %s" % why}
         return {"ok": True, "to": self.srv.alerts.recipients(), "transport": auth.transport(self.srv.settings)}
+
+    # ---- analytics (docs/analytics.md) -------------------------------------------------------------------------
+    def op_analytics(self, conn, req):
+        info = self.srv.analytics.info()
+        info["intake_key"] = bool(self.srv.settings.get(analytics.INTAKE_KEY))
+        return {"ok": True, "analytics": info}
+
+    def op_analytics_clear(self, conn, req):
+        """The built-in provider's database is cleared at the analytics extension's next poll, within a second."""
+        self.srv.analytics.ask_clear()
+        print("admin: the operator asked for the analytics database to be cleared", file=sys.stderr, flush=True)
+        return {"ok": True}
 
     def op_email(self, conn, req):
         return {"ok": True, "email": self.email_counts()}

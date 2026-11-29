@@ -43,7 +43,7 @@ RUN groupadd --system --gid 10042 parlord \
     && useradd --system --uid 10042 --gid 10042 --no-create-home --shell /usr/sbin/nologin parlord \
     && for x in web:10043 telnet:10044 ios:10045 fibs:10047 outland:10048 admin:10049 bot:10050 doom:10051 \
                 gamemaster:10052 netsprocket:10054 play:10055 awale:10056 batnav:10057 netluff:10058 icds:10059 \
-                worthy:10060 networdz:10061 rscards:10062 dialin:10063; do \
+                worthy:10060 networdz:10061 rscards:10062 dialin:10063 analytics:10064; do \
          n=${x%%:*}; i=${x##*:}; \
          groupadd --system --gid "$i" "pn-$n" \
          && useradd --system --uid "$i" --gid "$i" --no-create-home --shell /usr/sbin/nologin "pn-$n" \
@@ -70,7 +70,9 @@ VOLUME /data
 # 6520 RSCARDS (a WiFi modem or a serial bridge) and 6521 the dial-in gateways' calls.
 # The admin menus
 # (6510) are not exposed:
-# publish them on the host's loopback only (-p 127.0.0.1:6510:6510).
+# publish them on the host's loopback only (-p 127.0.0.1:6510:6510). The analytics extension's intake for events
+# posted by your own tools (analytics.intake, such as 0.0.0.0:6522) is published the same way
+# (-p 127.0.0.1:6522:6522), and the directory of your own analytics providers is mounted read-only at /custom.
 EXPOSE 6500 6501 6502 6503 6505 6507 4000 6508 6512 6513 6514 6515 6516 6517 6518 6519 6520 6521
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 6501), 3); s.sendall(b'PARLORNET/1\\r\\n'); assert s.recv(12) == b'PARLORNET/1 '"]

@@ -34,6 +34,16 @@
 #                     extension's container: welcome.htm and pages/NAME.htm (deploy/README.md, "A site of your
 #                     own"). The message of the day, motd.txt, belongs on the core's host.
 #   PARLOR_CONTRIBUTE_URL  the address {contribute} stands for in those files (default: the project's home)
+#   PARLOR_ANALYTICS_KEEP_DAYS, PARLOR_ANALYTICS_INTAKE, PARLOR_ANALYTICS_INTAKE_KEY  for the analytics
+#                     extension (docs/analytics.md): how many days its built-in provider keeps events (7), where
+#                     its intake listens for events that your own tools post, such as 0.0.0.0:6522 (off), and the
+#                     key those tools send (the intake stays off without it). Published on this host's loopback
+#                     address only. The extension keeps its database in analytics/ under PARLOR_DATA. Its
+#                     container is the one place that can see PARLOR_CUSTOM_HOST_DIR
+#   PARLOR_CUSTOM_HOST_DIR  a directory on this host with your own analytics providers, mounted read-only into
+#                     the analytics extension's container, at PARLOR_CUSTOM_DIR (/custom). The daily summary's
+#                     traffic section and the admin menus' Analytics screen show what this extension reports
+#                     to the core, so they work with the extension on another host too
 #   PARLOR_MEMORY     each container's memory limit, Docker's --memory (default 96m)
 #   PARLOR_MEMORY_SWAP  each container's limit on memory and swap together, Docker's --memory-swap
 #                     (default: Docker's own)
@@ -50,6 +60,16 @@ IP=${PARLOR_PUBLISH_IP:+$PARLOR_PUBLISH_IP:}
 PLAY_IP=127.0.0.1:
 [ "${PARLOR_PLAY_OPEN:-}" = 1 ] && PLAY_IP=$IP
 MEMORY="--memory ${PARLOR_MEMORY:-96m}"
+CUSTOM=
+if [ -n "${PARLOR_CUSTOM_HOST_DIR:-}" ]; then
+	case $PARLOR_CUSTOM_HOST_DIR in
+	/*[!A-Za-z0-9/._-]* | [!/]*)
+		echo "install-extensions.sh: PARLOR_CUSTOM_HOST_DIR is an absolute path of letters, digits and / . _ -" >&2
+		exit 2 ;;
+	esac
+	[ -d "$PARLOR_CUSTOM_HOST_DIR" ] || { echo "install-extensions.sh: PARLOR_CUSTOM_HOST_DIR $PARLOR_CUSTOM_HOST_DIR is not a directory" >&2; exit 2; }
+	CUSTOM="-v $PARLOR_CUSTOM_HOST_DIR:${PARLOR_CUSTOM_DIR:-/custom}:ro"
+fi
 SITE=
 if [ -n "${PARLOR_SITE_DIR:-}" ]; then
 	case $PARLOR_SITE_DIR in
@@ -83,7 +103,8 @@ netluff 10058 adapters.netluff 6517 6517,1744 1744
 icds 10059 adapters.icds 6518 6518 -
 worthy 10060 adapters.worthy 6519 6519 -
 rscards 10062 adapters.rscards 6520 6520 -
-dialin 10063 adapters.dialin 6521 6521 -"
+dialin 10063 adapters.dialin 6521 6521 -
+analytics 10064 adapters.analytics 6522 6522 -"
 
 for n in "$@"; do
 	case $n in *[!a-z0-9-]* | "") n= ;; esac
@@ -118,13 +139,20 @@ EOF
 	chmod 400 "$KEYDIR/$name.key"
 	ports=
 	for p in $(echo "$publish" | tr ',' ' '); do
-		if [ "$name" = play ]; then ports="$ports -p $PLAY_IP$p:$port"; else ports="$ports -p $IP$p:$port"; fi
+		case $name in
+		play) ports="$ports -p $PLAY_IP$p:$port" ;;
+		analytics) ports="$ports -p 127.0.0.1:$p:$port" ;;
+		*) ports="$ports -p $IP$p:$port" ;;
+		esac
 	done
 	extra=
 	if [ "$declare" != - ]; then extra="--public-port $declare"; fi
 	vars=
 	if [ "$name" = web ]; then vars="PARLOR_WEB_HOSTS PARLOR_WEB_URL PARLOR_WEB_PROXIES PARLOR_PLAY_URL PARLOR_CONTRIBUTE_URL"; fi
 	if [ "$name" = play ]; then vars="PARLOR_PLAY_URL PARLOR_PLAY_PROXIES PARLOR_PLAY_PUSH_CONTACT"; fi
+	if [ "$name" = analytics ]; then
+		vars="PARLOR_ANALYTICS_KEEP_DAYS PARLOR_ANALYTICS_INTAKE PARLOR_ANALYTICS_INTAKE_KEY PARLOR_CUSTOM_DIR"
+	fi
 	env=
 	for v in $vars; do
 		eval "x=\${$v:-}"
@@ -138,11 +166,17 @@ EOF
 		install -d -m 700 -o "$uid" -g "$uid" "$DATA/play"
 		data="-v $DATA/play:/data -e PARLOR_PLAY_DATA=/data"
 	fi
+	listen="--host 0.0.0.0 --port $port"
+	if [ "$name" = analytics ]; then    # its database, the custom providers (read-only), and no listening arguments:
+		install -d -m 700 -o "$uid" -g "$uid" "$DATA/analytics"     # the intake's address is analytics.intake
+		data="-v $DATA/analytics:/data -e PARLOR_ANALYTICS_DATA=/data $CUSTOM"
+		listen=
+	fi
 	docker rm -fv "parlornet-$name" >/dev/null 2>&1 || true     # -v: the image's empty /data volume
 	# shellcheck disable=SC2086
 	docker run -d --name "parlornet-$name" --label "$LABEL=$name" --restart unless-stopped --network "$NET" \
 		--user "$uid:$uid" $SAFE --no-healthcheck --pids-limit 16 $MEMORY $ports $env $data \
 		-v "$KEYDIR/$name.key:/run/parlornet/key:ro" --entrypoint python "$IMAGE" \
-		-m "$module" --host 0.0.0.0 --port "$port" --core "$CORE" --key /run/parlornet/key $extra >/dev/null
+		-m "$module" $listen --core "$CORE" --key /run/parlornet/key $extra >/dev/null
 done
 echo "install-extensions.sh: started $* against the core at $CORE"

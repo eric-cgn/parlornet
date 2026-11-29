@@ -842,8 +842,12 @@ class F08Containment(unittest.TestCase):
                                                                           "web_proxies": "", "play_url": "",
                                                                           "play_proxies": "", "play_push_contact": "",
                                                                           "play_dir": os.path.join(d, "play"),
-                                                                          "idle": {}})
+                                                                          "idle": {},
+                                                                          "analytics": {
+                                                                              "keep_days": 7, "intake": "", "key": "",
+                                                                              "dir": os.path.join(d, "analytics")}})
             self.assertEqual(os.stat(os.path.join(d, "play")).st_mode & 0o777, 0o700)     # Play's own files
+            self.assertEqual(os.stat(os.path.join(d, "analytics")).st_mode & 0o777, 0o700)  # and the analytics database's
         finally:
             shutil.rmtree(d, True)
 
