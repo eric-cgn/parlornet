@@ -374,7 +374,7 @@ A player tells the operator about another player, or about anything else, with `
 
 Mute and Suspend mark the report as acted on. Mute and Unmute are also in the Accounts screen.
 
-**Mute.** A muted player stays signed in and plays on, and everything else works. A chat line from them, at any table, is refused with `ERR MUTED Your chat is turned off.`, and nobody sees it. It covers the chat through the core (`CHT`, `/say` and every chat box that sends them). A server extension's own lobby chat that never reaches the core is not covered. The flag is kept with the account.
+**Mute.** A muted player stays signed in and plays on, and everything else works. A chat line from them, at any table, is refused with `ERR MUTED Your chat is turned off.`, and nobody sees it. It covers the chat through the core (`CHT`, `/say` and every chat box that sends them), and the chat boxes and tells that a server extension carries itself, which ask the core first (`CHC`, docs/chat-commands.md, Chat modes). The flag is kept with the account.
 
 **Ignoring.** A player may ignore as many players as they like with `/ignore NAME`, up to `ignore.max` (200 by default). Their chat and invitations no longer reach the one who ignores, and nobody else sees a difference. The list is kept with the account and is deleted with it, and with the account of anyone on it, so a name that is taken later starts clean. A player who hits the limit gets a plain refusal and the operator gets the alert `ignore.limit`, at most once an hour for each account. The server never suspends or mutes anyone for hitting it.
 
