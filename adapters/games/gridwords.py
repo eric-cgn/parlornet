@@ -18,6 +18,7 @@ from ..board import Canvas as Picture, decode_gif, encode_gif
 from .. import palette as PAL
 from ..common import Refused
 from ..web import a, board_html, esc, hidden_fields
+from ..webstyle import ident, label as field_label
 
 # ---- what the game is ------------------------------------------------------------
 
@@ -627,7 +628,8 @@ def board_image(v, seat, sel):
                 c.tile(tile_name(t, v["til"]) if t else square_name(v, x, y), px, py)
             if my_turn:
                 d = ("V" if start[2] == "H" else "H") if here else "H"
-                c.area("rect", (px, py, px + CELL - 1, py + CELL - 1), sq_name(x, y), "/table.htm",
+                c.area("rect", (px, py, px + CELL - 1, py + CELL - 1),
+                       "%s holds %s" % (sq_name(x, y), t) if t else "start a word at " + sq_name(x, y), "/table.htm",
                        sel="%d.%d.%s" % (x, y, d))
     c.fill(MARGIN + w * CELL, MARGIN, 1, h * CELL + 1, grid)
     c.fill(MARGIN, MARGIN + h * CELL, w * CELL + 1, 1, grid)
@@ -648,12 +650,17 @@ def _hidden(link, path, tid):
     return hidden_fields(link(path, t=tid))
 
 
-def play_fields(sq, d, letters):
-    """The play form's fields (MOVE_FIELDS): the start square, a direction select and the letters."""
-    return ('Start <input name="sq" size="3" maxlength="3" value="%s"> <select name="dir">'
-            '<option value="H"%s>across<option value="V"%s>down</select> letters '
-            '<input name="letters" size="16" maxlength="30" value="%s">'
-            % (esc(sq), " selected" if d != "V" else "", " selected" if d == "V" else "", esc(letters)))
+def play_fields(sq, d, letters, form):
+    """The play form's fields (MOVE_FIELDS): the start square, a direction select and the letters. form: a word
+    that makes the fields' ids differ from those of the page's other form."""
+    return ('%s <input name="sq" size="3" maxlength="3" value="%s"%s> %s <select name="dir"%s>'
+            '<option value="H"%s>across<option value="V"%s>down</select> %s '
+            '<input name="letters" size="16" maxlength="30" value="%s"%s>'
+            % (field_label(form + "-sq", "Start"), esc(sq), ident(form + "-sq", "The square your word starts on"),
+               field_label(form + "-dir", "direction"), ident(form + "-dir", "Across or down"),
+               " selected" if d != "V" else "", " selected" if d == "V" else "",
+               field_label(form + "-letters", "letters"), esc(letters),
+               ident(form + "-letters", "The letters from your rack, in order")))
 
 
 def play_forms(v, tid, link, seat, start):
@@ -676,15 +683,16 @@ def play_forms(v, tid, link, seat, start):
     out = ["<p>%s Type only the letters from your rack, in order: the letters already on the board join your "
            "word by themselves. A blank is <tt>_</tt> before the letter it stands for (<tt>_E</tt>).</p>" % where]
     out.append('<form action="/move.htm" method="get">%s%s <input type="submit" value="Play"></form>'
-               % (_hidden(link, "/move.htm", tid), play_fields(sq, d, letters)))
+               % (_hidden(link, "/move.htm", tid), play_fields(sq, d, letters, "play")))
     out.append('<form action="/check.htm" method="get">%s%s <input type="submit" value="Check score"></form>'
-               % (_hidden(link, "/check.htm", tid), play_fields(sq, d, letters)))
+               % (_hidden(link, "/check.htm", tid), play_fields(sq, d, letters, "chk")))
     out.append("<p><font size=\"2\">Columns are a to o, rows 1 to 15. Check score asks the server, which "
                "also looks the words up; nothing is played.</font></p>")
     if v["bag"] >= 7:
         out.append('<form action="/move.htm" method="get">%s<input name="mv" size="14" maxlength="12" '
-                   'value="EXCH "> <input type="submit" value="Exchange"> (the letters to put back)</form>'
-                   % _hidden(link, "/move.htm", tid))
+                   'value="EXCH "%s> <input type="submit" value="Exchange"> %s</form>'
+                   % (_hidden(link, "/move.htm", tid), ident("exch", "EXCH, then the letters to put back"),
+                      field_label("exch", "(the letters to put back)")))
     return "\n".join(out)
 
 
@@ -713,6 +721,26 @@ def check_html(v, tid, link, start, my_turn):
             % (esc(", ".join(w.upper() for w in words)), score, play_it)]
 
 
+def position_text(v):
+    """The words on the board, each by its first square and direction: "h8 across FORE, j8 down FOX." A letter in
+    lower case is a blank that stands for it."""
+    tiles, words = v["tiles"], []
+    for d, (dx, dy) in (("across", (1, 0)), ("down", (0, 1))):
+        for x, y in sorted(tiles, key=lambda p: (p[1], p[0]) if dx else p):
+            if (x - dx, y - dy) in tiles:
+                continue
+            word, cx, cy = "", x, y
+            while (cx, cy) in tiles:
+                word += tiles[(cx, cy)]
+                cx, cy = cx + dx, cy + dy
+            if len(word) > 1:
+                words.append("%s %s %s" % (sq_name(x, y), d, word))
+    if not tiles:
+        return "No tiles on the board yet."
+    return "%s.%s" % (", ".join(words) or "One tile", " A lower case letter is a blank." if any(
+        c.islower() for c in tiles.values()) else "")
+
+
 def web_parts(v, tid, link, seat, names, sel):
     """-> (board and the play forms, side panel, hint after the status line, action links)."""
     my_turn = seat >= 0 and v["turn"] == seat and "Game over" not in v["status"]
@@ -726,8 +754,9 @@ def web_parts(v, tid, link, seat, names, sel):
                     % (mark, esc(name), " (you)" if i == seat else "",
                        v["scores"][i] if i < len(v["scores"]) else 0,
                        "%d tiles" % v["counts"][i] if i < len(v["counts"]) else ""))
-    side = ['<table border="0" cellpadding="2"><tr><th></th><th align="left">Player</th><th>Score</th>'
-            "<th>Rack</th></tr>%s</table>" % "".join(rows),
+    side = ['<table border="0" cellpadding="2" summary="The players, whose turn it is, and each one\'s score and '
+            'tiles."><tr><th scope="col">Turn</th><th scope="col" align="left">Player</th>'
+            '<th scope="col">Score</th><th scope="col">Rack</th></tr>%s</table>' % "".join(rows),
             "<p>Tiles in the bag: %d</p>" % v["bag"]]
     if seat >= 0 and v["rack"] is not None:
         side.append("<p>Your rack: <tt>%s</tt></p>" % (esc(" ".join(v["rack"])) or "(empty)"))
@@ -738,7 +767,8 @@ def web_parts(v, tid, link, seat, names, sel):
     if seat >= 0:
         side += check_html(v, tid, link, start, my_turn)
     side.append("<p>%s</p>" % a(link("/colours.htm", t=tid), "Board colors"))
-    board = board_html(board_image, v, tid, link, seat, sel, "Grid Words board", text=False)
+    board = board_html(board_image, v, tid, link, seat, sel, "Grid Words board", text=False,
+                       position=position_text(v))
     if my_turn:
         board += "\n" + play_forms(v, tid, link, seat, start)
     actions = a(link("/move.htm", t=tid, mv="PASS"), "Pass") if my_turn else ""
@@ -755,9 +785,10 @@ def rules_html(name, lines, board):
     if not til:
         return ""
     letters = sorted(til, key=lambda c: (c == "_", c))
-    row = '<tr><th align="left">%s</th>%s</tr>\n'
-    values = ('<table border="1" cellpadding="2" cellspacing="0">\n' +
-              row % ("Letter", "".join("<th>%s</th>" % ("?" if c == "_" else c) for c in letters)) +
+    row = '<tr><th scope="row" align="left">%s</th>%s</tr>\n'
+    values = ('<table border="1" cellpadding="2" cellspacing="0" summary="What each letter is worth, and how many '
+              'of it the bag holds.">\n' +
+              row % ("Letter", "".join('<th scope="col">%s</th>' % ("?" if c == "_" else c) for c in letters)) +
               row % ("Points", "".join("<td>%d</td>" % til[c][0] for c in letters)) +
               row % ("In the bag", "".join("<td>%d</td>" % til[c][1] for c in letters)) + "</table>\n")
     return ("<p><b>%s.</b> The bag holds %d tiles, and ? is a blank. 3W and 2W triple and double a word, and "

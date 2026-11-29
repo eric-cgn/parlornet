@@ -8,6 +8,7 @@ import asyncio
 import os
 import re
 
+from html32 import problems as markup_problems
 from test_adapters import LONG, FakeIO, T  # noqa: F401  (LONG: a 12-letter name, the longest allowed)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -191,7 +192,7 @@ def plain_screen(tc, module, lines, me=0, names=(LONG, LONG.upper()), prepare=No
     return "\n".join(out)
 
 
-HTML32_BAD = ("<script", "<style", "style=", "class=", "javascript:", "&#x", "<div", "<span", "id=")
+HTML32_BAD = ("<script", "<style", "style=", "class=", "javascript:", "&#x", "<div", "<span")
 # What web.py's link() adds to every link of a signed-in page, here as for a browser without cookies: the
 # session (s=) and the action check (x=). Every link and every form of a game's page must carry both.
 SID, CSRF = "S" * 22, "X" * 43
@@ -267,6 +268,7 @@ def web_page(tc, module, lines, seat=0, names=(LONG, "bob"), sel="", check=None,
     for bad in HTML32_BAD:
         tc.assertNotIn(bad, low)
     tc.assertEqual(re.findall(r"&(?!(?:amp|lt|gt|quot|nbsp|#\d+);)", html), [])
+    tc.assertEqual(markup_problems('<html lang="en">' + html), [])    # labels, th scope, summaries, alt (html32.py)
     tc.assertTrue(all(ord(ch) < 128 for ch in html))
     images = module.images()
     srcs = set()

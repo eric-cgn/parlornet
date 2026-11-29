@@ -28,6 +28,13 @@ The commands, in the order help lists them:
     /score [NAME]       your score, or NAME's: points, wins, draws, losses, resignations, rank
     /note [text]        the notes of the game you play now, or a note added to them
     /say TEXT           a line said at the table you are at (CHT)
+    /phrases            the phrases chat allows, numbered, when the server uses set phrases (chat.mode preset);
+                        /say N or just N says phrase N (CHL)
+    /report [NAME] [TEXT]
+                        tell the operator about a player or a problem (RPT). Nobody else sees it
+    /ignore NAME        leave NAME's chat out of what you see, and turn down their invitations (IGN)
+    /unignore NAME      stop ignoring NAME
+    /ignored            the players you ignore
     /motd               the message of the day
     /time               how long you have been signed in, and the server's time (TIM)
     /signin NAME PASSWORD
@@ -99,7 +106,8 @@ The defaults, from the core alone: /help, /who (WHO; with a name WHO, PFL, GAM a
 /tables (GAM, LST player=NAME clients), /top (TOP), /score (PFL), /motd (MOTD), /time (TIM), /list (LST clients, VUE),
 /invite (IVL and JON for NAME's own invitation, JON at NAME's open table, else NEW, JON and INV), /open (NEW,
 JON), /join (IVL and JON for NAME's invitation, else LST and JON), /close (LST, LVE), /accept (IVL, JON),
-/decline (IVL, UNV), /note (NOTE), /say (CHT), /uninvite (UNV). When /join, /accept or /invite seats the player
+/decline (IVL, UNV), /note (NOTE), /say (CHT), /uninvite (UNV), /report (RPM, RPT), /ignore, /unignore and
+/ignored (IGN). When /join, /accept or /invite seats the player
 with someone, the line says what they play with (LST clients, LST table=N clients), /resign (LST, RES: one of my running games of the console's kinds). /resume,
 /signin and /quit have no default: a console that offers them gives a handler. After /resign the table's
 END comes to the console as any game's end does.
@@ -109,7 +117,7 @@ import re
 import time
 from collections import namedtuple
 
-from . import bots
+from . import bots, phrases
 from .replies import (bot_waits, err_text, parse_games, parse_invites, parse_players, parse_profile, parse_tables, parse_tim,
                       parse_top, pending_invites)
 
@@ -142,6 +150,7 @@ NOT_HERE = "Not available here."
 NO_SCORES = "This server shows no scores."
 TOP_ROWS = 5                # /top: the first five
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
+REQUEST_MAX = 78            # the longest request a console sends: a request is 80 bytes at most
 
 # (name, usage, help): one meaning and one help text each, short enough for a narrow chat box
 COMMANDS = [
@@ -161,6 +170,11 @@ COMMANDS = [
     ("score", "/score [NAME]", "your score, or NAME's"),
     ("note", "/note [text]", "read or add a game note"),
     ("say", "/say TEXT", "say a line at the table"),
+    ("phrases", "/phrases", "the phrases you can say"),
+    ("report", "/report [NAME] [TEXT]", "report a problem"),
+    ("ignore", "/ignore NAME", "hide a player's chat"),
+    ("unignore", "/unignore NAME", "stop ignoring a player"),
+    ("ignored", "/ignored", "the players you ignore"),
     ("motd", "/motd", "the message of the day"),
     ("time", "/time", "time signed in, server time"),
     ("signin", "/signin NAME PASSWORD", "sign in"),
@@ -171,7 +185,7 @@ NAMES = [c[0] for c in COMMANDS]
 USAGE = {c[0]: c[1] for c in COMMANDS}
 ALIASES = {"bye": "quit", "logout": "quit", "exit": "quit", "?": "help"}
 # The commands that need a name, or for /join a table number
-NEEDS_NAME = ("invite", "uninvite", "join", "accept", "decline", "signin", "tables")
+NEEDS_NAME = ("invite", "uninvite", "join", "accept", "decline", "signin", "tables", "ignore", "unignore")
 
 RESIGN_SECS = 30            # a second /resign within this long confirms the first
 IDLE_SECS = 600             # /who NAME says idle after this long without activity (WHO's idle=)
@@ -225,6 +239,11 @@ def wrap(lines, width):
             line = line[cut:].lstrip()
         out.append(line)
     return out
+
+
+def and_names(names):
+    """['ann', 'bob', 'cy'] -> 'ann, bob and cy'."""
+    return names[0] if len(names) == 1 else "%s and %s" % (", ".join(names[:-1]), names[-1])
 
 
 def clock_text(secs):
@@ -587,6 +606,88 @@ class Console:
         if not final.startswith("OK"):
             await self.say("Your line was not said at table %s. %s" % (tid, sentence(err_text(final))))
 
+    async def do_phrases(self, cmd):
+        """/phrases: the phrases the server allows in chat (CHL), numbered, or what chat is like when it has
+        none: free, or turned off."""
+        data, final = await self.req("CHL")
+        if not final.startswith("OK"):
+            await self.say(sentence(err_text(final)))
+            return
+        mode = next((l.split()[2] for l in data if l.startswith("CHL MODE ") and len(l.split()) > 2), "open")
+        if mode == "off":
+            await self.say(phrases.CHAT_OFF)
+        elif mode != "preset":
+            await self.say("Chat here is free: type what you want to say. There are no set phrases.")
+        else:
+            words = [l.split(" ", 2)[2] for l in data if l.startswith("CHL ") and l.split(" ", 2)[1].isdigit()]
+            await self.say(["Chat here uses set phrases. Type a number to say one, as 3 or /say 3."]
+                           + phrases.listing(words, (self.width or 78)))
+    async def do_report(self, cmd):
+        """/report [NAME] [TEXT]: tell the operator about a player or a problem (RPT). If the first word is the
+        name of a player, that player is the one reported and the rest is the reason; otherwise the whole text
+        is the reason. The text may be empty. The server keeps the table's last chat lines itself (the table
+        the player is at, else the one they were at last), and tells nobody else. A text too long for one
+        request goes in more (RPM)."""
+        tid = (self.current() if self.current else None) or "-"
+        parts = cmd.text.strip().split(None, 1)
+        text = " ".join(parts[1].split()) if len(parts) > 1 else ""
+        room = REQUEST_MAX - len("RPT %s " % tid)
+        head, rest = text, ""
+        if len(text) > room:
+            cut = text.rfind(" ", 0, room + 1)
+            head, rest = text[:cut if cut > 0 else room], text[cut if cut > 0 else room:].strip()
+        while rest:
+            more, rest = rest[:REQUEST_MAX - 4], rest[REQUEST_MAX - 4:]
+            _, final = await self.req("RPM " + more)
+            if not final.startswith("OK"):
+                await self.say("Your report was not sent. %s" % sentence(err_text(final)))
+                return
+        _, final = await self.req(("RPT %s %s" % (tid, head)).rstrip())
+        await self.say("Your report was sent." if final.startswith("OK")
+                       else "Your report was not sent. %s" % sentence(err_text(final)))
+
+    async def do_ignore(self, cmd):
+        """/ignore NAME: NAME's chat lines are left out of what the player sees, and NAME's invitations are
+        turned down for them (IGN ADD). NAME is told nothing."""
+        name = cmd.args[0]
+        _, final = await self.req("IGN ADD %s" % name)
+        words = final.split()
+        if final.startswith("OK"):
+            await self.say("You ignore %s now. Their chat and their invitations no longer reach you, and they "
+                           "are not told." % (words[1] if len(words) > 1 else name))
+        elif final.startswith("ERR NOPLAYER"):
+            await self.say("There is no player called %s here." % name)
+        elif final.startswith("ERR SELF"):
+            await self.say("You cannot ignore yourself.")
+        elif final.startswith("ERR STATE"):
+            await self.say("You ignore %s already." % name)
+        else:
+            await self.say(sentence(err_text(final)))
+
+    async def do_unignore(self, cmd):
+        """/unignore NAME: NAME's chat and invitations reach the player again (IGN DEL)."""
+        name = cmd.args[0]
+        _, final = await self.req("IGN DEL %s" % name)
+        if final.startswith("OK"):
+            await self.say("You do not ignore %s any more." % name)
+        elif final.startswith("ERR NOIGNORE"):
+            await self.say("You do not ignore %s." % name)
+        else:
+            await self.say(sentence(err_text(final)))
+
+    async def do_ignored(self, cmd):
+        """/ignored: the players the player ignores (IGN LST)."""
+        data, final = await self.req("IGN LST")
+        if not final.startswith("OK"):
+            await self.say(sentence(err_text(final)))
+            return
+        names = [l.split(" ", 1)[1] for l in data if l.startswith("IGN ")]
+        if not names:
+            await self.say("You ignore nobody.")
+        else:
+            await self.say("You ignore %d player%s: %s." % (len(names), "" if len(names) == 1 else "s",
+                                                            and_names(names)))
+
     async def do_uninvite(self, cmd):
         """/uninvite NAME: withdraw NAME's invitation to the table the player is at (UNV)."""
         tid = self.current() if self.current else None
@@ -793,7 +894,7 @@ class Console:
 # The commands CMD offers, in help order. /resume and /signin belong to a frontend's own screens, and /accept
 # and /decline would answer an invitation, which a player answers in its dialog (docs/design.md).
 CORE_COMMANDS = ("list", "resign", "invite", "uninvite", "open", "join", "close", "who", "tables", "top", "score",
-                 "note", "say", "motd", "time", "quit", "help")
+                 "note", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "quit", "help")
 CONFIRM = "YES"     # CMD [table] YES /kind: the confirmed form, which a dialog's Yes button sends
 
 # The confirmations (docs/design.md, Dialogs): the words of each dialog. A command that asks first answers

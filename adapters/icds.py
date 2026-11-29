@@ -48,6 +48,7 @@ from . import botflag, chatcmd, declare
 from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, CoreError, Gate, keepalive, err_text,
                      loggable, no_wait, parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines,
                      uninvite_of)
+from .common import check_say, say_at_table
 from .telnet import TelnetIO
 
 CHECKERS = "checkers/1"
@@ -395,7 +396,7 @@ class Session:
         self.console = chatcmd.Console(
             self.reply, self.core_req, lambda: self.name,
             ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "top", "score",
-             "note", "motd", "time", "quit", "help"],
+             "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "time", "quit", "help"],
             kinds=[CHECKERS], label="Checkers", new=RULES, handlers={"quit": self.slash_quit},
             seated=self.seated, current=lambda: self.table)
         motd = await self.core.motd()
@@ -967,6 +968,10 @@ class Session:
         target = self.hub.sessions.get(who.lower())
         tr = self.mine()
         if target:
+            text, why = await check_say(self.core_req, text)
+            if why:
+                self.reply(why)
+                return
             target.notify("%s tells you: %s" % (self.name, text))
             self.reply("(told %s)" % target.name)
         elif tr and tr.started and who.lower() in [n.lower() for n in tr.names]:
@@ -979,8 +984,8 @@ class Session:
         if tr is None:
             self.reply("You are not playing or observing a game.")
             return
-        await self.core_req("CHT %s %s" % (tr.tid, text[:56]))
-        self.reply("(told game %d)" % self.hub.number(tr.tid))
+        _, why = await say_at_table(self.core_req, tr.tid, text)
+        self.reply(why or "(told game %d)" % self.hub.number(tr.tid))
 
     # ---- events -----------------------------------------------------------------------------------------
     async def rejoin(self):

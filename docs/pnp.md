@@ -58,12 +58,13 @@ The other rules for lines:
 
 The **greeting** is one line:
 
-    PARLORNET/1 name AUTH=signin SIGNUP=signup [LABEL=label]
+    PARLORNET/1 name AUTH=signin SIGNUP=signup CHAT=mode [LABEL=label]
 
 - `PARLORNET/1` is the protocol and its version. A frontend checks it before anything else.
 - `name` is the server's short name (in the samples, `parlornet`).
 - `AUTH=` is the sign-in method: `none` or `password` (below).
 - `SIGNUP=` is the sign-up method, how a new name gets an account: `none`, `password` (the player chooses one) or `email` (the server mails a temporary password).
+- `CHAT=` is what players may say: `open` (any line), `preset` (only the numbered phrases of the server's list, which `CHL` returns) or `off`. A client that does not know the field ignores it, and a server without it is `open`.
 - `LABEL=` appears only when the operator named the credential themselves, with `_` for spaces (for example `LABEL=Club_password`); a frontend shows it instead of its own word for the credential.
 
 A server that is full sends `ERR BUSY server is full` (ending CR LF) as soon as the connection opens, without waiting for the first line, and closes it.
@@ -84,7 +85,7 @@ Requests allowed before signing in are `HELO`, `USER`, `REG`, `AUT`, `CAN`, `MOT
 
 ```pnp greeting
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # Allowed before signing in: MOTD and GAM.
 A> MOTD
 A< MOTD Welcome to this parlor.
@@ -131,7 +132,7 @@ The reply to a request that changes something, such as signing in, `NEW`, `JON`,
 
 ```pnp paging
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 # Pages of at most 512 bytes, each line counted with its CR LF.
@@ -213,7 +214,7 @@ The flags come in that order after the label: `secret`, `yn`, `cred`, `new`. `AU
 
 ```pnp signup-password
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+A< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # A free name under sign-up password: choose a password.
 A> HELO bo
 A< INF bo is new here. To sign up, choose a password.
@@ -250,14 +251,14 @@ A< ASK confirm Type_it_again secret new
 A> AUT confirm two swordfish 1998
 A< OK
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+B< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # Signing in on another connection.
 B> HELO bo
 B< ASK password Password secret cred
 B> AUT password two swordfish 1998
 B< OK -
 C> PARLORNET/1
-C< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+C< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # Two wrong passwords are only refused; the third locks the name for a minute.
 C> HELO bo
 C< ASK password Password secret cred
@@ -278,7 +279,7 @@ C< ERR LOCKED wait=<n> Too many wrong answers for bo; try again in <n> seconds
 A> OUT
 A< OK 1
 D> PARLORNET/1
-D< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+D< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # A client that cannot hide what is typed says so first.
 D> CAN text,info
 D< OK info,text
@@ -292,7 +293,7 @@ A question asked again (after a password that was too short, or two that did not
 
 ```pnp signin-signup
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+A< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # Sign in only: a name with no account is refused; nothing is made.
 A> USER bo
 A< ERR NOPLAYER no account named bo here
@@ -307,7 +308,7 @@ A< ASK confirm Type_it_again secret cred new
 A> AUT confirm swordfish 1997
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+B< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # A taken name is refused; REG never signs in.
 B> REG bo
 B< ERR NAMEINUSE the name bo is taken; choose another
@@ -317,7 +318,7 @@ B< ASK password Password secret cred
 B> AUT password swordfish 1997
 B< OK -
 C> PARLORNET/1
-C< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+C< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # Words some frontends take at their login prompt are reserved.
 C> REG guest
 C< ERR RESERVED guest is a reserved word here; choose another name
@@ -329,7 +330,7 @@ C< ERR RESERVED guest is a reserved word here; choose another name
 
 ```pnp signup-email-password
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=password SIGNUP=email
+A< PARLORNET/1 parlornet AUTH=password SIGNUP=email CHAT=open
 # A free name under sign-up email: confirm, give an address.
 A> HELO una
 A< INF una is not signed up on this server.
@@ -360,7 +361,7 @@ A< ASK confirm Type_it_again secret new
 A> AUT confirm swordfish 1997
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=password SIGNUP=email
+B< PARLORNET/1 parlornet AUTH=password SIGNUP=email CHAT=open
 # Signing in another time.
 B> USER una
 B< INF Forgot your password? Answer reset and we email you a new one.
@@ -414,21 +415,21 @@ A successful sign-in makes a **session**.
 ```pnp sessions
 # X, Y and Z are server extension connections (the extension channel, TLS 1.3 with a key);
 # the server greets them at once. A is a connection to the public port, which starts with PARLORNET/1.
-X< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+X< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # A server extension names the client it serves.
 X> SRC 192.0.2.7
 X< OK
 # The session id comes back on the OK line.
 X> HELO ann
 X< OK <sid>
-Y< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+Y< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # Another connection of the same server extension resumes it.
 Y> SES <sid>
 Y< OK ann
 Y> LST
 Y< OK
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # The public port has no sessions to resume.
 A> SES <sid>
 A< ERR NOTFRONTEND SES is only for frontends
@@ -437,7 +438,7 @@ Y> OUT
 Y< OK 1
 X> LST
 X< ERR SIGNEDOUT your session has ended; sign in again
-Z< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+Z< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 Z> SES <sid>
 Z< ERR NOSESSION no such session; sign in again
 ```
@@ -457,7 +458,7 @@ A player can choose **Stay signed in** in a frontend that can keep a little data
 
 ```pnp stay-signed-in
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+A< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # bo makes an account on his Apple IIe, with Stay signed in on.
 A> REG bo
 A< INF New account bo: choose a password.
@@ -479,7 +480,7 @@ A> KEY LST
 A< KEY 1 <date> <date> here Apple IIe
 A< OK 1
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+B< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # Another day: the key answers the password question, and nothing is asked.
 B> USER bo
 B< ASK password Password secret cred
@@ -489,7 +490,7 @@ B< OK -
 B> OUT
 B< OK 1
 C> PARLORNET/1
-C< PARLORNET/1 parlornet AUTH=password SIGNUP=password
+C< PARLORNET/1 parlornet AUTH=password SIGNUP=password CHAT=open
 # A key the server no longer has is refused, and counts as a wrong answer.
 C> USER bo
 C< ASK password Password secret cred
@@ -596,19 +597,19 @@ A game that starts is never refused or ended for these limits: when tables a pla
 
 ```pnp tables
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO amy
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bo
 B< OK -
 C> PARLORNET/1
-C< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+C< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 C> HELO cy
 C< OK -
 D> PARLORNET/1
-D< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+D< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # dan signs in and out again: he has an account but is not online.
 D> HELO dan
 D< OK -
@@ -763,11 +764,11 @@ The commands are those of [chat-commands.md](chat-commands.md), and [protocol.md
 
 ```pnp commands
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 # In the lobby, the line goes as typed. Here /open needs a game.
@@ -837,7 +838,7 @@ A frontend may keep a little data for the signed-in player on the server, such a
 
 ```pnp prefs
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 # Keep a value for ann: a key, then the rest of the line.
@@ -864,7 +865,7 @@ A< ERR BADKEY a key is 1 to 12 of A-Z a-z 0-9 _ -
 A> PRF SET note xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 A< ERR BADVALUE a value is 1 to 56 printable ASCII characters
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # Each player has their own.
 B> HELO bob
 B< OK -
@@ -884,7 +885,7 @@ The table is told too. When a player whose connection said what it is sits down,
 
 ```pnp clients
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # Before signing in (or after): the program and its version, then the machine.
 A> CLI PROG ParlorNet for the Apple IIe 1.1
 A< OK
@@ -897,7 +898,7 @@ A< OK
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # bob's program says nothing about itself.
 B> HELO bob
 B< OK -
@@ -985,11 +986,11 @@ Every finished game gives each player seated at it points: by default 4 for a wi
 
 ```pnp scores
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 A> NEW reversi standard
@@ -1039,7 +1040,7 @@ A< PFL GAME checkers/1 1
 A< PFL GAME reversi/1 1
 A< OK
 C> PARLORNET/1
-C< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+C< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # No sign-in is needed to read the leaderboard.
 C> TOP 1
 C< TOP 1 ann 6 1 1 0 0
@@ -1052,7 +1053,7 @@ Two players, ann and bob, each on their own connection, play the start of a game
 
 ```pnp sample
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # ann signs in (this server's sign-in is none).
 A> HELO ann
 A< OK -
@@ -1080,7 +1081,7 @@ A< OK 1
 A> JON 1
 A< OK 0
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 # bob, on another connection, finds the table and sits down.
 B> HELO bob
 B< OK -
@@ -1221,7 +1222,7 @@ Some of them, from one session:
 
 ```pnp errors
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> FROB
 A< ERR UNKNOWN no such request
 A> VUE 1
@@ -1329,11 +1330,11 @@ Spec: [types/reversi-1.md](types/reversi-1.md).
 
 ```pnp reversi
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 # A 4 by 4 board, for a short game.
@@ -1488,11 +1489,11 @@ The server rolls every die from the table's seed. The points are numbered 1 to 2
 
 ```pnp backgammon
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 # No doubling cube: each turn starts with a roll.
@@ -1648,11 +1649,11 @@ A crossword-building tile game on a 15 by 15 board. Every word a play makes must
 
 ```pnp gridwords
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 A> NEW gridwords standard
@@ -1842,11 +1843,11 @@ Tanks on a landscape that shells dig into, taking turns to fire; before its shot
 
 ```pnp cannonfire
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 # seed=2026: the landscape and wind of the type spec's recorded game.
@@ -2016,15 +2017,15 @@ Dots are a column letter and a row number, `a1` at the top left. A line joins tw
 
 ```pnp dotsandboxes
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 C> PARLORNET/1
-C< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+C< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 C> HELO cy
 C< OK -
 A> NEW dotsandboxes standard players=3 size=3
@@ -2168,11 +2169,11 @@ Spec: [types/fiveinarow-1.md](types/fiveinarow-1.md).
 
 ```pnp fiveinarow
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 A> NEW fiveinarow freestyle size=9
@@ -2302,11 +2303,11 @@ Two rows of six pits and a store for each seat. Seeds are sown counterclockwise 
 
 ```pnp mancala
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 A> NEW mancala kalah
@@ -2415,11 +2416,11 @@ Seat 0 is Black, seat 1 White. The 32 dark squares are numbered as in published 
 
 ```pnp checkers
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 A> NEW checkers american
@@ -2556,11 +2557,11 @@ Each player places a fleet on their own 10 by 10 grid, then the two take turns f
 
 ```pnp navalcombat
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 A> NEW navalcombat classic
@@ -2710,11 +2711,11 @@ Tile rummy with 106 tiles: 1 to 13 in four colors, two of each, and two jokers. 
 
 ```pnp rummytile
 A> PARLORNET/1
-A< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+A< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 A> HELO ann
 A< OK -
 B> PARLORNET/1
-B< PARLORNET/1 parlornet AUTH=none SIGNUP=none
+B< PARLORNET/1 parlornet AUTH=none SIGNUP=none CHAT=open
 B> HELO bob
 B< OK -
 A> NEW rummytile standard

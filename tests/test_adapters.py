@@ -595,7 +595,7 @@ class Web(Stack):
         for who, b in br.items():
             b.login(who, who + "-Pass-word")
         body = br["pia"].get("/lobby.htm")[3]
-        self.assertIn('<input type="radio" name="vis" value="private">', body)
+        self.assertIn('<input type="radio" name="vis" value="private" id="pr', body)
         self.assertNotIn("Invitations for you", body)
         st, loc, _, _ = br["pia"].act("/new.htm?g=reversi%2F1&turn=1h&vis=private")
         self.assertEqual(st, 302)
@@ -653,12 +653,12 @@ class NewTableWeb(Stack):
             self.assertEqual(body.count('value="Start a game of %s"' % name), 1, name)
         forms = {re.search(r'value="Start a game of ([^"]+)"', f).group(1): f
                  for f in body.split('<form action="/new.htm"')[1:]}
-        self.assertIn('<select name="ru"><option value="kalah" selected>Store rules<option value="oware">'
-                      'Oware rules</select>', forms["Mancala"])
+        self.assertRegex(forms["Mancala"], r'<select name="ru"[^>]*><option value="kalah" selected>Store rules'
+                         r'<option value="oware">Oware rules</select>')
         self.assertIn('<option value="standard">Standard: exactly five wins', forms["Five in a Row"])
         self.assertIn('<option value="batnav">Batnav', forms["Naval Combat"])
-        self.assertIn('<select name="np"><option value="2" selected>2<option value="3">3<option value="4">4'
-                      '</select>', forms["Rummy Tile Classic"])
+        self.assertRegex(forms["Rummy Tile Classic"], r'<select name="np"[^>]*><option value="2" selected>2'
+                         r'<option value="3">3<option value="4">4</select>')
         self.assertIn('<option value="8">8</select>', forms["Cannon Fire"])
         for simple in ("Reversi", "Checkers", "Backgammon"):
             self.assertNotIn("<select name=\"ru\"", forms[simple])
@@ -671,7 +671,8 @@ class NewTableWeb(Stack):
         section = body[body.index(">Start a table<"):body.index('<a name="account">')]
         self.assertNotIn("<ul>", section)
         self.assertNotIn("<li>", section)
-        labels = re.compile(r'<tr><td align="right"(?: valign="top")? nowrap><font [^>]*>([^<]+)</font></td><td>')
+        labels = re.compile(r'<tr><td align="right"(?: valign="top")? nowrap><font [^>]*>'
+                            r'(?:<label for="[a-z]+\d+">)?([^<]+)(?:</label>)?</font></td><td>')
         for name, f in forms.items():
             f = f[:f.index("</form>")]
             self.assertEqual(f.count("<table"), 1, name)

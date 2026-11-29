@@ -74,17 +74,27 @@ CREATE TABLE IF NOT EXISTS scored (table_id TEXT NOT NULL, player TEXT NOT NULL,
 CREATE INDEX IF NOT EXISTS scored_at ON scored (at);
 CREATE TABLE IF NOT EXISTS allowance (month TEXT NOT NULL, class TEXT NOT NULL, player TEXT NOT NULL,
     secs REAL NOT NULL, PRIMARY KEY (month, class, player));
+CREATE TABLE IF NOT EXISTS ignores (player TEXT NOT NULL, target TEXT NOT NULL, at REAL NOT NULL,
+    PRIMARY KEY (player, target));
+CREATE INDEX IF NOT EXISTS ignores_target ON ignores (target);
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, reporter TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '', reported TEXT NOT NULL DEFAULT '', table_id TEXT NOT NULL DEFAULT '',
+    game TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new');
+CREATE INDEX IF NOT EXISTS reports_at ON reports (at);
 """
 # Columns a table gained after it was first made: (table, column, its definition). A database made before
 # them gets them, empty, when the server starts (Store.migrate); the rows it had are kept.
 MIGRATE_COLUMNS = [
-    ("events", "who", "TEXT NOT NULL DEFAULT ''"),        # the player whose move made the event
+    ("events", "who", "TEXT NOT NULL DEFAULT ''"),        # the player whose move or chat line made the event
     ("events", "client", "TEXT NOT NULL DEFAULT ''"),     # ... the client program they said they used (CLI)
     ("events", "machine", "TEXT NOT NULL DEFAULT ''"),    # ... and the machine
     ("tables", "clients", "TEXT NOT NULL DEFAULT '{}'"),  # what each seat's player plays with (CLIENT events)
     ("sessions", "devkey", "INTEGER NOT NULL DEFAULT 0"),  # the sign-in key the session signed in with or was given
     ("players", "agreed_at", "REAL NOT NULL DEFAULT 0"),   # when the player agreed to the age and terms at sign-up
     ("players", "agreed_hash", "TEXT NOT NULL DEFAULT ''"),  # a short hash of the terms page's text then
+    ("players", "muted", "INTEGER NOT NULL DEFAULT 0"),    # chat turned off by the operator (docs/accounts.md)
 ]
 
 
@@ -181,16 +191,16 @@ class Store:
     # ---- players --------------------------------------------------------
     def save_player(self, p):
         self.db.execute("INSERT INTO players (key, name, cred, temp, pending, created, last_seen, email, verified,"
-                        " suspended, fails, locked_until, missed_at, agreed_at, agreed_hash)"
-                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                        " suspended, fails, locked_until, missed_at, agreed_at, agreed_hash, muted)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                         "ON CONFLICT(key) DO UPDATE SET cred=excluded.cred, temp=excluded.temp, "
                         "pending=excluded.pending, last_seen=excluded.last_seen, email=excluded.email, "
                         "verified=excluded.verified, suspended=excluded.suspended, fails=excluded.fails, "
                         "locked_until=excluded.locked_until, missed_at=excluded.missed_at, "
-                        "agreed_at=excluded.agreed_at, agreed_hash=excluded.agreed_hash",
+                        "agreed_at=excluded.agreed_at, agreed_hash=excluded.agreed_hash, muted=excluded.muted",
                         (p.name.lower(), p.name, p.cred, p.temp or "", p.pending or 0.0, p.created, p.last_seen,
                          p.email, int(p.verified), int(p.suspended), p.fails, p.locked_until, p.missed_at,
-                         p.agreed_at or 0.0, p.agreed_hash or ""))
+                         p.agreed_at or 0.0, p.agreed_hash or "", int(p.muted)))
 
     def delete_player(self, name):
         self.db.execute("DELETE FROM players WHERE key=?", (name.lower(),))
@@ -204,6 +214,71 @@ class Store:
         self.db.execute("DELETE FROM turns WHERE lower(name)=?", (name.lower(),))
         self.db.execute("UPDATE events SET client='', machine='' WHERE lower(who)=?", (name.lower(),))
         self.db.execute("DELETE FROM allowance WHERE player=?", (name.lower(),))
+        self.db.execute("DELETE FROM ignores WHERE player=? OR target=?", (name.lower(), name.lower()))
+
+    # ---- ignores (docs/chat-commands.md, /ignore): the names a player does not want to hear from -------------
+    def add_ignore(self, player, target, at=None):
+        self.db.execute("INSERT OR IGNORE INTO ignores (player, target, at) VALUES (?,?,?)",
+                        (player.lower(), target.lower(), at or time.time()))
+
+    def delete_ignore(self, player, target):
+        self.db.execute("DELETE FROM ignores WHERE player=? AND target=?", (player.lower(), target.lower()))
+
+    def load_ignores(self):
+        """[(player, target)] of every ignore, as lower-case keys."""
+        return self.db.execute("SELECT player, target FROM ignores ORDER BY at, rowid").fetchall()
+
+    # ---- reports (docs/accounts.md, Handling reports): kept for reports.keep_days ---------------------------
+    REPORT_COLS = ("id", "at", "reporter", "source", "reported", "table_id", "game", "reason", "evidence", "status")
+
+    def add_report(self, at, reporter, source, reported, table_id, game, reason, evidence):
+        """One report, with its status "new" -> its id. evidence: the chat lines, as text."""
+        self.db.execute("INSERT INTO reports (at, reporter, source, reported, table_id, game, reason, evidence)"
+                        " VALUES (?,?,?,?,?,?,?,?)", (at, reporter, source, reported, table_id, game, reason, evidence))
+        return self.db.execute("SELECT MAX(id) FROM reports").fetchone()[0]
+
+    def reports(self, most=50, status=None):
+        """The latest reports, newest first, as dicts of REPORT_COLS (status: only those with it)."""
+        q = "SELECT %s FROM reports" % ", ".join(self.REPORT_COLS)
+        a = []
+        if status:
+            q += " WHERE status=?"
+            a.append(status)
+        rows = self.db.execute(q + " ORDER BY id DESC LIMIT ?", a + [most]).fetchall()
+        return [dict(zip(self.REPORT_COLS, r)) for r in rows]
+
+    def report(self, rid):
+        r = self.db.execute("SELECT %s FROM reports WHERE id=?" % ", ".join(self.REPORT_COLS), (rid,)).fetchone()
+        return dict(zip(self.REPORT_COLS, r)) if r else None
+
+    def set_report_status(self, rid, status):
+        self.db.execute("UPDATE reports SET status=? WHERE id=?", (status, rid))
+
+    def delete_report(self, rid):
+        self.db.execute("DELETE FROM reports WHERE id=?", (rid,))
+
+    def report_count(self, since, reporter=None, source=None):
+        """Reports made since a time, by one reporter (a name, lower case) or from one address."""
+        q, a = "SELECT COUNT(*) FROM reports WHERE at >= ?", [since]
+        if reporter is not None:
+            q += " AND lower(reporter)=?"
+            a.append(reporter.lower())
+        if source is not None:
+            q += " AND source=?"
+            a.append(source)
+        return self.db.execute(q, a).fetchone()[0]
+
+    def open_reports(self):
+        """(how many reports are still new, when the oldest came in)."""
+        n, oldest = self.db.execute("SELECT COUNT(*), MIN(at) FROM reports WHERE status='new'").fetchone()
+        return n, oldest or 0.0
+
+    def forget_reports(self, before):
+        """The reports older than a time go. Returns how many."""
+        n = self.db.execute("SELECT COUNT(*) FROM reports WHERE at < ?", (before,)).fetchone()[0]
+        if n:
+            self.db.execute("DELETE FROM reports WHERE at < ?", (before,))
+        return n
 
     # ---- profiles (PFL): what the player entered, and the facts counted from their play ----------
     def profile_machine(self, player):
@@ -333,7 +408,7 @@ class Store:
 
     def load_players(self):
         return self.db.execute("SELECT name, cred, created, last_seen, email, verified, suspended, temp, fails,"
-                               " locked_until, pending, missed_at, agreed_at, agreed_hash FROM players").fetchall()
+                               " locked_until, pending, missed_at, muted, agreed_at, agreed_hash FROM players").fetchall()
 
     # ---- sessions (only hashes of the ids) -------------------------------
     def save_session(self, rec):
@@ -496,6 +571,23 @@ class Store:
         """A table's CLIENT events for a seat keep only the seat (CLIENT seat): an account was deleted."""
         self.db.execute("UPDATE events SET text=? WHERE table_id=? AND text LIKE ?",
                         ("CLIENT %d" % seat, tid, "CLIENT %d %%" % seat))
+
+    def chat_lines(self, tid, most):
+        """The latest most chat lines of a table, oldest first: [(at, who, seat, text)]. who is the name of the
+        player who said it, "" when the table's events did not keep it."""
+        rows = self.db.execute("SELECT at, who, text FROM events WHERE table_id=? AND text LIKE 'CHT %' "
+                               "ORDER BY seq DESC LIMIT ?", (tid, most)).fetchall()
+        out = []
+        for at, who, text in reversed(rows):
+            p = text.split(" ", 2)
+            out.append((at, who, p[1] if len(p) > 1 else "-", p[2] if len(p) > 2 else ""))
+        return out
+
+    def load_speakers(self, tid, keep):
+        """{event number: lower-case name} of the chat lines among a table's last keep events."""
+        rows = self.db.execute("SELECT seq, lower(who) FROM events WHERE table_id=? AND text LIKE 'CHT %' "
+                               "AND who != '' ORDER BY seq DESC LIMIT ?", (tid, keep)).fetchall()
+        return dict(reversed(rows))
 
     def load_events(self, tid, keep):
         rows = self.db.execute("SELECT seq, text FROM events WHERE table_id=? ORDER BY seq DESC LIMIT ?",

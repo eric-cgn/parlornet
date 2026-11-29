@@ -15,6 +15,13 @@ or the daily summary carries it, whichever goes first. Alert mail has its own da
 counted in email_log under the kind "alert". Mail at once stops one short of the cap, so the summary always
 has a place, and what the cap holds back goes into the summary.
 
+A report from a player (the event abuse.report, docs/accounts.md, Handling reports) is different. Each report is
+mailed at once as a mail of its own, with no hold of an hour, since the operator may want to act on it at once.
+Report mail has its own daily cap, alerts.max_reports_per_day, counted in email_log under the kind "report", so
+reports never use up the cap of the other alerts and the other alerts never use up the reports'. A report the cap
+holds back is still kept, in the reports table and in the admin menus' Reports screen, and the summary lists it
+under "Alerts held back".
+
 Events come from the event loop and from the worker threads that sign players in, so every change is made
 under a lock. Mail goes out from the sweep (Alerts.sweep), never from where the event happened. The day's
 counts are kept in memory and saved to the store every SAVE_SECS and with each summary, so a restart loses at
@@ -48,18 +55,24 @@ EVENTS = {
     "extension.restarted": ("problems", "a server extension started again while the server ran"),
     "plugin.failed": ("problems", "a game plugin or the plugin host failed and was started again"),
     "mail.failed": ("problems", "mail could not be sent"),
+    "abuse.report": ("safety", "a player sent a report (/report or the report form), mailed one by one"),
+    "ignore.limit": ("safety", "a player tried to ignore more players than ignore.max allows"),
 }
 NOW_DEFAULT = ("signup.limit", "signin.wrong", "signin.locked", "mail.blocked", "call.pool", "call.refused",
-               "extension.restarted", "plugin.failed")
+               "extension.restarted", "plugin.failed", "abuse.report", "ignore.limit")
 DAILY_DEFAULT = ("signup.confirmed", "call.started", "call.ended", "server.started", "mail.failed")
 TO, NOW, DAILY, HOUR, CAP = "alerts.to", "alerts.now", "alerts.daily", "alerts.daily_hour", "alerts.max_per_day"
-SETTINGS = (TO, NOW, DAILY, HOUR, CAP)
+REPORT_CAP = "alerts.max_reports_per_day"
+SETTINGS = (TO, NOW, DAILY, HOUR, CAP, REPORT_CAP)
 HOUR_DEFAULT = 8            # the daily summary at 08:00 UTC
 CAP_DEFAULT, CAP_MOST = 24, 200
+REPORT_CAP_DEFAULT, REPORT_CAP_MOST = 50, 1000
 TO_MOST = 5                 # addresses in alerts.to
 HOLD_SECS = 3600            # a problem is mailed at most this often
 SAVE_SECS = 300             # the day's counts are saved this often
 KIND = "alert"              # their kind in email_log
+REPORT_KIND = "report"      # the report mails' kind in email_log
+REPORT_TAG = "[ParlorNet report]"      # the start of a report mail's subject, so a mail filter can pick them out
 POOL_MARKS = (50, 80, 100)  # the pool's alerts, in percent of the month's minutes
 LINES_MOST = 30             # the most events of one group the summary lists
 def names(text, default):
@@ -106,7 +119,15 @@ def check_cap(v):
     return str(int(v)) if v else ""
 
 
-CHECKS = {TO: check_to, NOW: check_names, DAILY: check_names, HOUR: check_hour, CAP: check_cap}
+def check_report_cap(v):
+    v = v.strip()
+    if v and (not v.isdigit() or not 1 <= int(v) <= REPORT_CAP_MOST):
+        raise ValueError("a whole number from 1 to %d" % REPORT_CAP_MOST)
+    return str(int(v)) if v else ""
+
+
+CHECKS = {TO: check_to, NOW: check_names, DAILY: check_names, HOUR: check_hour, CAP: check_cap,
+          REPORT_CAP: check_report_cap}
 
 
 def number(text, default, least, most):
@@ -169,6 +190,7 @@ class Alerts:
         self.srv, self.clock = srv, clock
         self.lock = threading.Lock()
         self.queue = []             # events to mail at once: (at, name, key, subject, sentence, more)
+        self.reports = []           # reports to mail at once, each as a mail of its own: (at, subject, body, sentence)
         self.last = {}              # "name key" -> when that problem was last mailed
         self.ext = {}               # server extension -> when its last declaring connection closed, or None
         self.pools = {}             # "class month" -> the highest POOL_MARKS reported
@@ -200,6 +222,14 @@ class Alerts:
     def cap(self):
         return number(setting(self.settings, CAP), CAP_DEFAULT, 1, CAP_MOST)
 
+    def report_cap(self):
+        return number(setting(self.settings, REPORT_CAP), REPORT_CAP_DEFAULT, 1, REPORT_CAP_MOST)
+
+    def reports_sent_today(self, now=None):
+        """Report mails in the last 24 hours (email_log, kind "report")."""
+        now = self.clock() if now is None else now
+        return self.srv.store.email_count(now - 86400, kind=REPORT_KIND)[0]
+
     def sent_today(self, now=None):
         """Alert mails in the last 24 hours (email_log, kind "alert")."""
         now = self.clock() if now is None else now
@@ -217,6 +247,7 @@ class Alerts:
         return {"to": self.recipients(), "now": sorted(self.now_list(), key=list(EVENTS).index),
                 "daily": sorted(self.daily_list(), key=list(EVENTS).index), "daily_hour": self.hour(),
                 "max_per_day": self.cap(), "sent_day": self.sent_today(), "next_summary": int(self.next_summary()),
+                "max_reports_per_day": self.report_cap(), "reports_sent_day": self.reports_sent_today(),
                 "events": {k: v[1] for k, v in EVENTS.items()}, "held": len(self.day["held"])}
 
     # ---- what happened -----------------------------------------------------------------------------------
@@ -233,6 +264,57 @@ class Alerts:
             elif name in self.daily_list():
                 self.day["events"].append([at, name, sentence])
                 del self.day["events"][:-500]
+
+    def report(self, row, game_name=""):
+        """A report was made (a row of the reports table, with the game's name for the mail). Mailed at once as a
+        mail of its own when abuse.report is in alerts.now; listed in the summary when it is in alerts.daily."""
+        at = self.clock()
+        sentence = self.report_sentence(row, game_name)
+        with self.lock:
+            if "abuse.report" in self.now_list():
+                subject, body = self.report_mail(row, game_name, at)
+                self.reports.append((at, subject, body, sentence))
+                del self.reports[:-200]
+            elif "abuse.report" in self.daily_list():
+                self.day["events"].append([at, "abuse.report", sentence])
+                del self.day["events"][:-500]
+
+    @staticmethod
+    def report_where(row, game_name):
+        if not row["table_id"]:
+            return "away from any table"
+        return "at table %s%s" % (row["table_id"], " (%s)" % game_name if game_name else "")
+
+    @classmethod
+    def report_sentence(cls, row, game_name):
+        who = row["reporter"] or ("someone at the address %s" % row["source"] if row["source"] else "someone")
+        return "%s reported %s %s (report %d)." % (
+            who, row["reported"] or "no player by name", cls.report_where(row, game_name), row["id"])
+
+    def report_mail(self, row, game_name, now):
+        """The subject and the text of the mail for one report."""
+        who = row["reporter"] or ("someone at the address %s" % row["source"] if row["source"] else "someone")
+        about = row["reported"] or "no one by name"
+        where = self.report_where(row, game_name)
+        subject = "%s from %s about %s %s" % (REPORT_TAG, row["reporter"] or "a visitor", about, where)
+        lines = ["This report comes from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
+                                                                                  date_text(now)), "",
+                 "%s reported %s %s at %s on %s." % (who, about, where, clock_text(row["at"]), date_text(row["at"])),
+                 "Reason: %s" % (row["reason"] or "none was given"), ""]
+        chat = [l for l in row["evidence"].split("\n") if l]
+        if chat:
+            lines += ["The last %s at that table, oldest first and in UTC:" % plural(len(chat), "chat line")]
+            lines += ["  " + l for l in chat] + [""]
+        elif row["table_id"]:
+            lines += ["There was no chat at that table.", ""]
+        else:
+            lines += ["No table was known, so no chat was kept.", ""]
+        lines += ["To act on it, sign in to the admin menus and choose Reports, then report %d. There you can mute "
+                  "or suspend %s, dismiss the report or delete it." % (row["id"], row["reported"] or "a player"),
+                  "", "The reported player was not told, and nobody at the table saw the report.",
+                  "You get these mails because your address is in the setting alerts.to. Each report is mailed at "
+                  "once, with a daily cap of its own, alerts.max_reports_per_day."]
+        return subject, "\n".join(lines) + "\n"
 
     def extension(self, name, up):
         """A server extension's connection that declares its protocols (PRO) opened (up) or the last of them
@@ -301,6 +383,11 @@ class Alerts:
         try:
             self.check_pools(now)
             if not self.sending:
+                mails = self.take_reports(now)
+                if mails:
+                    self.sending = True
+                    self.task = asyncio.ensure_future(self.deliver_reports(mails))
+            if not self.sending:
                 mail = self.take(now)
                 if mail is None and now >= self.next_summary():
                     mail = self.summary(now)
@@ -311,6 +398,24 @@ class Alerts:
                 self.save(now)
         except Exception as e:      # never let the alerts take the sweep down
             print("alerts: the sweep failed: %s" % type(e).__name__, file=sys.stderr, flush=True)
+
+    def take_reports(self, now):
+        """The report mails to send now: all that wait, as (subject, body), as many as the daily cap of report
+        mail leaves room for. The rest are put in the held list for the summary. [] when none is to go."""
+        with self.lock:
+            queue, self.reports = self.reports, []
+            if not queue:
+                return []
+            room = max(0, self.report_cap() - self.reports_sent_today(now)) if self.recipients() else 0
+            send, held = queue[:room], queue[room:]
+            if self.recipients():
+                for at, _, _, sentence in held:
+                    self.day["held"].append([at, "abuse.report", sentence])
+                del self.day["held"][:-500]
+            for at, _, _, sentence in send:
+                self.day["events"].append([at, "abuse.report", sentence])
+            del self.day["events"][:-500]
+            return [(subject, body) for _, subject, body, _ in send]
 
     def take(self, now):
         """The mail at once, as (subject, body, summary): the queued problems not mailed within the hour, with
@@ -375,6 +480,22 @@ class Alerts:
                            "alert")
                 return why
             return None
+        finally:
+            self.sending = False
+
+    async def deliver_reports(self, mails):
+        """Send each report mail to alerts.to, one after the other, as many as the daily cap of report mail
+        allows (the count is of mail sent, kept in email_log)."""
+        try:
+            for subject, body in mails:
+                to = self.recipients()
+                if not to or self.reports_sent_today() >= self.report_cap():
+                    return
+                self.srv.store.email_sent(",".join(to), "-report-", False, REPORT_KIND)
+                mailer = self.mailer = auth.Mailer(self.settings)
+                if not await asyncio.to_thread(mailer.send, ", ".join(to), subject, body):
+                    self.event("mail.failed", "A report mail could not be sent: %s." % (
+                        mailer.error or "unknown error"), "mail could not be sent", "report")
         finally:
             self.sending = False
 
@@ -497,6 +618,18 @@ def problems_section(al, day, now):
     return out
 
 
+def safety_section(al, day, now):
+    return al.day_events(day, "safety")
+
+
+def open_reports_section(al, day, now):
+    n, oldest = al.srv.store.open_reports()
+    if not n:
+        return []
+    return ["%s %s still open in the admin menus' Reports screen. The oldest came in %s ago."
+            % (plural(n, "report"), "is" if n == 1 else "are", span_text(max(0, now - oldest)))]
+
+
 def held_section(al, day, now):
     if not day["held"]:
         return []
@@ -512,4 +645,5 @@ def setup_section(al, day, now):
 
 
 SECTIONS = [("Players and sign-ins", players_section), ("Games", games_section), ("Dial-in calls", calls_section),
+            ("Reports and ignoring", safety_section), ("Open reports", open_reports_section),
             ("Problems", problems_section), ("Alerts held back", held_section), ("Setup", setup_section)]

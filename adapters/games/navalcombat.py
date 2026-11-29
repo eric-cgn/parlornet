@@ -12,6 +12,7 @@ from ..telnet import (A_AXIS, A_AXIS_HI, A_BORDER, A_DIM, A_HEAD, A_RED, A_TEXT,
 from ..telnet import describe_event as describe_common
 from ..board import Canvas as Picture
 from ..web import a, board_html, esc, hidden_fields, make_gif
+from ..webstyle import ident, label as field_label
 
 # ---- what the game is ------------------------------------------------------------
 
@@ -234,20 +235,20 @@ def click_map(v, seat, sel):
                 starts.setdefault(m.split("-")[0], []).append(m)
         if sel in starts and v["next"] > 1:
             picked = True
-            links[0][xy(sel)] = ("/table.htm", {}, "sel", "cancel %s" % sel)
+            links[0][xy(sel)] = ("/table.htm", {}, "sel", "cancel the ship starting at %s" % sel)
             for m in starts[sel]:
                 end = m.split("-")[1]
-                links[0][xy(end)] = ("/move.htm", {"mv": m}, "end", m)
+                links[0][xy(end)] = ("/move.htm", {"mv": m}, "end", "end the ship at %s (%s)" % (end, m))
         else:
             for s, ms in starts.items():
                 if v["next"] == 1:
-                    links[0][xy(s)] = ("/move.htm", {"mv": ms[0]}, "start", s)
+                    links[0][xy(s)] = ("/move.htm", {"mv": ms[0]}, "start", "place the ship at %s" % s)
                 else:
-                    links[0][xy(s)] = ("/table.htm", {"sel": s}, "start", s)
+                    links[0][xy(s)] = ("/table.htm", {"sel": s}, "start", "start the ship at %s" % s)
     elif shooting(v, seat):
         for m in v["moves"]:
             if SQ_RE.match(m):
-                links[1][xy(m)] = ("/move.htm", {"mv": m}, "aim", m)
+                links[1][xy(m)] = ("/move.htm", {"mv": m}, "aim", "fire at " + m)
     return links, starts, picked
 
 
@@ -285,6 +286,24 @@ def board_image(v, seat, sel):
     return c
 
 
+GRID_WORDS = (("s", "ship"), ("x", "hit"), ("#", "sunk"), ("o", "miss"))
+
+
+def position_text(v, names, left, right):
+    """What is on each grid, by square: the ships the viewer can see, and the hits, sunk ships and misses."""
+    out = []
+    for s in (left, right):
+        kinds = []
+        for ch, word in GRID_WORDS:
+            squares = ["%s%d" % (chr(97 + x), y + 1) for y, row in enumerate(v["boards"][s])
+                       for x, c in enumerate(row) if c == ch]
+            if squares:
+                kinds.append("%s on %s" % (word, " ".join(squares)))
+        who = names[s] if names[s] != "-" else "Seat %d" % (s + 1)
+        out.append("%s: %s." % (who, "; ".join(kinds) or "nothing yet"))
+    return " ".join(out)
+
+
 def web_parts(v, tid, link, seat, names, sel):
     """-> (board, side panel, hint after the status line, action links)."""
     left, right = sides(seat)
@@ -314,14 +333,17 @@ def web_parts(v, tid, link, seat, names, sel):
         if seat in (0, 1):
             return "Your fleet" if side == 0 else "%s&#39;s waters" % esc(names[s])
         return "%s&#39;s fleet" % esc(names[s])
-    alt = "%s (left) and %s (right)" % (title(left, 0), title(right, 1))
+    alt = "The two grids of squares, %s on the left and %s on the right" % (title(left, 0).lower(),
+                                                                          title(right, 1).lower())
     board = "<p><b>%s</b> (left) and <b>%s</b> (right)</p>\n%s" % (
         title(left, 0), title(right, 1), board_html(board_image, v, tid, link, seat, sel, alt.replace("&#39;", "'"),
-                                                    text=not shooting(v, seat)))
+                                                    text=not shooting(v, seat),
+                                                    position=position_text(v, names, left, right)))
     if shooting(v, seat):
-        board += ('\n<form action="/move.htm" method="get">\n%s\nOr type a square to fire at (like %s): '
-                  '<input name="mv" size="4" maxlength="3"> <input type="submit" value="Fire">\n</form>'
-                  % (hidden_fields(link("/move.htm", t=tid)), esc(sorted(m for m in v["moves"] if SQ_RE.match(m))[0])))
+        board += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
+                  '<input name="mv" size="4" maxlength="3"%s> <input type="submit" value="Fire">\n</form>'
+                  % (hidden_fields(link("/move.htm", t=tid)), field_label("mv", "Or type a square to fire at"),
+                     esc(sorted(m for m in v["moves"] if SQ_RE.match(m))[0]), ident("mv", "A square to fire at")))
     rows = []
     for s in (0, 1):
         if v["phase"] == "place":

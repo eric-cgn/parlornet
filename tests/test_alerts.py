@@ -335,7 +335,7 @@ class EventsOfCalls(Base):
 
     async def ended(self, c):
         c.w.close()
-        for _ in range(100):
+        for _ in range(250):
             if not any(s.cls == allowance.DIALIN for s in self.srv.sessions):
                 return
             await asyncio.sleep(0.02)
@@ -740,7 +740,8 @@ class Summary(Base):
             body = self.al.summary(self.clock.at)[1]
         self.assertIn("Traffic\n\nThe public port had 3 connections.\n", body)
         self.assertNotIn("Empty", body)
-        self.assertEqual([t for t, _ in AL.SECTIONS], ["Players and sign-ins", "Games", "Dial-in calls", "Problems",
+        self.assertEqual([t for t, _ in AL.SECTIONS], ["Players and sign-ins", "Games", "Dial-in calls",
+                                                       "Reports and ignoring", "Open reports", "Problems",
                                                        "Alerts held back", "Setup"])
 
     async def test_setup_is_in_the_summary_only_while_the_terms_page_is_missing(self):

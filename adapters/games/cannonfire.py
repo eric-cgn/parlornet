@@ -17,6 +17,7 @@ from ..telnet import (A_BORDER, A_BRIGHT, A_DIM, A_HEAD, A_RED, A_TEXT, A_YELLOW
 from ..telnet import describe_event as describe_common
 from ..board import Canvas as Picture
 from ..web import a, board_html, esc, hidden_fields
+from ..webstyle import ident, label as field_label
 
 # ---- what the game is ------------------------------------------------------------
 
@@ -438,13 +439,14 @@ def aim_html(v, tid, link, seat, sel):
     fire = a(link("/move.htm", t=tid, mv="FIRE %d %d" % (ang, pw)), "<b>Fire at angle %d, power %d</b>" % (ang, pw))
     return ("<p><b>Your shot</b><br>\nAngle: %s %s <b>%d</b> %s %s (%s)<br>\nPower: %s %s <b>%d</b> %s %s<br>\n"
             "%s</p>\n<form action=\"/move.htm\" method=\"get\">\n%s\n"
-            "Angle <input name=\"angle\" size=\"3\" maxlength=\"3\" value=\"%d\"> "
-            "power <input name=\"power\" size=\"3\" maxlength=\"3\" value=\"%d\"> <input type=\"submit\" "
+            "%s <input name=\"angle\" size=\"3\" maxlength=\"3\" value=\"%d\"%s> "
+            "%s <input name=\"power\" size=\"3\" maxlength=\"3\" value=\"%d\"%s> <input type=\"submit\" "
             "value=\"Fire\">\n</form>\n<p><font size=\"2\">Angle 0 points right, 90 straight up, 180 left; "
             "power 0 to 100.</font></p>"
             % (adj(10, 0, "&lt;&lt;"), adj(1, 0, "&lt;"), ang, adj(-1, 0, "&gt;"), adj(-10, 0, "&gt;&gt;"), side,
                adj(0, -10, "-10"), adj(0, -1, "-1"), pw, adj(0, 1, "+1"), adj(0, 10, "+10"),
-               fire, hidden, ang, pw))
+               fire, hidden, field_label("angle", "Angle"), ang, ident("angle", "Angle of the shot, 0 to 180"),
+               field_label("power", "power"), pw, ident("power", "Power of the shot, 0 to 100")))
 
 
 def move_html(v, tid, link, seat):
@@ -469,18 +471,30 @@ def move_html(v, tid, link, seat):
     hidden = hidden_fields(link("/move.htm", t=tid))
     return ("<p>%s, one a turn before you fire; each up to %s columns along the ground (less up or down a "
             "slope).<br>\n%s<br>\nOr click the ground marked in yellow to drive there.</p>\n"
-            "<form action=\"/move.htm\" method=\"get\">\n%s\nMove <select name=\"dir\"><option value=\"left\">left"
-            "<option value=\"right\">right</select> <input name=\"dist\" size=\"3\" maxlength=\"3\" value=\"%d\"> "
-            "columns <input type=\"submit\" value=\"Move\">\n</form>\n"
-            % (head, budget_text(v), " | ".join(links), hidden, (v["budget"] + 9) // 10))
+            "<form action=\"/move.htm\" method=\"get\">\n%s\n%s <select name=\"dir\"%s><option value=\"left\">left"
+            "<option value=\"right\">right</select> <input name=\"dist\" size=\"3\" maxlength=\"3\" value=\"%d\"%s> "
+            "%s <input type=\"submit\" value=\"Move\">\n</form>\n"
+            % (head, budget_text(v), " | ".join(links), hidden, field_label("dir", "Move"),
+               ident("dir", "Which way to move"), (v["budget"] + 9) // 10, ident("dist", "How many columns to move"),
+               field_label("dist", "columns")))
+
+
+def position_text(v, names):
+    """Where the tanks stand, and the shape of the ground: its height at every sixth column." """
+    tanks = " ".join("Tank %s (%s) is at column %d, where the ground is %d high%s." % (
+        letter(s), _who(names, s), x, v["rows"][x] if x < len(v["rows"]) else 0, "" if hp > 0 else ", and is out")
+        for s, (x, hp) in enumerate(v["tanks"]))
+    return "%s Ground height at columns 0, 6, 12 and so on: %s." % (
+        tanks, " ".join(str(h) for h in v["rows"][::6]))
 
 
 def web_parts(v, tid, link, seat, names, sel):
     """-> (board, side panel, hint after the status line, action links)."""
     over = "Game over" in v["status"]
     my_turn = seat >= 0 and v["turn"] == seat and not over
-    rows = ['<tr><td></td><td><b>Tank</b></td><td><b>Player</b></td><td><b>Column</b></td><td><b>HP</b></td>'
-            '<td><b>Moves</b></td><td><b>Points</b></td></tr>']
+    rows = ['<tr><th scope="col">Turn</th><th scope="col">Tank</th><th scope="col">Player</th>'
+            '<th scope="col">Column</th><th scope="col">HP</th><th scope="col">Moves</th>'
+            '<th scope="col">Points</th></tr>']
     for s, (x, hp) in enumerate(v["tanks"]):
         mark = "&gt;" if s == v["turn"] and not over else ""
         name = esc(_who(names, s)) + (" (you)" if s == seat else "")
@@ -490,16 +504,18 @@ def web_parts(v, tid, link, seat, names, sel):
                     '<td align="right">%s</td><td align="right">%d</td></tr>'
                     % (mark, letter(s), name, x, hp if hp > 0 else "left" if is_gone(v, s) else "dead",
                        moves if hp > 0 else "", pts))
-    side = '<table border="0" cellpadding="2">%s</table>\n<p>%s%s</p>' % (
+    side = ('<table border="0" cellpadding="2" summary="The tanks, whose turn it is, and each one\'s column, hit '
+            'points, moves left and points.">%s</table>\n<p>%s%s</p>' % (
         "".join(rows), esc(wind_text(v["wind"]).capitalize()),
-        "; the last shell burst at column %d" % v["hit"][0] if v["hit"] else "")
+        "; the last shell burst at column %d" % v["hit"][0] if v["hit"] else ""))
     mobile = my_turn and can_move(v, seat)
     hint = ""
     if my_turn:
         hint = " - move if you like, then set the angle and power and Fire" if mobile else \
             " - set the angle and power, then Fire"
     actions = move_html(v, tid, link, seat) + aim_html(v, tid, link, seat, sel) if my_turn else ""
-    board = board_html(board_image, v, tid, link, seat, sel, "Cannon Fire landscape, %s" % wind_text(v["wind"]))
+    board = board_html(board_image, v, tid, link, seat, sel, "Cannon Fire landscape, %s" % wind_text(v["wind"]),
+                       position=position_text(v, names))
     if my_turn:
         board += '<br><font size="2">Click the sky to aim there%s.</font>' % (
             ", or the yellow ground to drive there" if mobile else "")

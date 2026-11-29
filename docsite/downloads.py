@@ -185,7 +185,8 @@ def downloads_table(slug):
         u = url("%s.%s" % (slug, ext))
         rows.append([a(u, "<b>%s</b>" % esc(u.rsplit("/", 1)[1])), kb(len(data)),
                      "<tt>%s</tt>" % hashlib.md5(data).hexdigest()])
-    return data_table(["File", "Size", "MD5"], rows, None, (None, "right"))
+    return data_table(["File", "Size", "MD5"], rows,
+                      "The files of this download, each with its size and its MD5 sum.", None, (None, "right"))
 
 
 def kb(n):

@@ -15,28 +15,8 @@ from html.parser import HTMLParser
 from test_adapters import Browser, Stack, plain
 from test_adapters import query_of  # noqa: E402
 
-# HTML 3.2's elements and attributes, with the extensions the site allows: BGCOLOR on TR, TD and TH (and on
-# TABLE, which only a game's own board markup uses), FONT FACE and COLOR. No STYLE, CLASS or ID anywhere.
-COMMON_CELL = {"bgcolor", "align", "valign", "width", "height", "colspan", "rowspan", "nowrap"}
-ALLOWED = {
-    "html": set(), "head": set(), "title": set(), "meta": {"http-equiv", "content"},
-    "script": {"language"},
-    "body": {"bgcolor", "text", "link", "vlink", "alink"},
-    "h1": {"align"}, "h2": {"align"}, "h3": {"align"}, "h4": {"align"}, "h5": {"align"}, "h6": {"align"},
-    "p": {"align"}, "br": {"clear"}, "hr": {"size", "width", "noshade", "align"}, "center": set(),
-    "pre": {"width"}, "dl": {"compact"}, "dt": set(), "dd": set(), "ul": {"type", "compact"},
-    "ol": {"type", "start", "compact"}, "li": {"type", "value"},
-    "a": {"href", "name"}, "img": {"src", "alt", "width", "height", "border", "align", "ismap", "usemap",
-                                   "hspace", "vspace"},
-    "map": {"name"}, "area": {"shape", "coords", "href", "alt", "nohref"},
-    "table": {"width", "border", "cellpadding", "cellspacing", "align", "bgcolor"},
-    "tr": {"bgcolor", "align", "valign"}, "td": COMMON_CELL, "th": COMMON_CELL,
-    "font": {"size", "color", "face"},
-    "b": set(), "i": set(), "u": set(), "tt": set(), "em": set(), "strong": set(), "code": set(),
-    "small": set(), "big": set(), "sub": set(), "sup": set(),
-    "form": {"action", "method"}, "input": {"type", "name", "value", "size", "maxlength", "checked"},
-    "select": {"name", "size"}, "option": {"value", "selected"}, "textarea": {"name", "rows", "cols"},
-}
+from html32 import ALLOWED, problems as markup_problems  # noqa: E402
+
 FACES = {"Geneva,Helvetica,Arial", "Chicago,Charcoal,Arial Black"}
 # The navigation bar, exactly: these entries in this order, with Sign In last, or Sign Out while a player is
 # signed in.
@@ -55,7 +35,7 @@ TERMS_SIGNUP = 160      # bytes: the box "I am 13 or older and agree" (the longe
 BUDGETS = {"/welcome.htm": 24 * 1024 + TERMS_FOOTER + TERMS_SIGNUP, "/credits.htm": 6 * 1024 + TERMS_FOOTER}
 GAME_PAGE_BUDGET = 8 * 1024 + TERMS_FOOTER         # a game's page
 SMALL_BUDGET = 3 * 1024 + TERMS_FOOTER             # sign-in steps, notices, the resign question
-LOBBY_BUDGET = (18 * 1024 + TERMS_FOOTER, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
+LOBBY_BUDGET = (22 * 1024 + TERMS_FOOTER, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
 TABLE_FRAME_BUDGET = 3 * 1024 + TERMS_FOOTER       # a table page less the game's own parts
 PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER}   # the activity, a profile
 
@@ -156,7 +136,8 @@ class Site(Stack):
 
     def public_pages(self):
         from adapters import web as W
-        paths = ["/welcome.htm", "/credits.htm"] + ["/games/%s.htm" % r["type"] for r in W.game_rows()]
+        paths = ["/welcome.htm", "/credits.htm", "/report.htm"] + ["/games/%s.htm" % r["type"]
+                                                                   for r in W.game_rows()]
         out = {}
         for path in paths:
             st, _, ct, body = self.get(path)
@@ -194,8 +175,9 @@ class Site(Stack):
         for name, page in pages.items():
             c = check(page)
             self.assertEqual(c.problems, [], name)
+            self.assertEqual(markup_problems(page), [], name)    # lang, labels, th scope, table summary, alt
             low = page.lower()
-            for bad in ("<style", "&#x", "<div", "<span"):    # style=, class= and id= the checker refuses
+            for bad in ("<style", "&#x", "<div", "<span"):    # style= and class= the checker refuses
                 self.assertNotIn(bad, low, name)
             if "<script" in low:      # only the table page's optional refresh, and never needed
                 self.assertTrue(name.startswith("/table.htm"), name)
@@ -235,7 +217,7 @@ class Site(Stack):
             nav = plain(page)[:plain(page).index("</table>")]
             self.assertIn('href="/lobby.htm?x=', nav)                # the signed-in links carry the action check
             self.assertRegex(nav, r'href="/out\.htm\?x=[0-9a-f]+[^"]*">Sign Out</a></td></tr>$')
-        for path in ("/welcome.htm", "/credits.htm", "/games/reversi.htm"):     # public pages, signed in
+        for path in ("/welcome.htm", "/credits.htm", "/report.htm", "/games/reversi.htm"):     # public pages, signed in
             page = self.ann.get(path)[3]
             self.assertEqual(self.nav_labels(page), SIGNED_NAV, path)
             self.assertEqual(self.nav_labels(self.get(path)[3]), PUBLIC_NAV, path)   # nobody signed in
@@ -337,6 +319,132 @@ class Site(Stack):
             end = page.rindex("</td></tr></table>", 0, page.rindex("<br>\n<table"))
             self.assertLessEqual(len(page) - (end - start), TABLE_FRAME_BUDGET, key)
             self.assertNotIn('src="/img/parlor.gif"', page, key)    # the compact frame has no emblem
+
+    # ---- the markup rules for screen readers and keyboards (docs/site.md, Markup beyond HTML 3.2)
+
+    @staticmethod
+    def fields(page):
+        """The page's form fields: [(tag, attributes)], less buttons and hidden fields."""
+        return [(t, a) for t, a in check(page).tags if t in ("input", "select", "textarea")
+                and not (t == "input" and a.get("type", "text") in ("hidden", "submit", "button"))]
+
+    def test_every_page_says_its_language(self):
+        from adapters import web as W
+        pages = {**self.public_pages(), **self.signed_in_pages(), **self.other_pages()}
+        pages["redirect"] = W.bare_page("Moved", "<p>Go to the next page</p>")
+        pages["moved"] = self.get("/frontends.htm")[3] if self.get("/frontends.htm")[0] == 200 else \
+            W.bare_page("Moved", "")
+        for name, page in pages.items():
+            self.assertIn('<html lang="en">', page[:200], name)
+            self.assertEqual([p for p in markup_problems(page) if "lang" in p], [], name)
+
+    def test_sign_in_and_new_account_fields_have_labels(self):
+        page = self.get("/welcome.htm")[3]
+        for field_id, text in (("in-n", "Your name"), ("in-k", "Password"), ("in-stay", "Stay signed in"),
+                               ("up-n", "Name you want"), ("up-agree", "I agree")):
+            self.assertRegex(page, r'<input [^>]*id="%s" title="[^"]+"[^>]*>' % field_id, field_id)
+            self.assertRegex(page, r'<label for="%s">(?:<a [^>]*>)?[^<]*%s' % (field_id, text), field_id)
+        self.assertEqual(len(self.fields(page)), 5)
+        for path, ids in (("/login.htm", ("in-n", "in-k", "in-stay")), ("/signup.htm", ("up-n", "up-agree"))):
+            got = [a["id"] for _, a in self.fields(self.get(path)[3])]
+            self.assertEqual(got, list(ids), path)
+        st, _, _, step = self.browser().post("/signup.htm", {"n": "labelled", "agree": "1"})      # a step's field
+        self.assertIn('<label for="v">', step)
+        self.assertEqual([a["id"] for _, a in self.fields(step)], ["v"])
+
+    def test_the_lobbys_start_forms_have_labels(self):
+        page = self.ann.get("/lobby.htm")[3]
+        fields = self.fields(page)
+        ids = [a["id"] for _, a in fields]
+        self.assertEqual(len(ids), len(set(ids)))                       # one form for each game, no id twice
+        self.assertGreaterEqual(len(fields), 4 * len(self.tables))     # time, public, private and bot, and more
+        for tag, a in fields:
+            self.assertIn(a["id"], page)
+            self.assertRegex(page, r'<label for="%s">[^<]+</label>' % a["id"])
+        # a title that says which game it is for, since every game has the same fields
+        self.assertRegex(page, r'<select name="turn" id="tu\d+" title="Time per turn \(Reversi\)">')
+        self.assertRegex(page, r'<input type="checkbox" name="bot" value="1" id="bt\d+" title="Play the bot \(Reversi\)">')
+
+    def test_the_other_forms_have_labels(self):
+        for name, page in {**self.signed_in_pages(), "colors": self.act("/colours.htm")[3],
+                           "board": self.act("/bghome.htm")[3]}.items():
+            for tag, a in self.fields(page):
+                self.assertRegex(page, r'<label for="%s">' % a["id"], (name, a))
+        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m"])
+        for page in (self.get("/report.htm")[3], self.ann.get("/report.htm")[3]):      # the report form
+            self.assertEqual([a["id"] for _, a in self.fields(page)], ["rp-who", "rp-where", "rp-when", "rp-what"])
+        self.assertEqual([a["id"] for _, a in self.fields(self.act("/bghome.htm")[3])], ["h-right", "h-left"])
+        colours = self.fields(self.act("/colours.htm")[3])
+        self.assertGreater(len(colours), 10)
+        # a table page: the invite form and the notes form, and a game's own forms
+        tid = self.tables["reversi/1"]
+        self.assertEqual([a["id"] for _, a in self.fields(self.ann.get("/table.htm?t=%s&r=0" % tid)[3])], ["note"])
+        for key, ids in (("fiveinarow/1", ["mv", "note"]), ("gridwords/1", ["play-sq", "play-dir", "play-letters",
+                                                                           "chk-sq", "chk-dir", "chk-letters", "exch",
+                                                                           "note"]),
+                         ("cannonfire/1", ["angle", "power", "note"])):
+            page = self.ann.get("/table.htm?t=%s&r=0" % self.tables[key])[3]
+            got = [a["id"] for _, a in self.fields(page)]
+            self.assertTrue(set(ids) <= set(got) or got == ids, (key, got))
+
+    def test_data_tables_have_header_cells_and_a_summary(self):
+        pages = {**self.public_pages(), **self.signed_in_pages()}
+        for name in ("/welcome.htm", "/credits.htm", "/lobby.htm", "/activity.htm", "/player.htm"):
+            page = pages[name]
+            tags = check(page).tags
+            ths = [a for t, a in tags if t == "th"]
+            if name in ("/lobby.htm", "/welcome.htm", "/credits.htm"):
+                self.assertTrue(ths, name)
+            for a in ths:
+                self.assertIn(a.get("scope"), ("col", "row"), name)
+                # nothing in a header is empty: a screen reader would read a blank
+            self.assertNotRegex(page, r"<th[^>]*>(?:<font[^>]*>)?(?:</font>)?</th>", name)
+            for t, a in tags:
+                if t == "table" and a.get("summary"):
+                    self.assertTrue(a["summary"].endswith("."), (name, a["summary"]))
+        self.assertIn('summary="The tables on this server', pages["/lobby.htm"])
+        self.assertIn('summary="The games this server plays', pages["/welcome.htm"])
+        from adapters import web as W
+        board = W.leaderboard_page([{"rank": 1, "name": "ann", "points": 4, "wins": 1, "draws": 0, "losses": 0,
+                                     "resigns": 0}], 1, []).decode("latin-1")
+        self.assertIn('summary="The players with the most points', board)
+        self.assertEqual(markup_problems(board[board.index("<!DOCTYPE"):]), [])
+        for refresh in (0, 30):         # the page with its refresh off, and with one asked for
+            off = W.leaderboard_page([], 0, [], None, None, refresh).decode("latin-1")
+            self.assertEqual(markup_problems(off[off.index("<!DOCTYPE"):]), [])
+        # a layout table, such as the masthead, has no summary and no header cells
+        masthead = pages["/welcome.htm"][:pages["/welcome.htm"].index("</table>")]
+        self.assertNotIn("summary=", masthead)
+        self.assertNotIn("<th", masthead)
+
+    def test_a_board_says_what_is_on_it(self):
+        """Each board's picture has text alternatives: its areas say what a click does, and the position is in
+        words under the picture, and a player whose turn it is can move without the picture."""
+        for key, tid in self.tables.items():
+            if key == "rummytile/1":
+                continue                        # drawn in text already: tiles, sets and links, no picture
+            for who, br in (("ann", self.ann), ("bob", self.bob)):
+                page = br.get("/table.htm?t=%s&r=0" % tid)[3]
+                alt = re.search(r'<img src="/board\.gif[^>]*alt="([^"]*)"', page).group(1)
+                self.assertGreater(len(alt.split()), 1, (key, alt))
+                self.assertIn("<b>Position:</b>", page, (key, who))
+                areas = re.findall(r'<area [^>]*href="([^"]+)" alt="([^"]*)"', page)
+                for href, text in areas:
+                    self.assertGreaterEqual(len(text.split()), 2, (key, text))      # a verb or a thing, and where
+                if areas:                      # the viewer is to move: a text way, a link or a typed move
+                    links = set(re.findall(r'<a href="([^"]+)">', page.replace("<map", "<!--").replace("</map>", "-->")))
+                    typed = '<form action="/move.htm"' in page
+                    self.assertTrue(typed or any(h.startswith("/move.htm") for h in links), (key, who))
+
+    def test_position_texts(self):
+        from adapters.games import reversi, mancala, fiveinarow, checkers
+        v = reversi.parse_view(["V reversi/1 1", "BRD 8", "R 0 ........", "R 1 ...01...", "R 2 ...10...",
+                                "R 3 ........", "C 2 2", "W 0", "M d3"][:0] + ["V reversi/1 1", "BRD 4", "R 0 ....",
+                                "R 1 .01.", "R 2 .10.", "R 3 ....", "C 2 2", "W 0", "M a2"])
+        self.assertEqual(reversi.position_text(v, ["ann", "bob"]), "X (ann) has b2 c3. O (bob) has c2 b3.")
+        v = mancala.parse_view(["V mancala/1 1", "B 4 4 4 4 4 4 0 4 4 4 4 4 4 1", "W 0", "M 1"])
+        self.assertEqual(mancala.position_text(v, ["ann", "bob"]),
+                         "ann: pits 4, 4, 4, 4, 4, 4, store 0. bob: pits 4, 4, 4, 4, 4, 4, store 1.")
 
     def test_old_urls_answer(self):
         from adapters import web as W
@@ -641,7 +749,7 @@ class Palette(unittest.TestCase):
                 self.assertRegex(c, r"^#(?:[0369CF]{2}){3}$")
                 self.assertTrue(all(int(c[i:i + 2], 16) % 0x33 == 0 for i in (1, 3, 5)), c)
             with S.using(palette):
-                page = S.frame("T", S.h1("H") + S.callout(S.p("x")) + S.data_table(["a"], [["b"], ["c"]]),
+                page = S.frame("T", S.h1("H") + S.callout(S.p("x")) + S.data_table(["a"], [["b"], ["c"]], "A test table."),
                                current="/welcome.htm")
             self.assertIn('<body bgcolor="%s" text="%s" link="%s" vlink="%s" alink="%s">' % (
                 palette.paper, palette.ink, palette.link, palette.vlink, palette.alink), page)

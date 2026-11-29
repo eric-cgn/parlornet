@@ -76,6 +76,7 @@ import zlib
 from . import botflag, chatcmd, declare
 from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, CoreClient, CoreError, Gate, err_text, keepalive, no_wait,
                      parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines, uninvite_of)
+from .common import chat_reason
 from .clients import BY_ID
 
 CLIENT_NAME = BY_ID["awale"].name           # "Awale"
@@ -98,7 +99,7 @@ PING_SECS = 60.0            # IRC PING to the Mac
 LOBBY_SECS = 3600.0         # a lobby with no typing and no game closes
 MAX_CHOICE = 32767          # Awale's choice numbers are 0 to 32767
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "motd", "time", "signin", "quit", "help"]
+            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "time", "signin", "quit", "help"]
 BEFORE_SIGNIN = ("signin", "help", "motd", "quit")
 NOTES = ["Commands start with !, since Awale refuses /. Challenge a player in the list, or !invite bot."]
 WELCOME = "Welcome, %s. Challenge a player in the list, or the bot. !help for the commands."
@@ -635,7 +636,9 @@ class Session:
             if self.name is None:
                 await self.say("Sign in first: !signin NAME PASSWORD")
             elif self.tid and self.started:
-                await self.req("CHT %s %s" % (self.tid, re.sub(r"[^ -~]", "?", text)[:56]))
+                _, final = await self.req("CHT %s %s" % (self.tid, re.sub(r"[^ -~]", "?", text)[:56]))
+                if not final.startswith("OK"):
+                    await self.say(chat_reason(final))
             else:
                 await self.say("Chat goes to your opponent during a game. !help lists the commands.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:

@@ -28,6 +28,12 @@
 #   telnet 127.0.0.1 6510
 #
 # README.md ("Run your own parlor") has more.
+# ParlorNet Play's files: a release of eric-cgn/parlornet-opengl, fetched and checked against the SHA-256s that
+# adapters/play.json pins
+FROM python:3.13-slim AS play
+COPY adapters/play.json tools/fetch_play.py /src/
+RUN python3 /src/fetch_play.py --manifest /src/play.json --out /play
+
 # Python 3.13 or later: the frontend channel uses TLS 1.3 pre-shared keys (ssl PSK callbacks)
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
@@ -47,6 +53,8 @@ RUN groupadd --system --gid 10042 parlord \
 WORKDIR /app
 COPY parlord ./parlord
 COPY adapters ./adapters
+COPY --from=play /play ./play
+ENV PARLOR_PLAY_FILES=/app/play
 # the bot player (docs/bot.md): a client of the core, reading the plugins' rules code
 COPY bot ./bot
 COPY plugins ./plugins

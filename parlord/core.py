@@ -12,8 +12,9 @@ import re
 import secrets
 import sys
 import time
+import zlib
 
-from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, sitetext
+from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, phrases, sitetext
 from .accounts import KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
 from .store import Store
 
@@ -26,7 +27,7 @@ PREF_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")   # and at most Limits.pref_key_l
 NATIVE_NS = ":native"     # the public port's namespace for PRF: never an extension's key name (no colon there)
 PREF_SHARED = {"play": "web"}  # extensions whose PRF data is kept under another's name (pref_ns)
 SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT", "SES", "CAN", "SRC", "BYE", "MOTD", "GAM", "GEO",  # before signing in
-                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA")
+                "PRO", "PRD", "PRL", "TRM", "NFY", "CLI", "TOP", "TIM", "PAG", "CNT", "DIA", "RPT", "RPM", "CHL")
 # The dial-in extension (adapters/dialin.py): the key name of the one server extension that may say what a call
 # is with DIA (docs/protocol.md, Dial-in gateways), and the call's text fields that DIA takes from it.
 DIALIN_EXTENSION = "dialin"
@@ -124,6 +125,17 @@ class Limits:
     profile_top = 8          # PFL lists at most this many game types, programs and machines each
     # What each seated player plays with, said when they sit down (the CLIENT event, VUE C, LST clients).
     client_say_len = 60      # "with PROG on a MACH"; in an event, as much as "EVT table seq CLIENT seat " leaves
+    # Player safety (RPT, IGN; docs/protocol.md, Reports and Ignoring).
+    ignore_max = 200         # players one player may ignore (setting ignore.max)
+    report_keep_days = 90    # how long a report is kept (setting reports.keep_days)
+    reports_per_hour = 10    # reports one player may send in an hour
+    reports_per_source_hour = 5     # reports from one address, for the report form's senders who are not signed in
+    reports_visitors_per_day = 100  # reports from the form in a day, from visitors who are not signed in, in all
+    report_chat_lines = 30   # the lines of the table's chat a report keeps as evidence
+    report_text_len = 600    # the most characters of a reason, RPM lines included
+    report_more_lines = 10   # RPM lines waiting for the next RPT
+    ignore_decline_secs = (4, 24)    # an ignored player's invitation is turned down after this long, by chance
+    chat_len = 56            # a chat line (CHT, CHC): printable ASCII, cut to this many characters
     # Scores and the leaderboard (TOP, PFL SCORE; docs/protocol.md, Scores).
     top_default = 10         # TOP without a number
     top_max = 50             # TOP n: at most this many
@@ -139,6 +151,8 @@ SETTING_LIMITS = {
     "games.open_hours": ("open_hours", 720),
     "games.turn_max_days": ("turn_max_days", 30),
     "lists.max": ("list_max", 200),
+    "ignore.max": ("ignore_max", 5000),
+    "reports.keep_days": ("report_keep_days", 3650),
 }
 
 # The points a seated player gets when a game ends (docs/protocol.md, Scores): setting -> its default. Each is
@@ -407,6 +421,7 @@ class Table:
         self.data = {}           # a little data kept with the table: key -> value (TDL, TDS, TDD)
         self.steps = (-1, [])    # (seat, events) of a staged turn not yet ended, for its turn record (TRN)
         self.clients = {}        # seat -> (program, machine) its player said they play with (CLI; CLIENT events)
+        self.speakers = {}       # event number -> the lower-case name of whoever said a CHT line, for ignoring
 
     def seat_of(self, name):
         return self.seats.index(name) if name in self.seats else -1
@@ -432,11 +447,22 @@ class Table:
         del self.events[:-Limits.event_keep]
         self.touched = time.time()
 
-    def lines_since(self, n, hide=False):
+    def lines_since(self, n, hide=False, ignored=()):
         """The events after n as EVT lines. hide: the reader may not see what the players play with (a private
-        table's, for someone neither seated there nor its creator), so each CLIENT event is only its seat."""
+        table's, for someone neither seated there nor its creator), so each CLIENT event is only its seat.
+        ignored: the lower-case names the reader ignores, whose chat lines are left out. The numbers of the
+        events that are shown stay what they are, so a reader that asks again from the last one it saw misses
+        nothing."""
         return ["EVT %s %d %s" % (self.id, s, " ".join(t.split()[:2]) if hide and t.startswith("CLIENT ") else t)
-                for s, t in self.events if s > n]
+                for s, t in self.events if s > n and not (ignored and self.said_by(s, t, ignored))]
+
+    def said_by(self, seq, text, names):
+        """Is this event a chat line said by one of names (lower case)?"""
+        return text.startswith("CHT ") and self.speakers.get(seq) in names
+
+    def shown_after(self, n, ignored=()):
+        """Is there an event after n that lines_since shows?"""
+        return any(s > n and not (ignored and self.said_by(s, t, ignored)) for s, t in self.events)
 
 
 class Session:
@@ -455,6 +481,7 @@ class Session:
         self.ses_fails = 0
         self.key_ok = False               # it may ask for a sign-in key now (KEY NEW): right after a password
         self.mails = 0
+        self.report_more = []             # the lines of RPM that wait for the next RPT
         self.can = STEP_KINDS             # the sign-in step kinds this client can show (CAN)
         self.prog = ""                    # what the client says it is (CLI PROG), cleaned; "" if it did not say
         self.mach = ""                    # ... and the machine it runs on (CLI MACH)
@@ -530,6 +557,8 @@ class Server:
         self.notice_cond = asyncio.Condition()
         self.allowance = allowance.Allowance(self.settings, self.store)
         self.allowance_month = None       # the month the allowance last forgot old months in
+        self.phrases = phrases.DEFAULT    # the preset phrases (chat.mode preset); the site's phrases.txt replaces them
+        self.reports_swept = 0.0          # when the reports past reports.keep_days were last forgotten
         self.alerts = alerts.Alerts(self)       # the admin alerts and the daily summary (docs/alerts.md)
         self.accounts.alerts = self.alerts
 
@@ -648,6 +677,39 @@ class Server:
             self.kick(name)
         return True
 
+    def chat_mode(self):
+        """chat.mode (the admin menus, the settings file or PARLOR_CHAT_MODE): open, the default, preset or off
+        (parlord/phrases.py). Anything else is open."""
+        mode = allowance.setting(self.settings, "chat.mode").lower()
+        return mode if mode in phrases.MODES else phrases.DEFAULT_MODE
+
+    def chat_check(self, player, text, most=Limits.chat_len):
+        """The one check every free-text channel at a table or on a server extension asks (CHT, NOTE and CHC):
+        may this player say this now? -> (the text to show, None), or (None, the ERR line). The text is cleaned
+        to printable ASCII and cut to most characters. In off mode nothing goes through (ERR CHATOFF), and a
+        muted player's line is refused in every mode (ERR MUTED); in preset mode the text must be a phrase or
+        its number, and what goes through is the phrase (ERR PRESET otherwise). The bots' own lines are exempt
+        from the mode, since the server writes them."""
+        text = "".join(c for c in (text or "") if " " <= c <= "~").strip()
+        if bots.is_bot(player):
+            return text[:most], None
+        mode = self.chat_mode()
+        if mode == "off":
+            return None, err("CHATOFF", phrases.CHAT_OFF)
+        if player.muted:
+            return None, err("MUTED", phrases.MUTED)
+        if mode == "preset":
+            say = phrases.pick(self.phrases, text)
+            if say is None:
+                return None, err("PRESET", phrases.ONLY_PHRASES)
+            text = say
+        return text[:most], None
+
+    def mute_player(self, name, on=True):
+        """Turn a player's chat off (CHT is refused: "Your chat is turned off."), or on again. The player stays
+        signed in and plays on."""
+        return self.accounts.mute(name, on)
+
     async def reset_player(self, name):
         """See Accounts.reset; the player's connections are closed."""
         r = await self.accounts.reset(name)
@@ -655,12 +717,19 @@ class Server:
             self.kick(name)
         return r
 
-    async def delete_player(self, p):
+    async def delete_player(self, p, notify=False):
         """Remove an account: its sessions end, it is signed out, and nothing
         of it passes to whoever takes the name next: its open invitations are
         withdrawn, its running games end (END abandoned), its seats at open
         tables are given up, it no longer owns any table, and private tables
-        it played at that are over are removed."""
+        it played at that are over are removed.
+
+        notify: after the removal, mail the account's address (the one it had; the removal
+        deletes it) that the account was deleted (MailOut.deleted). A failed mail leaves the
+        deletion standing. Returns ("none", "") when no mail was asked for or the account had
+        no address, ("sent", "") when it went, or ("failed", why)."""
+        addr = (p.email or "") if notify else ""
+        terms = self.terms_url()
         self.accounts.delete(p.name)
         self.allowance.forget_player(p.name)
         self.kick(p.name)
@@ -692,6 +761,10 @@ class Server:
                 else:
                     self.save(t)
                 t.cond.notify_all()
+        if not addr:
+            return "none", ""
+        why = await asyncio.to_thread(self.auth.mail.deleted, p.name, addr, terms)
+        return ("failed", why) if why else ("sent", "")
 
     async def end_table(self, tid):
         """The operator ends a table: a running game ends (END abandoned) and
@@ -794,6 +867,7 @@ class Server:
             t.gone = set(d.get("gone") or [])
             t.invites = self.store.load_invites(t.id)
             t.events = self.store.load_events(t.id, Limits.event_keep)
+            t.speakers = self.store.load_speakers(t.id, Limits.event_keep)
             t.notes = self.store.load_notes(t.id)
             t.data = self.store.load_tdata(t.id)
             t.clients = {int(k): tuple(v) for k, v in (d.get("clients") or {}).items()
@@ -824,6 +898,29 @@ class Server:
         for k in old:
             self.drop_invite(t, k, "expired")
         return bool(old)
+
+    async def decline_ignored(self, t, now):
+        """An invitation from a player the invited player ignores is turned down a few seconds after it comes
+        (by chance, Limits.ignore_decline_secs), as a decline of the invited player's own, so the one who
+        invited sees nothing else. It waits while the invited player is offline, and expires as any
+        invitation does."""
+        low, high = Limits.ignore_decline_secs
+        due = []
+        for key, inv in t.invites.items():
+            p = self.players.get(key)
+            if p is None or inv["from"].lower() not in p.ignored:
+                continue
+            wait = low + zlib.crc32(("%s %s" % (t.id, key)).encode()) % (high - low + 1)
+            if now - inv["at"] >= wait and self.online(p, now):
+                due.append(key)
+        if not due:
+            return
+        async with t.cond:
+            for key in due:
+                if key in t.invites:
+                    self.drop_invite(t, key, "declined")
+            self.save(t)
+            t.cond.notify_all()
 
     def add_note(self, t, who, text):
         """A note on a table: who is the player who wrote it, or "" for the core. At Limits.notes the core's
@@ -1049,6 +1146,9 @@ class Server:
     async def sweep(self):
         now = time.time()
         self.accounts.sweep()
+        if now - self.reports_swept >= 3600:
+            self.reports_swept = now
+            self.store.forget_reports(now - self.limit("reports.keep_days") * 86400)
         self.allowance.charge_all()
         if allowance.month_of(now) != self.allowance_month:
             self.allowance.forget_old(now)
@@ -1065,6 +1165,8 @@ class Server:
             if self.keyring.stamp is not None:      # the directory was read (not a passing error)
                 self.end_stale_sessions()
         for tid, t in list(self.tables.items()):
+            if t.status == "open" and t.invites:
+                await self.decline_ignored(t, now)
             idle = now - t.touched
             if t.status == "open" and idle > self.limit("games.open_hours") * 3600:
                 del self.tables[tid]
@@ -1400,13 +1502,19 @@ class Server:
                           subject, key)
 
     def greeting(self):
-        """PARLORNET/1 name AUTH=... SIGNUP=... [LABEL=...], within the protocol's
-        line limit: a long label is shortened (the name is at most 32)."""
+        """PARLORNET/1 name AUTH=... SIGNUP=... CHAT=open|preset|off [LABEL=...], within the protocol's
+        line limit: a long label is shortened or left out first, and CHAT is left out only when even it does
+        not fit (the name is at most 32)."""
         g = "PARLORNET/%d %s %s" % (VERSION, self.name, self.auth.greeting())
-        if len(g) > MAXLINE - 2 and " LABEL=" in g:
-            head, label = g.rsplit(" LABEL=", 1)
-            room = MAXLINE - 2 - len(head) - len(" LABEL=")
-            g = head + (" LABEL=" + label[:room] if room >= 4 else "")
+        label = ""
+        if " LABEL=" in g:
+            g, label = g.rsplit(" LABEL=", 1)
+        chat = " CHAT=%s" % self.chat_mode()
+        if len(g + chat) <= MAXLINE - 2:        # a field is never cut: it is there whole or left out
+            g += chat
+        room = MAXLINE - 2 - len(g) - len(" LABEL=")
+        if label and room >= 4:
+            g += " LABEL=" + label[:room]
         return g[:MAXLINE - 2]
 
     async def send(self, sess, lines):
@@ -2175,7 +2283,7 @@ class Server:
         out = []
         for t in sorted(self.tables.values(), key=lambda t: (len(t.id), t.id)):
             inv = t.invites.get(key)
-            if inv and t.status == "open":
+            if inv and t.status == "open" and inv["from"].lower() not in sess.player.ignored:
                 out.append("IVT %s %s/%d %s %s %s%s" % (t.id, t.type, t.ver, t.rules, inv["from"], t.status,
                                                         " seat=%d" % inv["seat"] if inv["seat"] >= 0 else ""))
         return out + [ok()]
@@ -2359,7 +2467,7 @@ class Server:
         final; the connection's cursor moves past them. On a connection that pages (PAG), only the oldest that
         fit one page with final and the time allowance's notices in front are sent, and the cursor stays after
         the last one sent, so SIN brings the rest (docs/protocol.md, Paged replies)."""
-        lines = t.lines_since(sess.cursor.get(t.id, 0), not self.clients_visible(sess, t))
+        lines = t.lines_since(sess.cursor.get(t.id, 0), not self.clients_visible(sess, t), sess.player.ignored)
         sess.cursor[t.id] = t.seq
         if sess.pag:
             eol = len(sess.eol)
@@ -2578,7 +2686,7 @@ class Server:
             n = int(args[1]) if len(args) > 1 else sess.cursor.get(t.id, 0)
         except ValueError:
             return [err("SYNTAX", "SIN table n")]
-        lines = t.lines_since(n, not self.clients_visible(sess, t))
+        lines = t.lines_since(n, not self.clients_visible(sess, t), sess.player.ignored)
         sess.cursor[t.id] = t.seq
         return lines + [ok(t.seq)]
 
@@ -2593,12 +2701,13 @@ class Server:
             secs = min(30.0, float(args[2])) if len(args) > 2 else 20.0
         except ValueError:
             return [err("SYNTAX", "WAT table n [secs]")]
+        ignored = sess.player.ignored
         try:
-            async with t.cond:
-                await asyncio.wait_for(t.cond.wait_for(lambda: t.seq > n), secs)
+            async with t.cond:     # a chat line from someone the player ignores is no news: keep waiting
+                await asyncio.wait_for(t.cond.wait_for(lambda: t.seq > n and t.shown_after(n, ignored)), secs)
         except asyncio.TimeoutError:
             pass
-        lines = t.lines_since(n, not self.clients_visible(sess, t))
+        lines = t.lines_since(n, not self.clients_visible(sess, t), ignored)
         sess.cursor[t.id] = t.seq
         return lines + [ok(t.seq)]
 
@@ -2610,15 +2719,167 @@ class Server:
         if seat is None:
             return [err("NOTAT", "sit or watch first")]
         text = line.split(None, 2)[2].strip() if len(args) > 1 else ""
-        text = "".join(c for c in text if " " <= c <= "~")[:56]
-        if not text:
+        if not "".join(c for c in text if " " <= c <= "~").strip():
             return [err("SYNTAX", "CHT table text")]
+        text, refused = self.chat_check(sess.player, text)
+        if refused:
+            return [refused]
         async with t.cond:
             if seat >= 0 and t.status != "done" and self.seat_client(t, seat, sess):
                 self.save(t)
-            self.event(t, "CHT %s %s" % (seat if seat >= 0 else "-", text))
+            self.event(t, "CHT %s %s" % (seat if seat >= 0 else "-", text), by=(sess.player.name, "", ""))
+            t.speakers[t.seq] = sess.player.name.lower()
+            while len(t.speakers) > Limits.event_keep:
+                del t.speakers[next(iter(t.speakers))]
             t.cond.notify_all()
         return [ok()]
+
+    # ---- player safety: reports, ignoring (docs/protocol.md, Reports and Ignoring) --------------------------
+    def recent_table(self, name):
+        """The table the player sat at or watched that was busy most recently, or None."""
+        mine = [t for t in self.tables.values() if t.seat_of(name) >= 0 or name in t.watchers]
+        return max(mine, key=lambda t: t.touched) if mine else None
+
+    def chat_evidence(self, t):
+        """The last Limits.report_chat_lines chat lines of a table, with the time and who said each, as text."""
+        out = []
+        for at, who, seat, text in self.store.chat_lines(t.id, Limits.report_chat_lines):
+            if not who:     # a line the table kept without its speaker: the name at that seat now
+                who = t.seats[int(seat)] if seat.isdigit() and int(seat) < len(t.seats) and t.seats[int(seat)] \
+                    else "a watcher"
+            out.append("%s %s: %s" % (time.strftime("%m-%d %H:%M:%S", time.gmtime(at)), who, text))
+        return "\n".join(out)
+
+    async def cmd_rpm(self, sess, args, line):
+        """RPM text: a line more for the reason of the next RPT on this connection, which adds the lines after
+        its own text. At most Limits.report_more_lines wait."""
+        if sess.player is None and not (sess.frontend and sess.source):
+            return [err("NOHELO", "say HELO first")]
+        parts = line.strip().split(None, 1)
+        text = "".join(c for c in (parts[1] if len(parts) > 1 else "") if " " <= c <= "~").strip()
+        if not text:
+            return [err("SYNTAX", "RPM text")]
+        if len(sess.report_more) >= Limits.report_more_lines:
+            return [err("LIMIT", "send the report now; it takes %d lines at most" % Limits.report_more_lines)]
+        sess.report_more.append(text)
+        return [ok()]
+
+    async def cmd_rpt(self, sess, args, line):
+        """RPT table [NAME] [text]: report a player, or something else, to the operator. Nobody at the table is
+        told, and nothing about it is an event. table is a table the player sits at or watches, or - for the
+        table the player was at most recently (none is fine). If the first word of the text is the name of
+        a player (any case, with a comma or colon after it if you like), that player is the one reported and
+        the rest is the reason; if not, the whole text is the reason and no player is named. The text may be
+        empty. The server keeps the last Limits.report_chat_lines chat lines of the table as evidence, with
+        who said each, and mails the operator at once (docs/alerts.md). A server extension may send it before
+        signing in, after SRC, for a person who is not signed in (the report form): the address is kept, no
+        table is looked at, and the table must be -. OK, or ERR LIMIT when the player (or the address) has
+        sent too many in the last hour."""
+        me = sess.player
+        if not args:
+            return [err("SYNTAX", "RPT table [name] [text]")]
+        if me is None and not (sess.frontend and sess.source):
+            return [err("NOHELO", "say HELO first")]
+        now = time.time()
+        if me is not None:
+            if self.store.report_count(now - 3600, reporter=me.name) >= Limits.reports_per_hour:
+                return [err("LIMIT", "you sent %d reports in the last hour; try again later" % Limits.reports_per_hour)]
+        elif self.store.report_count(now - 3600, source=sess.source) >= Limits.reports_per_source_hour:
+            return [err("LIMIT", "this address sent %d reports in the last hour; try again later"
+                        % Limits.reports_per_source_hour)]
+        elif self.store.report_count(now - 86400, reporter="") >= Limits.reports_visitors_per_day:
+            return [err("LIMIT", "the form has had many reports today; try again tomorrow")]
+        t = None
+        if args[0] != "-":
+            if me is None:
+                return [err("SYNTAX", "RPT - [name] [text]")]
+            t, e = self.table_for(args)
+            if e:
+                return e
+            if self._seat_for_view(sess, t) is None:
+                return [err("NOTAT", "sit or watch first")]
+        elif me is not None:
+            t = self.recent_table(me.name)
+        text = "".join(c for c in (line.split(None, 2)[2] if len(args) > 1 else "") if " " <= c <= "~").strip()
+        words = text.split(None, 1)
+        named = self.players.get(words[0].rstrip(",:").lower()) if words else None
+        reported = ""
+        if named is not None and not getattr(named, "pending", 0) and named is not me:
+            reported, text = named.name, (words[1] if len(words) > 1 else "")
+        text = " ".join([text] + sess.report_more).strip()[:Limits.report_text_len]
+        sess.report_more = []
+        game = "%s/%d" % (t.type, t.ver) if t else ""
+        self.keep_report(now, me.name if me else "", sess.source if me is None else "", reported,
+                         t.id if t else "", game, text, self.chat_evidence(t) if t else "")
+        return [ok()]
+
+    def keep_report(self, now, reporter, source, reported, tid, game, reason, evidence):
+        """Store a report (a row of the reports table, kept for reports.keep_days) and tell the operator."""
+        rid = self.store.add_report(now, reporter, source or "", reported, tid, game, reason, evidence)
+        plugin = self.plugins.get(game)
+        self.alerts.report(self.store.report(rid), plugin.info["name"] if plugin else game)
+        return rid
+
+    async def cmd_ign(self, sess, args, line):
+        """IGN ADD name, IGN DEL name, IGN LST: the players this player ignores. While a name is ignored, its
+        chat lines are left out of this player's events (EVT lines from SIN, WAT and the replies to moves; the
+        event numbers of the others stay as they are), and its invitations to this player are turned down a few
+        seconds after they come, as a decline of the player's own. The ignored player is told nothing. IGN ADD
+        is refused past ignore.max (ERR LIMIT; the alert ignore.limit tells the operator). IGN LST gives
+        IGN name for each, by name, then OK n."""
+        me = sess.player
+        verb = args[0].upper() if args else ""
+        if verb == "LST" and len(args) == 1:
+            names = sorted((self.players[k].name if k in self.players else k for k in me.ignored), key=str.lower)
+            return ["IGN " + n for n in names] + [ok(len(names))]
+        if verb not in ("ADD", "DEL") or len(args) != 2 or not NAME_RE.match(args[1]):
+            return [err("SYNTAX", "IGN ADD name, IGN DEL name or IGN LST")]
+        key = args[1].lower()
+        if verb == "DEL":
+            if key not in me.ignored:
+                return [err("NOIGNORE", "that player is not on your list")]
+            me.ignored.discard(key)
+            self.store.delete_ignore(me.name, key)
+            return [ok()]
+        target = self.players.get(key)
+        if target is None or getattr(target, "pending", 0):
+            return [err("NOPLAYER", "no player by that name")]
+        if target is me:
+            return [err("SELF", "you cannot ignore yourself")]
+        if key in me.ignored:
+            return [err("STATE", "already on your list")]
+        if len(me.ignored) >= self.limit("ignore.max"):
+            most = self.limit("ignore.max")
+            self.alerts.event("ignore.limit", "The player %s tried to ignore more than %d players, which is the "
+                              "limit (ignore.max)." % (me.name, most),
+                              "%s hit the limit of ignored players" % me.name, me.name.lower(),
+                              ["Nothing was changed for them. Their list is full, so /ignore is refused until "
+                               "they remove someone with /unignore NAME."])
+            return [err("LIMIT", "your ignore list is full (%d); remove someone with /unignore NAME" % most)]
+        me.ignored.add(key)
+        self.store.add_ignore(me.name, key)
+        return [ok(target.name)]
+
+    async def cmd_chl(self, sess, args, line):
+        """CHL: what the server lets players say (chat.mode): CHL MODE open|preset|off, then in preset mode
+        CHL n text for each phrase, numbered from 1, then OK n with the number of phrases (0 in the other
+        modes). For a client that offers a picker. Allowed before signing in."""
+        mode = self.chat_mode()
+        out = ["CHL MODE " + mode]
+        if mode == "preset":
+            out += ["CHL %d %s" % (n, p) for n, p in enumerate(self.phrases, 1)]
+        return out + [ok(len(self.phrases) if mode == "preset" else 0)]
+
+    async def cmd_chc(self, sess, args, line):
+        """CHC text: may the signed-in player say this in a channel the server extension carries itself (a
+        lobby chat, a private tell), where the line never reaches a table's CHT? The same check as CHT
+        (Server.chat_check): OK text, with the text to show (the phrase, for a number in preset mode), or the
+        ERR that says why not. Nothing is said or kept."""
+        text = line.split(None, 1)[1] if len(args) else ""
+        if not "".join(c for c in text if " " <= c <= "~").strip():
+            return [err("SYNTAX", "CHC text")]
+        text, refused = self.chat_check(sess.player, text)
+        return [refused] if refused else [ok(text)]
 
     # ---- commands: a slash line run for any frontend (CMD; docs/protocol.md, Commands) ------------------
     async def cmd_cmd(self, sess, args, line):
@@ -2703,6 +2964,11 @@ class Server:
             return [err("NOTSEATED", "only a player seated at the table can add a note")]
         text = line.strip().split(None, 2)[2].strip()
         if len(text) > Limits.note_len or not printable(text):
+            return [err("BADNOTE", "a note is 1 to %d printable ASCII characters" % Limits.note_len)]
+        text, refused = self.chat_check(sess.player, text, Limits.chat_len)     # a note is free text too
+        if refused:
+            return [refused]
+        if len(text) > Limits.note_len:
             return [err("BADNOTE", "a note is 1 to %d printable ASCII characters" % Limits.note_len)]
         if len(t.notes) >= Limits.notes:
             return [err("LIMIT", "this table has %d notes, as many as it keeps" % Limits.notes)]
@@ -2888,7 +3154,7 @@ class Server:
 
 async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", auth_label=None, admin_port=None,
                 motd="", extra_settings=None, admin_telnet=None, frontend_host="127.0.0.1", frontend_port=None,
-                keys=None, signup=None, admin_host="127.0.0.1"):
+                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None):
     """frontend_port: the frontend channel (TLS 1.3, a pre-shared key per frontend
     from the keys directory); admin_port: the admin socket (parlord/admin.py), on
     127.0.0.1, also TLS 1.3 but only for keys with the admin role; admin_telnet:
@@ -2896,6 +3162,7 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     from .admin import ADMIN_TELNET_PORT, Admin
     srv = Server(plugin_dir, name, db, auth, auth_label, signup)
     srv.default_motd = motd
+    srv.phrases = phrases.load(phrases_file)
     for k, v in (extra_settings or {}).items():
         srv.settings.setdefault(k, v)       # from a settings file (secrets): not written to the database
     srv.name = srv.accounts.server_name = srv.settings.get("server.name") or name

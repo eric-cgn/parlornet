@@ -102,16 +102,3 @@ class Choice(unittest.TestCase):
         self.assertEqual(slate["tray"], "#" + P.rgbhex(R.derived(R.PRESETS["slate"])["tray"]))
         self.assertEqual(j["names"]["ink"], "Joker star")
 
-    def test_the_page_works_them_out_the_same_way(self):
-        """app.js's rtDerived and its fallback default agree with the Python."""
-        with open(os.path.join(ROOT, "adapters", "play", "app.js"), encoding="utf-8") as f:
-            app = f.read()
-        self.assertIn('o.tray = dark ? mix(p.table, "#ffffff", 0.10) : mix(p.table, "#000000", 0.12);', app)
-        self.assertNotIn('o["label_" + f]', app)
-        slate = R.PRESETS["slate"]
-        fallback = "rtDerived({" + ", ".join('%s: "#%s"' % (k, P.rgbhex(slate[k])) for k in R.ELEMENTS) + "})"
-        self.assertIn(fallback, app)
-
-
-if __name__ == "__main__":
-    unittest.main()

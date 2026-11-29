@@ -1,6 +1,6 @@
 # Rummy Tile colors
 
-Rummy Tile Classic is tile rummy: numbered tiles in four colors, laid in runs and groups on a shared table. Games of this kind are old and free for anyone to make. The best-known commercial tile-rummy game also has a well-known look, and ParlorNet Play's board keeps clear of it, as the Grid Words board keeps clear of the best-known crossword game's (gridwords-colours.md has the background on why a product's look matters apart from its rules). The code is `adapters/rtpalette.py` and `adapters/play/game-rummytile.js`; the tests are `tests/test_rummytile_colours.py` and the Rummy Tile tests in `tests/test_play.py`.
+Rummy Tile Classic is tile rummy: numbered tiles in four colors, laid in runs and groups on a shared table. Games of this kind are old and free for anyone to make. The best-known commercial tile-rummy game also has a well-known look, and ParlorNet Play's board keeps clear of it, as the Grid Words board keeps clear of the best-known crossword game's (gridwords-colours.md has the background on why a product's look matters apart from its rules). The code is `adapters/rtpalette.py` here, and Play's board is in eric-cgn/parlornet-opengl. The tests are `tests/test_rummytile_colours.py` and the Rummy Tile tests in `tests/test_play.py`.
 
 ## What to avoid
 
@@ -23,7 +23,7 @@ The numbers have to be dark enough to read on a light tile, so the yellow family
 
 ## The default palette: Slate
 
-| Element | Color | |
+| Element | Color | Name |
 |---|---|---|
 | Table | `#24313C` | dark slate blue |
 | Tiles | `#E0E8F5` | cool light gray |

@@ -44,6 +44,9 @@ D_FIELD = "0;1;37;46"
 D_NOTE = "0;34;47"
 SHADOW = "0;1;30;40"
 
+CHAT_MODES = {"open": ("any line, up to 56 characters", "Open: any line of up to 56 characters"),
+              "preset": ("only numbered phrases", "Preset: only the phrases on a numbered list"),
+              "off": ("no chat", "Off: no chat at all")}
 TURNS = [("5m", 300, "5 minutes"), ("15m", 900, "15 minutes"), ("1h", 3600, "1 hour"), ("1d", 86400, "1 day"),
          ("3d", 259200, "3 days"), ("5d", 432000, "5 days")]
 SIGNIN_METHODS = [("none", "a name alone: a LAN, a conference, a festival"),
@@ -661,6 +664,7 @@ class Admin:
             ("Scores", "Leaderboard, points per result, reset"),
             ("Status", "Uptime, connections, players, email"),
             ("Alerts", "Mail to you: problems at once, and a daily summary"),
+            ("Reports", "What players reported, with the chat as evidence"),
             ("Password", "Change the admin password"),
             ("Exit", "Sign out")]
 
@@ -676,7 +680,7 @@ class Admin:
             await {"Server": self.server, "Sign-in": self.signin, "Games": self.games,
                    "Adapters": self.adapters, "Accounts": self.accounts, "Tables": self.tables,
                    "Scores": self.scores, "Status": self.status, "Alerts": self.alerts,
-                   "Password": self.new_password}[tag]()
+                   "Reports": self.reports, "Password": self.new_password}[tag]()
 
     # ---- server -----------------------------------------------------------------------------
     async def server(self):
@@ -695,8 +699,9 @@ class Admin:
                      ("Docs", docs[:40] + ("..." if len(docs) > 40 else "")),
                      ("Turn time", next((d for _, s, d in TURNS if s == turn), fmt_secs(turn)) + " per turn"),
                      ("Web names", g["settings"].get("web.hosts") or "(any)"),
-                     ("Idle time", length_text(int(e.get("presence.idle") or 1800)) + " until a player is idle")]
-            items += self.count_items(g, ["players.online_max"])
+                     ("Idle time", length_text(int(e.get("presence.idle") or 1800)) + " until a player is idle"),
+                     ("Chat", CHAT_MODES[e.get("chat.mode", "open")][0])]
+            items += self.count_items(g, self.SERVER_COUNTS)
             tag = await ui.menu("Server", TERMS_NUDGE if g.get("terms_missing") else "", items, sel)
             if tag is None:
                 return
@@ -741,7 +746,17 @@ class Admin:
                                       length_text(int(e.get("presence.idle") or 1800)), maxlen=12)
                 if v is not None:
                     await self.set("presence.idle", v)
-            elif tag == "Players online":
+            elif tag == "Chat":
+                v = await ui.radiolist("Chat", "What players may say at a table and in the chat boxes of the "
+                                       "extensions. In preset mode players type a number, or /phrases lists them; "
+                                       "the server has %d phrases (the file phrases.txt in the site directory, or "
+                                       "the 20 that come with ParlorNet). Muted players cannot chat in any mode, "
+                                       "and /report always takes free text. It takes effect at once."
+                                       % int(e.get("chat.phrases", 20)),
+                                       [(k, d) for k, (_, d) in CHAT_MODES.items()], e.get("chat.mode", "open"))
+                if v is not None:
+                    await self.set("chat.mode", v)
+            elif tag in [c[0] for c in self.COUNTS if c[1] in self.SERVER_COUNTS]:
                 await self.count(g, tag)
             elif tag == "Web names":
                 v = await ui.inputbox("Web names", "The names the web pages answer to, comma-separated, like "
@@ -951,7 +966,16 @@ class Admin:
         ("List length", "lists.max", 20, "other players' tables in a table list",
          "How many tables a table list shows besides the player's own tables and invitations, which are "
          "always all listed: open tables newest first, then games being played, and a note of how many more "
-         "there are. A whole number from 1 to 200; 0 or empty for the default, 20.")]
+         "there are. A whole number from 1 to 200; 0 or empty for the default, 20."),
+        ("Ignore limit", "ignore.max", 200, "players each player may ignore, at most",
+         "The most players one player may ignore with /ignore. Past it, /ignore is refused with a note on how to "
+         "remove someone, and you get an alert (ignore.limit). Every ignore costs the server a little each time "
+         "a table's chat is read, so this keeps lists to a size the server handles easily. A whole number from "
+         "1 to 5000; 0 or empty for the default, 200."),
+        ("Reports kept", "reports.keep_days", 90, "days a report is kept",
+         "How long a report stays in the Reports screen, in days. Then it is deleted. A whole number from 1 to "
+         "3650; 0 or empty for the default, 90.")]
+    SERVER_COUNTS = ["players.online_max", "ignore.max", "reports.keep_days"]
 
     async def count(self, g, tag):
         """Ask for one of COUNTS and set it."""
@@ -975,7 +999,7 @@ class Admin:
             rulesets = ["%s:%s" % (gm["key"], r) for gm in g["games"] for r in gm["rules"]]
             on = [k for k in rulesets if k not in off and k.split(":")[0] not in off]
             items = [("Offered", "%d of %d games and rulesets" % (len(on), len(rulesets)))]
-            items += self.count_items(g, [k for _, k, _, _, _ in self.COUNTS[1:]])
+            items += self.count_items(g, [k for _, k, _, _, _ in self.COUNTS[1:] if k not in self.SERVER_COUNTS])
             tag = await ui.menu("Games", "The games offered, and how many tables and games a player may have.",
                                 items, sel)
             if tag is None:
@@ -1042,7 +1066,7 @@ class Admin:
             items = []
             for a in r["accounts"]:
                 flags = [f for f, on in (("online", a["online"]), ("suspended", a["suspended"]),
-                                         ("locked", a["locked"])) if on]
+                                         ("muted", a.get("muted")), ("locked", a["locked"])) if on]
                 if a.get("pending"):
                     flags.append("pending, deleted in %s" % fmt_secs(a["pending"]))
                 items.append((a["name"], ("%s %s" % (a["email"] or "-", " ".join(flags))).strip()))
@@ -1061,6 +1085,8 @@ class Admin:
             method, "clear a lockout")
         items = [("Unsuspend", "let the player sign in again") if a["suspended"] else
                  ("Suspend", "refuse sign-in; signs the player out now"),
+                 ("Unmute", "turn the player's chat back on") if a.get("muted") else
+                 ("Mute", "turn the player's chat off; they play on"),
                  ("Reset", reset), ("Delete", "remove the account (tables keep the name)")]
         text = "Address: %s%s. Created %s; last seen %s.%s" % (
             a["email"] or "none", "" if a["verified"] or not a["email"] else " (unverified)", ago(a["created"]),
@@ -1080,6 +1106,10 @@ class Admin:
             if await self.call(tag.lower(), name=a["name"]):
                 await ui.msgbox(a["name"], "%s is %s." % (a["name"], "suspended" if tag == "Suspend" else
                                                           "no longer suspended"))
+        elif tag in ("Mute", "Unmute"):
+            if await self.call(tag.lower(), name=a["name"]):
+                await ui.msgbox(a["name"], "%s's chat is %s." % (a["name"], "turned off" if tag == "Mute" else
+                                                                 "turned on again"))
         elif tag == "Reset":
             if await ui.yesno("Reset", "Reset %s: %s?" % (a["name"], reset)):
                 r = await self.call("reset", name=a["name"])
@@ -1088,8 +1118,17 @@ class Admin:
         elif tag == "Delete":
             if await ui.yesno("Delete", "Delete the account %s? This cannot be undone; the name becomes free."
                               % a["name"]):
-                if await self.call("delete", name=a["name"]):
-                    await ui.msgbox("Delete", "%s is deleted." % a["name"])
+                notify = bool(a["email"]) and await ui.yesno(
+                    "Delete", "Email %s to say the account was deleted?" % a["name"])         # No unless chosen
+                r = await self.call("delete", name=a["name"], notify=notify)
+                if r:
+                    text = "%s is deleted." % a["name"]
+                    if r.get("mail") == "sent":
+                        text += " The email was sent."
+                    elif r.get("mail") == "failed":
+                        text = "%s is deleted, but the email could not be sent: %s." % (
+                            a["name"], r.get("mail_error") or "unknown error")
+                    await ui.msgbox("Delete", text)
 
     # ---- tables ------------------------------------------------------------------------------------
     async def tables(self):
@@ -1230,6 +1269,8 @@ class Admin:
                      ("Summary hour", hour),
                      ("Daily cap", "%d mails a day, %d sent in the last 24 hours"
                       % (a["max_per_day"], a["sent_day"])),
+                     ("Report cap", "%d report mails a day, %d sent in the last 24 hours"
+                      % (a["max_reports_per_day"], a["reports_sent_day"])),
                      ("Test alert", "send a test alert now")]
             tag = await ui.menu("Alerts", "Mail to you when something needs a look, and a summary each day. "
                                 "A problem is mailed at most once an hour.", items, sel)
@@ -1262,6 +1303,13 @@ class Admin:
                                       "Empty: 24.", str(a["max_per_day"]), maxlen=3)
                 if v is not None:
                     await self.set("alerts.max_per_day", v)
+            elif tag == "Report cap":
+                v = await ui.inputbox("Report cap", "The most report mails in 24 hours, apart from the cap of the "
+                                      "other alerts: 1 to 1000. Each report is mailed at once, one mail each. "
+                                      "Reports past the cap are still kept in Reports. Empty: 50.",
+                                      str(a["max_reports_per_day"]), maxlen=4)
+                if v is not None:
+                    await self.set("alerts.max_reports_per_day", v)
             elif tag == "Test alert":
                 if not a["to"]:
                     await ui.msgbox("Test alert", "Set the addresses in Send to first.")
@@ -1274,6 +1322,72 @@ class Admin:
                                                                      "because no SMTP host is set)"))
                 else:
                     await ui.msgbox("Test alert", t.get("error", "not sent"))
+
+    # ---- reports (docs/accounts.md, Handling reports) ---------------------------------------------------------
+    async def reports(self):
+        ui, sel = self.ui, 0
+        while True:
+            r = await self.call("reports")
+            if not r:
+                return
+            if not r["reports"]:
+                await ui.msgbox("Reports", "No player has reported anything. A report is kept for %d days."
+                                % r["keep_days"])
+                return
+            items = []
+            for x in r["reports"]:
+                when = time.strftime("%m-%d %H:%M", time.gmtime(x["at"]))
+                who = x["reporter"] or ("visitor " + x["source"] if x["source"] else "someone")
+                status = "" if x["status"] == "new" else " (%s)" % x["status"]
+                items.append((str(x["id"]), "%s %-12s about %-12s %s%s" % (
+                    when, who[:12], (x["reported"] or "no one")[:12], ("table " + x["table"]) if x["table"] else
+                    "no table", status)))
+            tag = await ui.menu("Reports", "The latest reports, newest first, in UTC. A report is kept for %d "
+                                "days. Choose one to read it and act on it." % r["keep_days"], items, sel)
+            if tag is None:
+                return
+            sel = [t for t, _ in items].index(tag)
+            await self.report(next(x for x in r["reports"] if str(x["id"]) == tag))
+
+    async def report(self, x):
+        """One report: what was said and the chat kept with it, then the actions."""
+        ui = self.ui
+        who = x["reporter"] or ("a visitor at the address " + x["source"] if x["source"] else "someone")
+        where = "table %s (%s)" % (x["table"], x["game_name"]) if x["table"] else "away from any table"
+        lines = ["%s reported %s." % (who, x["reported"] or "no one by name"),
+                 "When: %s UTC. Where: %s." % (time.strftime("%Y-%m-%d %H:%M", time.gmtime(x["at"])), where),
+                 "Status: %s." % x["status"], ""]
+        lines += wrap("Reason: " + (x["reason"] or "none was given"), 66) + [""]
+        if x["evidence"]:
+            lines += ["The last %d chat lines, oldest first (UTC):" % len(x["evidence"])]
+            for l in x["evidence"]:
+                lines += wrap(l, 66)
+        else:
+            lines += ["No chat was kept with this report."]
+        st = x["reported_state"]
+        if await ui.msgbox("Report %d" % x["id"], "", ("Actions", "Back"), lines=lines) != 0:
+            return
+        name = x["reported"] if st["exists"] else ""
+        items = []
+        if name:
+            items += [("Unmute", "turn %s's chat back on" % name) if st["muted"] else
+                      ("Mute", "turn %s's chat off; they play on" % name),
+                      ("Unsuspend", "let %s sign in again" % name) if st["suspended"] else
+                      ("Suspend", "refuse %s's sign-in; signs them out now" % name)]
+        items += [("Dismiss", "mark the report dismissed and keep it"),
+                  ("Delete", "remove the report and its chat lines")]
+        tag = await ui.menu("Report %d" % x["id"], "What to do%s." % (" about %s" % name if name else ""), items)
+        if tag in ("Mute", "Unmute", "Suspend", "Unsuspend"):
+            if await self.call(tag.lower(), name=name):
+                await self.call("report_status", id=x["id"], status="acted")
+                await ui.msgbox("Report %d" % x["id"], "Done. The report is marked acted on.")
+        elif tag == "Dismiss":
+            if await self.call("report_status", id=x["id"], status="dismissed"):
+                await ui.msgbox("Report %d" % x["id"], "The report is dismissed.")
+        elif tag == "Delete":
+            if await ui.yesno("Delete", "Delete report %d and its chat lines? This cannot be undone." % x["id"]):
+                if await self.call("delete_report", id=x["id"]):
+                    await ui.msgbox("Report %d" % x["id"], "The report is deleted.")
 
     async def cooldowns(self, su):
         """Clear the sign-up cooldown of one address, or of every address."""

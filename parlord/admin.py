@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import agreement, alerts, allowance, auth
+from . import agreement, alerts, allowance, auth, phrases
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -90,9 +90,10 @@ def _turn(v):
     return str(secs)
 
 
-def _choice(*allowed):
+def _choice(*allowed, clear=False):
+    """One of the values given. clear: an empty value is allowed too, and removes the setting."""
     def check(v):
-        if v not in allowed:
+        if v not in allowed and not (clear and v == ""):
             raise ValueError("one of: " + ", ".join(allowed))
         return v
     return check
@@ -216,6 +217,7 @@ def _mins(v):
 SETTINGS = {
     "presence.idle": _idle,
     "scores.show": _choice("on", "off"),
+    "chat.mode": _choice(*phrases.MODES, clear=True),
     "server.name": _name,
     "server.motd": _motd,
     "site.contribute_url": _url,
@@ -453,6 +455,8 @@ class Admin:
                               **{k: str(self.srv.limit(k)) for k in SETTING_LIMITS},
                               **{k: str(self.srv.points(k.split(".")[1])) for k in SCORE_SETTINGS},
                               "scores.show": "on" if self.srv.scores_shown() else "off",
+                              "chat.mode": self.srv.chat_mode(),
+                              "chat.phrases": str(len(self.srv.phrases)),
                               "auth.signin": self.srv.auth.signin.name,
                               "auth.signup": self.srv.auth.signup.name,
                               "auth.label": self.srv.auth.label,
@@ -606,6 +610,7 @@ class Admin:
     # ---- accounts ---------------------------------------------------------------
     def player_info(self, p):
         return {"name": p.name, "email": p.email or "", "verified": p.verified, "suspended": p.suspended,
+                "muted": p.muted,
                 "online": p.conns > 0, "created": int(p.created), "last_seen": int(p.last_seen),
                 "locked": max(0, int(p.locked_until - time.time())),
                 "pending": max(0, int(p.pending - time.time())) if p.pending else 0,
@@ -647,6 +652,69 @@ class Admin:
         self.srv.suspend_player(p.name, False)
         return {"ok": True}
 
+    def op_mute(self, conn, req):
+        """Turn a player's chat off: a chat line from them is refused with "Your chat is turned off."; they stay
+        signed in and play on."""
+        p, e = self._player(req)
+        if e:
+            return e
+        self.srv.mute_player(p.name, True)
+        return {"ok": True}
+
+    def op_unmute(self, conn, req):
+        p, e = self._player(req)
+        if e:
+            return e
+        self.srv.mute_player(p.name, False)
+        return {"ok": True}
+
+    # ---- reports (docs/accounts.md, Handling reports) ----------------------------------------------------------
+    REPORT_STATUSES = ("new", "acted", "dismissed")
+
+    def op_reports(self, conn, req):
+        """The latest reports, newest first: the 50 latest, or only those with a status (new, acted, dismissed).
+        Each has its id, time, reporter (or the address of a report form's sender), the player reported (or
+        empty), table, game, reason and the chat lines kept as evidence, and the reported player's state."""
+        status = str(req.get("status", ""))
+        if status and status not in self.REPORT_STATUSES:
+            return {"ok": False, "error": "no such status"}
+        out = []
+        for r in self.srv.store.reports(50, status or None):
+            p = self.srv.player(r["reported"]) if r["reported"] else None
+            plugin = self.srv.plugins.get(r["game"])
+            out.append({"id": r["id"], "at": int(r["at"]), "reporter": r["reporter"], "source": r["source"],
+                        "reported": r["reported"], "table": r["table_id"], "game": r["game"],
+                        "game_name": plugin.info["name"] if plugin else r["game"], "reason": r["reason"],
+                        "evidence": [l for l in r["evidence"].split("\n") if l], "status": r["status"],
+                        "reported_state": {"exists": p is not None, "muted": bool(p and p.muted),
+                                           "suspended": bool(p and p.suspended)}})
+        return {"ok": True, "reports": out, "keep_days": self.srv.limit("reports.keep_days")}
+
+    def _report(self, req):
+        try:
+            r = self.srv.store.report(int(req.get("id")))
+        except (TypeError, ValueError):
+            r = None
+        return (r, None) if r else (None, {"ok": False, "error": "no such report"})
+
+    def op_report_status(self, conn, req):
+        """Mark a report acted on or dismissed (or new again)."""
+        r, e = self._report(req)
+        if e:
+            return e
+        status = str(req.get("status", ""))
+        if status not in self.REPORT_STATUSES:
+            return {"ok": False, "error": "no such status"}
+        self.srv.store.set_report_status(r["id"], status)
+        return {"ok": True}
+
+    def op_delete_report(self, conn, req):
+        r, e = self._report(req)
+        if e:
+            return e
+        self.srv.store.delete_report(r["id"])
+        return {"ok": True}
+
     async def op_reset(self, conn, req):
         """password: a temporary password, shown to the admin to give the player
         (the old one stops working); any method: the lockout is cleared and
@@ -663,8 +731,15 @@ class Admin:
         p, e = self._player(req)
         if e:
             return e
-        await self.srv.delete_player(p)
-        return {"ok": True}
+        notify = req.get("notify", False)
+        if not isinstance(notify, bool):
+            return {"ok": False, "error": "notify is true or false"}
+        mail, why = await self.srv.delete_player(p, notify)
+        print("admin: an admin deleted the account %s; %s" % (p.name, {
+            "none": "no email was sent" if not notify else "no email was sent, the account has no address",
+            "sent": "an email was sent", "failed": "an email was asked for but could not be sent"}[mail]),
+            file=sys.stderr, flush=True)
+        return dict({"ok": True, "mail": mail}, **({"mail_error": why} if why else {}))
 
     # ---- tables -----------------------------------------------------------------
     def op_tables(self, conn, req):

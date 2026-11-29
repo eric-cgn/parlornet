@@ -60,7 +60,7 @@ from . import palette as PAL
 from . import siteimages as PIC
 from . import webstyle as S
 from .games import rules_name
-from .webstyle import a, away, callout, data_table, esc, font, h1, h2, h3, p, small, ul
+from .webstyle import a, away, callout, data_table, esc, font, h1, h2, h3, ident, p, small, ul
 
 RATES = (0, 3, 5, 10, 30, 60)
 DEFAULT_RATE = 5
@@ -261,7 +261,9 @@ def games_html(hosted=None, scores=False):
               "one itself from the game&#39;s public rules and gives it a generic name. You can play the ones "
               "marked playable on this server now, and each game&#39;s page has its rules and the programs "
               "that play it.", 2) +
-            data_table(["", "Game", "Players", "Status", "What it is"], rows, "100%", (None, None, "center")) +
+            data_table(["Picture", "Game", "Players", "Status", "What it is"], rows,
+                       "The games this server plays, one row each, with its players, its status here and what it is.",
+                       "100%", (None, None, "center")) +
             (p("Every finished game scores points: see who leads on the %s." % a(LEADERBOARD_PAGE, "leaderboard"), 2)
              if scores else ""))
 
@@ -354,7 +356,8 @@ def credits_page(nav=None):
     body = (h1("Picture credits") +
             p("The photos of the computers on the welcome page come from Wikimedia Commons. Each row names what "
               "the photo shows, which links to its page there, and its author and license.") +
-            S.plain_table(["Picture", "Shows", "Author", "License"], rows) +
+            S.plain_table(["Picture", "Shows", "Author", "License"], rows,
+                          "The photos on the welcome page, each with what it shows, its author and its license.") +
             p("Each picture is a changed copy of its photo: cropped, cut out from its background, scaled down to "
               "at most %d by %d pixels and reduced to 16 colors or fewer. Each is shared under the same license "
               "as its photo. The game icons and the picture for Any new computer are ParlorNet&#39;s own, drawn "
@@ -604,17 +607,19 @@ def board_key(draw, tid, seat, sel, digest):
     return (draw.__module__, str(tid), seat, sel or "", digest)
 
 
-def board_html(draw, v, tid, link, seat, sel, alt, text=True):
+def board_html(draw, v, tid, link, seat, sel, alt, text=True, position=""):
     """A game module's board as one image with its map: draw is its board_image(v, seat, sel) -> Canvas.
     text: list the areas as text links under the image too (when there are at most BOARD_TEXT_MAX), for
-    browsers with images off; a module with its own text list or form leaves it out."""
+    browsers with images off; a module with its own text list or form leaves it out. position: the board as
+    plain text, what is on it and where, for a reader who does not see the image; it goes under the image."""
+    said = '<br>\n<font size="2"><b>Position:</b> %s</font>' % esc(position) if position else ""
     digest = view_digest(v)
     b = BOARDS.render(board_key(draw, tid, seat, sel, digest), lambda: draw(v, seat, sel))
     keys = dict(t=tid, q=v.get("seq", 0), st=seat, sel=sel or None, d=digest)
     src = _drop(link("/board.gif", **keys), ("x", "r", "js"))
     img = '<img src="%s" width="%d" height="%d" border="0" alt="%s"' % (esc(src), b.w, b.h, esc(alt))
     if not b.areas and not b.anywhere:
-        return img + ">"
+        return img + ">" + said
     usemap = ' usemap="#board"' if b.areas else ""
     out = ['<a href="%s">%s ismap%s></a>' % (esc(link("/click.htm", **keys)), img, usemap)]
     if b.areas:
@@ -630,7 +635,7 @@ def board_html(draw, v, tid, link, seat, sel, alt, text=True):
                     seen.add((path, params))
                     links.append(a(link(path, t=tid, **dict(params)), esc(area_alt)))
             out.append('<br><font size="2">%s</font>' % " ".join(links))
-    return "\n".join(out)
+    return "\n".join(out) + said
 
 
 # ---- HTML helpers -------------------------------------------------------------
@@ -656,8 +661,8 @@ def lobby_steps(link, *more):
 
 def bare_page(title, body):
     """A page with no frame: the body of a redirect, which browsers follow without showing it."""
-    return ('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n<html>\n<head>\n<title>%s</title>\n'
-            "</head>\n<body>\n%s\n</body>\n</html>\n" % (esc(title), body))
+    return ('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n%s\n<head>\n<title>%s</title>\n'
+            "</head>\n<body>\n%s\n</body>\n</html>\n" % (S.HTML_OPEN, esc(title), body))
 
 
 def url(path, **q):
@@ -824,6 +829,20 @@ async def agreeing(agreed, core, call, *args):
         return await core.aut("agree", "y")
 
 
+def wrap_report(text, width=70):
+    """The words of a report as lines for RPM (a request is 80 bytes at most), cut at spaces."""
+    out = []
+    for word in text.split():
+        while len(word) > width:
+            out.append(word[:width])
+            word = word[width:]
+        if out and len(out[-1]) < width and len(out[-1]) + 1 + len(word) <= width:
+            out[-1] += " " + word
+        else:
+            out.append(word)
+    return out
+
+
 def err_reason(text):
     """'wait=60 Wrong code; ...' -> 'Wrong code; ...' (the wait is for programs). Only the first letter is
     made a capital, so a second sentence and a name keep theirs."""
@@ -845,11 +864,14 @@ def signin_form(auth, name=""):
     method, label = auth[0], auth[1]
     cred = ""
     if method != "none":
-        cred = (' &nbsp; %s: <input type="password" name="k" size="16" maxlength="64">'
-                ' &nbsp; <input type="checkbox" name="stay" value="1"> Stay signed in' % esc(label))
+        cred = (' &nbsp; %s: <input type="password" name="k" size="16" maxlength="64"%s>'
+                ' &nbsp; <input type="checkbox" name="stay" value="1"%s> %s'
+                % (S.label("in-k", esc(label)), ident("in-k", "Your " + label.lower()),
+                   ident("in-stay", "Stay signed in on this computer"), S.label("in-stay", "Stay signed in")))
     return ('<form action="%s" method="post">\n<p>%s</p>\n</form>\n'
-            % (SIGNIN_PAGE, font('Your name: <input name="n" value="%s" size="12" maxlength="12">%s '
-                                 '<input type="submit" value="Sign in">' % (esc(name), cred))))
+            % (SIGNIN_PAGE, font('%s: <input name="n" value="%s" size="12" maxlength="12"%s>%s '
+                                 '<input type="submit" value="Sign in">'
+                                 % (S.label("in-n", "Your name"), esc(name), ident("in-n", "Your name"), cred))))
 
 
 def signup_form(name=""):
@@ -860,10 +882,13 @@ def signup_form(name=""):
     words = esc(ag.label) if ag else ""
     if ag and ag.terms and SITE[0].terms:
         words = a(sitefiles.TERMS_URL, words)
-    terms = p('<input type="checkbox" name="agree" value="1"> %s' % words, 2) if ag else ""
+    terms = p('<input type="checkbox" name="agree" value="1"%s> %s' % (
+        ident("up-agree", "Agree to make the account"), S.label("up-agree", words)), 2) if ag else ""
     return ('<form action="%s" method="post">\n<p>%s</p>\n%s</form>\n'
-            % (SIGNUP_PAGE, font('Name you want: <input name="n" value="%s" size="12" maxlength="12"> '
-                                 '<input type="submit" value="Make the account">' % esc(name)), terms))
+            % (SIGNUP_PAGE, font('%s: <input name="n" value="%s" size="12" maxlength="12"%s> '
+                                 '<input type="submit" value="Make the account">'
+                                 % (S.label("up-n", "Name you want"), esc(name), ident("up-n", "The name you want"))),
+               terms))
 
 
 def signup_steps(auth):
@@ -973,16 +998,20 @@ def ask_page(lid, ask, message="", kind="signin"):
     its question (a text or password box, or yes/no). Nothing method-specific;
     the heading says which flow it is (kind: signin, signup, change)."""
     if ask.yn:
-        field = ('<input type="radio" name="v" value="y" checked> Yes '
-                 '<input type="radio" name="v" value="n"> No')
+        field = ('<input type="radio" name="v" value="y"%s checked> %s <input type="radio" name="v" value="n"%s> %s'
+                 % (ident("v-y", "Yes: " + ask.label), S.label("v-y", "Yes"),
+                    ident("v-n", "No: " + ask.label), S.label("v-n", "No")))
     else:
-        field = '<input type="%s" name="v" size="24" maxlength="64">' % ("password" if ask.secret else "text")
+        field = '<input type="%s" name="v" size="24" maxlength="64"%s>' % (
+            "password" if ask.secret else "text", ident("v", ask.label.rstrip(":")))
     info = "".join(p(esc(l)) for l in ask.info if l)
     form = ('<form action="/login.htm" method="post">\n'
             '<input type="hidden" name="lid" value="%s"><input type="hidden" name="f" value="%s">\n'
             "<p>%s</p>\n</form>\n"
             % (esc(lid), esc(ask.field), font("%s %s <input type=\"submit\" value=\"Go\">" % (
-                esc(ask.label) + ("" if ask.label.endswith(("?", ")", ":")) else ":"), field))))
+                (S.label("v", esc(ask.label) + ("" if ask.label.endswith(("?", ")", ":")) else ":"))
+                 if not ask.yn else esc(ask.label) + ("" if ask.label.endswith(("?", ")", ":")) else ":")),
+                field))))
     heading = FLOW_HEADINGS.get(kind, "Sign in")
     start = {"signup": (SIGNUP_PAGE, "Start over"), "change": ("/lobby.htm", "Back to the lobby")}.get(
         kind, (SIGNIN_PAGE, "Start over"))
@@ -1035,7 +1064,9 @@ def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bo
         status = t["status"] + (", private" if t["vis"] == "private" else "")
         rows.append([esc(t["id"]), esc(names.get(t["key"], t["key"].split("/")[0])), esc(status),
                      "%d/%d" % (t["filled"], t["seats"]), who, act])
-    tbl = (data_table(["#", "Game", "Status", "Seats", "Players", ""], rows, "100%", ("right",)) if rows else
+    tbl = (data_table(["#", "Game", "Status", "Seats", "Players", "Action"], rows,
+                     "The tables on this server, one row each, with its game, status, seats and players, and a link "
+                     "to join, watch or go to it.", "100%", ("right",)) if rows else
            p("No tables yet. Start one below."))
     if more:
         tbl += p("%d more %s not listed." % (more, "table is" if more == 1 else "tables are"), 2)
@@ -1044,32 +1075,42 @@ def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bo
         inv_rows = [[esc(i["id"]), esc(names.get(i["key"], i["key"].split("/")[0])), esc(i["from"]),
                      "%s | %s" % (a(link("/join.htm", t=i["id"]), "<b>Join</b>"),
                                   a(link("/uninvite.htm", t=i["id"], who=me), "Decline"))] for i in invites]
-        inv_html = h2(None, "Invitations for you") + data_table(["#", "Game", "From", ""], inv_rows, "100%",
+        inv_html = h2(None, "Invitations for you") + data_table(["#", "Game", "From", "Action"], inv_rows,
+                                                                 "Tables you are invited to, with who invited "
+                                                                 "you and links to join or decline.", "100%",
                                                                  ("right",))
     turns = [("5m", "5 minutes"), ("15m", "15 minutes"), ("1h", "1 hour"), ("1d", "1 day"),
              ("3d", "3 days"), ("5d", "5 days")]
 
-    def select(name, options, chosen):
-        return '<select name="%s">%s</select>' % (name, "".join(
+    def select(name, options, chosen, field_id, title):
+        return '<select name="%s"%s>%s</select>' % (name, ident(field_id, title), "".join(
             '<option value="%s"%s>%s' % (v, " selected" if v == chosen else "", lbl) for v, lbl in options))
 
-    def start_form(g):
+    def start_form(g, n):
         """One game's form to start a table: its icon in its own cell beside a small table, with the game's name
         on top, then a row for each choice, its label in the first column and the control in the second, so
         the choices read down a column, and Play the bot and the button last. Rules shows only for a game with
         several rulesets, and Players only for one that takes more than two."""
         rows = []
         rulesets = g.get("rulesets") or [g["rules"]]
+        of = " (%s)" % g["name"]
         if len(rulesets) > 1:
-            rows.append(("Rules:", select("ru", [(esc(r), esc(rules_name(g["key"], r))) for r in rulesets],
-                                          esc(rulesets[0]))))
+            rows.append((S.label("ru%d" % n, "Rules:"),
+                         select("ru", [(esc(r), esc(rules_name(g["key"], r))) for r in rulesets],
+                                esc(rulesets[0]), "ru%d" % n, "Rules" + of)))
         lo, hi = g.get("min") or 2, g.get("max") or 2
         if hi > lo:
-            rows.append(("Players:", select("np", [(str(n), str(n)) for n in range(lo, hi + 1)], str(lo))))
-        rows += [("Time per turn:", select("turn", turns, "1d")),
-                 ("Table:", small('<input type="radio" name="vis" value="public" checked> Public<br>\n'
-                                  '<input type="radio" name="vis" value="private"> Private (by invitation)')),
-                 ("", small('<input type="checkbox" name="bot" value="1"> Play the bot') +
+            rows.append((S.label("np%d" % n, "Players:"),
+                         select("np", [(str(k), str(k)) for k in range(lo, hi + 1)], str(lo), "np%d" % n,
+                                "Players" + of)))
+        rows += [(S.label("tu%d" % n, "Time per turn:"), select("turn", turns, "1d", "tu%d" % n, "Time per turn" + of)),
+                 ("Table:", small('<input type="radio" name="vis" value="public"%s checked> %s<br>\n'
+                                  '<input type="radio" name="vis" value="private"%s> %s'
+                                  % (ident("pu%d" % n, "Public table" + of), S.label("pu%d" % n, "Public"),
+                                     ident("pr%d" % n, "Private table" + of),
+                                     S.label("pr%d" % n, "Private (by invitation)")))),
+                 ("", small('<input type="checkbox" name="bot" value="1"%s> %s'
+                            % (ident("bt%d" % n, "Play the bot" + of), S.label("bt%d" % n, "Play the bot"))) +
                   '<br>\n<input type="submit" value="Start a game of %s">' % esc(g["name"]))]
         icon = PIC.game_img(g["key"].split("/")[0]) or "&nbsp;"
         return ('<form action="/new.htm" method="get">\n<input type="hidden" name="g" value="%s">%s\n'
@@ -1082,7 +1123,7 @@ def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bo
                            % (' valign="top"' if "<br>" in control else "", small(label), control)
                            if label else "<tr><td></td><td>%s</td></tr>\n" % control for label, control in rows)))
 
-    new = "".join(start_form(g) for g in group_games(games) if g["key"] in GAME_PAGES)
+    new = "".join(start_form(g, n) for n, g in enumerate(g for g in group_games(games) if g["key"] in GAME_PAGES))
     account = [a(link(PLAYER_PAGE), "Your profile"), a(link(PROFILE_PAGE), "Preferred machine"),
                a(link(COLOURS_PAGE), "Grid Words colors"), a(link(BG_HOME_PAGE), "Backgammon board"),
                a(link("/out.htm"), "Sign out"),
@@ -1157,15 +1198,19 @@ def colours_page(link, value, note="", tid=""):
     cur = PAL.preset_of(pal)
     radios = []
     for name in PAL.PRESETS:
-        radios.append('<input type="radio" name="preset" value="%s"%s> <img src="/img/gridwords/pal-%s.gif" '
-                      'width="145" height="25" align="middle" alt="%s colors"> %s<br>'
-                      % (name, " checked" if cur == name else "", name, esc(PAL.PRESET_NAMES[name]),
-                         esc(PAL.PRESET_NAMES[name])))
-    fields = "".join('<tr><td>%s</td><td><input name="%s" size="8" maxlength="7" value="#%s"></td></tr>\n'
-                     % (font(esc(PAL.ELEMENT_NAMES[k])), k, PAL.rgbhex(pal[k])) for k in PAL.ELEMENTS)
-    radios.append('<input type="radio" name="preset" value="custom"%s> Your own colors, as #RRGGBB '
-                  '(<img src="%s" width="145" height="25" align="middle" alt="Your colors now">):'
-                  % (" checked" if cur == "custom" else "", esc(swatch_url(value))))
+        radios.append('<input type="radio" name="preset" value="%s"%s%s> <img src="/img/gridwords/pal-%s.gif" '
+                      'width="145" height="25" align="middle" alt=""> %s<br>'
+                      % (name, " checked" if cur == name else "",
+                         ident("pr-" + name, "%s colors" % PAL.PRESET_NAMES[name]), name,
+                         S.label("pr-" + name, esc(PAL.PRESET_NAMES[name]))))
+    fields = "".join('<tr><td>%s</td><td><input name="%s" size="8" maxlength="7" value="#%s"%s></td></tr>\n'
+                     % (font(S.label("c-" + k, esc(PAL.ELEMENT_NAMES[k]))), k, PAL.rgbhex(pal[k]),
+                        ident("c-" + k, "Color of %s, as #RRGGBB" % PAL.ELEMENT_NAMES[k].lower()))
+                     for k in PAL.ELEMENTS)
+    radios.append('<input type="radio" name="preset" value="custom"%s%s> %s '
+                  '(<img src="%s" width="145" height="25" align="middle" alt="">):'
+                  % (" checked" if cur == "custom" else "", ident("pr-custom", "Your own colors"),
+                     S.label("pr-custom", "Your own colors, as #RRGGBB"), esc(swatch_url(value))))
     back = link("/table.htm", t=tid) if tid else link("/lobby.htm")
     steps = lobby_steps(link, *([(back, "Table %s" % tid)] if tid else []), (None, "Grid Words colors"))
     body = (h1("Grid Words colors") +
@@ -1186,7 +1231,9 @@ def bghome_page(link, value, note=""):
     (PRF bghome, the web's own: ParlorNet Play shares it). Each Backgammon table links here with t= and h=,
     which switches at once and goes back to the table."""
     radios = "<br>\n".join(
-        '<input type="radio" name="h" value="%s"%s> %s' % (side, " checked" if side == value else "", label)
+        '<input type="radio" name="h" value="%s"%s%s> %s'
+        % (side, " checked" if side == value else "", ident("h-" + side, "Home board on the " + side),
+           S.label("h-" + side, label))
         for side, label in (("right", "On the right, with points 1 to 6 at the bottom right (the usual way)"),
                             ("left", "On the left, with points 1 to 6 at the bottom left (the mirror image)")))
     body = (h1("Backgammon board") +
@@ -1335,7 +1382,9 @@ def keys_html(link, keys):
             p("These computers stay signed in as you. Each one forgets you when you sign out there, and all of "
               "them do when you change your password. A computer you leave unused for a while (90 days unless "
               "this server says otherwise) is forgotten too. Forget any you do not know or no longer use.") +
-            (data_table(["Computer", "Made", "Last used", ""], rows, None, (None, None, None, None)) +
+            (data_table(["Computer", "Made", "Last used", "Action"], rows,
+                        "The computers that stay signed in as you, with the day each was made and last used, and a "
+                        "link to forget it.", None, (None, None, None, None)) +
              p(a(link("/forget.htm", n="all"), "Forget them all"), 2)
              if rows else p("No computer stays signed in as you. Check Stay signed in when you sign in.", 2)))
 
@@ -1356,9 +1405,13 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
             esc(score_text(sc)), ", number %d on the leaderboard" % sc["rank"] if sc["rank"] else "",
             a(LEADERBOARD_PAGE, "The leaderboard")))
     rows = [[esc(game_name_of(k, gam)), str(n)] for k, n in prof["games"]]
-    played = (data_table(["Game", "Games played"], rows, None, (None, "right")) if rows else
+    played = (data_table(["Game", "Games played"], rows,
+                        "The games played to the end at public tables, and how many of each.", None,
+                        (None, "right")) if rows else
               p("No games played to the end at public tables yet.", 2))
-    used = "<br>\n".join(data_table([title, "Turns"], [[esc(v), str(n)] for v, n in items], None, (None, "right"))
+    used = "<br>\n".join(data_table([title, "Turns"], [[esc(v), str(n)] for v, n in items],
+                                    "The turns played at public tables, by %s." % title.lower(), None,
+                                    (None, "right"))
                          for title, items in (("Program", prof["progs"]), ("Machine", prof["machs"])) if items)
     body = (h1(esc(name)) + (p("<b>%s</b>" % esc(STAY_NOTES[note])) if mine and note in STAY_NOTES else "") +
             pref + h2(None, "Games") + played +
@@ -1382,47 +1435,100 @@ def profile_page(link, pref, note=""):
             p("Which computer do you like to play on? It shows on your profile for other players to see. Up to "
               "40 letters, digits and punctuation; leave it empty to clear it.") +
             '<form action="%s" method="get">\n%s<input type="hidden" name="save" value="1">\n'
-            '%s <input name="m" size="40" maxlength="40" value="%s">\n<input type="submit" value="Save"></form>\n'
-            % (PROFILE_PAGE, hidden_fields(link(PROFILE_PAGE)), font("Machine:"), esc(pref)) +
+            '%s <input name="m" size="40" maxlength="40" value="%s"%s>\n<input type="submit" value="Save"></form>\n'
+            % (PROFILE_PAGE, hidden_fields(link(PROFILE_PAGE)), font(S.label("m", "Machine:")), esc(pref),
+               ident("m", "Your preferred machine")) +
             p(a(link(PLAYER_PAGE), "Your profile") + " | " + a(link("/lobby.htm"), "Back to the lobby")))
     return respond(200, page("Your preferred machine", body, nav=signed_in_nav(link), compact=True,
                              crumbs=lobby_steps(link, (getattr(link, "plain", link)(PLAYER_PAGE), "Your profile"),
                                                 (None, "Your preferred machine"))))
 
 
+REPORT_PAGE = "/report.htm"             # the report form: a last resort, for anyone (docs/accounts.md, Handling reports)
+REPORT_FIELDS = (("who", "The player", 12, "the name, if you know it"),
+                 ("where", "The game and table", 40, "such as Reversi, table 12"),
+                 ("when", "When it happened", 40, "such as just now, or Friday evening"))
+REPORT_WHAT_MAX = 500
+
+
+def report_page(message="", me=None, csrf="", values=None, nav=None):
+    """/report.htm: tell the operator about a player or a problem, as /report does at the table. Reports are
+    easier from the table, where the server sees the table's chat, so this page says so first and is only
+    linked from the site's terms page. me: the signed-in player's name, or None for a visitor, whose address
+    is kept with the report. csrf: the signed-in player's action check, a hidden field of the form."""
+    values = values or {}
+    rows = "".join('<tr><td>%s</td><td><input name="%s" size="%d" maxlength="%d" value="%s"%s> %s</td></tr>\n'
+                   % (font(S.label("rp-" + name, label + ":")), name, min(size, 40), size, esc(values.get(name, "")),
+                      ident("rp-" + name, "%s, %s" % (label, hint)), font(esc(hint), 2))
+                   for name, label, size, hint in REPORT_FIELDS)
+    who = ("You are signed in as <b>%s</b>, so the report comes from that name." % esc(me) if me else
+           "You are not signed in. The report is kept with your address, so the operator can tell reports "
+           "apart, and with whatever you write here.")
+    check = '<input type="hidden" name="x" value="%s">' % esc(csrf) if me else ""
+    form = ('<form action="%s" method="post">\n%s<table border="0" cellpadding="2">\n%s'
+            '<tr><td valign="top">%s</td><td><textarea name="what" rows="6" cols="50"%s>%s</textarea>'
+            '</td></tr>\n</table>\n<input type="submit" value="Send the report"></form>\n'
+            % (REPORT_PAGE, check, rows, font(S.label("rp-what", "What happened:")),
+               ident("rp-what", "What happened, in a few words"), esc(values.get("what", ""))))
+    body = (h1("Report a problem") + (p("<b>%s</b>" % esc(message)) if message else "") +
+            callout(p("<b>Reports are easier if you type /report at the table.</b> The server then sees what was "
+                      "said at that table, and this page cannot show it. Type <b>/report</b>, the name of the "
+                      "player if you like, and a few words about what is wrong. Use this page only when you "
+                      "cannot do that.")) +
+            p("The player and the other fields are all optional. Nobody else at the table is told about your "
+              "report, and the player you name is never told. %s" % who) + form +
+            p(a("/welcome.htm", "Back to the welcome page")))
+    return respond(200, page("ParlorNet: report a problem", body, nav=nav,
+                             crumbs=[WELCOME_STEP, (None, "Report a problem")]))
+
+
 LEADERBOARD_PAGE = "/leaderboard.htm"    # the scores (TOP), for everyone, signed in or not
 LEADERBOARD_ROWS = 50                   # how many players it lists (TOP n; the core's most)
 LEADERBOARD_REFRESH = 60                # seconds: the page reloads itself, for a screen at a festival
+LEADERBOARD_REFRESH_MAX = 86400         # the longest a refresh=N may ask for: a day
 
 
-def leaderboard_page(rows, total, gam, gtype=None, nav=None):
+def refresh_field(raw):
+    """The leaderboard's refresh=N: a whole number of seconds, digits only, 0 for no refresh at all, and no more
+    than LEADERBOARD_REFRESH_MAX. Anything else (empty, negative, decimal, letters) is None, the default."""
+    if not raw or not raw.isascii() or not raw.isdigit():
+        return None
+    return min(int(raw), LEADERBOARD_REFRESH_MAX) if len(raw) < 8 else LEADERBOARD_REFRESH_MAX
+
+
+def leaderboard_page(rows, total, gam, gtype=None, nav=None, refresh=None):
     """/leaderboard.htm[?g=type/ver]: the players with the most points (TOP), by every game or by one, each
     name linking to the player's profile, then the note that scores are easy to get (SCORES_NOTE). gam: GAM's
-    games, for the links to each game's own board."""
+    games, for the links to each game's own board. refresh: the page's refresh=N after refresh_field, None
+    when it was not asked for (the page then reloads every LEADERBOARD_REFRESH seconds) and 0 for no reload.
+    A link to a board keeps the refresh the reader asked for, and a link at the top turns it off or on."""
+    seconds = LEADERBOARD_REFRESH if refresh is None else refresh
+    def board(**q):
+        return url(LEADERBOARD_PAGE, **dict(q, refresh=refresh))
     name = game_name_of(gtype, gam) if gtype else None
     keys = sorted({g["key"] for g in gam or ()}, key=lambda k: game_name_of(k, gam))
-    pick = " | ".join(["<b>All games</b>" if not gtype else a(LEADERBOARD_PAGE, "All games")] +
+    pick = " | ".join(["<b>All games</b>" if not gtype else a(board(), "All games")] +
                       ["<b>%s</b>" % esc(game_name_of(k, gam)) if k == gtype else
-                       a(url(LEADERBOARD_PAGE, g=k), esc(game_name_of(k, gam))) for k in keys])
+                       a(board(g=k), esc(game_name_of(k, gam))) for k in keys])
     table = data_table(["Rank", "Player", "Points", "Wins", "Draws", "Losses", "Resigned"],
                        [[str(r["rank"]), a(url(PLAYER_PAGE, who=r["name"]), esc(r["name"]))] +
                         [str(r[k]) for k in ("points", "wins", "draws", "losses", "resigns")] for r in rows],
+                       "The players with the most points, with their wins, draws, losses and resignations.",
                        None, ("right", None, "right", "right", "right", "right", "right"))
     shown = ("%d of %d players." % (len(rows), total) if total > len(rows) else "")
     body = (h1("Leaderboard" + (": %s" % esc(name) if name else "")) +
+            p(a(url(LEADERBOARD_PAGE, g=gtype, refresh=0), "Stop refreshing this page") if seconds else
+              a(url(LEADERBOARD_PAGE, g=gtype), "Refresh this page every minute"), 2) +
             p("Every finished game scores points, games against the bot too. By default a win is 4, a draw 2, "
               "a loss 1, and resigning or running out of time 0." if not gtype else
               "The points earned in %s since the scores were last reset." % esc(name), 2) +
             p(pick, 2) +
             (table + (p(shown, 2) if shown else "") if rows else p("No scores yet: finish a game to get one.")) +
             callout(p(esc(SCORES_NOTE), 2)) +
-            p(a(url(LEADERBOARD_PAGE, g=gtype) if gtype else LEADERBOARD_PAGE, "Refresh") + " | " +
-              a("/lobby.htm", "Lobby")))
-    here = url(LEADERBOARD_PAGE, g=gtype) if gtype else LEADERBOARD_PAGE
-    steps = [WELCOME_STEP] + ([(LEADERBOARD_PAGE, "Leaderboard"), (None, name)] if gtype else
-                              [(None, "Leaderboard")])
-    return respond(200, page("ParlorNet leaderboard", body, refresh=(LEADERBOARD_REFRESH, here), nav=nav,
-                             crumbs=steps))
+            p(a(board(g=gtype), "Refresh") + " | " + a("/lobby.htm", "Lobby")))
+    steps = [WELCOME_STEP] + ([(board(), "Leaderboard"), (None, name)] if gtype else [(None, "Leaderboard")])
+    return respond(200, page("ParlorNet leaderboard", body, refresh=(seconds, board(g=gtype)) if seconds else None,
+                             nav=nav, crumbs=steps))
 
 
 JS_POLL = """<script language="JavaScript"><!--
@@ -1503,8 +1609,9 @@ def invite_html(tid, link, private, invited, bot=None):
                          "Invited: " + who if who else "Nobody invited yet.", bot_link), 2) + """<form action="/invite.htm" method="get">
 %s
 %s
-</form>""" % (hidden, font('Invite a player: <input name="who" size="12" maxlength="12"> '
-                           '<input type="submit" value="Invite">', 2))
+</form>""" % (hidden, font('%s: <input name="who" size="12" maxlength="12"%s> '
+                           '<input type="submit" value="Invite">'
+                           % (S.label("who", "Invite a player"), ident("who", "Name of the player to invite")), 2))
 
 
 def notes_html(tid, link, notes, seat):
@@ -1517,7 +1624,8 @@ def notes_html(tid, link, notes, seat):
 %s
 %s
 </form>""" % (hidden_fields(link("/note.htm", t=tid)),
-              font('Add a note: <input name="text" size="30" maxlength="48"> <input type="submit" value="Note">', 2))
+              font('%s: <input name="text" size="30" maxlength="48"%s> <input type="submit" value="Note">'
+                   % (S.label("note", "Add a note"), ident("note", "A note for the table")), 2))
     return out
 
 
@@ -1756,7 +1864,55 @@ class Web:
                 pass
         return self.protocols_seen
 
-    async def leaderboard(self, req, gtype):
+    async def report_form(self, req):
+        """/report.htm: the report form, for a signed-in player or a visitor. A report goes through the same
+        requests as /report at the table (RPM, RPT): a signed-in player's names the table when the form's
+        game and table field holds a number the player sits at or watches (so the server keeps its chat), and
+        a visitor's is kept with the visitor's address. The reason is the form's fields, in words."""
+        q = dict(req["query"])
+        sid, _ = self.session_of(req, q)
+        core = await self.connect(req)
+        try:
+            me = None
+            if sid and self.resume_allowed(req["src"], sid):
+                try:
+                    me = await core.resume(sid)
+                except CoreError:
+                    me = None
+            token, nav = (self.csrf(sid) if me else ""), self.visitor_nav(req, None)
+            if req["method"] != "POST":
+                return report_page("", me, token, nav=nav)
+            q.update(req["form"])
+            field = lambda k, n: "".join(c for c in (q.get(k) or [""])[0] if " " <= c <= "~").strip()[:n]  # noqa: E731
+            values = {k: field(k, size) for k, _, size, _ in REPORT_FIELDS}
+            values["what"] = field("what", REPORT_WHAT_MAX)
+            if me and not hmac.compare_digest((q.get("x") or [""])[0], self.csrf(sid)):
+                return report_page("That page was out of date. Please send the report again.", me, token, values, nav)
+            say = []
+            for label, key in (("Game and table", "where"), ("When", "when"), ("What happened", "what")):
+                if values[key]:
+                    say.append("%s: %s%s" % (label, values[key], "" if values[key][-1] in ".!?" else "."))
+            if not say and not values["who"]:
+                return report_page("Please write what happened, or name the player.", me, token, values, nav)
+            tid = next(iter(re.findall(r"\d+", values["where"])), "")
+            for text in wrap_report(" ".join(say)):
+                _, final = await core.req("RPM " + text)
+                if not final.startswith("OK"):
+                    return report_page(err_reason(err_text(final)), me, token, values, nav)
+            tables = [tid, "-"] if me and tid else ["-"]
+            for table in tables:
+                _, final = await core.req(("RPT %s %s" % (table, values["who"])).rstrip())
+                if final.startswith("OK") or not final.startswith(("ERR NOTABLE", "ERR NOTAT")):
+                    break
+            if not final.startswith("OK"):
+                return report_page(err_reason(err_text(final)), me, token, values, nav)
+            return notice("ParlorNet: report sent", "Your report was sent.",
+                          "Thank you. The operator reads reports as they come in.",
+                          links=[("/welcome.htm", "Back to the welcome page")], crumb="Report sent")
+        finally:
+            core.close()
+
+    async def leaderboard(self, req, gtype, q):
         """/leaderboard.htm: TOP on a connection of its own (TOP needs no sign-in), by every game or one
         (gtype, from g=). Not found when the server shows no scores (scores.show off)."""
         await self.refresh_info()
@@ -1776,7 +1932,8 @@ class Web:
         self.scores_seen = True
         f = final.split()
         return leaderboard_page(parse_top(data), int(f[1]) if len(f) > 1 and f[1].isdigit() else 0,
-                                self.games_seen, gtype or None, self.visitor_nav(req, None))
+                                self.games_seen, gtype or None, self.visitor_nav(req, None),
+                                refresh_field((q.get("refresh") or [""])[0]))
 
     async def read_protocols(self, core):
         """PRL on a connection: the protocols and the docs site's address (site.docs_url), kept here and in
@@ -1924,8 +2081,10 @@ class Web:
                    if path.endswith(".htm") else None)
             if got:
                 return got
+        if path == REPORT_PAGE:
+            return await self.report_form(req)
         if path == LEADERBOARD_PAGE:
-            return await self.leaderboard(req, (q.get("g") or [""])[0])
+            return await self.leaderboard(req, (q.get("g") or [""])[0], q)
         if path == PIC.CREDITS_PAGE:
             return credits_page(self.visitor_nav(req, None))
         if path in SITE[0].pages or (path == sitefiles.TERMS_URL and SITE[0].terms):
@@ -2650,7 +2809,7 @@ def builtin_pages():
     """The addresses of the site's own pages and actions, which no page of the operator's may take."""
     return ({"/", "/index.htm", "/welcome.htm", "/games.htm", SIGNIN_PAGE, SIGNUP_PAGE, "/lobby.htm", "/table.htm",
              "/seq.htm", LEADERBOARD_PAGE, PIC.CREDITS_PAGE, PLAYER_PAGE, PROFILE_PAGE, ACTIVITY_PAGE, COLOURS_PAGE,
-             BG_HOME_PAGE, sitefiles.TERMS_URL} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
+             BG_HOME_PAGE, REPORT_PAGE, sitefiles.TERMS_URL} | set(ACTIONS) | set(CLAIM_PATHS) | set(MOVED))
 
 
 async def serve(args):

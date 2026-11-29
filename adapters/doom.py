@@ -42,6 +42,7 @@ from . import botflag, declare
 from .common import (LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, CoreError, Gate, keepalive, describe_invite_event,
                      client_change_sentence, client_sentence, err_text, parse_client, framed_motd, loggable, parse_invites, parse_players, parse_tables, peer_addr,
                      sign_in_lines)
+from .common import check_say, chat_reason
 from .games import gridwords as G
 from .telnet import TelnetIO
 
@@ -1459,8 +1460,16 @@ class Session:
         if not text:
             await self.send(["Say what?"])
             return
-        if self.here:
-            await self.core_req("CHT %s %s" % (self.here, (("[to %s] " % to) if to else "") + text[:56]))
+        text, why = await check_say(self.core_req, text)
+        if why:
+            await self.send([why])
+            return
+        if self.here:      # the "[to NAME]" tag is for free chat: a set phrase goes as it is
+            tag = ("[to %s] " % to) if to and self.core.chat == "open" else ""
+            _, final = await self.core_req("CHT %s %s" % (self.here, tag + text[:56]))
+            if not final.startswith("OK"):
+                await self.send([chat_reason(final)])
+                return
             if self.seat < 0:
                 self.own_cht += 1
         else:
@@ -1476,6 +1485,10 @@ class Session:
         if not who or not text:
             await self.send(["Usage: page <player> <message>"])
             return
+        text, why = await check_say(self.core_req, text)
+        if why:
+            await self.send([why])
+            return
         o = self.hub.sessions.get(who.lower())
         if o is None:
             await self.send(["%s is not something that can be paged: only players connected here can be." % who])
@@ -1485,6 +1498,10 @@ class Session:
 
     async def emote(self, text):
         if not text:
+            return
+        text, why = await check_say(self.core_req, text)
+        if why:
+            await self.send([why])
             return
         shown = "%s %s" % (self.name, text)
         for o in self.hub.near(self):

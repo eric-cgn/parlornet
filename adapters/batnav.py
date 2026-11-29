@@ -303,7 +303,7 @@ LOBBY_SECS = 1800.0         # no game and no typing: goodbye
 CHAT_WIDTH = 48             # the X client's message pane shows 49 columns
 WIN_WIDTH = 80              # btwin shows one message at a time, in a status line about this wide
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "motd", "time", "quit", "help"]
+            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "time", "quit", "help"]
 BEFORE_SIGNIN = ("signin", "help", "motd", "quit")
 NOTES = ["Send your board, then /invite bot or /invite NAME; the game starts when every fleet is in."]
 SIGNIN_LINE = "Sign in: send the message /signin NAME PASSWORD"

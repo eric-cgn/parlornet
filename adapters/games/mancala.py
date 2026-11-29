@@ -203,8 +203,8 @@ def board_image(v, seat, sel):
         c.tile("/img/mancala/%s%d.gif" % (kind, min(n, MAX_DOTS)), x, y)
         c.text(x + PIT_W // 2, y + PIT_H + 2, str(n), light, align="center")
         if kind == "h":
-            c.area("rect", (x, y, x + PIT_W - 1, y + PIT_H + 10), "pit %d, %d seed%s" % (p, n, "" if n == 1 else "s"),
-                   "/move.htm", mv=str(p))
+            c.area("rect", (x, y, x + PIT_W - 1, y + PIT_H + 10),
+                   "sow pit %d, %d seed%s" % (p, n, "" if n == 1 else "s"), "/move.htm", mv=str(p))
     for i, p in enumerate(range(PITS, 0, -1)):
         x = x_pits + i * COL
         c.text(x + PIT_W // 2, 3, str(p), light, align="center")
@@ -220,6 +220,12 @@ def board_image(v, seat, sel):
     return c
 
 
+def position_text(v, names):
+    """Each side's six pits, numbered 1 to 6 in its own sowing order, and its store."""
+    return " ".join("%s: pits %s, store %d." % (names[s], ", ".join(str(pit(v, s, p)) for p in range(1, PITS + 1)),
+                                               store(v, s)) for s in (0, 1))
+
+
 def web_parts(v, tid, link, seat, names, sel):
     """-> (board, side panel, hint after the status line, action links)."""
     my_turn = seat >= 0 and v["turn"] == seat
@@ -232,7 +238,8 @@ def web_parts(v, tid, link, seat, names, sel):
     side = ('<table border="0" cellpadding="3">%s</table>\n<p><font size="2">%s. Seeds are sown '
             "counterclockwise: left to right along the bottom row.</font></p>" % ("".join(rows), esc(rules_line(v))))
     hint = " - click one of your pits with a yellow rim" if my_turn and v["moves"] else ""
-    return board_html(board_image, v, tid, link, seat, sel, "Mancala board"), side, hint, ""
+    return board_html(board_image, v, tid, link, seat, sel, "Mancala board",
+                      position=position_text(v, names)), side, hint, ""
 
 
 # ---- telnet --------------------------------------------------------------------------

@@ -252,14 +252,26 @@ def board_image(v, seat, sel):
                 mark = "s" if s == pick else "c" if s in froms else ""
                 c.tile("/img/checkers/%s%s.gif" % (kind, mark), x0, y0)
                 if s in froms and s != pick:
-                    c.area("rect", box, "piece on %d" % s, "/table.htm", sel=s)
+                    c.area("rect", box, "pick up the piece on %d" % s, "/table.htm", sel=s)
             elif s in targets:
                 c.tile("/img/checkers/t%d.gif" % s, x0, y0)
-                c.area("rect", box, targets[s], "/move.htm", mv=targets[s])
+                c.area("rect", box, "%s to %d (%s)" % ("jump" if "x" in targets[s] else "move", s, targets[s]),
+                       "/move.htm", mv=targets[s])
             else:
                 c.tile("/img/checkers/d%d.gif" % s, x0, y0)
     c.frame(FRAME - 1, FRAME - 1, n * SQ + 2, n * SQ + 2, (0, 0, 0))
     return c
+
+
+def position_text(v, names):
+    """Where each side's pieces are, by square number: "Black (ann) has men on 1 2 3 and kings on 5." """
+    out = []
+    for i in (0, 1):
+        men = [str(s) for s, ch in enumerate(v["cells"], 1) if owner(ch) == i and not ch.isupper()]
+        kings = [str(s) for s, ch in enumerate(v["cells"], 1) if owner(ch) == i and ch.isupper()]
+        held = ["men on " + " ".join(men)] * bool(men) + ["kings on " + " ".join(kings)] * bool(kings)
+        out.append("%s (%s) has %s." % (SIDES[i], names[i], " and ".join(held) or "no pieces"))
+    return " ".join(out)
 
 
 def web_parts(v, tid, link, seat, names, sel):
@@ -305,7 +317,8 @@ def web_parts(v, tid, link, seat, names, sel):
             hint = " - click a piece with a yellow rim, then where it goes"
     elif my_turn and v["phase"] == "done":
         hint = " - click End turn, or Undo"
-    board = board_html(board_image, v, tid, link, seat, sel, "Checkers board", text=False)
+    board = board_html(board_image, v, tid, link, seat, sel, "Checkers board", text=False,
+                       position=position_text(v, names))
     return board, side, hint, " | ".join(actions)
 
 

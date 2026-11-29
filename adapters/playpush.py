@@ -122,8 +122,9 @@ def kinds_value(text):
 
 
 def payload(kind, table, game, who, via=""):
-    """The message: JSON the service worker turns into the notification's text (adapters/play/sw.js). via: what
-    the one who sat down plays with (a join only), "v" when there is something to say."""
+    """The message: JSON that ParlorNet Play's service worker (sw.js, in eric-cgn/parlornet-opengl) turns into the
+    notification's text. via: what the one who sat down plays with (a join only), "v" when there is something to
+    say."""
     msg = {"k": kind, "t": table, "g": game, "w": who}
     if via:
         msg["v"] = via

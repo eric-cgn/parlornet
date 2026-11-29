@@ -348,6 +348,49 @@ class WebAndTelnet(Stack):
         self.assertIn(SCORES_NOTE, re.sub(r"<[^>]+>", "", page))
         self.assertEqual(self.get("/leaderboard.htm?g=chess%2F1")[0], 404)
 
+    def test_the_refresh_can_be_turned_off(self):
+        """The board reloads itself every minute. A link at the top turns that off (refresh=0) and back on, and
+        the choice follows the links between the boards."""
+        meta = r'<meta http-equiv="refresh" content="(\d+);URL=([^"]*)"'
+        page = self.get("/leaderboard.htm")[3]                  # the default: every minute, and the link to stop
+        self.assertEqual(re.search(meta, page).groups(), ("60", "/leaderboard.htm"))
+        self.assertIn('<a href="/leaderboard.htm?refresh=0">Stop refreshing this page</a>', page)
+        self.assertNotIn("Refresh this page every minute", page)
+        self.assertLess(page.index("Stop refreshing"), page.index("Every finished game"))
+        off = self.get("/leaderboard.htm?refresh=0")[3]         # off: no meta refresh, and the link to turn it on
+        self.assertNotIn("http-equiv", off)
+        self.assertIn('<a href="/leaderboard.htm">Refresh this page every minute</a>', off)
+        self.assertNotIn("Stop refreshing", off)
+        self.assertIn('<a href="/leaderboard.htm?refresh=0">Refresh</a>', off)       # the page's own Refresh link
+        one = self.get("/leaderboard.htm?g=reversi%2F1&refresh=0")[3]       # one game's board, off
+        self.assertNotIn("http-equiv", one)
+        self.assertIn('<a href="/leaderboard.htm?g=reversi%2F1">Refresh this page every minute</a>', one)
+        self.assertIn('<a href="/leaderboard.htm?refresh=0">All games</a>', one)
+        self.assertIn('<a href="/leaderboard.htm?refresh=0">Leaderboard</a>', one)       # the breadcrumb
+        self.assertIn('<a href="/leaderboard.htm?g=reversi%2F1;refresh=0">Refresh</a>', one)
+        on = self.get("/leaderboard.htm?g=reversi%2F1")[3]      # on: nothing is carried
+        self.assertIn('<a href="/leaderboard.htm?g=reversi%2F1;refresh=0">Stop refreshing this page</a>', on)
+        self.assertNotIn("refresh=", on.replace("refresh=0", "").replace("http-equiv=\"refresh\"", ""))
+        some = self.get("/leaderboard.htm?refresh=5")[3]        # a number of seconds: the reload and the links keep it
+        self.assertEqual(re.search(meta, some).groups(), ("5", "/leaderboard.htm?refresh=5"))
+        self.assertIn('<a href="/leaderboard.htm?g=reversi%2F1;refresh=5">Reversi</a>', some)
+        self.assertIn("Stop refreshing this page", some)
+        for bad in ("", "-5", "2.5", "abc", "5s", "%2B5", "%C2%B2", "%205"):      # not whole digits: the default
+            page = self.get("/leaderboard.htm?refresh=" + bad)[3]
+            self.assertEqual(re.search(meta, page).groups(), ("60", "/leaderboard.htm"), bad)
+            self.assertNotIn("refresh=", page.replace("refresh=0", "").replace("http-equiv=\"refresh\"", ""), bad)
+        for big in ("86401", "99999999999", "9" * 5000):        # a very large number is held to a day
+            page = self.get("/leaderboard.htm?refresh=" + big)[3]
+            self.assertEqual(re.search(meta, page).group(1), "86400", big[:12])
+        self.assertEqual(re.search(meta, self.get("/leaderboard.htm?refresh=1")[3]).group(1), "1")
+        self.assertEqual(re.search(meta, self.get("/leaderboard.htm?refresh=00")[3]), None)       # still 0
+
+    def test_refresh_field(self):
+        from adapters.web import refresh_field
+        self.assertEqual([refresh_field(v) for v in ("0", "1", "60", "86400", "86401", "9" * 30)],
+                         [0, 1, 60, 86400, 86400, 86400])
+        self.assertEqual([refresh_field(v) for v in (None, "", "-1", "1.5", "x", "1 ", "\u0663")], [None] * 7)
+
     def test_links_and_the_profile(self):
         self.assertIn('href="/leaderboard.htm"', self.bob.get("/lobby.htm")[3])
         self.assertIn('href="/leaderboard.htm"', self.get("/welcome.htm")[3])    # the Games section, for everyone
