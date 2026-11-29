@@ -20,6 +20,7 @@ Some services give players a chat-style console: a box where they type lines to 
 | `/tables NAME` | lists the tables where NAME sits: open ones where they wait, with `/join TABLE` when you could sit down there, and the games they are playing, which you can watch elsewhere. It lists at most 20 tables besides your own, then says how many more there are |
 | `/top` | shows the first five of the leaderboard with their points, and the note that any score is easy to get on a public server, since the leaderboard is meant for conferences, festivals and LAN parties |
 | `/score [NAME]` | shows your score, or NAME's: the points, the wins, draws, losses and resignations, and the rank on the leaderboard |
+| `/privacy` | shows your two privacy options. `/privacy invites known` accepts invitations only from players you have shared a table with, and `/privacy invites anyone` accepts them from everyone, which is the default. `/privacy stats hidden` stops the server showing your statistics to other players (the leaderboard, your profile and the activity), and `/privacy stats shown` shows them again, which is the default. `/score NAME` for a player who hides theirs says "NAME does not show their score." Both options are explained in [accounts.md](accounts.md), Privacy options |
 | `/note [text]` | shows the notes of the game you are playing; with text, adds a note of up to 48 characters to it. Notes are kept with the table, and anyone who may see the table can read them |
 | `/say TEXT` | says a line at the table you are at. It is for a command line, since on a chat console every line without a slash is said anyway |
 | `/motd` | shows the message of the day |
@@ -53,6 +54,8 @@ Every console says what each player plays with, where their program said so ([pr
 | Telnet, the lobby's command line | the commands of the command request (below), run on the server, and telnet's own `/help`, `/resume`, `/watch`, `/password`, `/machine`, `/activity`, `/keys` and `/tutorial`. `/open` alone asks for the game, its rules, the players and the time per turn, as N does. In the plain lobby the slash may be left off |
 | Telnet, a table's command line and chat screen | the commands of the command request and a typed move such as `/d3`, run on the server at that table, and telnet's own `/help`, `/leave`, `/redraw`, `/tutorial` and the game's few commands for its screen, such as `/sort`. On the chat screen a line without a slash is said to the table |
 
+The chat consoles of the other services do not offer `/privacy`. Their players change the options on the web, in telnet or in Play, and the options still apply to everything those players do, because the core decides them.
+
 Telnet opens its command line with the `/` key, in the lobby and at every table, and sends each line with `CMD`. A table's offers, such as a double or a draw, and the questions that ask first, such as resigning, are dialogs on telnet with the server's words, so they are never answered from the command line.
 
 RSCARDS's consoles have no `/time`: RSCARDS front ends, like GameMaster, run on machines with clocks of their own, and nothing changes for them.
@@ -77,7 +80,7 @@ These services keep the commands their clients were written for, since the clien
 
 ## The command request
 
-`CMD [table] /line` runs a command line for any frontend, as the player typed it ([protocol.md](protocol.md), Commands). It offers `/list`, `/resign`, `/invite`, `/uninvite`, `/open`, `/join`, `/close`, `/who`, `/tables`, `/top`, `/score`, `/note`, `/say`, `/motd`, `/time`, `/quit` and `/help`, and at a table where the player sits, a typed move such as `/d3`. At the open table where the player waits, `/invite NAME` invites NAME there. `/open` and `/invite` take a game after their other words, as in `/open reversi`. `/resign` and `/quit` answer with a dialog to open, and its Yes confirms them. `/accept` and `/decline` answer that an invitation is answered in its own dialog, since no command answers an offer ([design.md](design.md), the principles).
+`CMD [table] /line` runs a command line for any frontend, as the player typed it ([protocol.md](protocol.md), Commands). It offers `/list`, `/resign`, `/invite`, `/uninvite`, `/open`, `/join`, `/close`, `/who`, `/tables`, `/top`, `/score`, `/privacy`, `/note`, `/say`, `/motd`, `/time`, `/quit` and `/help`, and at a table where the player sits, a typed move such as `/d3`. At the open table where the player waits, `/invite NAME` invites NAME there. `/open` and `/invite` take a game after their other words, as in `/open reversi`. `/resign` and `/quit` answer with a dialog to open, and its Yes confirms them. `/accept` and `/decline` answer that an invitation is answered in its own dialog, since no command answers an offer ([design.md](design.md), the principles).
 
 ## For server extensions
 

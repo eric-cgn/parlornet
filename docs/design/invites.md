@@ -14,6 +14,8 @@ An invitation can end in several other ways. A seated player can withdraw it wit
 
 Each of these endings, except sitting down, produces an `UNINVITE seat name why` event. The last word says why: `declined`, `withdrawn`, `expired`, `left` or `started`. The inviter is seated at the table, so these events are how the inviter learns what happened. The invited player learns about new and vanished invitations from `IVL`, which every frontend checks every few seconds.
 
+A player can choose to accept invitations only from players they have shared a table with (`invites.known`, docs/accounts.md, Privacy options). The core then declines an invitation from anyone else for them, and the invitation is never kept. The table shows `INVITE` and `UNINVITE seat name declined`, the same two events as a decline by the player, so no frontend has anything extra to show or handle.
+
 `WHO` lists the players who are online now, including the bot while it runs. Every frontend builds its own player list from it. Online means signed in and active recently, as docs/accounts.md explains under "Who is online".
 
 The bot (docs/bot.md) is invited like anyone else. It sees the invitation in its own `IVL` and sits down within a few seconds.

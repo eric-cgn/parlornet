@@ -15,7 +15,7 @@ import time
 
 from . import DOCS_URL, PROJECT_URL, alerts, allowance, bots, commands, frontends, native, sitetext
 from .accounts import KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
-from .store import Store
+from .store import MET_MAX, Store
 
 VERSION = 1
 MAXLINE = 80
@@ -50,6 +50,9 @@ NATIVE_PROTOCOL = ("PARLORNET/%d" % VERSION, "ParlorNet protocol (PARLORNET/%d)"
                    "ParlorNet's own protocol, for programs written for it")
 # Why an invitation ended, the last word of its UNINVITE event (docs/protocol.md, Invitations).
 UNINVITE_WHY = ("declined", "withdrawn", "expired", "started", "left")
+# The privacy options a player turns on for themselves (PRV; docs/accounts.md, Privacy options): the name of each, in
+# the order PRV lists them, and what turning it on does. Off for every player until they turn it on.
+PRIVACY_OPTIONS = ("invites.known", "stats.hidden")
 # The requests that are the player's own activity (docs/accounts.md, Who is online): what a player does.
 # Looking (LST, IVL, WHO, VUE, SIN, WAT, SEE, GAM, GEO, MOTD, TIM, PRF GET and LST) is what frontends also do on their
 # own, every few seconds, so it never counts; a frontend reports the commands a player types that need no
@@ -126,6 +129,8 @@ class Limits:
     # Scores and the leaderboard (TOP, PFL SCORE; docs/protocol.md, Scores).
     top_default = 10         # TOP without a number
     top_max = 50             # TOP n: at most this many
+    # The players each player has shared a table with (invites.known; docs/accounts.md, Privacy options).
+    met_max = MET_MAX        # names kept for each account: past it, the one met longest ago is forgotten
 
 
 # The settings that are a whole number from 1 (docs/accounts.md, Admin panel): setting -> (the attribute of
@@ -823,6 +828,24 @@ class Server:
             self.drop_invite(t, k, "expired")
         return bool(old)
 
+    def invite_refusal(self, invitee, inviter):
+        """Why an invitation to this player from this one is turned down for them, or None when they get it.
+        This is the one place that decides: a player's own choice to hear only from the players they have
+        shared a table with (invites.known) is the reason "known". INV asks it, so every way to invite goes
+        through it."""
+        if self.store.choice(invitee.name, "invites.known") and not self.store.has_met(invitee.name, inviter):
+            return "known"
+        return None
+
+    def decline_unseen(self, t, invitee, seat):
+        """Turn an invitation down for the invited player without their ever seeing it. The invitation is never
+        kept, so IVL, LST and the web's lobby have nothing to show them, and no notice goes out. The table's
+        events are the two a person's own decline makes, INVITE and then UNINVITE declined, so the inviter
+        sees what a normal decline looks like. The caller holds the table's lock, saves the table and wakes
+        its waiters."""
+        self.event(t, "INVITE %s %s" % (seat if seat >= 0 else "-", invitee.name))
+        self.event(t, "UNINVITE %s %s declined" % (seat if seat >= 0 else "-", invitee.name))
+
     def add_note(self, t, who, text):
         """A note on a table: who is the player who wrote it, or "" for the core. At Limits.notes the core's
         own note takes the place of the oldest (a player's note is refused before it gets here)."""
@@ -1027,12 +1050,15 @@ class Server:
         if rows:
             self.store.add_scores(t.id, "%s/%d" % (t.type, t.ver), rows)
 
-    def leaderboard(self, gtype=None):
-        """[(rank, name, points, wins, draws, losses, resigns, games)] of the players with a score (bots and
-        names with no account left out), the most points first; players with as many points share a rank."""
+    def leaderboard(self, gtype=None, private=False):
+        """[(rank, name, points, wins, draws, losses, resigns, games)] of the players with a score (bots, names
+        with no account and players who chose stats.hidden left out), the most points first; players with as
+        many points share a rank. private: the players who chose stats.hidden stay in, which is how a player
+        who hid theirs finds their own rank; it is never what others are shown."""
+        hidden = set() if private else self.store.choosers("stats.hidden")
         out, rank, last = [], 0, None
         for i, row in enumerate(r for r in self.store.scoreboard(gtype) if self.players.get(r[0])
-                                and not bots.is_bot(self.players.get(r[0]))):
+                                and not bots.is_bot(self.players.get(r[0])) and r[0] not in hidden):
             if row[1] != last:
                 rank, last = i + 1, row[1]
             out.append((rank, self.players[row[0]].name) + tuple(row[1:]))
@@ -1444,7 +1470,7 @@ class Server:
         if verb not in SIGNIN_VERBS and sess.player is None:
             return [err("NOHELO", "say HELO first")]
         out = await fn(sess, args, line)
-        if sess.player is not None and (verb in ACTIVE_VERBS or (verb in ("PRF", "PFL") and args[:1] and
+        if sess.player is not None and (verb in ACTIVE_VERBS or (verb in ("PRF", "PFL", "PRV") and args[:1] and
                                                                   args[0].upper() in ("SET", "DEL"))):
             sess.player.active = time.time()
         return out
@@ -2046,6 +2072,9 @@ class Server:
                     return [err("BADOPT", r["error"])]
             else:
                 r = None
+            for other in t.seats:               # now each of them has shared a table with the other (invites.known)
+                if other and other.lower() != key:
+                    self.store.met_add(name, other)
             t.seats[seat] = name
             if inv is not None:                 # used up
                 del t.invites[key]
@@ -2126,9 +2155,12 @@ class Server:
             most = Limits.invites_per_free_seat * sum(1 for x in t.seats if x is None)
             if key not in t.invites and len(t.invites) >= most:
                 return [err("LIMIT", "this table has %d invitations out, twice its free seats" % len(t.invites))]
-            t.invites[key] = {"name": p.name, "from": me, "seat": seat, "at": time.time()}
-            self.store.save_invite(t.id, key, t.invites[key])
-            self.event(t, "INVITE %s %s" % (seat if seat >= 0 else "-", p.name))
+            if self.invite_refusal(p, me):          # turned down for them: it looks like their own decline
+                self.decline_unseen(t, p, seat)     # (an invitation they already hold stays as it is)
+            else:
+                t.invites[key] = {"name": p.name, "from": me, "seat": seat, "at": time.time()}
+                self.store.save_invite(t.id, key, t.invites[key])
+                self.event(t, "INVITE %s %s" % (seat if seat >= 0 else "-", p.name))
             self.save(t)
             t.cond.notify_all()
         return [ok("offline")] if not self.online(p) else [ok()]     # it waits for them (IVL), up to its expiry
@@ -2448,11 +2480,12 @@ class Server:
     async def cmd_feed(self, sess, args, line):
         """FEED [n [name]]: the latest n turns at public tables (Limits.feed_default; at most Limits.feed_max),
         newest first, as TRN gives them, then OK count; with a name, only that player's. A private table's
-        turns are never in it."""
+        turns are never in it, and neither are the turns of a player who chose stats.hidden, except for that
+        player's own FEED."""
         if len(args) > 2 or (args and not args[0].isdigit()) or (len(args) > 1 and not NAME_RE.match(args[1])):
             return [err("SYNTAX", "FEED [n [name]]")]
         n = min(Limits.feed_max, max(1, int(args[0]))) if args else Limits.feed_default
-        rows = self.store.recent_turns(n, args[1] if len(args) > 1 else None)
+        rows = self.store.recent_turns(n, args[1] if len(args) > 1 else None, sess.player.name)
         out = []
         for r in rows:
             out += self.turn_lines(r, True)
@@ -2483,7 +2516,8 @@ class Server:
         preferred machine, if they gave one), PFL GAME type/ver n (games played to their end at public tables,
         by type), PFL PROG n text and PFL MACH n text (the programs and machines they played turns with at
         public tables, by turns), the most first, at most Limits.profile_top of each; then OK. PFL SET PREF
-        [text]: set your own preferred machine (cleaned as CLI's; nothing forgets it)."""
+        [text]: set your own preferred machine (cleaned as CLI's; nothing forgets it). A player who chose
+        stats.hidden has only PFL NAME, PFL PREF and PFL HIDDEN for everyone else (PRV)."""
         if args and args[0].upper() == "SET" and len(args) >= 2:
             if args[1].upper() != "PREF":
                 return [err("SYNTAX", "PFL SET PREF text")]
@@ -2499,9 +2533,14 @@ class Server:
         pref = self.store.profile_machine(p.name)
         if pref:
             out.append("PFL PREF " + pref)
+        hidden = self.store.choice(p.name, "stats.hidden")
+        if hidden:
+            out.append("PFL HIDDEN")        # the statistics below are shown to this player alone
+            if p.name != sess.player.name:
+                return out + [ok()]
         if self.scores_shown() and not bots.is_bot(p):
             pts, wins, draws, losses, resigns, games = self.store.score(p.name)
-            rank = next((r[0] for r in self.leaderboard() if r[1] == p.name), None) if games else None
+            rank = next((r[0] for r in self.leaderboard(private=hidden) if r[1] == p.name), None) if games else None
             out.append("PFL SCORE %d %d %d %d %d %s" % (pts, wins, draws, losses, resigns, rank or "-"))
         top = Limits.profile_top
         out += ["PFL GAME %s %d" % (v, n) for v, n in self.store.stats(p.name, "game", top)]
@@ -2826,6 +2865,24 @@ class Server:
                 if say:             # what the one who sat down plays with, for the line before
                     out.append("NFX CLIENT " + say)
         return out + [ok(self.notice_seq)]
+
+    # ---- privacy options (PRV) ---------------------------------------------------------------------------
+    async def cmd_prv(self, sess, args, line):
+        """PRV: the signed-in player's privacy options, one PRV key on|off line each (PRIVACY_OPTIONS), then OK.
+        PRV SET key on|off turns one on or off. Every option is off until the player turns it on. There is
+        no way to read or change another player's."""
+        who = sess.player.name
+        if not args:
+            return ["PRV %s %s" % (k, "on" if self.store.choice(who, k) else "off") for k in PRIVACY_OPTIONS] + [ok()]
+        if args[0].upper() != "SET" or len(args) != 3:
+            return [err("SYNTAX", "PRV or PRV SET key on|off")]
+        key, value = args[1].lower(), args[2].lower()
+        if key not in PRIVACY_OPTIONS:
+            return [err("BADKEY", "the options are %s" % ", ".join(PRIVACY_OPTIONS))]
+        if value not in ("on", "off"):
+            return [err("BADVALUE", "a value is on or off")]
+        self.store.set_choice(who, key, value == "on")
+        return [ok()]
 
     # ---- a little data per extension and player (PRF) ------------------------------------
     @staticmethod

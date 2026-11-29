@@ -56,7 +56,8 @@ GAME_PAGE_BUDGET = 8 * 1024 + TERMS_FOOTER         # a game's page
 SMALL_BUDGET = 3 * 1024 + TERMS_FOOTER             # sign-in steps, notices, the resign question
 LOBBY_BUDGET = (18 * 1024 + TERMS_FOOTER, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
 TABLE_FRAME_BUDGET = 3 * 1024 + TERMS_FOOTER       # a table page less the game's own parts
-PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER}   # the activity, a profile
+PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER,
+                "/profile.htm": 4 * 1024 + TERMS_FOOTER}   # the activity, a profile, your profile settings
 
 # The test server's message of the day: characters HTML must escape, an indented line, the contribute marker.
 MOTD = ("Welcome to the <test> parlor: Ann & Bob's \"club\".\n"

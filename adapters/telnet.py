@@ -1335,7 +1335,7 @@ DIALOG_WIDTH = 52       # a confirmation's words are wrapped to this in its dial
 DIALOG_TITLES = {"resign": "Resign", "pass": "Pass", "end": "End turn", "quit": "Sign out"}
 # A command whose answer is several lines shows them in a box under this title.
 BOX_TITLES = {"who": "Who is online", "tables": "Tables", "top": "Leaderboard", "score": "Score",
-              "motd": "Message of the day", "list": "Your games and the open tables", "note": "Notes",
+              "motd": "Message of the day", "privacy": "Privacy", "list": "Your games and the open tables", "note": "Notes",
               "time": "Time", "help": "Commands"}
 
 
@@ -1390,8 +1390,8 @@ LOBBY_HELP = [         # the lobby's one page of help, on the full screen
     "game, and /invite bot GAME or /invite NAME GAME opens one to play the",
     "bot or a player. /join TABLE or /join NAME sits down, /resume and",
     "/watch take a table, and /close closes your open tables. /who, /tables,",
-    "/top, /score, /motd, /time and /activity tell you things. /password,",
-    "/machine and /keys change your settings. /tutorial teaches the keys.",
+    "/top, /score, /motd, /time and /activity tell you things. /machine,",
+    "/privacy, /password and /keys change settings. /tutorial teaches keys.",
     "",
     "Signing out",
     "/quit signs you out, after asking first. Your games go on without you.",
@@ -1413,6 +1413,7 @@ PLAIN_LOBBY_HELP = [   # plain mode's: in the lobby every line is a command, and
     "and /score NAME shows a player's score.",
     "/motd shows the message of the day, and /time the time signed in.",
     "/activity shows the latest turns, and /machine sets your machine.",
+    "/privacy shows who may invite you and who sees your scores.",
     "/password changes your password, and /list shows the tables again.",
     "/quit signs you out, after asking first. Your games go on without you.",
     "In the lobby the slash may be left off.",

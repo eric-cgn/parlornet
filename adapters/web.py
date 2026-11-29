@@ -42,8 +42,8 @@ from parlord.auth import NEW_NAME_RULE
 from parlord.frontends import read_key
 
 from .common import (BG_HOME_PREF, BG_HOMES, CoreClient, CoreError, NeedAuth, Refused, addr_key, claim_text,
-                     describe_invite_event, err_text, on_machine, parse_profile, parse_turns, turn_sentence,
-                     turn_time, with_program,
+                     describe_invite_event, err_text, on_machine, parse_privacy, parse_profile, parse_turns,
+                     turn_sentence, turn_time, with_program,
                      group_games, more_tables, parse_games, parse_invites, parse_players, parse_tables, pending_invites)
 from .common import forwarded_client, parse_client, parse_clients
 from .common import SCORES_NOTE, parse_top, score_text
@@ -1067,7 +1067,7 @@ def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bo
                            if label else "<tr><td></td><td>%s</td></tr>\n" % control for label, control in rows)))
 
     new = "".join(start_form(g) for g in group_games(games) if g["key"] in GAME_PAGES)
-    account = [a(link(PLAYER_PAGE), "Your profile"), a(link(PROFILE_PAGE), "Preferred machine"),
+    account = [a(link(PLAYER_PAGE), "Your profile"), a(link(PROFILE_PAGE), "Profile settings"),
                a(link(COLOURS_PAGE), "Grid Words colors"), a(link(BG_HOME_PAGE), "Backgammon board"),
                a(link("/out.htm"), "Sign out"),
                a(link("/out.htm", all=1), "Sign out everywhere")]
@@ -1249,7 +1249,7 @@ def browser_claim(ua):
 # The pages that play a move, and those that sit down (the table is told what the player plays with: CLIENT)
 CLAIM_PATHS = ("/move.htm", "/und.htm", "/end.htm", "/click.htm", "/new.htm", "/join.htm")
 PLAYER_PAGE = "/player.htm"         # a player's profile
-PROFILE_PAGE = "/profile.htm"       # your own preferred machine
+PROFILE_PAGE = "/profile.htm"       # your own preferred machine and privacy options
 ACTIVITY_PAGE = "/activity.htm"     # the latest turns at public tables
 ACTIVITY_TURNS = 20                 # how many it lists (FEED)
 PLAYER_TURNS = 8                    # a profile's latest turns (FEED n name)
@@ -1333,12 +1333,19 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
     pref = (p("Preferred machine: <b>%s</b>" % esc(prof["pref"])) if prof["pref"] else
             p("No preferred machine given yet."))
     if mine:
-        pref += p(a(link(PROFILE_PAGE), "Change your preferred machine"), 2)
+        pref += p(a(link(PROFILE_PAGE), "Change your preferred machine or your privacy options"), 2)
+    if prof.get("hidden") and not mine:     # the core sends nothing else: only the name and the machine
+        body = h1(esc(name)) + pref + p("%s does not show their statistics to other players." % esc(name))
+        return respond(200, page("ParlorNet: %s" % name, body, nav=signed_in_nav(link), compact=True,
+                                 crumbs=lobby_steps(link, (None, name))))
     sc = prof.get("score")
     if sc:
         pref += p("Score: <b>%s</b>%s. %s" % (
             esc(score_text(sc)), ", number %d on the leaderboard" % sc["rank"] if sc["rank"] else "",
             a(LEADERBOARD_PAGE, "The leaderboard")))
+    if prof.get("hidden"):
+        pref += p("You chose not to show your statistics, so only you see the score, games and turns below. "
+                  "Other players see your name and preferred machine.")
     rows = [[esc(game_name_of(k, gam)), str(n)] for k, n in prof["games"]]
     played = (data_table(["Game", "Games played"], rows, None, (None, "right")) if rows else
               p("No games played to the end at public tables yet.", 2))
@@ -1359,19 +1366,34 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
                              crumbs=lobby_steps(link, (None, "Your profile" if mine else name))))
 
 
-def profile_page(link, pref, note=""):
-    """/profile.htm: your own preferred machine (PFL SET PREF), shown on your profile."""
-    body = (h1("Your preferred machine") +
+def profile_page(link, pref, privacy, note=""):
+    """/profile.htm: your own preferred machine (PFL SET PREF) and privacy options (PRV), shown on your profile
+    or kept private as the options say. privacy: parse_privacy's dict."""
+    def option(field, key, label, what):
+        return ('<p><input type="checkbox" name="%s" value="1"%s> %s<br>\n%s</p>\n'
+                % (field, " checked" if privacy.get(key) else "", font("<b>%s</b>" % label), small(what)))
+    body = (h1("Your profile settings") +
             (p("<b>%s</b>" % esc(note)) if note else "") +
+            '<form action="%s" method="get">\n%s<input type="hidden" name="save" value="1">\n'
+            % (PROFILE_PAGE, hidden_fields(link(PROFILE_PAGE))) +
+            h2(None, "Preferred machine") +
             p("Which computer do you like to play on? It shows on your profile for other players to see. Up to "
               "40 letters, digits and punctuation; leave it empty to clear it.") +
-            '<form action="%s" method="get">\n%s<input type="hidden" name="save" value="1">\n'
-            '%s <input name="m" size="40" maxlength="40" value="%s">\n<input type="submit" value="Save"></form>\n'
-            % (PROFILE_PAGE, hidden_fields(link(PROFILE_PAGE)), font("Machine:"), esc(pref)) +
+            '<p>%s <input name="m" size="40" maxlength="40" value="%s"></p>\n' % (font("Machine:"), esc(pref)) +
+            h2(None, "Privacy") +
+            option("ik", "invites.known", "Accept invitations only from players I have shared a table with",
+                   "An invitation from anyone else is turned down for you, and it looks to them like you said "
+                   "no. You are not told about it. Anyone can still sit at your open tables, and you can still "
+                   "join theirs.") +
+            option("sh", "stats.hidden", "Never show my statistics to other players",
+                   "Your score, counts, rank and turns are left out of the leaderboard and the activity list, "
+                   "and your profile shows only your name and preferred machine. The players at a table with "
+                   "you still see you and your moves there.") +
+            '<p><input type="submit" value="Save"></p>\n</form>\n' +
             p(a(link(PLAYER_PAGE), "Your profile") + " | " + a(link("/lobby.htm"), "Back to the lobby")))
-    return respond(200, page("Your preferred machine", body, nav=signed_in_nav(link), compact=True,
+    return respond(200, page("Your profile settings", body, nav=signed_in_nav(link), compact=True,
                              crumbs=lobby_steps(link, (getattr(link, "plain", link)(PLAYER_PAGE), "Your profile"),
-                                                (None, "Your preferred machine"))))
+                                                (None, "Your profile settings"))))
 
 
 LEADERBOARD_PAGE = "/leaderboard.htm"    # the scores (TOP), for everyone, signed in or not
@@ -2221,9 +2243,13 @@ class Web:
             note = ""
             if arg("save") == "1":
                 _, final = await core.req(("PFL SET PREF %s" % claim_text(arg("m"))).rstrip())
+                for key, field in (("invites.known", "ik"), ("stats.hidden", "sh")):
+                    if final.startswith("OK"):
+                        _, final = await core.req("PRV SET %s %s" % (key, "on" if arg(field) == "1" else "off"))
                 note = "Saved." if final.startswith("OK") else "The server did not keep that; try again."
             pdata, _ = await core.req("PFL")
-            return profile_page(link, parse_profile(pdata)["pref"], note)
+            vdata, _ = await core.req("PRV")
+            return profile_page(link, parse_profile(pdata)["pref"], parse_privacy(vdata), note)
         if path == "/new.htm":
             key = arg("g")
             gdata, _ = await core.req("GAM")
