@@ -282,14 +282,16 @@ if (document.getElementsByTagName && document.createTextNode && document.forms) 
 def finder(clients):
     """The finder's script. clients: the Clients page's (text, platform and processor, over the client rows);
     otherwise the docs index's (text, over the list items)."""
-    def select(name, options):
-        return '<select name="%s" onchange="pnFind()">%s</select>' % (name, "".join(
+    def select(name, title, options):
+        return '<select name="%s"%s onchange="pnFind()">%s</select>' % (name, S.ident("pn-" + name, title), "".join(
             '<option value="%s">%s' % (v, esc(label)) for v, label in [("", "Any")] + options))
-    menus = (" Platform: %s Processor: %s" % (select("plat", C.PLATFORMS), select("arch", C.ARCHS))
+    menus = (" %s: %s %s: %s" % (S.label("pn-plat", "Platform"), select("plat", "Show only this platform", C.PLATFORMS),
+                                 S.label("pn-arch", "Processor"), select("arch", "Show only this processor", C.ARCHS))
              if clients else "")
     form = ('<form name="pnfind" action="#" onsubmit="pnFind(); return false;"><p><font face="%s" size="2">'
-            'Find: <input name="q" size="16" onkeyup="pnFind()">%s <input type="button" value="Show all" '
-            'onclick="pnReset()"></font></p></form>' % (S.TEXT_FACE, menus))
+            '%s: <input name="q" size="16"%s onkeyup="pnFind()">%s <input type="button" value="Show all" '
+            'onclick="pnReset()"></font></p></form>'
+            % (S.TEXT_FACE, S.label("pn-q", "Find"), S.ident("pn-q", "Words to look for"), menus))
     runs = ({c.href().lstrip("/"): ["%s:%s" % (pl, ar) for pl, archs in c.runs for ar in archs] for c in C.ALL}
             if clients else None)
     return FINDER_JS % {"runs": json.dumps(runs, sort_keys=True),

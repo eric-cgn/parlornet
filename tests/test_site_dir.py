@@ -223,7 +223,8 @@ class TermsLinks(unittest.TestCase):
     def test_with_a_terms_page(self):
         foot, form = self.render(True)
         self.assertIn('<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.', foot)
-        self.assertIn('<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>', form)
+        self.assertIn('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
+                      '<label for="up-agree"><a href="/terms.htm">I agree</a></label>', form)
         self.assertNotIn("By creating an account", form)
         self.assertEqual(check("<body>%s</body>" % form).problems, [])
         self.assertEqual(check("<body>%s</body>" % foot).problems, [])
@@ -385,7 +386,8 @@ class Live(Stack):
         foot = '<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.'
         for path in ("/terms.htm", "/welcome.htm", "/login.htm", "/signup.htm", "/dial-in.htm"):
             self.assertIn(foot, self.get(path)[3][-700:], path)
-        line = '<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>'
+        line = ('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
+                '<label for="up-agree"><a href="/terms.htm">I agree</a></label>')
         for path in ("/welcome.htm", "/signup.htm"):
             self.assertIn(line, self.get(path)[3], path)
         self.assertNotIn("agree to the", self.get("/login.htm")[3])
@@ -399,7 +401,8 @@ class Live(Stack):
         self.assertIn("AGR terms", got)
         b = Browser(self.web_port)
         form = b.get("/signup.htm")[3]
-        self.assertIn('<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>', form)
+        self.assertIn('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account"> '
+                      '<label for="up-agree"><a href="/terms.htm">I agree</a></label>', form)
         st, _, _, page = b.post("/signup.htm", {"n": "webno"})
         self.assertEqual(st, 200)
         self.assertIn("Check the box to create an account.", page)

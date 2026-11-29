@@ -1082,10 +1082,15 @@ def grid_medals(gtype, plat, arch):
     return out
 
 
+GRID_SUMMARY = ("Each kind of computer and each game, with the best way to play it there: N for a native program, "
+                "T for telnet only, W for a web browser only, and - for nothing yet.")
+
+
 def summary_grid(games):
     """Machines down, games across, one linked symbol per cell (N also on the bar color; the letter carries the
     meaning), each machine's name linking to its filtered view; a key under it."""
-    head = '<th align="left">Machine</th>' + "".join("<th>%s</th>" % a("#" + t, abbr(t)) for _, t in games)
+    head = '<th scope="col" align="left">Machine</th>' + "".join('<th scope="col">%s</th>' % a("#" + t, abbr(t))
+                                                                 for _, t in games)
     rows = []
     for label, plat, arch in MACHINES:
         cells = []
@@ -1094,12 +1099,12 @@ def summary_grid(games):
             icons = "".join(medal_img(r.medal) for r in grid_medals(gtype, plat, arch)) if sym == "N" else ""
             cells.append("<td%s>%s%s</td>" % (' bgcolor="%s"' % colors().bar if sym == "N" else "", a(href, sym),
                                               icons))
-        rows.append('<tr align="center"><td align="left">%s</td>%s</tr>\n'
+        rows.append('<tr align="center"><th scope="row" align="left">%s</th>%s</tr>\n'
                     % (a(FRONTENDS_PAGE + filter_query(plat, arch), esc(label)), "".join(cells)))
     key = "; ".join("<b>%s</b> %s" % sym for sym in SYMBOLS) + ". " + ", ".join(
         "%s %s" % (abbr(t), esc(n)) for n, t in games) + ". " + GRID_MEDALS
-    return ('<table border="0" cellpadding="2" cellspacing="0">\n<tr bgcolor="%s">%s</tr>\n%s</table>\n'
-            % (colors().tint, head, "".join(rows)) + p(key, 2))
+    return ('<table border="0" cellpadding="2" cellspacing="0" summary="%s">\n<tr bgcolor="%s">%s</tr>\n%s</table>\n'
+            % (esc(GRID_SUMMARY), colors().tint, head, "".join(rows)) + p(key, 2))
 
 
 # ---- by machine: the game server's welcome page (adapters/web.py, machines_html) ----------------------------
@@ -1163,6 +1168,7 @@ def games_text(gtypes):
 # ---- the tables ---------------------------------------------------------------------------------------
 
 HEAD = ["Client", "Year", "OS", "Protocol", "Setup"]
+CLIENTS_SUMMARY = "The programs that play this, with their year, system, protocol and setup."
 
 
 def client_rows(clients, gtype=""):
@@ -1194,7 +1200,7 @@ def game_table(gtype):
     """A game's Client | Year | OS | Protocol | Setup table of its native clients (a game with none says so
     instead), then the link to the browsers and telnet programs, which are listed once."""
     rows = client_rows(native_for(gtype), gtype)
-    listed = plain_table(HEAD, rows) if rows else p("<b>%s</b>" % NO_NATIVE, 2)
+    listed = plain_table(HEAD, rows, CLIENTS_SUMMARY) if rows else p("<b>%s</b>" % NO_NATIVE, 2)
     return listed + web_or_telnet()
 
 
@@ -1208,7 +1214,7 @@ def generic_section():
                   "" if any(c.medals() for c in BROWSERS + TELNETS) else
                   " None of them has been rated yet, since a rating needs a whole game played with the program "
                   "itself. Each one&#39;s page says what has been checked so far."), 2) +
-            plain_table(HEAD, client_rows(generic_for())))
+            plain_table(HEAD, client_rows(generic_for()), CLIENTS_SUMMARY))
 
 
 def filter_query(plat, arch):

@@ -430,15 +430,16 @@ class WebForm(unittest.TestCase):
 
     def test_the_box_with_a_terms_page_and_an_age(self):
         form = self.form(agreement.Agreement(13, True), True)
-        self.assertIn('<input type="checkbox" name="agree" value="1"> '
-                      '<a href="/terms.htm">I am 13 or older and agree</a>', form)
+        self.assertIn('<input type="checkbox" name="agree" value="1" id="up-agree" title="Agree to make the account">'
+                      ' <label for="up-agree"><a href="/terms.htm">I am 13 or older and agree</a></label>', form)
         self.assertNotIn("By creating an account", form)
         self.assertEqual(check("<body>%s</body>" % form).problems, [])
 
     def test_the_box_for_a_terms_page_alone_and_an_age_alone(self):
         self.assertIn('<a href="/terms.htm">I agree</a>', self.form(agreement.Agreement(0, True), True))
         form = self.form(agreement.Agreement(18, False), False)
-        self.assertIn('name="agree" value="1"> I am 18 or older</font></p>', form)
+        self.assertIn('title="Agree to make the account"> <label for="up-agree">I am 18 or older</label></font></p>',
+                      form)
         self.assertNotIn("<a ", form.split("checkbox")[1])
 
     def test_the_message_without_the_box(self):

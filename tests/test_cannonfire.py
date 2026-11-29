@@ -855,7 +855,7 @@ class WebShots(Stack):
         # pia's turn: the page offers moves before the shot; the move form's two fields make MOVE R 3
         page = self.pia.get("/table.htm?t=%s" % tid)[3]
         self.assertIn("Moves left: 4 of 4", page)
-        self.assertIn('<select name="dir">', page)
+        self.assertIn('<select name="dir"', page)
         self.assertEqual(self.pia.act("/move.htm?t=%s&dir=right&dist=3" % tid)[0], 302)
         evs = [l.split(" ", 3)[3] for l in self.a.req("SIN %s 0" % tid) if l.startswith("EVT ")]
         self.assertTrue(evs[-1].startswith("MOVE 1 61 "), evs[-1])
@@ -956,8 +956,10 @@ class Web(unittest.TestCase):
         ang, pw = st["aim"][seat]
         self.assertIn("mv=FIRE%%20%d%%20%d" % (ang, pw), html)
         self.assertIn('<form action="/move.htm" method="get">', html)
-        self.assertIn('Angle <input name="angle" size="3" maxlength="3" value="%d"> power <input name="power" '
-                      'size="3" maxlength="3" value="%d">' % (ang, pw), html)
+        self.assertIn('<label for="angle">Angle</label> <input name="angle" size="3" maxlength="3" value="%d" '
+                      'id="angle" title="Angle of the shot, 0 to 180"> <label for="power">power</label> '
+                      '<input name="power" size="3" maxlength="3" value="%d" id="power" '
+                      'title="Power of the shot, 0 to 100">' % (ang, pw), html)
         self.assertNotIn('name="mv"', html)
         self.assertIn('<input type="hidden" name="t" value="3">', html)
         self.assertIn("sel=%d-%d" % (min(180, ang + 10), pw), html)
@@ -994,11 +996,11 @@ class Web(unittest.TestCase):
         self.assertIn("Move right</a> (to column 37)", html)
         self.assertIn("Moves left: 4 of 4", html)
         self.assertIn("each up to 7.2 columns along the ground", html)
-        self.assertIn('<select name="dir">', html)
-        self.assertIn('<input name="dist" size="3" maxlength="3" value="8">', html)
+        self.assertIn('<select name="dir" id="dir" title="Which way to move">', html)
+        self.assertIn('<input name="dist" size="3" maxlength="3" value="8" id="dist"', html)
         self.assertIn("move if you like", html)
         self.assertIn("the yellow ground to drive there", html)
-        self.assertIn("<td><b>Moves</b></td>", html)
+        self.assertIn('<th scope="col">Moves</th>', html)
         c = board_image(self, G, lines, 0)
         self.assertIn(G.REACH, c.palette)
         self.assertIn(G.HP_FULL, c.palette)                    # the hit point bars

@@ -11,6 +11,7 @@ from ..telnet import (A_AXIS, A_AXIS_HI, A_DIM, A_RED, A_TEXT, AnsiGame, COLS, C
 from ..telnet import describe_event as describe_common
 from ..board import Canvas as Picture
 from ..web import board_html, esc, hidden_fields, make_gif
+from ..webstyle import ident, label as field_label
 
 # ---- what the game is ------------------------------------------------------------
 
@@ -211,8 +212,15 @@ def board_image(v, seat, sel):
                 continue
             c.tile("/img/fiveinarow/%s.gif" % ("star" if (x, y) in stars else pos + "-e"), x0, y0)
             if my_turn:
-                c.area("rect", (x0, y0, x0 + CELL - 1, y0 + CELL - 1), sq(x, y), "/move.htm", mv=sq(x, y))
+                c.area("rect", (x0, y0, x0 + CELL - 1, y0 + CELL - 1), "play " + sq(x, y), "/move.htm",
+                       mv=sq(x, y))
     return c
+
+
+def position_text(v, names):
+    """Each side's stones, in the order they were played: "X (ann, black) has h8 i9. O (bob, white) has h9." """
+    return " ".join("%s (%s, %s) has %s." % ("XO"[i], names[i], ("black", "white")[i],
+                                            " ".join(sq(*p) for p in v["order"][i]) or "no stones") for i in (0, 1))
 
 
 def web_parts(v, tid, link, seat, names, sel):
@@ -234,11 +242,13 @@ def web_parts(v, tid, link, seat, names, sel):
     if notes:
         side += "<p>%s</p>" % "<br>\n".join(notes)
     if my_turn:
-        side += ('\n<form action="/move.htm" method="get">\n%s\nOr type a point (like %s): '
-                 '<input name="mv" size="4" maxlength="3"> <input type="submit" value="Play">\n</form>'
-                 % (hidden_fields(link("/move.htm", t=tid)), sq(*nearest_empty(v, (v["n"] // 2, v["n"] // 2)))))
+        side += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
+                 '<input name="mv" size="4" maxlength="3"%s> <input type="submit" value="Play">\n</form>'
+                 % (hidden_fields(link("/move.htm", t=tid)), field_label("mv", "Or type a point"),
+                    sq(*nearest_empty(v, (v["n"] // 2, v["n"] // 2))), ident("mv", "A point to play")))
     hint = " - click an empty point" if my_turn else ""
-    return board_html(board_image, v, tid, link, seat, sel, "Five in a Row board"), side, hint, ""
+    return board_html(board_image, v, tid, link, seat, sel, "Five in a Row board",
+                      position=position_text(v, names)), side, hint, ""
 
 
 # ---- telnet --------------------------------------------------------------------------

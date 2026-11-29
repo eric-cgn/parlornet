@@ -185,7 +185,7 @@ class Web(Stack):
         self.assertEqual(st, 200)
         self.assertIn("Grid Words colors", body)
         self.assertRegex(body, r'value="slate" checked')
-        self.assertNotRegex(body.lower(), r"<style|style=|class=|id=")     # HTML 3.2
+        self.assertNotRegex(body.lower(), r"<style|style=|class=")     # HTML 3.2
         st, _, _, body = b.act("/colours.htm?save=1&preset=daylight")
         self.assertIn("Saved.", body)
         self.assertRegex(body, r'value="daylight" checked')

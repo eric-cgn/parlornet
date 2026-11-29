@@ -15,6 +15,7 @@ from ..telnet import (A_AXIS, A_BORDER, A_DIM, A_HEAD, A_RED, A_SEL, A_TEXT, A_Y
                       GameBase, PlainGame, ROWS, and_list, err_text, or_list, rule, sentence, title_bar)
 from ..telnet import describe_event as describe_common
 from ..web import a, esc, hidden_fields
+from ..webstyle import ident, label as field_label
 
 # ---- what the game is ------------------------------------------------------------
 
@@ -341,11 +342,11 @@ def web_parts(v, tid, link, seat, names, sel):
             code, "End turn (undoes it and draws: %s)" % esc(turn_info(v)[0]))
         actions.append(a(link("/end.htm", t=tid), end))
         hidden = hidden_fields(link("/move.htm", t=tid))
-        actions.append('</p>\n<form action="/move.htm" method="get">%s\nType a step: <input name="mv" size="14" '
-                       'maxlength="40"> <input type="submit" value="Play"><br>\n<font size="2">R7-3 puts R7 into '
+        actions.append('</p>\n<form action="/move.htm" method="get">%s\n%s: <input name="mv" size="14" '
+                       'maxlength="40"%s> <input type="submit" value="Play"><br>\n<font size="2">R7-3 puts R7 into '
                        'set 3, R7B7K7-n makes a new set, 3.2-5 moves tile 2 of set 3 to set 5, 3-5 joins set 3 '
                        'onto set 5, 3/4 splits set 3 before its tile 4, 3.2-r takes a tile back.</font>\n'
-                       '</form>\n<p>' % hidden)
+                       '</form>\n<p>' % (hidden, field_label("mv", "Type a step"), ident("mv", "A step to type")))
     return board, side, hint, " | ".join(actions)
 
 

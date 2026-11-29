@@ -461,7 +461,8 @@ class Web(Stack):
         b.login("wen", "Wen-pass-1")                        # the account
         b.get(b.link(r"/out\.htm\?(?!.*all=1)"))
         st, _, _, body = b.get("/login.htm")
-        self.assertIn('<input type="checkbox" name="stay" value="1"> Stay signed in', body)
+        self.assertIn('<input type="checkbox" name="stay" value="1" id="in-stay" title="Stay signed in on this '
+                      'computer"> <label for="in-stay">Stay signed in</label>', body)
         self.assertIn('name="stay"', self.browser().get("/welcome.htm")[3])        # the welcome page's form too
         # signing in with the box checked: the key in a long-lived cookie of its own
         st, loc, cookies = post_raw(self.web_port, "/login.htm", {"n": "wen", "k": "Wen-pass-1", "stay": "1"},

@@ -88,13 +88,13 @@ Add whatever else the game needs (Reversi: `n`, `counts`; Backgammon: `pts`, `ba
 A board is one GIF, not a table of small ones: each image costs a browser a request and, with HTTP/1.0, a new connection, and a firewall that limits new connections per address cuts off a page of dozens of images. `board_image(v, seat, sel)` draws the board on a `Canvas` and returns it; `web_parts` shows it with
 
 ```python
-board = board_html(board_image, v, tid, link, seat, sel, "Reversi board")
+board = board_html(board_image, v, tid, link, seat, sel, "Reversi board", position=position_text(v, names))
 ```
 
 `adapters/board.py` has what a board needs, in pure Python:
 
 - `Canvas(w, h, bg=(r, g, b), images=images)`: up to 256 colors, added as they are used. `tile(path, x, y)` draws one of the module's own `images()` (decoded once); `fill`, `frame`, `line` (with `width` and `dash`), `disc` (a ring with `r_in`), `polygon`, `put`; `text(x, y, s, rgb, font=FONT, align=...)` in a 5x7 font (letters, digits, a little punctuation; `SMALL` is 3x5 digits); `labels(x0, y0, cell, cols, rows, rgb)` writes column letters and row numbers round a grid.
-- `area(shape, coords, alt, path, **query)`: a place to click: `"rect"` (x1, y1, x2, y2, inclusive), `"circle"` (x, y, r) or `"poly"` (x1, y1, x2, y2, ...), standing for `link(path, t=tid, **query)`; `alt` names it (`"d3"`, `"13 to 18"`). Paths are `/move.htm`, `/table.htm`, `/und.htm` and `/end.htm`. Areas may overlap; the first one listed wins, as in browsers.
+- `area(shape, coords, alt, path, **query)`: a place to click: `"rect"` (x1, y1, x2, y2, inclusive), `"circle"` (x, y, r) or `"poly"` (x1, y1, x2, y2, ...), standing for `link(path, t=tid, **query)`; `alt` says what a click does and where (`"play d3"`, `"move to 18 (13-18)"`), so a screen reader reads it as a link. Paths are `/move.htm`, `/table.htm`, `/und.htm` and `/end.htm`. Areas may overlap; the first one listed wins, as in browsers.
 - `canvas.anywhere = True` when every point is clickable (the module's `board_click` answers).
 
 `board_html` renders the canvas into a GIF (LZW, `encode_gif`), keeps it in a small cache (the last few boards of each table, about 1.5 MB in all) and writes:
@@ -109,17 +109,18 @@ board = board_html(board_image, v, tid, link, seat, sel, "Reversi board")
 - `ISMAP` is for browsers without them (Mosaic, MacWeb, early Netscape): the browser adds `?x,y` to `/click.htm`'s link, and the web extension looks the point up in the same areas (or asks `board_click`) and answers as if that link had been followed. A point outside every area, or a click from a page whose board has changed since, shows the table again. `/click.htm` is an action: it needs `x=`.
 - The image's URL names the table, the view's sequence number (`q`), the seat (`st`), `sel` and a digest of the view (`d`, without the clock), so a browser may keep it: `/board.gif` sends `Cache-Control: private, max-age=86400` and `Last-Modified`, and answers `If-Modified-Since` with 304. A page that refreshes itself on an unchanged board costs one request.
 - `/board.gif` and `/click.htm` check the session and work the view out as `/table.htm` does (the seat from the session, a watcher by `SEE`), so an image is always drawn from the requester's own view: a URL copied from another seat gives the requester's own board, not kept by the browser. Hidden pieces (a fleet, a rack) are drawn only from the seat's own view, as the page's text is.
+- `position`, the last argument of `board_html`, is the position in plain words, which goes under the image after "Position:": where each side's pieces stand, or what each grid holds. A game with a board draws no picture that its text does not also say. Reversi's `position_text` is the smallest example.
 - With at most 40 areas, `board_html` also lists them as text links under the image, for browsers with images off; pass `text=False` when `web_parts` has its own move list or a form (`<form action="/move.htm">` with a field `mv`), as every game with many areas does.
 
 Keep a board image small: a palette GIF of a few KB, under about 640 pixels wide, drawn in a few milliseconds. Draw clear outlines, so pieces stay apart from the board when a browser dithers to black and white, and never let color be the only mark (a letter, a shape, a count). The page itself then has one image; small decorations of their own count against the limit of four images a page that `web_page` checks.
 
 HTML 3.2 rules, as for every page here (the test helpers check them):
 
-- Tables, `img`, `a href`, `b`, `i`, `tt`, `br`, `p`, `font size` and `color`, `table bgcolor`, `td align` and `width`. No CSS, no `style=`, `class=` or `id=`, no `div` or `span`, no script, no frames.
+- Tables, `img`, `a href`, `b`, `i`, `tt`, `br`, `p`, `font size` and `color`, `table bgcolor`, `td align` and `width`. No CSS, no `style=` or `class=`, no `div` or `span`, no script, no frames. The few additions to HTML 3.2 are in [site.md](site.md#markup-beyond-html-32).
 - Every `img` has `width`, `height`, `alt` and, inside a link, `border="0"`. A page shows at most four images; the board is one.
 - ASCII only. Entities are named (`&amp;` `&lt;` `&gt;` `&quot;` `&nbsp;`) or decimal (`&#39;`); 1997 browsers do not know hex ones.
 - Pass every text that comes from a player, the view or the core (a `CHK` answer) through `esc()`; `a(href, html)` makes a link (its text is not escaped).
-- Forms use `method="get"`, plain `input` fields and `select`, and a submit button; one form per action (HTML 3.2 has no per-button action).
+- Forms use `method="get"`, plain `input` fields and `select`, and a submit button; one form per action (HTML 3.2 has no per-button action). Each field has an `id` and a `title`, and a `<label for>` that names it (`ident` and `label` in `adapters/webstyle.py` write them). A table of data has `<th scope="col">` header cells and a `summary`.
 - The page works with no JavaScript, and with images off (the `alt` texts, the move list or form under the board, and the side panel carry the game).
 - Keep the board under about 640 pixels wide.
 

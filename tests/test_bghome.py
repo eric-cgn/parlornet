@@ -64,7 +64,7 @@ class WebImage(unittest.TestCase):
             right_px = gif.palette[gif.pixels[y * gif.w + gif.w - BG.BG_FRAME - 5]]
             self.assertEqual(left_px == TRAY, near, home)
             self.assertEqual(right_px == TRAY, not near, home)
-            area = next(a for a in c.areas if a[2] == "bar to 22")
+            area = next(a for a in c.areas if a[2] == "move from the bar to point 22")
             self.assertEqual(dict(area[4]), {"mv": "bar-22"})
             self.assertEqual(area[1][2] < c.w // 2, near, home)
             self.assertEqual(board.hit(c.areas, (area[1][0] + area[1][2]) // 2, area[1][1] + 3), area)
@@ -221,7 +221,7 @@ class Web(Stack):
         self.assertEqual(st, 200)
         self.assertIn("Backgammon board", body)
         self.assertRegex(body, r'value="right" checked')
-        self.assertNotRegex(body.lower(), r"<style|style=|class=|id=")     # HTML 3.2
+        self.assertNotRegex(body.lower(), r"<style|style=|class=")     # HTML 3.2
         st, _, _, body = b.get("/bghome.htm?h=left")                        # without the action check: no
         self.assertNotIn("Saved.", body)
         st, _, _, body = b.act("/bghome.htm?h=left")

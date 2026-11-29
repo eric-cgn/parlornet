@@ -83,7 +83,7 @@ def body():
                                                a(C.BY_ID["gamemaster"].href(), "GameMaster page"))) +
         p(" | ".join(a("#" + n, t) for n, t in parts), 2) +
         h2("games", "The games") +
-        data_table(["Rulebook", "Plays"], rows, "100%") +
+        data_table(["Rulebook", "Plays"], rows, "The rulebooks, each with the games it plays.", "100%") +
         p("Othello, Dots&amp;Boxes and BattleShips play on a parlor with GameMaster&#39;s own rulebooks of "
           "those names, started from the ParlorNet rulebook&#39;s window like the others. Grid Words, Rummy Tile and Cannon Fire play only on a parlor, which "
           "deals the tiles, flies the shells and checks every play.") +

@@ -9,8 +9,9 @@ body text and tables in the browser's own text face (no FONT per paragraph or
 cell, which would add a third to a long doc), headings in the site's heading
 face and color, and tables with the site's header row and alternating rows."""
 import re
+from html import unescape
 
-from .webstyle import HEAD_FACE, colors
+from .webstyle import HEAD_FACE, colors, columns_summary
 
 HEAD_SIZES = {1: 5, 2: 4, 3: 3}     # FONT SIZE per heading level; deeper ones keep the browser's own size
 
@@ -105,14 +106,16 @@ def to_html(md, link_fix=lambda u: u, image=None):
                     rows.append(cells)
                 i += 1
             i -= 1
-            html = ['<table border="0" cellpadding="4" cellspacing="0">']
+            head = [unescape(re.sub(r"<[^>]*>", "", inline(c, link_fix))).strip() for c in rows[0]] if rows else []
+            html = ['<table border="0" cellpadding="4" cellspacing="0" summary="%s">'
+                    % esc(columns_summary(head or ["data"]))]
             for r, cells in enumerate(rows):
                 tag = "th" if r == 0 else "td"
                 colour = colors().bar if r == 0 else colors().tint if r % 2 == 0 else None
                 html.append('<tr%s valign="top">%s</tr>' % (
                     ' bgcolor="%s"' % colour if colour else "",
-                    "".join("<%s%s>%s</%s>" % (tag, ' align="left"' if tag == "th" else "", inline(c, link_fix), tag)
-                            for c in cells)))
+                    "".join("<%s%s>%s</%s>" % (tag, ' scope="col" align="left"' if tag == "th" else "",
+                                               inline(c, link_fix), tag) for c in cells)))
             html.append("</table>")
             out.append("\n".join(html))
         elif re.match(r"^(- |\d+\. )", s):

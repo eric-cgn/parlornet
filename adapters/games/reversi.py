@@ -121,10 +121,20 @@ def board_image(v, seat, sel):
                 c.disc(x0 + 15.5, y0 + 15.5, 12.6, (0, 0, 0) if kind == "w" else (255, 255, 255),
                        r_in=11.6 if kind == "w" else 10.4)
             if kind == "h":
-                c.area("rect", (x0, y0, x0 + SQ - 1, y0 + SQ - 1), sq, "/move.htm", mv=sq)
+                c.area("rect", (x0, y0, x0 + SQ - 1, y0 + SQ - 1), "play " + sq, "/move.htm", mv=sq)
     c.fill(MARGIN + n * SQ, MARGIN, 1, n * SQ + 1, (0, 0, 0))      # the right and bottom edges
     c.fill(MARGIN, MARGIN + n * SQ, n * SQ + 1, 1, (0, 0, 0))
     return c
+
+
+def position_text(v, names):
+    """Where each side's discs are, by square: "X (ann) has d4 e5. O (bob) has d5 e4." """
+    discs = ([], [])
+    for y, row in enumerate(v["rows"]):
+        for x, ch in enumerate(row):
+            if ch in "01":
+                discs[int(ch)].append("%s%d" % (chr(ord("a") + x), y + 1))
+    return " ".join("%s (%s) has %s." % ("XO"[i], names[i], " ".join(discs[i]) or "no discs") for i in (0, 1))
 
 
 def web_parts(v, tid, link, seat, names, sel):
@@ -135,7 +145,8 @@ def web_parts(v, tid, link, seat, names, sel):
             % (esc(names[0]), v["counts"][0], esc(names[1]), v["counts"][1]))
     hint = " - click a yellow dot" if my_turn and v["moves"] else ""
     board = board_html(board_image, v, tid, link, seat, sel,
-                       "Reversi board: X %d, O %d" % (v["counts"][0], v["counts"][1]))
+                       "Reversi board: X %d, O %d" % (v["counts"][0], v["counts"][1]),
+                       position=position_text(v, names))
     return board, side, hint, ""
 
 

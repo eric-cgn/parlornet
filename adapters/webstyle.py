@@ -130,6 +130,28 @@ def protocol_anchor(key):
     return "".join(c if c.isascii() and (c.isalnum() or c == "-") else "-" for c in key)
 
 
+HTML_OPEN = '<html lang="en">'      # the language of every page: the one thing besides HTML 3.2's own on the <html> tag
+
+
+def columns_summary(head):
+    """The SUMMARY of a table with column titles head (plain text), when the page has nothing better to say."""
+    head = [h for h in head if h]
+    return "This table has the columns %s." % (", ".join(head[:-1]) + " and " + head[-1] if len(head) > 1
+                                              else head[0])
+
+
+def label(field_id, html):
+    """A LABEL for the form field whose ID is field_id: it names the field for screen readers, and a click on it
+    reaches the field. A browser that does not know LABEL shows html as it is."""
+    return '<label for="%s">%s</label>' % (field_id, html)
+
+
+def ident(field_id, title):
+    """The ID and TITLE every form field has, which LABEL's FOR and a screen reader's description go by. field_id
+    is unique on its page, title says what the field is for in a few words."""
+    return ' id="%s" title="%s"' % (field_id, esc(title))
+
+
 def esc(s):
     """HTML 3.2 safe: named entities for & < > ", decimal for the apostrophe."""
     return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -190,32 +212,33 @@ def callout(html, width="100%"):
             "</td></tr></table>\n</td></tr></table>\n" % (width, colors().edge, colors().tint, html))
 
 
-def data_table(head, rows, width=None, aligns=()):
+def data_table(head, rows, summary, width=None, aligns=()):
     """A table of data: a header row on light felt, then rows alternating white and ivory, all in the text
-    face at size 2. head: column titles; rows: lists of cell HTML; aligns: per column, None or "right" or
-    "center"."""
+    face at size 2. head: column titles; rows: lists of cell HTML; summary: what the table holds, in a sentence,
+    for a screen reader; aligns: per column, None or "right" or "center". The header cells are TH SCOPE=col."""
     def cells(tag, items):
         out = []
         for i, c in enumerate(items):
             al = aligns[i] if i < len(aligns) else None
-            out.append("<%s%s%s>%s</%s>" % (tag, ' align="%s"' % al if al else "",
-                                            ' align="left"' if tag == "th" and not al else "", font(c, 2), tag))
+            out.append("<%s%s%s%s>%s</%s>" % (
+                tag, ' scope="col"' if tag == "th" else "", ' align="%s"' % al if al else "",
+                ' align="left"' if tag == "th" and not al else "", font(c, 2), tag))
         return "".join(out)
     c = colors()
     body = ['<tr bgcolor="%s" valign="top">%s</tr>\n' % (c.bar, cells("th", head))]
     for n, r in enumerate(rows):
         body.append('<tr%s valign="top">%s</tr>\n' % (' bgcolor="%s"' % c.tint if n % 2 else "", cells("td", r)))
-    return ('<table%s border="0" cellpadding="4" cellspacing="0">\n%s</table>\n'
-            % (' width="%s"' % width if width else "", "".join(body)))
+    return ('<table%s border="0" cellpadding="4" cellspacing="0" summary="%s">\n%s</table>\n'
+            % (' width="%s"' % width if width else "", esc(summary), "".join(body)))
 
 
-def plain_table(head, rows):
+def plain_table(head, rows, summary):
     """A lean table for long lists (the frontends tables): the same header row and alternating rows as
     data_table, but in the browser's own text face, as the docs' tables are, with no FONT per cell, so a
-    row costs little more than its text. The header cells are TH (bold in every browser)."""
+    row costs little more than its text. The header cells are TH SCOPE=col (bold in every browser)."""
     c = colors()
-    body = ['<table border="0" cellpadding="3" cellspacing="0">\n<tr bgcolor="%s">%s</tr>\n'
-            % (c.bar, "".join('<th align="left">%s</th>' % h for h in head))]
+    body = ['<table border="0" cellpadding="3" cellspacing="0" summary="%s">\n<tr bgcolor="%s">%s</tr>\n'
+            % (esc(summary), c.bar, "".join('<th scope="col" align="left">%s</th>' % h for h in head))]
     for n, r in enumerate(rows):
         body.append("<tr%s>%s</tr>\n" % (' bgcolor="%s"' % c.tint if n % 2 else "",
                                          "".join("<td>%s</td>" % c for c in r)))
@@ -284,9 +307,9 @@ def frame(title, body, current=None, nav=None, compact=False, refresh=None, foot
     if nav is None:
         nav = nav_html(public_nav(), current, (DOCS[0],))
     c = colors()
-    return ('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n<html>\n<head>\n%s\n</head>\n'
+    return ('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n%s\n<head>\n%s\n</head>\n'
             '<body bgcolor="%s" text="%s" link="%s" vlink="%s" alink="%s">\n%s%s%s</body>\n</html>\n'
-            % (head, c.paper, c.ink, c.link, c.vlink, c.alink,
+            % (HTML_OPEN, head, c.paper, c.ink, c.link, c.vlink, c.alink,
                masthead(nav, compact, name) + (crumbs_html(crumbs) if crumbs else ""), body, footer(foot)))
 
 
