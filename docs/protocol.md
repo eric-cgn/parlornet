@@ -144,7 +144,7 @@ A reply is any number of data lines (`GAM`, `TAB`, `V`, `EVT` ...) ending with e
 | `LST [words]` | List the tables that are open or playing (finished ones are not listed): `TAB id type/ver rules filled/seats status names turn=secs [vis=private] [bot=seat,...] [integrity=false]`, where `names` lists every seat in order, `-` for an empty one, `turn` is the table's time per turn, `vis=private` marks a private table, `bot=` lists the seats held by bots (docs/bot.md), and `integrity=false` marks a table where the server has given out something it normally keeps (`INT`); ending `OK`. Public tables are listed for everyone, private ones only for their creator and players seated or invited there. The asker's own tables (seated, or the creator) and invitations come first, all of them, by number; then the others, open ones newest first, then games being played newest first, at most `lists.max` of them (20), and a line `MORE n` when n more were left out. The words narrow the list: `open` or `playing`; `mine` (own tables and invitations); `game=reversi` or `game=reversi/1`; `player=name`, the tables where that player sits (a private one only if the asker sits there too); `table=id`, that one table. The word `clients` adds, after each `TAB` line, a `CLIENT seat text` line for each seated player who said what they play with (Clients and machines, below), where the asker may see it. Each at most once, in any order; anything else is `ERR SYNTAX`. On the extension channel, `all` lists every table, with no `MORE` (`ERR NOTFRONTEND` on the public port): for an extension's own bookkeeping, not for a list it shows. |
 | `NEW type rules [key=val...]` | Create a table (one game instance, hosted and arbitrated by this server). `OK tableid`. The creator is not seated by it: they sit down with `JON` like anyone else. `type` may leave out its version (`reversi` is `reversi/1`). At most six options; a key is letters and digits, a key or a value at most 12 characters. The option `turn=` (like `5m`, `1h`, `1d`; 1 minute to `games.turn_max_days`, 5 days; default 1 day) sets the time each player has per turn, and `vis=public` or `vis=private` (default public) who may sit down; both are handled by the server, not the game. The option `players=n` sets the number of seats, from the game's minimum to its maximum (default: the minimum). `ERR FULL` when the server holds `games.tables_max` tables (400); `ERR LIMIT` when the creator could not sit down at it (the limits under `JON`). |
 | `JON table [seat]` | Sit at a table, in the first free seat or the one asked for (`ERR TAKEN` if it is not free or held for an invited player). An invited player gets the seat held for them, if any, and the invitation is used up. A private table without an invitation is `ERR PRIVATE`. `ERR LIMIT` with the reason when the player is playing `games.active_max` games (20; finished, resigned and left games do not count), or when the game would not start with them and they already wait at `games.waiting_per_type` open tables of this game type (2); bots are exempt, and a game that starts is never refused, so a player can play more than the limit by the tables they were waiting at (docs/pnp.md, Tables). `OK seat` |
-| `INV table name [seat]` | Invite a player to an open table where you are seated, and optionally hold a free seat for them. Inviting the same player again replaces the invitation and starts its hour again. The reply is `OK`. If the player is not online now, the reply is `OK offline`, and the invitation is still kept for them. Errors are `ERR NOTSEATED`, `CLOSED`, `NOPLAYER`, `STATE` (already seated), `TAKEN`, `LIMIT`. |
+| `INV table name [seat]` | Invite a player to an open table where you are seated, and optionally hold a free seat for them. Inviting the same player again replaces the invitation and starts its hour again. The reply is `OK`. If the player is not online now, the reply is `OK offline`, and the invitation is still kept for them. Errors are `ERR NOTSEATED`, `CLOSED`, `NOPLAYER`, `STATE` (already seated), `TAKEN`, `LIMIT`. A player who chose `invites.known` (Privacy options, below) and has never shared a table with the inviter never gets the invitation. The reply is the same, and the table shows `INVITE` and then `UNINVITE ... declined`, as it does when a player declines. |
 | `UNV table name` | Withdraw an invitation (any player seated at the table), or decline your own. `OK`, or `ERR NOINVITE`. |
 | `IVL` | Your invitations: `IVT table type/ver rules from status [seat=n]`, where `from` is who invited you and `seat` the seat held for you. The reply ends with `OK`. |
 | `WHO` | List the players who are online now. Each is a line `PLR name idle=secs [bot]`, sorted by name, at most `players.online_max` (200) and the bots, and the reply ends with `OK`. A player is online when they are signed in and have been active in the last `presence.idle` seconds (default 1800). Signed in means a live connection on any frontend, or a web session that has not ended. `idle` is the number of seconds since the player's last activity. `bot` marks the bot, which is online while it is connected and always shows `idle=0`. Activity means requests that do something, such as `NEW`, `JON`, `MOV`, `CHT` and `ACT`. Requests that only look, such as `LST`, `SIN`, `WAT`, `VUE` and `WHO`, never count. docs/accounts.md gives the full list under "Who is online". |
@@ -176,9 +176,10 @@ A reply is any number of data lines (`GAM`, `TAB`, `V`, `EVT` ...) ending with e
 | `PRF GET key`, `PRF SET key value`, `PRF DEL key`, `PRF LST` | A little data kept for the signed-in player, such as a display setting (below). `GET`: `PRF key value` if the key is set, then `OK`. `SET` keeps a value, `DEL` removes a key (`OK` either way), `LST` lists every key as `PRF key value` lines, then `OK`. A key is 1 to 12 of `[A-Za-z0-9_-]`, in any case (kept in lower case); a value is the rest of the line, 1 to 56 printable ASCII characters (spaces allowed inside). At most 16 keys and 1024 bytes of keys and values per namespace and player: over that, `ERR LIMIT`. `ERR BADKEY`, `ERR BADVALUE`, `ERR SYNTAX`; before signing in, `ERR NOHELO`. |
 | `CLI`, `CLI PROG [text]`, `CLI MACH [text]` | What this client is: `PROG` the program and its version, `MACH` the machine it runs on (Clients and machines, below). Each is up to 40 printable ASCII characters, cleaned by the server; nothing after the word forgets it. `OK`. `CLI` alone lists what this connection said, as `CLI PROG text` and `CLI MACH text` lines, then `OK`. Optional, allowed before signing in, and never believed about anything else. |
 | `TRN table [n]` | The turns played at a table after its event number `n` (0, or none, for all), oldest first, at most the latest 50: who played each one, when, the turn in a few words, and the program and machine the player said they used (Turns and activity, below). `OK count`. A private table's turns are refused to anyone who may not see it (`ERR PRIVATE`), and their programs and machines go only to the players at that table. |
-| `FEED [n [name]]` | The latest `n` turns at public tables (10 if left out, at most 30), newest first, as `TRN` gives them, with a name only that player's; `OK count`. A private table's turns are never in it. |
-| `PFL [name]`, `PFL SET PREF [text]` | A player's profile (your own without a name): their preferred machine, their score, the games they played to the end at public tables, and the programs and machines they played with there (Profiles, below); then `OK`, or `ERR NOPLAYER`. `PFL SET PREF text` sets your own preferred machine, up to 40 printable ASCII characters (nothing after `PREF` clears it); `OK`. |
-| `TOP [n] [game=type]` | The leaderboard: `TOP rank name points wins draws losses resigns` for the first `n` players (10 if left out, at most 50), by every game or by one game type (`game=reversi` or `game=reversi/1`), the most points first; then `OK count`, the number of players with a score. Bots are never listed. `ERR NOGAME` for a type this server does not host, `ERR NOSCORES` when the operator turned the leaderboard off (Scores, below). Allowed before signing in. |
+| `FEED [n [name]]` | The latest `n` turns at public tables (10 if left out, at most 30), newest first, as `TRN` gives them, with a name only that player's; `OK count`. A private table's turns are never in it, and neither are the turns of a player who chose `stats.hidden`, except in that player's own `FEED`. |
+| `PFL [name]`, `PFL SET PREF [text]` | A player's profile (your own without a name): their preferred machine, their score, the games they played to the end at public tables, and the programs and machines they played with there (Profiles, below); then `OK`, or `ERR NOPLAYER`. A player who chose `stats.hidden` has only their name, their preferred machine and `PFL HIDDEN` for everyone but themselves. `PFL SET PREF text` sets your own preferred machine, up to 40 printable ASCII characters (nothing after `PREF` clears it); `OK`. |
+| `PRV`, `PRV SET option on|off` | Your privacy options (Privacy options, below). `PRV` lists them as `PRV option on|off` lines, `invites.known` and then `stats.hidden`, and ends with `OK`. `PRV SET option on|off` turns one on or off and answers `OK`. Both are off until the player turns them on. The request acts on the player signed in on the connection, and there is no way to read or change another player's. `ERR SYNTAX`, `ERR BADKEY` (an option the server does not have), `ERR BADVALUE` (a value other than `on` or `off`); before signing in, `ERR NOHELO`. `PRV SET` counts as activity. |
+| `TOP [n] [game=type]` | The leaderboard: `TOP rank name points wins draws losses resigns` for the first `n` players (10 if left out, at most 50), by every game or by one game type (`game=reversi` or `game=reversi/1`), the most points first; then `OK count`, the number of players with a score. Bots are never listed, and neither are players who chose `stats.hidden`. `ERR NOGAME` for a type this server does not host, `ERR NOSCORES` when the operator turned the leaderboard off (Scores, below). Allowed before signing in. |
 | `KEY NEW [label]` | Staying signed in: a sign-in key for this computer, asked for right after signing in with the password, once, on the same connection (below). `OK key`. The label names the computer in the player's list. It is up to 32 printable ASCII characters, and the server cleans it. Without one, the server uses what the connection said with `CLI MACH`, then `CLI PROG`. `ERR STATE` (not right after a sign-in with the password: after `SES`, after a sign-in with a key, or a second time), `ERR LIMIT` (the player has 20 keys), `ERR NOAUTH` (sign-in `none`, or a bot). |
 | `KEY LST` | The player's sign-in keys: `KEY n made used here label` lines, by number, where `made` and `used` are days (`YYYY-MM-DD`, UTC) and `here` marks the key this session signed in with or was given (`-` for the others); then `OK count`. |
 | `KEY DEL`, `KEY DEL n`, `KEY DEL all` | Forget this session's key (the connection stays signed in), the key numbered `n`, or every key of the player. Every other session that signed in with a forgotten key, or was given it, ends. `OK count`, or `ERR NOKEY` (no such key). |
@@ -207,7 +208,7 @@ A confirmed `/quit` ends the player's session on this connection, as `OUT` does,
 
 **Offers stay in their dialogs.** No command answers an offer. A double, a draw offer, an offer to resign and an invitation are each answered in their own dialog, which sends the request itself: the game's answer with `MOV` (Backgammon's `take` and `drop`, for example), and `JON` or `UNV` for an invitation. `/accept` and `/decline` answer "An invitation or an offer is answered in its own dialog, not from the command line.", and the game refuses a typed `/take`, `/drop` or `/reject` at a table the same way. Making an offer is a command like any other, such as `/double` or `/draw`.
 
-**The commands.** These are `/list`, `/resign [table]`, `/invite NAME [game]`, `/uninvite NAME`, `/open [game]`, `/join TABLE` or `/join NAME`, `/close`, `/who [NAME]`, `/tables NAME`, `/top`, `/score [NAME]`, `/note [text]`, `/say TEXT`, `/report [NAME] [TEXT]`, `/ignore NAME`, `/unignore NAME`, `/ignored`, `/motd`, `/time`, `/quit` (also `/bye`) and `/help`. [chat-commands.md](chat-commands.md) says what each does. The table the line was typed at changes a few of them.
+**The commands.** These are `/list`, `/resign [table]`, `/invite NAME [game]`, `/uninvite NAME`, `/open [game]`, `/join TABLE` or `/join NAME`, `/close`, `/who [NAME]`, `/tables NAME`, `/top`, `/score [NAME]`, `/privacy [invites known|anyone | stats hidden|shown]`, `/note [text]`, `/say TEXT`, `/report [NAME] [TEXT]`, `/ignore NAME`, `/unignore NAME`, `/ignored`, `/motd`, `/time`, `/quit` (also `/bye`) and `/help`. [chat-commands.md](chat-commands.md) says what each does. The table the line was typed at changes a few of them.
 
 - At the open table where the player waits, `/invite NAME` invites NAME there, and `/invite bot` invites the bot, which sits down in a few seconds. `/uninvite NAME` withdraws an invitation, and `/close` closes the table.
 - `/open` and `/invite` make a table of the game named, as in `/open reversi` or `/invite ann checkers`, or else of the game at the table the line was typed at. In the lobby a game must be named, by its type or by its name without spaces.
@@ -273,6 +274,48 @@ Each server extension may keep a little data with a player, such as the telnet e
 - The limits (16 keys of up to 12 characters, values of up to 56 printable ASCII characters, 1024 bytes per namespace and player) are `Limits.pref_*` in parlord/core.py. They fit `PRF SET key value` in the 80-byte line.
 - Never for secrets: no password, code, session id or anything else private goes in it. It is kept in the clear, the operator can see how much each extension keeps (counts and bytes, not values), and under sign-in `none` anyone can sign in as anyone.
 - Deleting an account deletes its data in every namespace. A server extension that is removed leaves its data until the account is deleted; enrolled again under the same name, it sees it again.
+
+## Privacy options (`PRV`)
+
+A player has two options that make their account more private. Each is off until the player turns it on, and with both off nothing changes. They are the player's own: `PRV` reads and changes the options of the player signed in on the connection, on the public port and on the extension channel alike, and there is no way to name another player. Every client uses the same request, so a client with a settings screen reads them with `PRV` and sets them with `PRV SET`.
+
+| Option | On | What it does |
+|---|---|---|
+| `invites.known` | `PRV SET invites.known on` | An invitation to the player from someone they have never shared a table with is declined for them. The inviter sees a normal decline a few seconds later and the player sees nothing. |
+| `stats.hidden` | `PRV SET stats.hidden on` | The player's statistics are not shown to other players: not on the leaderboard, on their profile or in the activity feed. |
+
+`PRV` answers with one line for each option, in this order, then `OK`. `PRV SET option on|off` turns one on or off and answers `OK`. An option the server does not have is `ERR BADKEY`, and any value but `on` or `off` is `ERR BADVALUE`.
+
+```
+PRV
+PRV invites.known off
+PRV stats.hidden off
+OK
+PRV SET stats.hidden on
+OK
+PFL ann
+PFL NAME ann
+PFL PREF Macintosh SE/30
+PFL HIDDEN
+OK
+```
+
+**`invites.known`.** Two players have shared a table when both were seated at the same table at any time, now or before, at a public or a private table, with the other a player or a bot. The server records it when a player sits down (`JON`), for each player already seated there. Each account keeps up to 200 players it has met (`Limits.met_max`), with the time they last shared a table, and forgets the one met longest ago past that. Deleting an account deletes its record and removes its name from the others'. An account that existed before the record was kept starts with the players it shared a scored game with, and the players at tables still held.
+
+One place, `Server.invite_refusal`, says whether an invitation is turned down for the invited player. It gives the reason `ignored` when the invited player ignores the inviter (`IGN`) and `known` for this option. An invitation that is turned down is kept as any other, but `IVL` and `LST` leave it out, `JON` does not use it, and a few seconds after it comes, while the invited player is online, `Server.decline_refused` ends it with `UNINVITE seat name declined`. The inviter sees an invitation and a decline like any other, and the one path serves both reasons. Sitting at an open table, `JON` and watching are not limited by the option.
+
+**`stats.hidden`.** `TOP` leaves the player out, `PFL name` gives `PFL NAME`, `PFL PREF` and `PFL HIDDEN` to everyone but the player, and `FEED` leaves out their turns (Turns and activity, Profiles and Scores, above). The player's own `PFL` and `FEED n name` show everything, so they can see what they hide. The server goes on counting, so turning the option off shows it all again.
+
+What stays visible to those who play there, because it is part of playing: the player's seat at a table (`LST`, `VUE`, `SIN`, `WAT`), their moves and the game's own scores in the views, the table's chat, and the table's record of turns, `TRN table`, with the program and machine each turn was played with. A table that a player may see, which at a public table is every signed-in player, shows these. The players online (`WHO`) list names and idle times only, so they never carry scores.
+
+```
+CMD /privacy
+INF Invitations: anyone can invite you.
+INF Statistics: other players can see your score, counts and rank.
+INF Type /privacy to see them, /privacy invites known or anyone, or /privacy
+INF stats hidden or shown.
+OK
+```
 
 ## Staying signed in (`KEY`)
 
@@ -393,6 +436,7 @@ Who sees what:
 - At a public table, everyone who is signed in sees every turn, with its program and machine.
 - At a private table, only those who may see the table (its creator and the players seated or invited there) get its turns from `TRN`; anyone else gets `ERR PRIVATE`. The `PROG` and `MACH` lines go only to the players seated at the table: an invited player or a watcher sees who played and what, but not with what.
 - A private table's turns are never in `FEED`, and never counted on a profile.
+- The turns of a player who chose `stats.hidden` are not in `FEED` either, for anyone but that player. The server leaves out the whole turn, since the turn in words may carry points. `TRN table` still lists them, because a table's record of its moves belongs to the table (Privacy options, below).
 - Turns are kept after their table is gone, so a finished table's history can still be read with `TRN`, by everyone for a public table and by the players who played there for a private one. The server keeps the latest 5000 turns. Deleting an account deletes its turns.
 
 ```
@@ -414,7 +458,8 @@ Each player has a profile: what they chose to say about themselves, which for no
 
 - `PFL name` reads a player's profile, and `PFL` alone your own. The lines are `PFL NAME name` (the name as the account has it), `PFL PREF text` (the preferred machine, when the player gave one), `PFL SCORE points wins draws losses resigns rank` (Scores, below; `rank` is `-` before the player's first scored game; there is no `SCORE` line for a bot or when the operator turned the leaderboard off), then `PFL GAME type/ver n` for each game they played to its end at a public table, `PFL PROG n text` for each client program they played turns with there, and `PFL MACH n text` for each machine, each the most first and at most 8 of a kind, then `OK`. A name with no account is `ERR NOPLAYER`.
 - `PFL SET PREF text` sets your own preferred machine, up to 40 printable ASCII characters, cleaned as `CLI` cleans its text; `PFL SET PREF` with nothing after it clears it. `OK`.
-- Every signed-in player may read every profile. Deleting the account deletes the profile and its counts.
+- A player who chose `stats.hidden` has a profile of `PFL NAME name`, `PFL PREF text` when they gave one, and `PFL HIDDEN`, which says that they do not show their statistics. There is no `SCORE`, `GAME`, `PROG` or `MACH` line. The player's own `PFL` has `PFL HIDDEN` too, then every other line as usual, with the rank the player would have on the leaderboard.
+- Every signed-in player may read every profile, apart from what a player hid. Deleting the account deletes the profile and its counts.
 
 ```
 PFL SET PREF Macintosh SE/30
@@ -458,6 +503,7 @@ A game is scored once, when it ends, and the points it gave stay as they were wh
 - `PFL name` carries the player's score as `PFL SCORE points wins draws losses resigns rank`, with `-` for the rank of a player with no scored game.
 - The operator can reset every score at once, at the start of a festival for example (docs/accounts.md, Admin panel). The totals start again from nothing, and so does each game type's board; the games themselves stay recorded (their tables, events and turns, and the points each gave).
 - The operator can change the points (`scores.win`, `scores.draw`, `scores.loss`, `scores.resign`) and turn the leaderboard off (`scores.show`). With it off, games are still scored, `TOP` answers `ERR NOSCORES`, and profiles have no `SCORE` line, so frontends show no leaderboard and no scores.
+- A player who chose `stats.hidden` is left out of `TOP`, so the ranks of the others close up and the count in `OK count` is the number of players shown. Their score is still kept, and `PFL` shows it to them alone.
 - Deleting an account deletes its score.
 
 ```
@@ -634,13 +680,15 @@ An invitation stays pending until something ends it. If the player sits down wit
 - The player who made the invitation stands up from the open table. The reason is `left`.
 - The game starts without the player. The reason is `started`.
 
+A player can choose to accept invitations only from players they have shared a table with (`invites.known`, Privacy options, below). An invitation to that player from anyone else is turned down for them, the way an ignored player's is (`IGN`). `INV` answers as it always does, `OK` or `OK offline`, and the table shows `INVITE` and then, a few seconds later while the player is online, `UNINVITE` with the reason `declined`, as for a decline by the player. The invitation is not in the player's `IVL`, and the player sees nothing of it.
+
 If the whole table goes away, its invitations disappear from `IVL` without an event. That happens when the last player stands up, when the operator ends the table, or when it stays open for six hours.
 
 The inviter is seated at the table, so they see these events through `SIN`, `WAT` or a `MOV` reply. The invited player sees invitations come and go in `IVL`. An invitation to a player who is not online is kept the same way, and `INV` answers `OK offline` to say so. Each frontend shows invitations in its own protocol's form and maps its own accept and decline commands to `JON` and `UNV`, as docs/design/invites.md describes. The server keeps invitations, visibility and held seats in its database. Telling a player who is not connected that they have been invited is left to the notification layer (docs/architecture.md).
 
 ## Storage
 
-The server keeps players, sign-in keys (as hashes), tables, game state, events, invitations, each table's notes and data, the data kept with `PRF`, the turns played, the players' profiles and their scores (each player's totals, and the points each game gave each player) in SQLite (`--db`), written as they change, so a restart loses nothing. Each event a player's move made is stored with the player and the program and machine their connection named (`CLI`). A database from an earlier version gains the tables and columns it lacks when the server starts, and keeps everything it had.
+The server keeps players, sign-in keys (as hashes), tables, game state, events, invitations, each table's notes and data, the data kept with `PRF`, the privacy options and the players each player has met (`PRV`), the turns played, the players' profiles and their scores (each player's totals, and the points each game gave each player) in SQLite (`--db`), written as they change, so a restart loses nothing. Each event a player's move made is stored with the player and the program and machine their connection named (`CLI`). A database from an earlier version gains the tables and columns it lacks when the server starts, and keeps everything it had.
 
 ## Staged turns (compound moves)
 
