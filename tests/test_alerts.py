@@ -46,6 +46,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
     def make(self, *args):
         self.srv = server(*(args or ("password", "email")))
         self.srv.terms.add(object())            # a terms page is set up, so the summary has no Setup section
+        self.srv.accounts.terms = lambda: (False, "", "")     # and sign-up does not ask about it (tests/test_agreement.py)
         self.clock = Clock(time.time())
         self.al = self.srv.alerts
         self.al.clock = self.clock

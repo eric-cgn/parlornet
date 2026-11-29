@@ -83,6 +83,8 @@ MIGRATE_COLUMNS = [
     ("events", "machine", "TEXT NOT NULL DEFAULT ''"),    # ... and the machine
     ("tables", "clients", "TEXT NOT NULL DEFAULT '{}'"),  # what each seat's player plays with (CLIENT events)
     ("sessions", "devkey", "INTEGER NOT NULL DEFAULT 0"),  # the sign-in key the session signed in with or was given
+    ("players", "agreed_at", "REAL NOT NULL DEFAULT 0"),   # when the player agreed to the age and terms at sign-up
+    ("players", "agreed_hash", "TEXT NOT NULL DEFAULT ''"),  # a short hash of the terms page's text then
 ]
 
 
@@ -179,13 +181,16 @@ class Store:
     # ---- players --------------------------------------------------------
     def save_player(self, p):
         self.db.execute("INSERT INTO players (key, name, cred, temp, pending, created, last_seen, email, verified,"
-                        " suspended, fails, locked_until, missed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                        " suspended, fails, locked_until, missed_at, agreed_at, agreed_hash)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                         "ON CONFLICT(key) DO UPDATE SET cred=excluded.cred, temp=excluded.temp, "
                         "pending=excluded.pending, last_seen=excluded.last_seen, email=excluded.email, "
                         "verified=excluded.verified, suspended=excluded.suspended, fails=excluded.fails, "
-                        "locked_until=excluded.locked_until, missed_at=excluded.missed_at",
+                        "locked_until=excluded.locked_until, missed_at=excluded.missed_at, "
+                        "agreed_at=excluded.agreed_at, agreed_hash=excluded.agreed_hash",
                         (p.name.lower(), p.name, p.cred, p.temp or "", p.pending or 0.0, p.created, p.last_seen,
-                         p.email, int(p.verified), int(p.suspended), p.fails, p.locked_until, p.missed_at))
+                         p.email, int(p.verified), int(p.suspended), p.fails, p.locked_until, p.missed_at,
+                         p.agreed_at or 0.0, p.agreed_hash or ""))
 
     def delete_player(self, name):
         self.db.execute("DELETE FROM players WHERE key=?", (name.lower(),))
@@ -328,7 +333,7 @@ class Store:
 
     def load_players(self):
         return self.db.execute("SELECT name, cred, created, last_seen, email, verified, suspended, temp, fails,"
-                               " locked_until, pending, missed_at FROM players").fetchall()
+                               " locked_until, pending, missed_at, agreed_at, agreed_hash FROM players").fetchall()
 
     # ---- sessions (only hashes of the ids) -------------------------------
     def save_session(self, rec):

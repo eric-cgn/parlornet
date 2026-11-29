@@ -1166,12 +1166,13 @@ An `ERR` line is `ERR CODE text`. A frontend acts on the code and shows the text
 
 | Code | Meaning |
 |---|---|
+| `AGREE` | The agreement question at sign-up cannot be answered: the frontend declared with `CAN` that it cannot show a yes or no step or lines of information (sign up on the web or by telnet first), or it did not answer yes or no after three tries. |
 | `BADKEY` | `PRF` with a key that is not 1 to 12 of letters, digits, `_` and `-`, or `TDS` or `TDD` with a key that is not 1 to 8 of them. |
 | `BADNOTE` | `NOTE` with a note that is not 1 to 48 printable ASCII characters. |
 | `BADOPT` | An option on `NEW` that the server or the game refuses; the text says why. |
 | `BADVALUE` | `PRF SET` or `TDS` with a value that is not 1 to 56 printable ASCII characters. |
 | `BUSY` | A limit was reached: too many sign-ups, wrong answers, password checks or mails from an address or on the server (with `wait=`), as many players signed in as the server allows (`ERR BUSY wait=60 the server is full (200 players), try again later`, at `HELO`, `USER` or `REG`), or too many connections (`ERR BUSY server is full`, before the greeting, and the connection is closed). |
-| `CANCELLED` | The player answered no to signing up. |
+| `CANCELLED` | The player answered no to signing up, or no to the agreement question. |
 | `CANNOT` | The next sign-in step is of a kind the frontend did not declare with `CAN`. |
 | `CLOSED` | `JON` or `INV` at a table that is no longer open. |
 | `FULL` | The server has too many tables, or a table too many watchers. |

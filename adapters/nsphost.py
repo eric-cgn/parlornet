@@ -29,7 +29,7 @@ import time
 from collections import deque
 
 from . import nspwire as N
-from .common import NEWPASS_TEXT, CoreClient, CoreError, peer_addr, sign_in_lines
+from .common import AGREE_TEXT, NEWPASS_TEXT, CoreClient, CoreError, peer_addr, sign_in_lines
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 JOIN_SECS = 30.0            # the join request after connecting
@@ -124,7 +124,7 @@ class Join(Wire):
             why = "the server is full"
         if why is not None:
             log(self.sid, "refused: %s" % why)
-            text = why if why == NEWPASS_TEXT else "Check your ParlorNet name and password: %s." % why.rstrip(".")
+            text = why if why in (NEWPASS_TEXT, AGREE_TEXT) else "Check your ParlorNet name and password: %s." % why.rstrip(".")
             if not await self.refuse_inside(name, text):
                 await self.send(N.JOIN_DENIED, N.SYSTEM_ID, 0, N.join_denied(text))
                 await asyncio.sleep(2)

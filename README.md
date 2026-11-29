@@ -59,7 +59,8 @@ After the install, give the server its own words and pages. Each item is a file 
 - `motd.txt` is the message of the day. Without it, players see the image's message until you save one in the admin menus.
 - `welcome.htm` is the insert after the message of the day on the welcome page. Without it, the page shows only the message.
 - `pages/NAME.htm` is an extra page at `/NAME.htm`. Without such files, the site has no extra pages.
-- `pages/terms.htm` is your terms of use and privacy statement. ParlorNet ships no text for it. Without it, the admin menus show a notice, and the sign-up forms and the footer carry no link to it. [What this server records](docs/accounts.md#what-this-server-records) lists the facts to start from.
+- `pages/terms.htm` is your terms of use and privacy statement. ParlorNet ships no text for it. Without it, the admin menus show a notice, and the footer and the sign-up form carry no link to it. With it, each new player must answer yes to agree to it before the account is made. [What this server records](docs/accounts.md#what-this-server-records) lists the facts to start from.
+- `signup.min_age` is not a file but a setting, 13, 16 or 18. It adds an age to the question that new players answer at sign-up. At 0, the default, no age is asked. Without a terms page and without an age, sign-up asks nothing. [The agreement step](docs/accounts.md#the-agreement-step) has the wording.
 - `rules/GAME/ID.json` is an extra ruleset for a game. Without such files, players get only the standard rules.
 - The placeholders, such as `{name}` and `{port:TELNET}`, put the server's name and ports into these files. Without them, you type those in yourself.
 
@@ -152,6 +153,7 @@ The install script writes your answers to `/opt/parlornet/.env`. The same file h
 - `PARLOR_NAME` is the server's name.
 - `PARLOR_AUTH` is the sign-in method, `none` or `password`.
 - `PARLOR_SIGNUP` is the sign-up method, `none`, `password` or `email`. With `email`, signing up mails the player a temporary password. By default, sign-up is `none` when sign-in is `none`, and `password` when sign-in is `password`.
+- `PARLOR_SIGNUP_MIN_AGE` is the age a new player confirms at sign-up, 13, 16 or 18. By default it is 0, and sign-up asks about no age. A terms page adds the player's agreement to it.
 - `PARLOR_ADAPTERS` lists the server extensions to start, for example `web,telnet,admin`.
 - `PARLOR_CONTRIBUTE_URL` is the address that `{contribute}` in the message of the day shows. By default it is this project's home. If it is empty, that line is left out.
 - `PARLOR_DOCS_URL` is the docs site that the web pages link to. By default it is http://docs.parlornet.org/. If it is empty, the pages have no link to it.

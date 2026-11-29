@@ -16,14 +16,14 @@ import time
 import unittest
 from unittest import mock
 
-from test_adapters import Client, Stack, plain
+from test_adapters import Browser, Client, Stack, plain
 from test_site import check
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from adapters import sitefiles, telnet as T, web as W  # noqa: E402
 from adapters.common import Where  # noqa: E402
-from parlord import PROJECT_URL, sitetext  # noqa: E402
+from parlord import PROJECT_URL, agreement, sitetext  # noqa: E402
 
 
 def read(*parts):
@@ -205,11 +205,13 @@ class Wording(unittest.TestCase):
 
 
 class TermsLinks(unittest.TestCase):
-    """The footer's link and the new-account line show only while the site has a terms page."""
+    """The footer's link and the new-account form's agreement box show only while the site has a terms page."""
 
     def render(self, terms):
         site = sitefiles.Site(terms=("Terms and privacy", "<p>Text.</p>\n") if terms else None)
-        with mock.patch.object(W, "SITE", [site]), mock.patch.object(W.S, "TERMS", [bool(terms)]):
+        ag = agreement.Agreement(0, True) if terms else None
+        with mock.patch.object(W, "SITE", [site]), mock.patch.object(W.S, "TERMS", [bool(terms)]), \
+                mock.patch.object(W, "AGREE", [ag]):
             return W.S.footer(), W.signup_form()
 
     def test_without_a_terms_page(self):
@@ -221,8 +223,8 @@ class TermsLinks(unittest.TestCase):
     def test_with_a_terms_page(self):
         foot, form = self.render(True)
         self.assertIn('<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.', foot)
-        self.assertIn('By creating an account you agree to the <a href="/terms.htm">terms and privacy '
-                      'statement</a>.', form)
+        self.assertIn('<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>', form)
+        self.assertNotIn("By creating an account", form)
         self.assertEqual(check("<body>%s</body>" % form).problems, [])
         self.assertEqual(check("<body>%s</body>" % foot).problems, [])
 
@@ -383,26 +385,56 @@ class Live(Stack):
         foot = '<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.'
         for path in ("/terms.htm", "/welcome.htm", "/login.htm", "/signup.htm", "/dial-in.htm"):
             self.assertIn(foot, self.get(path)[3][-700:], path)
-        line = ('By creating an account you agree to the <a href="/terms.htm">terms and privacy statement</a>.')
+        line = '<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>'
         for path in ("/welcome.htm", "/signup.htm"):
             self.assertIn(line, self.get(path)[3], path)
         self.assertNotIn("agree to the", self.get("/login.htm")[3])
         want, got = self.terms_url()
         self.assertIn("TRM " + want, got)
 
-    def test_telnet_sign_up_names_the_page(self):
-        """Telnet's sign-up says an account means agreeing to the terms, and names the page's address."""
+    def test_web_sign_up_needs_the_box(self):
+        """The new-account form has the box with the question's words, and an account is made only with it
+        checked: without it the page says so, and nothing is made. A checked box answers the question."""
+        want, got = self.terms_url()
+        self.assertIn("AGR terms", got)
+        b = Browser(self.web_port)
+        form = b.get("/signup.htm")[3]
+        self.assertIn('<input type="checkbox" name="agree" value="1"> <a href="/terms.htm">I agree</a>', form)
+        st, _, _, page = b.post("/signup.htm", {"n": "webno"})
+        self.assertEqual(st, 200)
+        self.assertIn("Check the box to create an account.", page)
+        self.assertIn('name="agree"', page)
+        st, loc, _, page = b.post("/login.htm", {"n": "webno"})       # nothing was made
+        self.assertIn("There is no account named webno", page)
+        st, loc, _, page = b.signup("webyes", "Abcdefg1")
+        self.assertEqual(st, 200)
+        self.assertIn("Lobby", page)
+
+    def test_telnet_sign_up_asks_the_question(self):
+        """Telnet's sign-up asks the agreement question with the page's address, after the password steps and
+        before the account is made. n makes nothing, and y makes the account."""
         want, got = self.terms_url()
         self.assertIn("TRM " + want, got)       # the core knows it before the first telnet visitor asks
-        c = Client(self.tel_port, display="4")
-        try:
-            c.until("Login")
-            c.send("new\r\n")
-            c.until("Name you want")
-            said = " ".join(c.raw.decode("latin-1").split())
-        finally:
-            c.s.close()
-        self.assertIn("By creating an account you agree to the terms and privacy statement at %s." % want, said)
+        self.assertIn("AGR terms", got)
+        for answer, ends in (("n", "No account was made"), ("y", "Press Enter for the lobby")):
+            c = Client(self.tel_port, display="4")
+            try:
+                c.until("Login")
+                c.send("new\r\n")
+                c.until("Name you want")
+                c.send("tel%s\r\n" % answer)
+                c.until("Choose a password")
+                c.send("Abcdefg1\r\n")
+                c.until("Type it again")
+                c.send("Abcdefg1\r\n")
+                c.until("I agree (y/n, or press Enter to stop)")
+                said = " ".join(c.raw.decode("latin-1").split())
+                c.send(answer + "\r\n")
+                c.until(ends)
+            finally:
+                c.s.close()
+            self.assertIn("To create an account you must agree to the terms and privacy statement at", said)
+            self.assertIn(want, said)
 
 
 def prl_lines(core_port):

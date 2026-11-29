@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import alerts, allowance, auth
+from . import agreement, alerts, allowance, auth
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -224,6 +224,7 @@ SETTINGS = {
     "auth.signin": _choice(*sorted(auth.SIGNIN)),
     "auth.signup": _choice(*sorted(auth.SIGNUP)),
     "auth.label": _text(40),
+    agreement.KEY: _choice(*[str(a) for a in agreement.AGES]),
     "email.transport": _choice("smtp", "log"),
     "email.smtp_host": _text(120),
     "email.smtp_port": _port,
@@ -455,6 +456,7 @@ class Admin:
                               "auth.signin": self.srv.auth.signin.name,
                               "auth.signup": self.srv.auth.signup.name,
                               "auth.label": self.srv.auth.label,
+                              agreement.KEY: str(agreement.min_age(self.srv.settings)),
                               "email.transport": auth.transport(self.srv.settings)},
                 "limits": {k: [int(self.srv.settings.get("email.limit." + k, d)), d, top, label]
                            for k, (d, top, label) in auth.EMAIL_LIMITS.items()},
@@ -607,6 +609,7 @@ class Admin:
                 "online": p.conns > 0, "created": int(p.created), "last_seen": int(p.last_seen),
                 "locked": max(0, int(p.locked_until - time.time())),
                 "pending": max(0, int(p.pending - time.time())) if p.pending else 0,
+                "agreed_at": int(p.agreed_at), "agreed_hash": p.agreed_hash,
                 "prefs": self.pref_usage(p)}
 
     def pref_usage(self, p):
