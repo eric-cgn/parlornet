@@ -26,9 +26,10 @@ The commands, in the order help lists them:
     /tables NAME        the tables where NAME sits: open ones to join, games being played
     /top                the first five of the leaderboard, and the note that scores are easy to get
     /score [NAME]       your score, or NAME's: points, wins, draws, losses, resignations, rank
-    /privacy [invites WORD | stats WORD]
-                        your privacy options: who may invite you (invites known|anyone) and whether other
-                        players see your statistics (stats hidden|shown)
+    /privacy [invites WORD | stats WORD | mail WORD]
+                        your privacy options: who may invite you (invites known|anyone), whether other
+                        players see your statistics (stats hidden|shown) and, where the server offers it,
+                        whether it emails you about invitations (mail on|off)
     /note [text]        the notes of the game you play now, or a note added to them
     /say TEXT           a line said at the table you are at (CHT)
     /phrases            the phrases chat allows, numbered, when the server uses set phrases (chat.mode preset);
@@ -162,11 +163,15 @@ def score_text(s):
 NOT_HERE = "Not available here."
 NO_SCORES = "This server shows no scores."
 # What /privacy says about each option, the words that turn it on and off, and the option's name for PRV.
-PRIVACY_WORDS = {"invites": ("invites.known", "known", "anyone"), "stats": ("stats.hidden", "hidden", "shown")}
+PRIVACY_WORDS = {"invites": ("invites.known", "known", "anyone"), "stats": ("stats.hidden", "hidden", "shown"),
+                 "mail": ("mail.invites", "on", "off")}
 PRIVACY_SAYS = {"invites.known": ("Invitations: only players you have shared a table with can invite you.",
                                   "Invitations: anyone can invite you."),
                 "stats.hidden": ("Statistics: no other player can see your score, counts or rank.",
-                                 "Statistics: other players can see your score, counts and rank.")}
+                                 "Statistics: other players can see your score, counts and rank."),
+                "mail.invites": ("Email: you get an email when someone invites you to a table.",
+                                 "Email: you get no email when someone invites you to a table.")}
+PRIVACY_USAGE = "Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."
 TOP_ROWS = 5                # /top: the first five
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 REQUEST_MAX = 78            # the longest request a console sends: a request is 80 bytes at most
@@ -520,11 +525,18 @@ class Console:
                                       ", number %d" % sc["rank"] if sc["rank"] else ""))
 
     async def do_privacy(self, cmd):
-        """/privacy: what your privacy options are now (PRV); /privacy invites known|anyone and /privacy stats
-        hidden|shown change them (PRV SET)."""
-        usage = "Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."
-        if cmd.args and (len(cmd.args) != 2 or cmd.args[0].lower() not in PRIVACY_WORDS
-                         or cmd.args[1].lower() not in PRIVACY_WORDS[cmd.args[0].lower()][1:]):
+        """/privacy: what your privacy options are now (PRV); /privacy invites known|anyone, /privacy stats
+        hidden|shown and /privacy mail on|off change them (PRV SET). The mail option is there only while the
+        server emails invitations, and PRV says so by listing it."""
+        data, final = await self.req("PRV")
+        if not final.startswith("OK"):
+            await self.say(NOT_HERE if final.startswith("ERR UNKNOWN") else err_text(final))
+            return
+        have = parse_privacy(data)
+        usage = PRIVACY_USAGE if "mail.invites" not in have else PRIVACY_USAGE[:-1] + ", or /privacy mail on or off."
+        words = {w: v for w, v in PRIVACY_WORDS.items() if v[0] in have}
+        if cmd.args and (len(cmd.args) != 2 or cmd.args[0].lower() not in words
+                         or cmd.args[1].lower() not in words[cmd.args[0].lower()][1:]):
             await self.say(usage)
             return
         if cmd.args:
@@ -533,12 +545,13 @@ class Console:
             if not final.startswith("OK"):
                 await self.say(err_text(final) if not final.startswith("ERR UNKNOWN") else NOT_HERE)
                 return
-        data, final = await self.req("PRV")
-        if not final.startswith("OK"):
-            await self.say(NOT_HERE if final.startswith("ERR UNKNOWN") else err_text(final))
-            return
-        have = parse_privacy(data)
-        await self.say([PRIVACY_SAYS[k][0 if have.get(k) else 1] for k in PRIVACY_SAYS] + ([] if cmd.args else [usage]))
+            data, final = await self.req("PRV")
+            if not final.startswith("OK"):
+                await self.say(NOT_HERE if final.startswith("ERR UNKNOWN") else err_text(final))
+                return
+            have = parse_privacy(data)
+        await self.say([PRIVACY_SAYS[k][0 if have.get(k) else 1] for k in PRIVACY_SAYS if k in have]
+                       + ([] if cmd.args else [usage]))
 
     async def do_motd(self, cmd):
         data, final = await self.req("MOTD")

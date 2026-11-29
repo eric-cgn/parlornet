@@ -102,6 +102,7 @@ MIGRATE_COLUMNS = [
     ("players", "agreed_at", "REAL NOT NULL DEFAULT 0"),   # when the player agreed to the age and terms at sign-up
     ("players", "agreed_hash", "TEXT NOT NULL DEFAULT ''"),  # a short hash of the terms page's text then
     ("players", "muted", "INTEGER NOT NULL DEFAULT 0"),    # chat turned off by the operator (docs/accounts.md)
+    ("email_log", "inviter", "TEXT NOT NULL DEFAULT ''"),  # the player whose invitation a mail of kind invite was about
 ]
 
 
@@ -292,18 +293,21 @@ class Store:
             self.db.execute("DELETE FROM reports WHERE at < ?", (before,))
         return n
 
-    # ---- a player's own choices (PRV): privacy options kept per player, "on" or absent -----------
-    def choice(self, player, key):
-        """True when the player turned the option on."""
-        return bool(self.db.execute("SELECT 1 FROM choices WHERE player=? AND key=? AND value='on'",
-                                    (player.lower(), key)).fetchall())
+    # ---- a player's own choices (PRV): options kept per player, only when they differ from the default -----
+    def choice(self, player, key, default=False):
+        """True when the option is on for the player: what they chose, else default (what an account has
+        until its player chooses)."""
+        r = self.db.execute("SELECT value FROM choices WHERE player=? AND key=?", (player.lower(), key)).fetchone()
+        return default if r is None else r[0] == "on"
 
-    def set_choice(self, player, key, on):
-        if on:
-            self.db.execute("INSERT OR REPLACE INTO choices (player, key, value) VALUES (?,?,'on')",
-                            (player.lower(), key))
-        else:
+    def set_choice(self, player, key, on, default=False):
+        """Keep the player's choice. A choice that is the default is not kept, so an account that never chose
+        and one that chose the default are the same."""
+        if on == default:
             self.db.execute("DELETE FROM choices WHERE player=? AND key=?", (player.lower(), key))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO choices (player, key, value) VALUES (?,?,?)",
+                            (player.lower(), key, "on" if on else "off"))
 
     def choosers(self, key):
         """The players (as keys) who turned the option on."""
@@ -690,8 +694,17 @@ class Store:
             key = self._addr_key = bytes.fromhex(k)
         return hmac.new(key, (addr or "").strip().lower().encode("utf-8", "replace"), hashlib.sha256).hexdigest()
 
-    def email_count(self, since, addr=None, name=None, new=None, kind=None, source=None):
+    def email_count(self, since, addr=None, name=None, new=None, kind=None, source=None, inviter=None, skip=None):
+        """How many mails (and the time of the latest) the log holds from since on, of the kind, to the address,
+        about the name, asked from the client address source, about the inviter's invitation, and leaving out
+        the kinds in skip."""
         q, a = "SELECT COUNT(*), MAX(at) FROM email_log WHERE at >= ?", [since]
+        if skip:
+            q += " AND kind NOT IN (%s)" % ",".join("?" * len(skip))
+            a.extend(skip)
+        if inviter is not None:
+            q += " AND inviter=?"
+            a.append(inviter.lower())
         if isinstance(kind, (tuple, list)):
             q += " AND kind IN (%s)" % ",".join("?" * len(kind))
             a.extend(kind)
@@ -713,9 +726,10 @@ class Store:
         n, last = self.db.execute(q, a).fetchone()
         return n, last or 0
 
-    def email_sent(self, addr, name, new, kind="signup", source=""):
-        self.db.execute("INSERT INTO email_log (addr, name, at, new, kind, source) VALUES (?,?,?,?,?,?)",
-                        (self.addr_hash(addr), name.lower(), time.time(), int(new), kind, source or ""))
+    def email_sent(self, addr, name, new, kind="signup", source="", inviter=""):
+        self.db.execute("INSERT INTO email_log (addr, name, at, new, kind, source, inviter) VALUES (?,?,?,?,?,?,?)",
+                        (self.addr_hash(addr), name.lower(), time.time(), int(new), kind, source or "",
+                         inviter.lower()))
         self.db.execute("DELETE FROM email_log WHERE at < ?", (time.time() - 3 * 86400,))
 
     def recovery_done(self, name):

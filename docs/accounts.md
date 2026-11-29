@@ -283,11 +283,11 @@ An invitation to a player who is not online is kept like any other. It waits in 
 
 ## Privacy options
 
-Every player has two privacy options. Both are off until the player turns them on, and with both off the server behaves as it always has. The core decides what each one does, so every client gets the same result. A player changes them in one of three ways:
+Every player has two privacy options. Both are off until the player turns them on, and with both off the server behaves as it always has. The core decides what each one does, so every client gets the same result. A server that mails invitations adds a third option, `mail.invites`, which works the other way round: it is on until the player turns it off (Invitation mail, below). A player changes them in one of three ways:
 
 - On the web, the profile settings page (`/profile.htm`, linked from the lobby's Your account and from your own profile) has a checkbox for each, with a note under it.
-- On any console that runs the shared commands, including telnet, `/privacy` shows them, `/privacy invites known` or `/privacy invites anyone` changes the first, and `/privacy stats hidden` or `/privacy stats shown` changes the second (chat-commands.md).
-- Any other client sends the request `PRV` (protocol.md, Privacy options). ParlorNet Play's settings screen can offer the two checkboxes with `PRV` and `PRV SET invites.known on|off` and `PRV SET stats.hidden on|off`.
+- On any console that runs the shared commands, including telnet, `/privacy` shows them, `/privacy invites known` or `/privacy invites anyone` changes the first, and `/privacy stats hidden` or `/privacy stats shown` changes the second. `/privacy mail on` and `/privacy mail off` change the mail option (chat-commands.md).
+- Any other client sends the request `PRV` (protocol.md, Privacy options). ParlorNet Play's settings screen can offer the two checkboxes with `PRV` and `PRV SET invites.known on|off` and `PRV SET stats.hidden on|off`, and `PRV SET mail.invites on|off` for the mail option where `PRV` lists it.
 
 **`invites.known`: "Accept invitations only from players I have shared a table with."**
 
@@ -309,6 +309,56 @@ Every player has two privacy options. Both are off until the player turns them o
 
 **Where each applies.** `invites.known` applies to every `INV` from any client, since the web, telnet, Play, `/invite`, the chat consoles and the services with their own invitation commands all invite with `INV`. `stats.hidden` applies to `TOP`, `PFL` and `FEED`, and so to every leaderboard, profile and activity list. Each client's own words for a decline are the same ones it uses for a player who said no.
 
+## Invitation mail
+
+A server can email a player when someone invites them to a table. The setting `invites.mail` turns it on for the server, and it is off unless an operator turns it on, so a server never starts mailing its players unasked. When it is on, each player can turn it off for their own account.
+
+**Settings.** They go in the admin menus (Sign-in, Invitation mail, which is there while sign-up is by email), in the settings file, or in the environment as `PARLOR_` and the key in capitals with `_` for the dot, such as `PARLOR_INVITES_MAIL`. A value set in the admin menus wins over the settings file, and the settings file wins over the environment. Empty means the default.
+
+| Setting | Default | What it is |
+|---|---|---|
+| `invites.mail` | `off` | `on` to mail players who are invited to a table. |
+| `invites.mail_per_day` | 3 | The most invitation mails one player gets in 24 hours, from every inviter together. From 1 to 20. |
+| `invites.mail_total_per_day` | 30 | The most invitation mails the whole server sends in 24 hours. From 1 to 1000. |
+| `email.limit.total_per_day` | 100 | How many mails of every kind the relay allows in a day. Only invitation mail looks at it (Budget, below). Set it to what your relay allows. |
+
+**The player's option.** It is called `mail.invites` and is on or off. An account that never chose has it on, and that default is written in one place, `OPTION_DEFAULT` in `parlord/invitemail.py`. The server keeps a row only for an account that chose the other way, and deleting the account deletes the row. `PRV` lists the option, and `PRV SET mail.invites on|off` changes it, only while `invites.mail` is on. While the server does not mail invitations, no client shows the option. Each client sets it as it sets the privacy options: the web's profile settings page has the checkbox "Email me when someone invites me to a table", `/privacy mail on` and `/privacy mail off` change it at any console that runs the shared commands, and ParlorNet Play can add a toggle with `PRV` (docs/modern-client.md).
+
+**When a mail goes.** The core looks at each new invitation once, at the next sweep (the sweep runs every 10 seconds), and not inside the `INV` request, so `INV` stays as fast as it was. A mail goes only when all of these hold at that moment:
+
+- The invitation is real and stored. An invitation that `invite_refusal` turns down for the invited player, because they ignore the inviter or accept invitations only from known players, sends nothing. The inviter's chat must not be muted by the operator.
+- An invitation that was withdrawn, declined, expired or ended before the sweep sends nothing.
+- The invited account has an email address, is not pending or suspended, and is not a bot.
+- The invited player has not turned `mail.invites` off.
+- The invited player is not online, which means signed in and active as Who is online says. A player who is online sees the invitation live.
+- No cap below stops it.
+
+A renewal of an invitation (`INV` again) is a new invitation, and the caps still apply to it. The invitations a server held when it started are not looked at, and neither are the ones made while `invites.mail` was off.
+
+**Caps.** They exist so that nobody can use the server to flood an address. Each mail is counted in the mail log (below), so a restart does not reset them.
+
+- A player gets at most `invites.mail_per_day` invitation mails in 24 hours, and at most one about the same inviter in 24 hours.
+- The server sends at most `invites.mail_total_per_day` invitation mails in 24 hours.
+- The mail never goes to an address on the server's blocked list, and none goes while the operator has paused sending.
+
+**Budget.** Invitation mail counts in the server's mail log under its own kind, `invite`, and it uses none of the sign-up, recovery or alert budgets. The sign-up and recovery caps count mail by kind, so they never counted it. The per-address caps for sign-up mail count every kind, and they now leave invitation mail out, so an invitation cannot hold up the owner's own sign-up mail. The relay's limit is shared by every kind, and the operator names it in `email.limit.total_per_day`. Invitation mail may use only 60% of it: once the mail of all kinds in the last 24 hours reaches 60 mails of a budget of 100, no invitation mail goes until the count falls. Sign-up and password mail go on up to their own caps, so invitation mail is the first to stop when the day's mail runs low. Clearing the budgets in the admin menus (Status) starts the server-wide counts over for these checks too.
+
+**At a cap.** The invitation still works. The invited player sees it when they sign in, and the inviter sees the normal answer to `INV`. Only the mail does not go, and nobody is told. The server's log gets a line that says which cap held it back, without a name or an address.
+
+**The mail.** It is one fixed text in the core (`MailOut.invite_text` in `parlord/auth.py`), and nobody can add words of their own to it. The subject is `ParlorNet: NAME invited you to play GAME`. The body says that NAME invited you to a game of GAME on the ParlorNet server SERVER, where to sign in, that the invitation stays open for up to an hour, and how to turn these mails off. NAME is the inviter's name, which has only letters, digits, `-` and `_`, and at most 12 characters. The address is the server's web address from `web.public_url` when that is set, as the sign-in mail has it, and otherwise the server's name with the web port. It holds no table chat, no note and no free text from the inviter, and it has no password or key. One recipient, in plain text. With the address `https://games.example.org/`, it reads:
+
+```
+Subject: ParlorNet: ann invited you to play Reversi
+
+ann invited you to a game of Reversi on the ParlorNet server games.example.org.
+
+To answer the invitation, sign in at https://games.example.org/. It stays open for up to an hour.
+
+To stop these mails, open the profile settings page at https://games.example.org/profile.htm and clear the box about email, or type /privacy mail off at a console.
+```
+
+A server with no web address says "sign in to the server" and "on the profile settings page of the server's web site" instead.
+
 ## Account management interface
 
 `parlord/accounts.py`, class `Accounts`: the only code that decides who a connection is. The core calls `greeting`, `begin` (HELO, USER, REG), `answer` (AUT), `resume` (SES), `current` (every request), `sign_out` (OUT), `change` (PWD), `key_issue`, `key_list` and `key_forget` (KEY); the admin calls `suspend`, `reset`, `delete`; `sweep` drops expired sessions, deletes pending accounts past their 24 hours and forgets temporary passwords past theirs. It keeps players and sessions in parlord's SQLite database.
@@ -318,7 +368,7 @@ Every player has two privacy options. Both are off until the player turns them o
 Blue-screen menus over telnet, in the manner of dialog and whiptail (a blue screen, gray dialog boxes with shadows, highlighted buttons; arrow keys, Tab, Enter and Esc), served by their own operator extension (`adapters/admin.py`) on the admin port, **6510**. They are 80x24, in the pc (CP437), utf8 and ASCII character sets with ANSI color. The menus are:
 
 - **Server**: chat (what players may say: open, preset or off; Chat modes in docs/chat-commands.md), name (in the greeting and in the mail the server sends), message of the day (a small text editor; its placeholders, such as `{contribute}` for the contribute address, are filled in as deploy/README.md, A site of your own, describes), the contribute address (`site.contribute_url`, below), the docs address (`site.docs_url`: the docs site the web pages link to, for Docs and each protocol's key; the setting, else `PARLOR_DOCS_URL`, else http://docs.parlornet.org/; empty: the web links no docs, and the old documentation addresses answer Not found), default time per turn, and the names the web answers to (`web.hosts`; a redirect for any other Host goes to the first; empty: any; read when the container starts). It also sets the idle time after which a player no longer counts as online (`presence.idle`, described under "Who is online" above), and the most players signed in at once (`players.online_max`, below). While the site has no terms and privacy page, the Server and Status screens show the notice "No terms or privacy page is set up. This server keeps sign-up emails, the addresses of recent connections and, for dial-in, call details." It is only a notice, and it goes away once `pages/terms.htm` is loaded. The core's `Server.terms_page_missing()` says whether the page is missing.
-- **Sign-in**: the sign-in method (`none`, `password`) and the sign-up method (`none`, `password`, `email`), each explained, the label, and Age and terms, a list of 0 (no age rule), 13, 16 and 18 for `signup.min_age` (The agreement step); for sign-up `email`, the SMTP relay (host, port, user, a password typed hidden and never shown, From), the caps below with their counters, the sign-up limits (below), pause and resume sending, and a test email to an address the operator types.
+- **Sign-in**: the sign-in method (`none`, `password`) and the sign-up method (`none`, `password`, `email`), each explained, the label, and Age and terms, a list of 0 (no age rule), 13, 16 and 18 for `signup.min_age` (The agreement step); for sign-up `email`, the SMTP relay (host, port, user, a password typed hidden and never shown, From), the caps below with their counters, the sign-up limits (below), the Invitation mail screen (Invitation mail, above), pause and resume sending, and a test email to an address the operator types.
 - **Games**: which installed games and rulesets are offered (Offered: `GAM` lists only those and `NEW` refuses the others; running tables play on), and the limits on tables and games (below).
 - **Adapters**: which server extensions the container starts (web 6500, telnet 6502, IOS 6503, FIBS 6505, Outland 6506, DOoM 6507, GameMaster 6508, admin 6510, NetSprocket 6512, Play 6513, batnav 6514, Awale 6515, Networdz 6516, NetLuff 6517, ICDS 6518, Worthy Opponent 6519, RSCARDS 6520, dial-in 6521, and the bot, which has no port); a change takes effect when the container restarts.
 - **Accounts**: search by name or address; suspend (ends every session) and unsuspend; mute and unmute (the player's chat is refused, below); reset (`password`: a temporary password shown to the operator to give the player, who signs in with it within 24 hours and chooses a new password, while the old password stops working at once; any method: the lockout is cleared, every session ends and every sign-in key is forgotten); delete (every session ends, and the player's profile, its counts, their recorded turns, their score, the programs and machines kept with their moves, and what the tables were told they played with are deleted too). All of these go through the accounts component.
@@ -442,6 +492,7 @@ Mute and Suspend mark the report as acted on. Mute and Unmute are also in the Ac
 | sign-up, whole server | 3 a minute, 20 an hour, 60 a day; 30 a day to addresses never verified before |
 | recovery asked by strangers, whole server | 3 a minute, 20 an hour, 60 a day: a budget of its own, so a flood of sign-ups cannot use it up |
 | owners' own recovery, whole server | 20 an hour, 60 a day: asked from an address the player signed in from, or finished by signing in with the mailed password; strangers' requests never count here |
+| invitation mail | its own caps and a share of the relay's daily budget (`email.limit.total_per_day`, 100 by default); see Invitation mail. It is left out of the per-address counts above |
 
 The cap for new addresses bounds how many bounces a flood of made-up addresses can cause, while returning players keep signing in. Set the server-wide caps (sign-up and recovery together) under your relay's own limits. Separately, one client address may start at most 20 sign-ups in 10 minutes (any sign-up method).
 
@@ -451,7 +502,7 @@ The cap for new addresses bounds how many bounces a flood of made-up addresses c
 
 **Never send again** to an address in parlord's `email_blocked` table. It is filled by permanent failures at submission (SMTP 5xx for that recipient) and from a plain file named by the setting `email.blocked_file` (one address a line, `#` for comments), read when it changes. The public release only reads the file; filling it from a provider's bounce and complaint list is the operator's own, separate service. Bounces are counted by who asked for the mail: the client address that asked for the latest mail to a blocked address, or the address itself when that is not known. One client address whose sign-ups bounce is refused sign-up mail for the day (above). If bounces come from more than 3 such requesters in 24 hours, parlord holds sign-up mail until the operator resumes sending in the admin menus; recovery mail to addresses on file is never held.
 
-**Message content** is fixed. A sign-up's mail gives the server name, the account's name and its temporary password, where to sign in (the web and telnet addresses the server speaks at the time, under its name), that the password works for 24 hours and that the first sign-in asks for a password of the player's own, and ends: "Nothing is kept until you sign in with this password. If you did not sign up for an account, you can ignore this message and it will expire shortly." A forgotten password's mail gives the same, says the old password keeps working until then, and that nothing changes if the reader did not ask. Of what the requester typed, a message holds only the name (at most 12 letters, digits, `-` and `_`) and the address it goes to, so the sign-up form cannot be used to send someone a message. One recipient per message, in plain text. The notice that an admin deleted an account (Admin panel, Accounts) is fixed in the same way. It gives the account's name, the server's name and the terms page's address, and nothing else.
+**Message content** is fixed. A sign-up's mail gives the server name, the account's name and its temporary password, where to sign in (the web and telnet addresses the server speaks at the time, under its name), that the password works for 24 hours and that the first sign-in asks for a password of the player's own, and ends: "Nothing is kept until you sign in with this password. If you did not sign up for an account, you can ignore this message and it will expire shortly." A forgotten password's mail gives the same, says the old password keeps working until then, and that nothing changes if the reader did not ask. Of what the requester typed, a message holds only the name (at most 12 letters, digits, `-` and `_`) and the address it goes to, so the sign-up form cannot be used to send someone a message. One recipient per message, in plain text. The notice that an admin deleted an account (Admin panel, Accounts) is fixed in the same way. It gives the account's name, the server's name and the terms page's address, and nothing else. The invitation mail (Invitation mail, above) is fixed too, and it holds the inviter's name, the game, the server's name and the web address.
 
 ## What this server records
 
@@ -461,7 +512,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 
 - An account is a name, a password hash (scrypt, with its salt), when it was made and last seen, whether it is suspended, a count of wrong answers with the time its lock ends, and, when the server asked the agreement question at sign-up, when the player agreed and a short hash of the terms page's text then. Names are kept in the clear. The account stays until a player or an operator deletes it. Deleting it removes its sessions, sign-in keys, saved settings, privacy options, the record of players it has met, profile, scores, played turns and time used.
 - With sign-up by email, the account also holds the player's email address, in the clear, for as long as the account exists. An account that nobody signs into within 24 hours of its sign-up mail is deleted, and its address with it. With sign-up by password or by name alone, no address is asked for or kept.
-- Each mail the server sends adds a line to the mail log with a keyed hash of the address, the account name, the time, the kind of mail and the client address that asked for it. The log keeps a line for 3 days. A mail that tells a player an admin deleted the account is one of them, with the kind `deleted`. The server does not keep the address itself after the deletion. A hash cannot be turned back into an address, but a copy of the database can test an address it is given.
+- Each mail the server sends adds a line to the mail log with a keyed hash of the address, the account name, the time, the kind of mail and the client address that asked for it. The log keeps a line for 3 days. A mail that tells a player an admin deleted the account is one of them, with the kind `deleted`. An invitation mail has the kind `invite`, and its line also holds the name of the player who invited, because the server allows one such mail a day for each pair. That name goes into a mail to someone else, and it is kept like the other names in the log, for 3 days. The server does not keep the address itself after the deletion. A hash cannot be turned back into an address, but a copy of the database can test an address it is given.
 - An address that the mail relay refuses is kept as a keyed hash with the reason and the time. That list has no end date.
 - The sign-up cooldown keeps a keyed hash of each address that got a sign-up mail, for 7 days (`signup.address_cooldown`).
 
@@ -475,7 +526,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 
 - A table holds its game state and its events, which include the lines players say at the table. An open table nobody touches goes after 24 hours (`games.open_hours`) and a finished table 24 hours after it ends. A table's notes, invitations and data go with it.
 - Every turn played at any table adds a row with the table, the time, the game, the player's name, the program and machine the player said they used, and the turn in words. The server keeps the latest 5000 turns. The profile counts of games, programs and machines go on after a turn is forgotten.
-- Scores (points, wins, draws, losses and resignations, and the points each game gave) stay until the operator resets the scores or deletes the account. A player's profile holds the preferred machine the player typed. Each server extension may keep a few small settings with the account, such as colors, which go when the account does.
+- Scores (points, wins, draws, losses and resignations, and the points each game gave) stay until the operator resets the scores or deletes the account. A player's profile holds the preferred machine the player typed. The option `mail.invites` is kept only when the player chose the opposite of what a new account has, and the choice goes when the account does. Each server extension may keep a few small settings with the account, such as colors, which go when the account does.
 - A player's two privacy options (Privacy options, above) are kept with the account when the player turns one on, and go with it. A player who hides their statistics still has their score, games and turns recorded as before, and the option decides who is shown them.
 - Each account keeps the names of up to 200 players it has shared a table with, and when they last did, so that a player who asks for it can accept invitations only from players they have met. A pair of players is in both records. Deleting an account deletes its record and removes its name from every other record.
 
@@ -502,6 +553,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 **What depends on your configuration.**
 
 - The mail transport decides where mails go. With `smtp`, your relay receives each mail with its address and keeps whatever its own policy says. With `log`, which is the default when no relay is set, the server writes each mail's address and subject to its log.
+- `invites.mail` decides whether the server mails players about invitations. When it is on, the name of the player who invited goes in a mail to the invited player, with the game and the server's name. Nothing the inviter typed goes in it. Your relay sees it as it sees any mail.
 - The sign-up and sign-in methods decide what an account holds. Under `none` an account is a name and nothing more. Under `email` it holds an address.
 - Play's notifications, when a player turns them on, make the Play extension keep the push service's address and the browser's two public keys in `push.db` in its data directory, with the account's name, until the player turns the notifications off or the account is deleted.
 - The log of the container (`docker logs`) holds lines the programs print. They include wrong admin passwords with the client address, the names of the server extensions, counts of failed resumes, and, for the IOS and FIBS extensions, each command that a signed-in player types, though not what players say to each other. The host decides how long Docker keeps that log.
