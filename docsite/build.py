@@ -124,6 +124,8 @@ DOC_GROUPS = [
         ("/docs/games-howto.html", "Adding a game", "explains how to write a game's plugin and its web and "
          "telnet module."),
         ("/docs/plugins.html", "Game plugins", "describes the plugin interface."),
+        ("/docs/alerts.html", "Admin alerts", "explains the mail an operator gets when something needs a look, the "
+         "daily summary and the settings for both."),
         ("/docs/security-design.html", "Security design", "covers identity, sign-in, sessions and the extension "
          "channel."),
         ("/docs/auth-federation.html", "Auth and federation", "covers deployment and federation."),
