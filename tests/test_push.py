@@ -202,23 +202,6 @@ class Helpers(unittest.TestCase):
         p = json.loads(PP.payload("join", "7", "Grid Words", "bob", "with Lynx 2.8.9"))
         self.assertEqual(p["v"], "with Lynx 2.8.9", "a join: what the one who sat down plays with")
 
-    def test_the_join_notification_says_with_what(self):
-        """sw.js: a join's body starts with what the player plays with, when the message carries it. With Node."""
-        import shutil
-        import subprocess
-        if not shutil.which("node"):
-            self.skipTest("Node is not installed")
-        js = ("const vm = require('vm'), fs = require('fs'), ctx = {self: {addEventListener() {}}};\n"
-              "vm.runInNewContext(fs.readFileSync(%s, 'utf8'), ctx);\n"
-              "console.log(JSON.stringify([ctx.text({k: 'join', t: '12', g: 'Reversi', w: 'bob', v: 'with Lynx 2.8.9'}),"
-              " ctx.text({k: 'join', t: '12', g: 'Reversi', w: 'bob'})]));"
-              % json.dumps(os.path.join(ROOT, "adapters", "play", "sw.js")))
-        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [
-            {"title": "bob sat down at your Reversi table", "body": "With Lynx 2.8.9. Table 12."},
-            {"title": "bob sat down at your Reversi table", "body": "Table 12."}])
-
     def test_nfx_belongs_to_the_notice_before_it(self):
         lines = ["NFY 3 join 7 ann Tok12345 bob reversi/1", "NFX CLIENT with GameMaster 1.0.0 on a Macintosh Plus",
                  "NFY 4 join 8 ann Tok12345 cy reversi/1", "NFX SOMETHING new", "NFY 5 turn 7 ann - bob reversi/1"]
@@ -416,7 +399,7 @@ class EndToEnd(unittest.TestCase):
         key = re.search(r'<meta name="pn-push" content="([A-Za-z0-9_-]*)">', body.decode()).group(1)
         self.assertEqual(len(u(key)), 65)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.data, "vapid.key")).st_mode), 0o600)
-        for f in ("sw.js", "manifest.webmanifest", "notifications.html", "icon-180.png", "icon-192.png"):
+        for f in ("sw.js", "manifest.webmanifest", "icon-180.png", "icon-192.png"):
             self.assertEqual(self.http("GET", "/play/" + f)[0].status, 200, f)
 
     def test_refusals(self):

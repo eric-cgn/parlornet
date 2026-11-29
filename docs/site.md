@@ -32,11 +32,11 @@ Both are HTML 3.2 for any browser with tables, forms and image maps, back to Mac
 
 ### ParlorNet Play (`/play/`)
 
-The modern client (docs/modern-client.md) is a site of its own, served by the Play extension (`adapters/playserver.py`) on port 6513, usually behind a reverse proxy at `https://` the parlor's name `/play/`. It is not bound by these pages' rules: it is HTML5 with CSS and scripts, for today's browsers. On the web extension, `/play` and everything under it answer with a 301 to `play.public_url` when that is set; otherwise with a short page linking to the Play extension's port while it runs, or a 404 saying Play is not offered here. The welcome page's Any new computer links to it only while it runs.
+The modern client (docs/modern-client.md) is a site of its own, served by the Play extension (`adapters/playserver.py`) on port 6513, usually behind a reverse proxy at `https://` the parlor's name `/play/`. It is not bound by these pages' rules: it is a program in WebAssembly that draws with WebGL, for today's browsers. On the web extension, `/play` and everything under it answer with a 301 to `play.public_url` when that is set; otherwise with a short page linking to the Play extension's port while it runs, or a 404 saying Play is not offered here. The welcome page's Any new computer links to it only while it runs.
 
 | Address | What it is |
 |---|---|
-| `/play/` | The app: `index.html`, `play.css`, `net.js`, `gfx.js`, `app.js`, `game-<type>.js`, the service worker `sw.js`, `manifest.webmanifest`, `notifications.html` and the icons, from `adapters/play/`, as they are (`index.html` gets the classic pages' full address). `/play` and `/` redirect here. They are sent with a Content-Security-Policy that allows only this site's own files and its WebSocket. |
+| `/play/` | The app: `index.html`, `play.js`, `play.wasm`, `play.css`, the service worker `sw.js`, `manifest.webmanifest` and the icons, a pinned release of eric-cgn/parlornet-opengl (`adapters/play.json`), as they are (`index.html` gets the classic pages' full address). `/play` and `/` redirect here. They are sent with a Content-Security-Policy that allows only this site's own files, the program's WebAssembly and its WebSocket. |
 | `/play/ws` | The WebSocket that carries PARLORNET/1 (docs/protocol.md, WebSocket). |
 | `/play/session` | POST: `h=` the one-time handle a sign-in over the WebSocket gave sets Play's own session cookie (`pnplay`, `Path=/play/`), and the handle `KEY NEW` gave sets its Stay signed in cookie (`pnplaykey`); `out=1` clears both. The HTML pages' cookies (`pn`, `pnkey`) are separate. |
 | `/play/palette.json` | The Grid Words presets and what the client draws them with (adapters/palette.py). |

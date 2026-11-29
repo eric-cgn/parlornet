@@ -1,6 +1,6 @@
 # ParlorNet Play notifications
 
-ParlorNet Play ([modern-client.md](modern-client.md)) can tell a player when it's their turn, when a game they are playing ends, and when someone sits down at a table of theirs that is waiting for players, even when Play isn't open. They are push notifications, sent through the browser's own push service. A player turns them on separately on each phone, tablet or computer, and chooses in Settings which of the three they want; that choice applies to all their devices. Play has the same instructions on its own page, linked from its Settings.
+ParlorNet Play ([modern-client.md](modern-client.md)) can tell a player when it's their turn, when a game they are playing ends, and when someone sits down at a table of theirs that is waiting for players, even when Play isn't open. They are push notifications, sent through the browser's own push service. A player turns them on separately on each phone, tablet or computer, and chooses in Settings which of the three they want; that choice applies to all their devices. Play shows the same instructions in a window from its Settings.
 
 Notifications are offered only when the parlor is reached over https and its operator has set a contact address (For operators, below). Without them, Play's Settings has no Notifications section.
 
