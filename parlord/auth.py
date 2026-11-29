@@ -695,8 +695,8 @@ class MailOut:
     def deleted_text(self, name, terms_url=""):
         """(subject, body) of the deleted-account notice. The body holds only the account's name, the
         server's name and the terms page's address: no password, key or other private data."""
-        lines = ["The account %s on the ParlorNet server %s was deleted. Its games and profile were deleted "
-                 "as well." % (name, self.issuer), "",
+        lines = ["The account %s on the ParlorNet server %s was deleted. Its profile, scores and game record "
+                 "were deleted as well." % (name, self.issuer), "",
                  "If you did not expect this, contact the operator of the server."]
         if terms_url:
             lines.append("The terms and privacy page of the server is at %s." % terms_url)
