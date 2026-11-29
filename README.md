@@ -52,6 +52,17 @@ telnet 127.0.0.1 6510
 
 The admin menus ask for the setup password and then for a permanent admin password. After that you can set the server's name, the welcome message, the sign-in method, email, the games, the server extensions, the accounts and the tables. Until you set an admin password, every start prints a new setup password in the log. From another machine, open an SSH tunnel with `ssh -L 6510:127.0.0.1:6510 you@host` and then run the same telnet command. Port 6510 is the admin port. It always asks for the admin password, and it is published only on the host's loopback address.
 
+### Setting up your site
+
+After the install, give the server its own words and pages. Each item is a file in the site directory, `/srv/parlornet-site` with `setup.sh`, and none is required. [A site of your own](deploy/README.md#a-site-of-your-own) has the formats.
+
+- `motd.txt` is the message of the day. Without it, players see the image's message until you save one in the admin menus.
+- `welcome.htm` is the insert after the message of the day on the welcome page. Without it, the page shows only the message.
+- `pages/NAME.htm` is an extra page at `/NAME.htm`. Without such files, the site has no extra pages.
+- `pages/terms.htm` is your terms of use and privacy statement. ParlorNet ships no text for it. Without it, the admin menus show a notice, and the sign-up forms and the footer carry no link to it. [What this server records](docs/accounts.md#what-this-server-records) lists the facts to start from.
+- `rules/GAME/ID.json` is an extra ruleset for a game. Without such files, players get only the standard rules.
+- The placeholders, such as `{name}` and `{port:TELNET}`, put the server's name and ports into these files. Without them, you type those in yourself.
+
 ### Updating
 
 To move to a newer release, run its install script the same way. It keeps `/opt/parlornet/.env`, the settings file and the data, and it replaces the other files and restarts the parlor.

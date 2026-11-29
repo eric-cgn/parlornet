@@ -59,8 +59,9 @@
 #                     of every key in /srv/parlornet-keys. Copy those files to the other host.
 #   PARLOR_SITE_DIR   a directory on the host with the site's own files, such as /srv/parlornet-site, mounted
 #                     read-only at /run/parlornet/site. motd.txt there is the message of the day, welcome.htm
-#                     goes on the welcome page, and pages/NAME.htm are pages of their own (deploy/README.md,
-#                     "A site of your own"). Without it the container uses the image's own message of the day.
+#                     goes on the welcome page, pages/NAME.htm are pages of their own and pages/terms.htm is the
+#                     terms and privacy page (deploy/README.md, "A site of your own").
+#                     Without it the container uses the image's own message of the day.
 set -eu
 IMAGE=${1:?usage: install.sh IMAGE}
 SITE=

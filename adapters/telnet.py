@@ -3408,6 +3408,7 @@ class MotdCache:
 
     def __init__(self):
         self.lines, self.at, self.lock = [], 0.0, asyncio.Lock()
+        self.terms = ""         # the site's terms and privacy page, as of the last fetch ("" without one)
 
     async def get(self, args):
         async with self.lock:
@@ -3417,6 +3418,7 @@ class MotdCache:
                     core = await CoreClient.connect(args.core_host, args.core_port)
                     try:
                         self.lines = await core.motd()
+                        self.terms = await core.terms()
                     finally:
                         core.close()
                 except (OSError, asyncio.TimeoutError, CoreError):
@@ -3468,6 +3470,8 @@ async def sign_in(io, args, ticket=None, core=None):
             new = name.lower() == NEW_WORD
             if new:
                 say(io, "A new account. %s" % NEW_NAME_RULE)
+                if MOTD.terms:
+                    say(io, "By creating an account you agree to the terms and privacy statement at %s." % MOTD.terms)
                 name = await line("Name you want (or press Enter to stop): ")
                 if name is None:
                     return None

@@ -410,6 +410,11 @@ class CoreClient:
         data, final = await self.req("MOTD")
         return [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
 
+    async def terms(self):
+        """The address of the site's terms and privacy page (PRL's TRM line), or "" when the server has none."""
+        data, final = await self.req("PRL")
+        return terms_of(data) if final.startswith("OK") else ""
+
     async def aut(self, field, value):
         data, final = await self.req("AUT %s %s" % (field, value))
         return self._signed(self.name, final, data)
@@ -592,6 +597,11 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
             ask = again
         except CoreError as e:
             return no_wait(str(e))
+
+
+def terms_of(prl_lines):
+    """PRL's lines -> the address of the site's terms and privacy page (its TRM line), or ""."""
+    return next((l[4:].strip() for l in prl_lines if l.startswith("TRM ")), "")
 
 
 class Where:

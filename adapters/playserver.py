@@ -11,6 +11,8 @@ It answers under /play/ only:
 - index.html names the classic pages (the web extension's) by their full address, http://<this host>:<the
   port the web extension declared>/, since they are another site now; while the web extension does not run
   (it is not in the core's PRL), the page has none and hides its links to them;
+- while the site has a terms and privacy page, index.html also has the meta tag pn-terms, with that page's
+  address (the core's PRL names it in a TRM line), for the sign-in and Settings screens to link to;
 - POST /play/push, the page's requests about push notifications (adapters/playpush.py,
   docs/play-notifications.md): this browser's subscription on or off, and which notices the player wants;
   index.html carries the extension's VAPID public key in its meta tag pn-push while push is on;
@@ -53,7 +55,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from parlord.accounts import proxy_list, trusted_proxy
 
-from .common import CoreClient, CoreError, addr_key, forwarded_client, keepalive, peer_addr
+from .common import CoreClient, CoreError, addr_key, forwarded_client, keepalive, peer_addr, terms_of
 from . import declare
 from . import palette as PAL
 from . import playpush
@@ -92,6 +94,7 @@ PRL_SECS = 30               # the core's list of protocols (PRL), for the web ex
 WEB_KEY = "HTTP"            # the web extension's protocol key (web.PROTOCOL)
 CLASSIC_META = '<meta name="pn-classic" content="">'      # in index.html: the classic pages' address goes here
 PUSH_META = '<meta name="pn-push" content="">'            # ... and the VAPID public key, while push is on
+TERMS_META = '<meta name="pn-terms" content="%s">'       # added after CLASSIC_META while the site has a terms page
 CLASSIC_LINKS = ("welcome.htm",)                         # index.html's links to them (href="/welcome.htm")
 REASONS = {101: "Switching Protocols", 200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden",
            404: "Not Found", 405: "Method Not Allowed", 426: "Upgrade Required", 503: "Service Unavailable"}
@@ -180,6 +183,7 @@ class Play:
         self.good = {}              # SHA-256 of a session id that resumed here -> when it last did
         self.bridge = wsbridge.Bridge(self)
         self.web_port, self.prl_when = None, 0.0     # the web extension's port, from PRL; when it was asked
+        self.terms_url = ""         # the terms and privacy page's address, from PRL ("" without one)
         self.push = playpush.Push(self, data_dir, push_contact, push_hosts)
 
     # ---- what the bridge asks of its server -------------------------------------------------------
@@ -289,6 +293,7 @@ class Play:
                     rows = [l.split(" ", 3) for l in data]
                     self.web_port = next((int(f[2]) for f in rows if len(f) > 2 and f[0] == "PRO" and f[1] == WEB_KEY
                                           and f[2].isdigit()), None)
+                    self.terms_url = terms_of(data)
             except (OSError, asyncio.TimeoutError, CoreError):
                 pass
         host = urlsplit(self.url).netloc if self.url else req["headers"].get("host", "").strip().lower()
@@ -300,7 +305,8 @@ class Play:
     async def index(self, req, data):
         """index.html with the classic pages' address in its meta tag and its links."""
         base = await self.classic(req)
-        text = data.decode("utf-8").replace(CLASSIC_META, '<meta name="pn-classic" content="%s">' % base)
+        text = data.decode("utf-8").replace(CLASSIC_META, '<meta name="pn-classic" content="%s">' % base
+                                            + (("\n" + TERMS_META % self.terms_url) if self.terms_url else ""))
         text = text.replace(PUSH_META, '<meta name="pn-push" content="%s">' % self.push.public)
         if base:
             for page in CLASSIC_LINKS:

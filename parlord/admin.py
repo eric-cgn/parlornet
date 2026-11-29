@@ -442,7 +442,7 @@ class Admin:
             s[k] = "set" if s.get(k) else ""
         games = [{"key": k, "name": p.info["name"], "rules": list(p.info["rules"])}
                  for k, p in self.srv.plugins.items()]
-        return {"ok": True, "settings": s, "games": games,
+        return {"ok": True, "settings": s, "games": games, "terms_missing": self.srv.terms_page_missing(),
                 "effective": {"server.name": self.srv.name,
                               "server.motd": self.srv.motd(),
                               "site.contribute_url": self.srv.contribute_url(),
@@ -556,7 +556,8 @@ class Admin:
                 "admin_connections": srv.admin_conns, "players": len(srv.players),
                 "online": sum(1 for p in srv.players.values() if p.conns > 0), "tables": tables,
                 "auth": srv.auth.name, "games": sorted(srv.offered()), "email": self.email_counts(),
-                "budgets": self.budgets(), "signups": srv.accounts.signups.status()}
+                "budgets": self.budgets(), "signups": srv.accounts.signups.status(),
+                "terms_missing": srv.terms_page_missing()}
 
     # ---- the admin alerts (docs/alerts.md) ---------------------------------------------------------------------
     def op_alerts(self, conn, req):
