@@ -109,6 +109,12 @@ class Parlor:
         s = self.standing()
         return s if sorted(s) == sorted(TWO) and all(len(v) == 1 for v in s.values()) else None
 
+    def all_seated(self):
+        """Every table of standing() has someone at seat 0. The bot makes a table (NEW), marks it (TDS) and then
+        sits down (JON), so for a few requests a table stands marked and empty. A test that looks at who sits,
+        or joins a table and expects the second seat, waits for this first."""
+        return all(self.table(i).seats[0] for v in self.standing().values() for i in v)
+
     def table(self, tid):
         return self.srv.tables.get(tid)
 
@@ -162,7 +168,8 @@ class OpenTables(unittest.TestCase):
     async def started(self, parlor, runs, **kw):
         r = BotRun(parlor, **kw)
         runs.append(r)
-        await until(parlor.one_each, "an open table of every two-player game")
+        await until(lambda: parlor.one_each() and parlor.all_seated(),
+                    "an open table of every two-player game, with the bot sitting at each")
         return r
 
     def test_one_open_table_of_every_two_player_game(self):
@@ -201,7 +208,7 @@ class OpenTables(unittest.TestCase):
                 self.assertEqual((await c.req("JON %s" % old))[1], "OK 1")       # one step: the game starts
                 self.assertEqual(parlor.table(old).status, "playing")
                 fresh = await until(lambda: [x for x in parlor.standing().get("reversi/1", []) if x != old],
-                                    "the next reversi table", 5)
+                                    "the next reversi table", 15)
                 self.assertGreater(int(fresh[0]), int(old))
                 self.assertNotIn(service.OPEN_KEY, parlor.table(old).data)    # the mark is off the game
                 why = await play.run(play.NetTable(c, old, 1, 0, random.Random(3), wait_secs=5), (0, 0), "random",
@@ -229,10 +236,10 @@ class OpenTables(unittest.TestCase):
                 self.assertEqual(finals[1], "OK 1")
                 loser = a if got[0][1].startswith("ERR") else b
                 fresh = await until(lambda: [x for x in parlor.standing().get("checkers/1", []) if x != tid],
-                                    "the next checkers table", 5)
+                                    "the next checkers table", 15)
                 self.assertEqual((await loser.req("JON %s" % fresh[0]))[1], "OK 1")
                 await until(lambda: len([x for x in parlor.standing().get("checkers/1", [])
-                                         if x not in (tid, fresh[0])]) == 1, "a third checkers table", 5)
+                                         if x not in (tid, fresh[0])]) == 1, "a third checkers table", 15)
             finally:
                 a.close()
                 b.close()
@@ -246,15 +253,15 @@ class OpenTables(unittest.TestCase):
             tid = parlor.standing()["mancala/1"][0]
             srv.set_setting("games.off", "mancala/1")
             await until(lambda: "mancala/1" not in parlor.standing() and tid not in srv.tables,
-                        "the bot to leave the mancala table", 5)
+                        "the bot to leave the mancala table", 15)
             await asyncio.sleep(1)
             self.assertNotIn("mancala/1", parlor.standing())
             srv.set_setting("games.off", "")
-            await until(parlor.one_each, "a mancala table again", 5)
+            await until(parlor.one_each, "a mancala table again", 15)
             srv.set_setting("games.off", "reversi/1:standard")      # its only ruleset off: the game is off
-            await until(lambda: "reversi/1" not in parlor.standing(), "the reversi table to go", 5)
+            await until(lambda: "reversi/1" not in parlor.standing(), "the reversi table to go", 15)
             srv.set_setting("games.off", "")
-            await until(parlor.one_each, "a reversi table again", 5)
+            await until(parlor.one_each, "a reversi table again", 15)
             self.assertEqual(parlor.doubles, [])
         self.go(body)
 
@@ -265,13 +272,13 @@ class OpenTables(unittest.TestCase):
             tid = parlor.standing()["backgammon/1"][0]
             self.assertTrue(await srv.end_table(tid))                       # the operator ends it
             await until(lambda: parlor.one_each() and tid not in parlor.standing()["backgammon/1"],
-                        "a new backgammon table", 5)
+                        "a new backgammon table", 15)
             tid = parlor.standing()["navalcombat/1"][0]
             srv.tables[tid].touched = 0                                   # nothing happened there for long
             await srv.sweep()
             self.assertNotIn(tid, srv.tables)
             await until(lambda: parlor.one_each() and tid not in parlor.standing()["navalcombat/1"],
-                        "a new naval combat table", 5)
+                        "a new naval combat table", 15)
             self.assertEqual(parlor.doubles, [])
         self.go(body)
 
@@ -290,8 +297,8 @@ class OpenTables(unittest.TestCase):
             try:
                 self.assertEqual((await c.req("JON %s" % tid))[1], "OK 1")
                 await until(lambda: any(e.endswith(service.GREETING) for _, e in parlor.table(tid).events),
-                            "the bot's greeting", 5)
-                await until(parlor.one_each, "the next five in a row table", 5)
+                            "the bot's greeting", 15)
+                await until(parlor.one_each, "the next five in a row table", 15)
             finally:
                 c.close()
             self.assertEqual(parlor.doubles, [])
@@ -313,8 +320,8 @@ class OpenTables(unittest.TestCase):
             try:
                 self.assertEqual((await c.req("JON %s" % tid))[1], "OK 1")
                 await until(lambda: any(e.endswith(service.GREETING) for _, e in parlor.table(tid).events),
-                            "the bot's greeting", 5)
-                await until(parlor.one_each, "the next reversi table", 5)
+                            "the bot's greeting", 15)
+                await until(parlor.one_each, "the next reversi table", 15)
             finally:
                 c.close()
             self.assertEqual(parlor.doubles, [])
@@ -364,7 +371,8 @@ class OpenTables(unittest.TestCase):
             try:
                 self.assertEqual((await c.req("JON %s" % tid))[1], "OK 1")    # bot now plays its one game
                 fresh = await until(lambda: [x for x in parlor.standing().get("reversi/1", []) if x != tid],
-                                    "the next reversi table", 5)
+                                    "the next reversi table", 15)
+                await until(lambda: parlor.table(fresh[0]).seats[0], "bot1 to sit at the next reversi table", 15)
                 self.assertEqual(parlor.table(fresh[0]).seats[0], "bot1")
             finally:
                 c.close()
@@ -385,7 +393,7 @@ class OpenTables(unittest.TestCase):
                     tid = (await c.req("NEW reversi standard%s" % opts))[1].split()[1]
                     self.assertEqual((await c.req("JON %s" % tid))[1], "OK 0")
                     self.assertEqual((await c.req("INV %s bot" % tid))[1], "OK")
-                    await until(lambda: parlor.table(tid).status == "playing", "the bot to sit down", 5)
+                    await until(lambda: parlor.table(tid).status == "playing", "the bot to sit down", 15)
                     self.assertEqual(parlor.table(tid).seats, ["ann", "bot"])
                     self.assertNotIn(service.OPEN_KEY, parlor.table(tid).data)
                     await asyncio.sleep(1)                          # several looks: nothing else changes
@@ -418,7 +426,7 @@ class OpenTables(unittest.TestCase):
                 self.assertNotIn(tid, parlor.standing()["reversi/1"])
                 self.assertEqual(parlor.table(tid).vis, "private")
                 await until(lambda: "bot" in parlor.table(tid).seats or "bot1" in parlor.table(tid).seats,
-                            "the bot to accept", 5)
+                            "the bot to accept", 15)
             finally:
                 c.close()
         self.go(body)

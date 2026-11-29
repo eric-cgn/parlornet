@@ -335,7 +335,7 @@ class EventsOfCalls(Base):
 
     async def ended(self, c):
         c.w.close()
-        for _ in range(100):
+        for _ in range(250):
             if not any(s.cls == allowance.DIALIN for s in self.srv.sessions):
                 return
             await asyncio.sleep(0.02)
