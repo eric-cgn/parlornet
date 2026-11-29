@@ -442,8 +442,8 @@ class DeleteNotice(Base):
         self.assertIsNone(self.srv.player("bob"))
         self.assertEqual(self.sent, [(
             "bob@example.org", "ParlorNet: your account was deleted",
-            "The account bob on the ParlorNet server test was deleted. Its games and profile were deleted as "
-            "well.\n\nIf you did not expect this, contact the operator of the server.\n")])
+            "The account bob on the ParlorNet server test was deleted. Its profile, scores and game record "
+            "were deleted as well.\n\nIf you did not expect this, contact the operator of the server.\n")])
         # its own kind: the sign-up and recovery budgets stay as they were
         st = self.srv.store
         self.assertEqual(st.email_count(0, kind="deleted")[0], 1)
