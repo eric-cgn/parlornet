@@ -875,7 +875,7 @@ PERIOD = [
            "Version 1.0, for the Apple IIe and IIgs, came out in November 2026, and 2.0 added the Commodore 64 the "
            "same month.",
            "Apple IIe and IIgs, Commodore 64 and 128", (("apple2", ("6502",)), ("c64", ("6502",))),
-           ((AUTHOR, "ParlorNet's releases on GitHub", "https://github.com/eric-cgn/parlornet-8bit/releases/tag/v2.0",
+           ((AUTHOR, "ParlorNet's releases on GitHub", "https://github.com/eric-cgn/parlornet-8bit/releases/tag/v2.0.12",
              "`parlornet.dsk`, the Apple IIe's self-booting disk; `parlor-files.po`, the program for your own "
              "ProDOS; `parlornet-gs.po`, the Apple IIgs program for GS/OS with Marinetti; and `parlornet.d64`, "
              "the Commodore 64's disk, which a Commodore 128 boots too. MIT license."),
