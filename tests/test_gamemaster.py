@@ -54,6 +54,15 @@ class Parts(unittest.TestCase):
         for version, oldest, ok in ((0x20, 0x20, True), (0x30, 0x20, True), (0x30, 0x30, False), (0x10, 0x10, False)):
             self.assertEqual(rb.takes(GM.CallRecord(GM.CallRecord.build(rb.rb_id, version, oldest, 0))), ok)
 
+    def test_the_tables_seed_deals_grid_words_a_rack_with_a_word(self):
+        """The seed the server tests give every table (TABLE_SEED) deals the first seat a rack that makes a
+        word, so the tests that play a first word from it have one. A change to the deal that took the word away
+        fails here, at once, and not in the slow tests."""
+        from bot.rules import plugin
+        seed = int(TABLE_SEED["PARLORNET_TEST_TABLE_SEED"])
+        rack = LocalGame("gridwords", "standard", 2, seed).state["racks"][0]
+        self.assertTrue(longest_word(plugin("gridwords").load_words(), rack), rack)
+
     def test_grid_words_plays_every_ruleset(self):
         """The Grid Words rulebook is sent the table's own board and letter values, so it plays every Grid Words
         ruleset, and the lobby knows all of them by the rulebook's own (standard). Other rulebooks play only
@@ -707,6 +716,19 @@ class Native:
 
 # ---- with a server ---------------------------------------------------------------------------------
 
+# Every table of the core below gets this seed (tests/matrix_core.py), so a Grid Words rack is the same in every
+# run. A random rack sometimes has no word of two to seven letters in it (about one deal in sixty-four), which
+# is an ordinary deal in a game, but the tests that play a first word from the rack would have nothing to play.
+TABLE_SEED = {"PARLORNET_TEST_TABLE_SEED": "12345"}
+
+
+def longest_word(words, rack):
+    """The longest word of two to seven letters that the rack can make (a blank is not used), or None."""
+    letters = sorted(rack.replace("_", ""))
+    return next((x for x in sorted(words, key=len, reverse=True)
+                 if 2 <= len(x) <= 7 and all(x.count(c) <= letters.count(c) for c in set(x))), None)
+
+
 @slow
 class WithAServer(WebPlayers, unittest.TestCase):
     """A core (sign-in none), the web, the GameMaster extension and the bot."""
@@ -717,7 +739,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         cls.keys = make_keys("web", "gamemaster", "bot", "telnet")
         args = stack_args(cls.core, cls.fe, cls.keys)[1:] + ["--auth", "none", "--sweep", "0.3"]
         cls.procs = procs.owned(cls)
-        cls.procs.append(cls.spawn("tests.matrix_core", *args))
+        cls.procs.append(cls.spawn("tests.matrix_core", *args, env=dict(os.environ, **TABLE_SEED)))
         cls.procs.append(cls.spawn(*adapter_args("adapters.web", cls.web, cls.fe, cls.keys, "web")))
         cls.procs.append(cls.spawn(*adapter_args("adapters.telnet", cls.tel, cls.fe, cls.keys, "telnet")))
         cls.gm_out = []
@@ -731,10 +753,10 @@ class WithAServer(WebPlayers, unittest.TestCase):
         cls.wait_for_bot()
 
     @staticmethod
-    def spawn(*args, out=None):
+    def spawn(*args, out=None, env=None):
         import subprocess
         p = procs.spawn(*args, stderr=subprocess.STDOUT if args[0] in ("bot", "adapters.gamemaster")
-                        else subprocess.DEVNULL, out=out)
+                        else subprocess.DEVNULL, out=out, env=env)
         if out is not None:
             out.insert(0, p.first)
         return p
@@ -1008,9 +1030,8 @@ class WithAServer(WebPlayers, unittest.TestCase):
         self.assertRegex(gw.read()[1], r"^R Can't play ZZZZ across from h8: .+\.\Z")
         from bot.rules import plugin
         words = plugin("gridwords").load_words()
-        letters = sorted(rack.replace("_", ""))
-        word = next(x for x in sorted(words, key=len, reverse=True)
-                    if 2 <= len(x) <= 7 and all(x.count(c) <= letters.count(c) for c in set(x)))
+        word = longest_word(words, rack)
+        self.assertTrue(word, "the table seed deals the rack %s, which makes no word" % rack)
         gw.send("M PLAY %d 8 H %s" % (9 - len(word), word))
         self.assertEqual(gw.read(), (False, "A PLAY %d 8 H %s" % (9 - len(word), word)))
         told()
@@ -1458,9 +1479,8 @@ class WithAServer(WebPlayers, unittest.TestCase):
         words = plugin("gridwords").load_words()
         view = self.my_turn(w, tid, 0)                  # the first move: a word from the rack across the center
         rack = next(l[2:] for l in view if l.startswith("R "))
-        letters = sorted(rack.replace("_", ""))
-        word = next(x for x in sorted(words, key=len, reverse=True)
-                    if 2 <= len(x) <= 7 and all(x.count(ch) <= letters.count(ch) for ch in set(x)))
+        word = longest_word(words, rack)
+        self.assertTrue(word, "the table seed deals the rack %s, which makes no word" % rack)
         tel.until("table %s" % tid)
         c.send("/" + typed("gridwords/1", "PLAY %d 8 H %s" % (9 - len(word), word)) + "\r\n")
         _, seq = w.until_event(tid, r" PLAY 0 ")
@@ -1516,9 +1536,9 @@ class WithAServer(WebPlayers, unittest.TestCase):
         from bot.rules import plugin
         words = plugin("gridwords").load_words()
         view = self.my_turn(w, tid, 0)
-        letters = sorted(next(l[2:] for l in view if l.startswith("R ")).replace("_", ""))
-        word = next(x for x in sorted(words, key=len, reverse=True)
-                    if 2 <= len(x) <= 7 and all(x.count(ch) <= letters.count(ch) for ch in set(x)))
+        rack = next(l[2:] for l in view if l.startswith("R "))
+        word = longest_word(words, rack)
+        self.assertTrue(word, "the table seed deals the rack %s, which makes no word" % rack)
         tel.until("table %s" % tid)
         c.send("/" + typed("gridwords/1", "PLAY %d 8 H %s" % (9 - len(word), word)) + "\r\n")
         w.until_event(tid, r" PLAY 0 ")
