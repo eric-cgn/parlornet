@@ -7,7 +7,8 @@ import os
 import sys
 import unittest
 
-from test_core import ROOT, Client
+from test_core import ROOT
+from wireclient import Client
 
 sys.path.insert(0, ROOT)
 from parlord import core  # noqa: E402
@@ -36,6 +37,7 @@ class Seeds(unittest.TestCase):
                 "open", None
             seq, turn_secs, turn_seat, deadline, created, touched, vis, owner, gone = 0, 60, -1, 0.0, 0.0, 0.0, \
                 "public", "ann", set()
+            clients, rule_lines = {}, []
             seed = 2 ** 63 - 1
         s = Store()
         s.save_table(T)
@@ -77,29 +79,26 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
             p.stop()
 
     async def client(self, name):
-        c = Client(*await asyncio.open_connection("127.0.0.1", self.port))
+        c = await Client.connect(self.port)
         self.clients.append(c)
-        c.w.write(b"PARLORNET/1\r\n")
-        await c.r.readline()
-        self.assertEqual((await c.req("HELO " + name))[-1], "OK -")
+        self.assertEqual((await c.signin(name))[-1], "OK\t-")
         return c
 
     async def test_the_seed_is_the_cores_and_stays_there(self):
         """A table's seed is drawn by the core, whatever the creator asks for, and no view, event or list
         carries it."""
         a, b = await self.client("ann"), await self.client("bob")
-        tid = (await a.req("NEW backgammon standard seed=5"))[-1].split()[1]      # not an option of the game
-        await a.req("JON " + tid)
-        await b.req("JON " + tid)
+        tid = (await a.req("NEW", "backgammon", "standard", "seed=5"))[-1].split("\t")[1]    # not an option of the game
+        await a.req("JOIN", tid)
+        await b.req("JOIN", tid)
         t = self.srv.tables[tid]
         seed = t.seed
         self.assertEqual(t.state["seed"], seed)
         self.assertGreater(seed, 10 ** 6)      # 63 bits: under a million about once in 10^13
         seen = []
         for c in (a, b):
-            seen += await c.req("VUE %s GMT" % tid)
-            seen += await c.req("SIN %s 0" % tid)
-            seen += await c.req("LST")
+            seen += await c.req("EVENTS", tid, "0", "flags=MC")
+            seen += await c.req("LIST")
         self.assertFalse([l for l in seen if str(seed) in l])
 
 

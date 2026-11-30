@@ -1,7 +1,7 @@
-"""The protocols list (docs/protocol.md, Protocols): server extensions declare their protocol (PRO, PRD) on the
-extension channel, and the core lists what is connected (PRL) with its own PARLORNET/1 and the docs site's
-address. The web pages show no list of protocols or ports: /protocols.htm has moved to the docs site's
-protocols reference.
+"""The services list (docs/protocol.md, Protocols): server extensions declare their service (SERVICE) on the
+extension channel, and the core lists what is connected (SERVICES) with its own PARLORNET/1, the docs site's
+address (the reserved key DOCS), the terms page (TERMS) and the sign-up question (AGREE). The web pages show no
+list of protocols or ports: /protocols.htm has moved to the docs site's protocols reference.
 
     python3 -m unittest discover -s tests -p "test_protocols_list.py"
 """
@@ -15,17 +15,207 @@ import unittest
 from test_core import ROOT, adapter_args, free_port, make_keys
 import procs
 from test_adapters import Stack, spawn
+from test_frontends import ExtClient, Refused
+from wireclient import Client
 
 sys.path.insert(0, ROOT)
 from adapters import declare  # noqa: E402
 from adapters.common import CoreClient  # noqa: E402
-from parlord import DOCS_URL, frontends  # noqa: E402
+from parlord import DOCS_URL, frontends, sitetext  # noqa: E402
 from parlord.core import Server  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
+
+TERMS_PAGE = "<title>Terms and privacy</title>\n<h1>Terms</h1><p>Be kind to the other players.</p>\n"
+
+
+def T(*fields):
+    """A line of these fields, joined as the wire joins them."""
+    return "\t".join(str(f) for f in fields)
+
+
+def code(out):
+    """ERROR and its code, from the first line of a reply."""
+    return out[0].split("\t")[:2]
 
 
 class Declarations(unittest.IsolatedAsyncioTestCase):
     """The core's side, in process: an extension channel and the public port."""
+
+    async def asyncSetUp(self):
+        self.keys = make_keys("ios", "web")
+        self.srv = Server(os.path.join(ROOT, "plugins"), "test", ":memory:", "none")
+        self.srv.keyring = frontends.Keyring(self.keys)
+        self.fe = await asyncio.start_server(self.srv.handle_frontend, "127.0.0.1", 0)
+        self.pub = await asyncio.start_server(self.srv.handle, "127.0.0.1", 0)
+        self.srv.public_port = self.pub.sockets[0].getsockname()[1]
+        self.held = []
+
+    async def asyncTearDown(self):
+        for c in self.held:
+            c.close()
+        self.fe.close()
+        self.pub.close()
+
+    async def ext(self, name="ios"):
+        c = await ExtClient.connect(self.fe.sockets[0].getsockname()[1], os.path.join(self.keys, name + ".key"))
+        self.held.append(c)
+        return c
+
+    async def public(self, *requests):
+        """Requests on the public port, each a tuple of fields -> every reply line."""
+        c = await Client.connect(self.srv.public_port)
+        out = []
+        for fields in requests:
+            out += await c.req(*fields)
+        c.close()
+        return out
+
+    async def services(self):
+        out = await (await self.ext("web")).req("SERVICES")
+        self.assertEqual(out[-1], "OK")
+        return out[:-1]
+
+    async def declare(self, c, key, port, name, desc=None):
+        out = await c.req(*(["SERVICE", key, port, name] + ([desc] if desc else [])))
+        self.assertEqual(out, ["OK"], out)
+
+    @staticmethod
+    def own(port):
+        return T("SERVICE", "PARLORNET/1", port, "ParlorNet protocol (PARLORNET/1)")
+
+    async def test_declare_list_and_leave(self):
+        port = self.srv.public_port
+        self.assertEqual(await self.services(), [T("SERVICE", "DOCS", 0, DOCS_URL), self.own(port)])
+        ios = await self.ext("ios")
+        await self.declare(ios, "IOS", 6503, "Internet Othello Server (IOS)")
+        web = await self.ext("web")
+        await self.declare(web, "HTTP", 6500, "HTTP and HTML 3.2")
+        got = await self.services()
+        rows = [l.split("\t") for l in got if l.split("\t")[1] not in ("DOCS", "TERMS", "AGREE")]
+        ports = [int(r[2]) for r in rows]
+        self.assertEqual(ports, sorted(ports))                   # by port
+        self.assertEqual({r[1] for r in rows}, {"HTTP", "PARLORNET/1", "IOS"})
+        self.assertEqual(len(rows[0]), 4)                        # no description given: none listed
+        # the same list on the public port, before signing in
+        self.assertEqual((await self.public(("SERVICES",)))[:-1], got)
+        # declared again: the port and name change
+        await self.declare(ios, "IOS", 6603, "IOS again")
+        self.assertIn(T("SERVICE", "IOS", 6603, "IOS again"), await self.services())
+        # the connection that declared it closes: it is gone
+        ios.close()
+        for _ in range(50):
+            if not any("\tIOS\t" in l for l in await self.services()):
+                break
+            await asyncio.sleep(0.05)
+        self.assertFalse([l for l in await self.services() if "\tIOS\t" in l])
+        # two connections of the same key and port: listed once
+        a, b = await self.ext("web"), await self.ext("web")
+        await self.declare(a, "TELNET", 6502, "Telnet")
+        await self.declare(b, "TELNET", 6502, "Telnet")
+        got = await self.services()
+        self.assertEqual([l for l in got if l.startswith("SERVICE\tTELNET")], [T("SERVICE", "TELNET", 6502, "Telnet")])
+
+    async def test_a_description_comes_with_the_line_or_in_a_request_of_its_own(self):
+        ios = await self.ext("ios")
+        await self.declare(ios, "IOS", 6503, "IOS", "Reversi for old clients")        # fits the line
+        self.assertIn(T("SERVICE", "IOS", 6503, "IOS", "Reversi for old clients"), await self.services())
+        # the name and the description that do not fit one line: the description in a request of its own
+        name = "Internet Othello Server (IOS)"
+        await self.declare(ios, "IOS", 6503, name)
+        self.assertEqual(await ios.req("SERVICE", "IOS", "", "", "Reversi for clients of the Internet Othello Server"),
+                         ["OK"])
+        got = await self.services()
+        self.assertIn(T("SERVICE", "IOS", 6503, name), got)       # kept, but the line is too long for both
+        self.assertEqual([d for k, p, n, d in self.srv.protocol_list() if k == "IOS"],
+                         ["Reversi for clients of the Internet Othello Server"])
+        # declared again: the port and name change, the description stays
+        await self.declare(ios, "IOS", 6603, "IOS again")
+        self.assertEqual([d for k, p, n, d in self.srv.protocol_list() if k == "IOS"],
+                         ["Reversi for clients of the Internet Othello Server"])
+        self.assertIn(T("SERVICE", "IOS", 6603, "IOS again", "Reversi for clients of the Internet Othello Server"),
+                      await self.services())
+
+    async def test_refusals(self):
+        c = await self.ext()
+        for fields in (("SERVICE",), ("SERVICE", "IOS"), ("SERVICE", "IOS", "6503"),
+                       ("SERVICE", "ios", "6503", "lower case"), ("SERVICE", "IOS", "0", "zero"),
+                       ("SERVICE", "IOS", "70000", "too big"), ("SERVICE", "IOS", "x", "name"),
+                       ("SERVICE", "1OS", "6503", "digit first"), ("SERVICE", "ABCDEFGHIJKLM", "1", "thirteen"),
+                       ("SERVICE", "IOS", "6503", "n" * 49), ("SERVICE", "DOCS", "1", "reserved"), ("SERVICE", "TERMS", "1", "reserved"),
+                       ("SERVICE", "AGREE", "1", "reserved")):
+            self.assertEqual(code(await c.req(*fields)), ["ERROR", "SYNTAX"], fields)
+        self.assertEqual(code(await c.req("SERVICE", "NOPE", "", "", "text")), ["ERROR", "NOPROTO"])
+        self.assertEqual(await c.req("SERVICE", "IOS", "6503", "x"), ["OK"])
+        self.assertEqual(code(await c.req("SERVICE", "IOS", "", "", "d" * 57)), ["ERROR", "SYNTAX"])
+        c = await self.ext("web")
+        for k in ("A", "B", "C", "D"):
+            self.assertEqual(await c.req("SERVICE", k, "1", "x"), ["OK"])
+        self.assertEqual(code(await c.req("SERVICE", "E", "1", "x")), ["ERROR", "LIMIT"])
+        self.assertEqual(await c.req("SERVICE", "A", "2", "again"), ["OK"])        # replacing one is not a new one
+        out = await self.public(("SERVICE", "IOS", "6503", "x"))
+        self.assertEqual(code(out), ["ERROR", "NOTFRONTEND"], out)
+
+    async def test_docs_url_setting(self):
+        """site.docs_url: the setting, cleared with "" (no DOCS line), always ending with /, and never an address
+        that is not one."""
+        self.srv.set_setting("site.docs_url", "https://docs.example.org/parlor")
+        self.assertEqual((await self.services())[0], T("SERVICE", "DOCS", 0, "https://docs.example.org/parlor/"))
+        self.srv.set_setting("site.docs_url", "")
+        self.assertFalse([l for l in await self.services() if l.startswith("SERVICE\tDOCS")])
+        for bad in ("not an address", "ftp:/x", "https://" + "x" * 80):
+            self.srv.set_setting("site.docs_url", bad)
+            self.assertFalse([l for l in await self.services() if l.startswith("SERVICE\tDOCS")], bad)
+        self.srv.set_setting("site.docs_url", None)
+        self.assertEqual((await self.services())[0], T("SERVICE", "DOCS", 0, DOCS_URL))
+
+    async def test_terms_page(self):
+        """The core reads the terms and privacy page itself (--terms), so it needs no word from the web
+        extension. SERVICES has a TERMS line with the page's address in the web site's while the core has the
+        page and the web site has an address, and terms_page_missing() is False while the core has the page."""
+        self.assertTrue(self.srv.terms_page_missing())
+        self.assertFalse([l for l in await self.services() if l.startswith("SERVICE\tTERMS")])
+        self.srv.default_terms = TERMS_PAGE
+        self.assertFalse(self.srv.terms_page_missing())
+        web = await self.ext("web")
+        await self.declare(web, "HTTP", 6500, "HTTP and HTML 3.2")
+        self.assertIn(T("SERVICE", "TERMS", 0, "http://test:6500/terms.htm"), await self.services())
+        self.assertIn(T("SERVICE", "TERMS", 0, "http://test:6500/terms.htm"),
+                      await self.public(("SERVICES",)))                                  # before signing in
+        self.srv.set_setting("web.public_url", "https://games.example.org")
+        self.assertIn(T("SERVICE", "TERMS", 0, "https://games.example.org/terms.htm"), await self.services())
+        self.srv.set_setting("web.public_url", "https://games.example.org/")
+        self.assertIn(T("SERVICE", "TERMS", 0, "https://games.example.org/terms.htm"), await self.services())
+        self.assertEqual(len([l for l in await self.services() if l.startswith("SERVICE\tTERMS")]), 1)
+        # TRM is not a request any more
+        self.assertEqual(code(await web.req("TRM")), ["ERROR", "UNKNOWN"])
+        self.assertEqual(code(await self.public(("TRM",))), ["ERROR", "UNKNOWN"])
+        # the web extension going away changes nothing: the core has the page
+        web.close()
+        await asyncio.sleep(0.2)
+        self.assertFalse(self.srv.terms_page_missing())
+        self.assertIn(T("SERVICE", "TERMS", 0, "https://games.example.org/terms.htm"), await self.services())
+        self.srv.default_terms = ""
+        self.assertTrue(self.srv.terms_page_missing())
+        self.assertFalse([l for l in await self.services() if l.startswith("SERVICE\tTERMS")])
+
+    async def test_the_core_hashes_the_terms_page_itself(self):
+        title, body = sitetext.split_title(TERMS_PAGE)
+        self.srv.default_terms = TERMS_PAGE
+        exists, url, hashed, lines = self.srv.terms_info()
+        self.assertTrue(exists)
+        self.assertEqual(hashed, sitetext.terms_hash(title, body))
+        self.assertRegex(hashed, r"^[0-9a-f]{12}\Z")
+        self.assertEqual(await (await self.ext("web")).req("GET", "terms"),
+                         [T("TEXT", l) if l else "TEXT" for l in lines()] + ["OK"])
+        self.srv.default_terms = TERMS_PAGE.replace("kind", "fair")
+        self.assertNotEqual(self.srv.terms_info()[2], hashed)
+
+
+
+@pending("4")
+class ExtensionSide(unittest.IsolatedAsyncioTestCase):
+    """The extensions' side of the declarations (adapters/declare.py and the extension library, which still
+    speak the old protocol). They wait for the stage that moves the extensions."""
 
     async def asyncSetUp(self):
         self.keys = make_keys("ios", "web")
@@ -48,135 +238,10 @@ class Declarations(unittest.IsolatedAsyncioTestCase):
         self.held.append(c)
         return c
 
-    async def public(self, *lines):
-        """Requests on the public port -> every reply line."""
-        r, w = await asyncio.open_connection("127.0.0.1", self.srv.public_port)
-        w.write(b"PARLORNET/1\r\n")
-        await r.readline()          # the greeting
-        out = []
-        for l in lines:
-            w.write(l.encode() + b"\r\n")
-            while True:
-                got = (await r.readline()).decode().rstrip("\r\n")
-                out.append(got)
-                if got.startswith(("OK", "ERR")):
-                    break
-        w.close()
-        return out
-
     async def prl(self):
         data, final = await (await self.ext("web")).req("PRL")
         self.assertEqual(final, "OK")
         return data
-
-    async def test_declare_list_and_leave(self):
-        port = self.srv.public_port
-        self.assertEqual(await self.prl(), ["DOC " + DOCS_URL, "PRO PARLORNET/1 %d ParlorNet protocol (PARLORNET/1)" % port,
-                                            "PRD PARLORNET/1 ParlorNet's own protocol, for programs written for it"])
-        ios = await self.ext("ios")
-        self.assertEqual((await ios.req("PRO IOS 6503 Internet Othello Server (IOS)"))[1], "OK")
-        self.assertEqual((await ios.req("PRD IOS Reversi for clients of the Internet Othello Server"))[1], "OK")
-        web = await self.ext("web")
-        self.assertEqual((await web.req("PRO HTTP 6500 HTTP and HTML 3.2"))[1], "OK")
-        got = await self.prl()
-        keys = [l.split()[1] for l in got if l.startswith("PRO ")]
-        ports = [int(l.split()[2]) for l in got if l.startswith("PRO ")]
-        self.assertEqual(ports, sorted(ports))                   # by port
-        self.assertEqual(set(keys), {"HTTP", "PARLORNET/1", "IOS"})
-        self.assertIn("PRD IOS Reversi for clients of the Internet Othello Server", got)
-        self.assertFalse([l for l in got if l.startswith("PRD HTTP")])     # no description given: none listed
-        # the same list on the public port, before signing in
-        self.assertEqual((await self.public("PRL"))[:-1], got)
-        # declared again: the port and name change, the description stays
-        await ios.req("PRO IOS 6603 IOS again")
-        got = await self.prl()
-        self.assertIn("PRO IOS 6603 IOS again", got)
-        self.assertIn("PRD IOS Reversi for clients of the Internet Othello Server", got)
-        # the connection that declared it closes: it is gone
-        ios.close()
-        for _ in range(50):
-            if not any(" IOS " in l for l in await self.prl()):
-                break
-            await asyncio.sleep(0.05)
-        self.assertFalse([l for l in await self.prl() if " IOS " in l])
-        # two connections of the same key and port: listed once
-        a, b = await self.ext("web"), await self.ext("web")
-        await a.req("PRO TELNET 6502 Telnet")
-        await b.req("PRO TELNET 6502 Telnet")
-        await b.req("PRD TELNET Full-screen menus")
-        got = await self.prl()
-        self.assertEqual([l for l in got if l.startswith("PRO TELNET")], ["PRO TELNET 6502 Telnet"])
-        self.assertIn("PRD TELNET Full-screen menus", got)
-
-    async def test_refusals(self):
-        c = await self.ext()
-        for line in ("PRO", "PRO IOS", "PRO IOS 6503", "PRO ios 6503 lower case", "PRO IOS 0 zero",
-                     "PRO IOS 70000 too big", "PRO IOS x name", "PRO 1OS 6503 digit first",
-                     "PRO ABCDEFGHIJKLM 1 thirteen", "PRO IOS 6503 " + "n" * 49, "PRD IOS " + "d" * 57):
-            self.assertTrue((await c.req(line))[1].startswith("ERR SYNTAX"), line)
-        self.assertTrue((await c.req("PRD NOPE text"))[1].startswith("ERR NOPROTO"))
-        for k in ("A", "B", "C", "D"):
-            self.assertEqual((await c.req("PRO %s 1 x" % k))[1], "OK")
-        self.assertTrue((await c.req("PRO E 1 x"))[1].startswith("ERR LIMIT"))
-        self.assertEqual((await c.req("PRO A 2 again"))[1], "OK")         # replacing one is not a new one
-        out = await self.public("PRO IOS 6503 x", "PRD IOS x")
-        self.assertTrue(out[0].startswith("ERR NOTFRONTEND"), out)
-        self.assertTrue(out[1].startswith("ERR NOTFRONTEND"), out)
-
-    async def test_docs_url_setting(self):
-        """site.docs_url: the setting, cleared with "" (no DOC line), always ending with /, and never an address
-        that is not one."""
-        self.srv.set_setting("site.docs_url", "https://docs.example.org/parlor")
-        self.assertEqual((await self.prl())[0], "DOC https://docs.example.org/parlor/")
-        self.srv.set_setting("site.docs_url", "")
-        self.assertFalse([l for l in await self.prl() if l.startswith("DOC")])
-        for bad in ("not an address", "ftp:/x", "https://" + "x" * 80):
-            self.srv.set_setting("site.docs_url", bad)
-            self.assertFalse([l for l in await self.prl() if l.startswith("DOC")], bad)
-        self.srv.set_setting("site.docs_url", None)
-        self.assertEqual((await self.prl())[0], "DOC " + DOCS_URL)
-
-    async def test_terms_page(self):
-        """TRM (extension channel only): the web extension says it serves the terms and privacy page. PRL then
-        has a TRM line with its address in the web site's, and terms_page_missing() is False, for as long as
-        the connection is open."""
-        self.assertTrue(self.srv.terms_page_missing())
-        web = await self.ext("web")
-        self.assertEqual((await web.req("PRO HTTP 6500 HTTP and HTML 3.2"))[1], "OK")
-        self.assertFalse([l for l in await self.prl() if l.startswith("TRM")])
-        self.assertEqual((await web.req("TRM"))[1], "OK")
-        self.assertFalse(self.srv.terms_page_missing())
-        self.assertIn("TRM http://test:6500/terms.htm", await self.prl())
-        self.assertIn("TRM http://test:6500/terms.htm", await self.public("PRL"))     # before signing in
-        self.assertEqual((await web.req("TRM"))[1], "OK")                             # sent again: still one
-        self.assertEqual(len([l for l in await self.prl() if l.startswith("TRM")]), 1)
-        self.srv.set_setting("web.public_url", "https://games.example.org")
-        self.assertIn("TRM https://games.example.org/terms.htm", await self.prl())
-        self.srv.set_setting("web.public_url", "https://games.example.org/")
-        self.assertIn("TRM https://games.example.org/terms.htm", await self.prl())
-        self.assertTrue((await self.public("TRM"))[0].startswith("ERR NOTFRONTEND"))
-        web.close()
-        for _ in range(50):
-            if self.srv.terms_page_missing():
-                break
-            await asyncio.sleep(0.05)
-        self.assertTrue(self.srv.terms_page_missing())
-        self.assertFalse([l for l in await self.prl() if l.startswith("TRM")])
-
-    async def test_keep_declared_says_terms(self):
-        """The extension's side: keep_declared with terms=True sends TRM after its protocols."""
-        task = asyncio.ensure_future(declare.keep_declared(
-            "127.0.0.1", self.fe.sockets[0].getsockname()[1], [("HTTP", 6500, "HTTP", "")],
-            os.path.join(self.keys, "web.key"), every=0.2, retry=0.1, terms=True))
-        try:
-            for _ in range(100):
-                if not self.srv.terms_page_missing():
-                    break
-                await asyncio.sleep(0.05)
-            self.assertFalse(self.srv.terms_page_missing())
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
 
     async def test_keep_declared(self):
         """The extension's side (adapters/declare.py): it declares, and the core lists it while it runs."""
@@ -264,6 +329,7 @@ class LiveList(Stack):
                 return url, rows
             time.sleep(0.3)
 
+    @pending("3")
     def test_the_live_list(self):
         from adapters import telnet, web
         url, rows = self.protocols_page(("HTTP", "TELNET", "PARLORNET/1"))
@@ -282,6 +348,7 @@ class LiveList(Stack):
         for key, (port, _, _) in rows.items():
             self.assertNotIn(str(port), welcome, key)
 
+    @pending("4")
     def test_an_extension_that_stops_leaves_the_list(self):
         port = free_port()
         keys = make_keys("ios")

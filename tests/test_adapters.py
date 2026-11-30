@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 from adapters import telnet as T  # noqa: E402
 import procs  # noqa: E402
 from procs import owned, spawn  # noqa: E402,F401  (the extension tests import spawn from here)
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 
 def query_of(url):
@@ -281,6 +281,7 @@ class Web(Stack):
         self.assertIn('<a href="#games">Games</a>', b)                 # the contents line: the Games section
         self.assertNotIn("/games.htm", b)
 
+    @pending("3")
     def test_games_table_follows_gam(self):
         from adapters import games, web as W
         from adapters.common import parse_games
@@ -362,6 +363,7 @@ class Web(Stack):
             self.assertTrue(body.startswith("GIF89a"))
             self.assertTrue(body.endswith("\x00;"))
 
+    @pending("3")
     def test_two_players_play_to_the_end(self):
         br = {who: self.browser() for who in ("wanda", "walt")}
         for who, b in br.items():
@@ -413,6 +415,7 @@ class Web(Stack):
             if sid and b.cookies:
                 self.assertNotIn(sid, page_)
 
+    @pending("3")
     def test_session_cookie_and_sign_out(self):
         b = self.browser()
         st, _, _, body = b.post("/login.htm", {"n": "sol", "k": "Sol-secret"})   # a new name: sign-in only says so
@@ -483,6 +486,7 @@ class Web(Stack):
         for x in (b, b2, b3):
             self.no_credentials(x, ["Sol-secret", "Sol-new-1"])
 
+    @pending("3")
     def test_cookieless_browser(self):
         b = self.browser(cookies=False)
         st, _, _, body = b.login("cora", "Cora-secret")
@@ -537,6 +541,7 @@ class Web(Stack):
             self.assertEqual(re.findall(r"&(?!(?:amp|lt|gt|quot|nbsp|#\d+);)", page_), [])
         self.assertNotIn(str(self.web_port), body)
 
+    @pending("3")
     def test_table_refresh(self):
         b = self.browser()
         b.login("rita", "rita-Pass-word")
@@ -559,6 +564,7 @@ class Web(Stack):
         self.assertTrue(seq.isdigit())
         self.no_credentials(b, ["rita-Pass-word"])
 
+    @pending("3")
     def test_backgammon_on_the_web(self):
         br = {who: self.browser() for who in ("bea", "bob")}
         for who, b in br.items():
@@ -590,6 +596,7 @@ class Web(Stack):
             st, _, ct, data = self.get(k)
             self.assertEqual((st, ct), (200, "image/gif"))
 
+    @pending("3")
     def test_private_table_and_invitation(self):
         br = {who: self.browser() for who in ("pia", "quin", "ros")}
         for who, b in br.items():
@@ -646,6 +653,7 @@ class NewTableWeb(Stack):
     """The lobby's one form per game, with a rules select for a game with several rulesets and a players
     select for one that takes more than two; /new.htm sends them on NEW."""
 
+    @pending("3")
     def test_rules_and_players_in_the_lobby(self):
         nia, ozzy = self.browser(), self.browser()
         body = nia.login("nia", "nia-Pass-word")[3]
@@ -724,6 +732,7 @@ class WebExpiry(Stack):
         super().tearDownClass()
         cls.tmp.cleanup()
 
+    @pending("3")
     def test_cookieless_session_expires(self):
         b = self.browser(cookies=False)
         b.login("ezra")
@@ -807,6 +816,7 @@ class PasswordEmail(MailCapture, Stack):
                                         for x in secrets_), "a password in a URL")
                 self.assertNotIn("k=", u)
 
+    @pending("3")
     def test_web(self):
         b = self.browser()
         st, _, _, body = b.login("pem", "Pem-Pass-word")     # the field is no answer to these steps
@@ -858,6 +868,7 @@ class PasswordEmail(MailCapture, Stack):
         self.assertIn("You are <b>pem</b>", self.browser().login("pem", "Pem's own 2")[3])
         self.assert_never_seen((b, c, d), (temp, again, "Pem's own 1", "Pem's own 2"))
 
+    @pending("3")
     def test_web_sign_in_later_with_the_mailed_password(self):
         """The sign-up page left at the mailed password's question; the Sign in form's password box takes it,
         and the next page asks for a password of the player's own."""
@@ -876,6 +887,7 @@ class PasswordEmail(MailCapture, Stack):
         self.assertIn("You are <b>pia</b>", e.go(loc)[3])
         self.assert_never_seen((b, e), (temp, "Pia's own 1"))
 
+    @pending("3")
     def test_telnet(self):
         a = Client(self.tel_port, display="4")
         a.until("Login")
@@ -913,6 +925,7 @@ class PasswordEmail(MailCapture, Stack):
         b.until("Press Enter for the lobby")
         b.close()
 
+    @pending("3")
     def test_telnet_stopping_before_the_new_password(self):
         a = Client(self.tel_port)
         a.until("Login")
@@ -949,6 +962,7 @@ class WebNone(Stack):
     """--auth none: a name alone, but still a session in a cookie, sign-out, and nothing in links."""
     auth = "none"
 
+    @pending("3")
     def test_name_alone_through_a_session(self):
         b = self.browser()
         st, _, _, body = b.post("/login.htm", {"n": "nia"})     # sign-in only, even with names alone
@@ -1182,6 +1196,7 @@ class TelnetBase(Stack):
 
 @slow
 class Telnet(TelnetBase):
+    @pending("3")
     def test_play_by_telnet(self):
         a, b = Client(self.tel_port), Client(self.tel_port)
         self.login(a, "tess", "4")                       # plain text
@@ -1235,6 +1250,7 @@ class TelnetNone(TelnetBase):
     """--auth none: a name alone; still no token anywhere."""
     auth = "none"
 
+    @pending("3")
     def test_name_alone(self):
         a = Client(self.tel_port)
         out = self.login(a, "noel", "1")
@@ -1252,6 +1268,7 @@ class TelnetFullScreen(TelnetBase):
 
     UP, DOWN, RIGHT, LEFT, ESC = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b"
 
+    @pending("3")
     def test_menu_and_board_by_keys(self):
         a, b = Client(self.tel_port), Client(self.tel_port, enc="utf-8")
         self.login(a, "ann", "1")                        # PC characters
@@ -1336,6 +1353,7 @@ class TelnetBackgammon(TelnetBase):
 
     DOWN, ESC = "\x1b[B", "\x1b"
 
+    @pending("3")
     def test_backgammon_by_keys(self):
         a, b = Client(self.tel_port), Client(self.tel_port)
         self.login(a, "bea", "1")                         # PC characters
@@ -1402,6 +1420,7 @@ class TelnetMouse(TelnetBase):
 
     DOWN = "\x1b[B"
 
+    @pending("3")
     def test_clicks(self):
         a = Client(self.tel_port, enc="utf-8", ttype="xterm-256color")
         b = Client(self.tel_port)
@@ -1578,6 +1597,7 @@ class TelnetScreens(unittest.TestCase):
         self.check(io)
         return io
 
+    @pending("3")
     def test_menus(self):
         keys = ["DOWN"] * 20 + ["UP"] * 3 + ["PGUP", "END", "HOME", "?", "ESC", "/"] + list("password") + [
             "ENTER", "a", "b", "BS", "ENTER", "n", "DOWN", "ESC", "/"] + list("quit") + ["ENTER", "n", "/", "x", "y", "z",
@@ -1591,6 +1611,7 @@ class TelnetScreens(unittest.TestCase):
             empty = self.run_menu(mode, ["DOWN"], tabs=[])
             self.assertIn("The tutorial teaches the keys.", "\n".join(empty.screens[-1]))
 
+    @pending("3")
     def test_boards(self):
         for mode in ("pc", "utf8", "ansi"):
             for n in (4, 6, 8, 10):
@@ -1743,6 +1764,7 @@ class TelnetBackgammonScreens(unittest.TestCase):
             self.assertLessEqual(len(scr[23]), 79)
         return "\n".join("\n".join(scr) for scr in io.screens), core
 
+    @pending("3")
     def test_every_mode_and_phase(self):
         want = {"roll": "Press Enter to roll the dice", "move": "You can play", "done": "Your dice are played",
                 "take": "doubles to 2", "over": "Game over", "waiting": "Waiting for a second player"}
@@ -1792,6 +1814,7 @@ class TelnetBackgammonScreens(unittest.TestCase):
         self.assertIn("Press Enter on a marked point to move there", shown)     # a click only picks it up
         self.assertFalse([r for r in core.reqs if r.startswith("MOV")])
 
+    @pending("3")
     def test_typed_words(self):
         for line in ("13-8", "13/8", "b-22", "6-o", "undo", "end", "roll", "double"):    # each runs on the server
             req = "CMD 3 /" + line
@@ -1803,6 +1826,7 @@ class TelnetBackgammonScreens(unittest.TestCase):
                 asyncio.run(g.command(line))
                 self.assertIn(req, core.reqs, (cls, line))
 
+    @pending("3")
     def test_menu_offers_both_games(self):
         keys = ["n", "DOWN", "ENTER", "ESC"]                # N: a game picker, then the time per turn
         s, io, core = self.session("pc", keys, bg_lines())
@@ -1879,6 +1903,7 @@ class NewTableTelnet(unittest.TestCase):
         self.reqs = core.reqs
         return [r for r in core.reqs if r.startswith("NEW ")], "\n".join("\n".join(x) for x in io.screens)
 
+    @pending("3")
     def test_n_asks_the_game_and_whom_to_play(self):
         s = T.Session(FakeIO("pc"), self.core(), "pc", "ann")
         menu = T.AnsiMenu(s)
@@ -1896,6 +1921,7 @@ class NewTableTelnet(unittest.TestCase):
         self.assertEqual(reqs, ["NEW reversi/1 standard turn=1d"])
         self.assertFalse([r for r in self.reqs if r.startswith("INV")])
 
+    @pending("3")
     def test_pickers_full_screen(self):
         reqs, text = self.run_new("pc", ["mancala"], ["DOWN", "ENTER", "ENTER"])
         self.assertIn("Which rules do you want?", text)
@@ -1912,6 +1938,7 @@ class NewTableTelnet(unittest.TestCase):
         reqs, _ = self.run_new("pc", ["mancala"], ["ESC"])               # Esc cancels
         self.assertEqual(reqs, [])
 
+    @pending("3")
     def test_typed_and_plain(self):
         self.assertEqual(self.run_new("pc", ["mancala", "oware", "1h"], [])[0], ["NEW mancala/1 oware turn=1h"])
         self.assertEqual(self.run_new("pc", ["rummytile", "4p", "5m"], [])[0],

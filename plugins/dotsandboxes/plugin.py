@@ -118,16 +118,16 @@ def next_seat(st, seat):
 
 
 def result_text(st):
-    """win seat n0-n1-... or draw n0-n1-...: the most boxes among the seats still playing wins (a seat that
-    left keeps its boxes but cannot win); the last seat playing wins whatever its count."""
+    """["win", seat, "n0-n1-..."] or ["draw", "n0-n1-..."]: the most boxes among the seats still playing wins
+    (a seat that left keeps its boxes but cannot win); the last seat playing wins whatever its count."""
     c = counts(st)
     score = "-".join(str(n) for n in c)
     live = live_seats(st)
     best = max(c[i] for i in live)
     top = [i for i in live if c[i] == best]
     if len(top) > 1:
-        return "draw %s" % score
-    return "win %d %s" % (top[0], score)
+        return ["draw", score]
+    return ["win", str(top[0]), score]
 
 
 def op_info(req):
@@ -164,7 +164,7 @@ def op_new(req):
         return {"error": "two to four players"}
     st = {"w": w, "h": h, "n": n, "hl": "." * ((h + 1) * w), "vl": "." * (h * (w + 1)), "bx": "." * (w * h),
           "turn": 0, "again": False, "last": "", "over": False, "gone": [False] * n, "rules": rules}
-    return {"state": st, "events": ["TURN 0"]}
+    return {"state": st, "events": [["NEXT", "0"]]}
 
 
 def op_view(req):
@@ -172,21 +172,21 @@ def op_view(req):
     w, h = st["w"], st["h"]
     wire = []
     for y in range(h + 1):
-        wire.append("HL %d %s" % (y + 1, st["hl"][y * w:(y + 1) * w]))
+        wire.append(["HL", str(y + 1), st["hl"][y * w:(y + 1) * w]])
     for y in range(h):
-        wire.append("VL %d %s" % (y + 1, st["vl"][y * (w + 1):(y + 1) * (w + 1)]))
+        wire.append(["VL", str(y + 1), st["vl"][y * (w + 1):(y + 1) * (w + 1)]])
     for y in range(h):
-        wire.append("BX %d %s" % (y + 1, st["bx"][y * w:(y + 1) * w]))
+        wire.append(["BX", str(y + 1), st["bx"][y * w:(y + 1) * w]])
     c = counts(st)
-    wire.append("C " + " ".join(str(n) for n in c))
+    wire.append(["C"] + [str(n) for n in c])
     gone = [i not in live_seats(st) for i in range(st["n"])]
     if any(gone):
-        wire.append("G " + " ".join("1" if g else "0" for g in gone))
+        wire.append(["G"] + ["1" if g else "0" for g in gone])
     if st["last"]:
-        wire.append("LL " + st["last"])
-    wire.append("W " + ("-" if st["over"] else str(st["turn"])))
+        wire.append(["LL", st["last"]])
+    wire.append(["W", "-" if st["over"] else str(st["turn"])])
     if st["over"]:
-        status = "Game over: " + result_text(st)
+        status = "Game over: " + " ".join(result_text(st))
     elif seat == st["turn"]:
         status = "Your move again: you closed a box" if st["again"] else "Your move"
     elif seat < 0 or seat >= st["n"]:
@@ -197,7 +197,7 @@ def op_view(req):
         status = "Waiting for the other player"
     else:
         status = "Waiting for seat %d" % st["turn"]
-    return {"wire": wire, "geometry": ["BRD %d %d" % (w, h)], "status": status,
+    return {"wire": wire, "geometry": [["BRD", str(w), str(h)]], "status": status,
             "data": {"w": w, "h": h, "hl": st["hl"], "vl": st["vl"], "boxes": st["bx"], "counts": c,
                      "turn": -1 if st["over"] else st["turn"], "last": st["last"], "gone": gone}}
 
@@ -206,7 +206,7 @@ def op_moves(req):
     st, seat = req["state"], req.get("seat", -1)
     if st["over"] or seat != st["turn"]:
         return {"moves": []}
-    return {"moves": open_lines(st)}
+    return {"moves": [[ln] for ln in open_lines(st)]}
 
 
 def op_apply(req):
@@ -244,9 +244,9 @@ def op_apply(req):
         boxes[by * w + bx] = str(seat)
     st["bx"] = "".join(boxes)
     st["last"] = line_name(kind, x, y)
-    ev = "LINE %d %s" % (seat, st["last"])
+    ev = ["LINE", str(seat), st["last"]]
     if took:
-        ev += " BOX " + " ".join(dot_name(bx, by) for bx, by in took)
+        ev += ["BOX"] + [dot_name(bx, by) for bx, by in took]
     events = [ev]
     out = {"state": st, "events": events}
     if "." not in st["bx"] or (majority(st) and took and 2 * counts(st)[seat] > w * h):
@@ -255,7 +255,7 @@ def op_apply(req):
         return out
     st["again"] = bool(took)
     st["turn"] = seat if took else next_seat(st, seat)
-    events.append("TURN %d" % st["turn"])      # also for the same seat: its turn clock starts again
+    events.append(["NEXT", str(st["turn"])])      # also for the same seat: its turn clock starts again
     return out
 
 
@@ -279,7 +279,7 @@ def op_drop(req):
         return {"error": "that seat is not playing"}
     gone[seat] = True
     st["gone"] = gone
-    events = ["GONE %d %s" % (seat, why if why in ("resign", "timeout") else "resign")]
+    events = [["GONE", str(seat), why if why in ("resign", "timeout") else "resign"]]
     out = {"state": st, "events": events}
     if len(live_seats(st)) == 1:
         st["over"], st["again"] = True, False
@@ -287,7 +287,7 @@ def op_drop(req):
         return out
     if seat == st["turn"]:
         st["turn"], st["again"] = next_seat(st, seat), False
-        events.append("TURN %d" % st["turn"])
+        events.append(["NEXT", str(st["turn"])])
     return out
 
 # ---- a turn in words (the core's say request; docs/plugins.md) ----------------------------------------
@@ -296,9 +296,8 @@ INFO["say"] = True
 
 
 def op_say(req):
-    """A turn in a few words, from its events: "drew a1-b1 and took 2 boxes"."""
-    for e in req.get("events") or []:
-        p = e.split()
+    """A turn in a few words, from its events (lists of fields): "drew a1-b1 and took 2 boxes"."""
+    for p in req.get("events") or []:
         if p[0] == "LINE" and len(p) >= 3 and p[1] == str(req.get("seat")):
             boxes = len(p) - 4 if len(p) > 4 and p[3] == "BOX" else 0
             return {"say": "drew %s%s" % (p[2], " and took %d box%s" % (boxes, "" if boxes == 1 else "es")

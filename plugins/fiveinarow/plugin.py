@@ -60,12 +60,12 @@ def counts(st):
     return st["cells"].count("0"), st["cells"].count("1")
 
 
-def result_text(st):
+def result_end(st):
     if st["five"]:
         n = st["n"]
         seat = int(st["cells"][st["five"][0]])
-        return "win %d %s-%s" % (seat, sq_name(n, st["five"][0]), sq_name(n, st["five"][-1]))
-    return "draw %d-%d" % counts(st)
+        return ["win", str(seat), "%s-%s" % (sq_name(n, st["five"][0]), sq_name(n, st["five"][-1]))]
+    return ["draw", "%d-%d" % counts(st)]
 
 
 def op_info(req):
@@ -88,18 +88,20 @@ def op_new(req):
     if req.get("players") != 2:
         return {"error": "two players"}
     st = {"n": n, "rules": rules, "cells": "." * (n * n), "hist": [], "turn": 0, "over": False, "five": []}
-    return {"state": st, "events": ["TURN 0"]}
+    return {"state": st, "events": [["NEXT", "0"]]}
 
 
 def wrapped(tag, toks):
-    """tag tok tok ... over as many lines as needed to keep each within LINE_MAX."""
-    out, line = [], tag
+    """The fields of tag, then toks, over as many lines as needed to keep each within LINE_MAX
+    (the length is counted with one separator byte between fields)."""
+    out, line, size = [], list(tag), len(" ".join(tag))
     for t in toks:
-        if len(line) + 1 + len(t) > LINE_MAX:
+        if size + 1 + len(t) > LINE_MAX:
             out.append(line)
-            line = tag
-        line += " " + t
-    if line != tag:
+            line, size = list(tag), len(" ".join(tag))
+        line.append(t)
+        size += 1 + len(t)
+    if len(line) > len(tag):
         out.append(line)
     return out
 
@@ -109,23 +111,23 @@ def op_view(req):
     n, hist = st["n"], st["hist"]
     wire = []
     for s in (0, 1):
-        wire += wrapped("P %d" % s, [sq_name(n, i) for k, i in enumerate(hist) if k % 2 == s])
+        wire += wrapped(["P", str(s)], [sq_name(n, i) for k, i in enumerate(hist) if k % 2 == s])
     c0, c1 = counts(st)
-    wire.append("C %d %d" % (c0, c1))
+    wire.append(["C", str(c0), str(c1)])
     if hist:
-        wire.append("L %d %s" % ((len(hist) - 1) % 2, sq_name(n, hist[-1])))
+        wire.append(["L", str((len(hist) - 1) % 2), sq_name(n, hist[-1])])
     if st["five"]:
-        wire.append("F " + " ".join(sq_name(n, i) for i in st["five"]))
-    wire.append("W %d" % (-1 if st["over"] else st["turn"]))
+        wire.append(["F"] + [sq_name(n, i) for i in st["five"]])
+    wire.append(["W", str(-1 if st["over"] else st["turn"])])
     if st["over"]:
-        status = "Game over: " + result_text(st)
+        status = "Game over: " + " ".join(result_end(st))
     elif seat == st["turn"]:
         status = "Your move"
     elif seat < 0:
         status = "Seat %d to move" % st["turn"]
     else:
         status = "Waiting for the other player"
-    return {"wire": wire, "geometry": ["BRD %d %d" % (n, n), "RUL %s" % st["rules"]], "status": status,
+    return {"wire": wire, "geometry": [["BRD", str(n), str(n)], ["RUL", st["rules"]]], "status": status,
             "data": {"n": n, "rules": st["rules"], "moves": [sq_name(n, i) for i in hist], "turn": st["turn"],
                      "five": [sq_name(n, i) for i in st["five"]], "over": st["over"]}}
 
@@ -154,11 +156,11 @@ def op_apply(req):
     five = line_through(st, i, seat)
     if req.get("check"):
         return {"info": "wins" if five else ""}
-    events = ["PUT %d %s" % (seat, sq_name(n, i))]
+    events = [["PUT", str(seat), sq_name(n, i)]]
     if five or "." not in cells:
         st["five"], st["over"] = five, True
-        return {"state": st, "events": events, "end": result_text(st)}
-    events.append("TURN %d" % (1 - seat))
+        return {"state": st, "events": events, "end": result_end(st)}
+    events.append(["NEXT", str(1 - seat)])
     return {"state": st, "events": events}
 
 
@@ -179,7 +181,7 @@ INFO["say"] = True
 def op_say(req):
     """A turn in a few words, from its events: "played h8"."""
     for e in req.get("events") or []:
-        p = e.split()
+        p = e
         if p[0] == "PUT" and len(p) >= 3 and p[1] == str(req.get("seat")):
             return {"say": "played %s" % p[2]}
     return {"say": ""}

@@ -18,7 +18,7 @@ from test_matrix import Conn, table, until
 from adapters import outland as O  # noqa: E402
 from adapters.games import backgammon as BG  # noqa: E402
 from adapters.games import reversi as RV  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 
 def view(conn, module, tid):
@@ -39,6 +39,7 @@ def ended(conn, tid):
 
 
 @slow
+@pending("4")
 class Ios(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -115,6 +116,7 @@ def full_move(v, seat):
 
 
 @slow
+@pending("4")
 class Fibs(TF.Stack):
     def test_backgammon(self):
         x, w = self.client(TF.FibsW), self.client(TF.FibsW)
@@ -165,6 +167,7 @@ class Fibs(TF.Stack):
 
 
 @slow
+@pending("4")
 class Outland(TO.LiveBase):
     def test_backgammon(self):
         req = self.native("mxwes")

@@ -5,7 +5,7 @@ letters left to right and dropping a branch as soon as no word in the list
 starts that way or a letter would make a cross word that is not in the list.
 Every play found is scored by the game's own rules, with the letter values and
 bonus squares of the table's ruleset from its view's geometry, a blank costing a little,
-and the best one is confirmed with CHK before it is played. With nothing
+and the best one is confirmed with CHECK before it is played. With nothing
 found it exchanges its rack (keeping blanks and S) while the bag can take it,
 else passes.
 
@@ -41,8 +41,8 @@ def state(v, seat):
 
 
 def ruleset(v):
-    """The table's ruleset as its view's geometry gives it (the PRM and TIL lines of VUE's flag G)."""
-    return plugin("gridwords").from_geometry(v.lines)
+    """The table's ruleset as the table's static data gives it (the PRM and TIL lines of its RULES event)."""
+    return plugin("gridwords").from_geometry(v.geometry)
 
 
 class Finder:

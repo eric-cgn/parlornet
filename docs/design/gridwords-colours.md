@@ -60,7 +60,7 @@ All four pass the same checks.
 
 A player can choose a preset, or a color of their own for each of the seven elements. A player's own colors are not checked against anything; only the defaults and presets keep to the rules above.
 
-The choice is kept with the player on the server with `PRF` (docs/protocol.md), key `gwcolors`, in each server extension's namespace (ParlorNet Play and the web pages share one). The value is a preset's name (`slate`) or `custom:` and the seven colors in hex, in the order board, triple word, double word, triple letter, double letter, tiles, letters:
+The choice is kept with the player on the server with `PREFS` (docs/protocol.md), key `gwcolors`, in each server extension's namespace (ParlorNet Play and the web pages share one). The value is a preset's name (`slate`) or `custom:` and the seven colors in hex, in the order board, triple word, double word, triple letter, double letter, tiles, letters:
 
 ```
 custom:2f343b,e07b00,f5d22e,7b3aa8,c9b6f5,fafafa,15181c

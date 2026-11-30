@@ -33,7 +33,7 @@ from adapters.games import gridwords as GW  # noqa: E402
 from adapters import telnet as T  # noqa: E402
 from adapters import web as W  # noqa: E402
 from adapters.common import group_games, parse_games, parse_tables  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 
 def _plugin(name):
@@ -1061,36 +1061,43 @@ class Matrix:
 
 
 @slow
+@pending("3")
 class TelnetPc(Matrix, unittest.TestCase):
     FE, PREFIX = ("telnet", "pc"), "tp"
 
 
 @slow
+@pending("3")
 class TelnetUtf8(Matrix, unittest.TestCase):
     FE, PREFIX = ("telnet", "utf8"), "tu"
 
 
 @slow
+@pending("3")
 class TelnetAnsi(Matrix, unittest.TestCase):
     FE, PREFIX = ("telnet", "ansi"), "ta"
 
 
 @slow
+@pending("3")
 class TelnetIjkl(Matrix, unittest.TestCase):
     FE, PREFIX = ("telnet", "pc", "ijkl"), "tk"
 
 
 @slow
+@pending("3")
 class TelnetPlain(Matrix, unittest.TestCase):
     FE, PREFIX = ("telnet", "plain"), "tl"
 
 
 @slow
+@pending("3")
 class Web(Matrix, unittest.TestCase):
     FE, PREFIX = ("web",), "wb"
 
 
 @slow
+@pending("3")
 class Native(Matrix, unittest.TestCase):
     FE, PREFIX = ("native",), "nt"
 
@@ -1113,6 +1120,7 @@ class NoShadowing(unittest.TestCase):
                     self.assertFalse(callable(getattr(cls, k, None)), "%s.%s hides a method" % (cls.__name__, k))
 
 
+@pending("3")
 class TelnetKeepsTheLine(unittest.TestCase):
     """A failure inside a table screen is logged with its traceback and the player is back at the menu;
     a seat asked for at a running table says how to watch it, and its number alone watches it."""

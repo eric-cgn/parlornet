@@ -193,11 +193,10 @@ def ruleset(rules):
 
 
 def from_geometry(lines):
-    """A table's static geometry (its PRM and TIL lines, docs/types/gridwords-1.md) -> Ruleset, for a program
+    """A table's static geometry (its PRM and TIL lines, each a list of strings; docs/types/gridwords-1.md) -> Ruleset, for a program
     that sees a table only through its view, as the bot does. idle is not in the geometry and stays None."""
     tiles, premium = {}, {}
-    for l in lines:
-        f = l.split()
+    for f in lines:
         if f[:1] == ["PRM"] and len(f) >= 2:
             for i in range(2, len(f) - 1, 2):
                 premium[(int(f[i]), int(f[i + 1]))] = f[1]
@@ -467,14 +466,14 @@ def finish(st, events, rs, out_seat=None):
     for s in range(st["np"]):
         adj = -left[s] + (sum(left) if s == out_seat else 0)
         st["scores"][s] += adj
-        events.append("ADJ %d %+d %s" % (s, adj, st["racks"][s] or "-"))
+        events.append(["ADJ", str(s), "%+d" % adj, st["racks"][s] or "-"])
     st["over"] = True
     st["result"] = result_text(st)
 
 
 def next_turn(st, events):
     st["turn"] = (st["turn"] + 1) % st["np"]
-    events.append("TURN %d" % st["turn"])
+    events.append(["NEXT", str(st["turn"])])
 
 
 def draw(st, rack, k):
@@ -518,18 +517,18 @@ def op_new(req):
         bag = bag[:-RACK]
     st = {"np": n, "seed": seed, "cells": "." * (SIZE * SIZE), "bag": bag, "racks": racks,
           "scores": [0] * n, "turn": 0, "idle": 0, "shuffles": 0, "last": None, "over": False, "result": ""}
-    return {"state": st, "events": ["TURN 0"]}
+    return {"state": st, "events": [["NEXT", "0"]]}
 
 
 def geometry(rs):
     """A ruleset's static geometry: the board, its center, its bonus squares and its tiles."""
-    out = ["BRD %d %d" % (SIZE, SIZE), "CTR %d %d" % CENTRE]
+    out = [["BRD", str(SIZE), str(SIZE)], ["CTR", str(CENTRE[0]), str(CENTRE[1])]]
     for kind in ("TW", "DW", "TL", "DL"):
         squares = sorted(((y, x) for (x, y), k in rs.premium.items() if k == kind))
-        pairs = ["%d %d" % (x, y) for y, x in squares]
+        pairs = [[str(x), str(y)] for y, x in squares]
         for i in range(0, len(pairs), 10):
-            out.append("PRM %s %s" % (kind, " ".join(pairs[i:i + 10])))
-    out += ["TIL %s %d %d" % (c, v, k) for c, (v, k) in sorted(rs.tiles.items())]
+            out.append(["PRM", kind] + [n for pair in pairs[i:i + 10] for n in pair])
+    out += [["TIL", c, str(v), str(k)] for c, (v, k) in sorted(rs.tiles.items())]
     return out
 
 
@@ -547,20 +546,20 @@ def op_view(req):
         rs = ruleset(req.get("rules"))
     except Illegal as e:
         return {"error": str(e)}
-    triples = ["%d %d %s" % (i % SIZE + 1, i // SIZE + 1, c) for i, c in enumerate(st["cells"]) if c != "."]
-    wire = ["X " + " ".join(triples[i:i + 9]) for i in range(0, len(triples), 9)]
+    triples = [[str(i % SIZE + 1), str(i // SIZE + 1), c] for i, c in enumerate(st["cells"]) if c != "."]
+    wire = [["X"] + [f for t in triples[i:i + 9] for f in t] for i in range(0, len(triples), 9)]
     if 0 <= seat < st["np"]:
-        wire.append("R " + (st["racks"][seat] or "-"))
+        wire.append(["R", st["racks"][seat] or "-"])
         if req.get("open"):     # every rack, and the bag with the next tile first
-            wire += ["RK %d %s" % (s, r or "-") for s, r in enumerate(st["racks"])]
+            wire += [["RK", str(s), r or "-"] for s, r in enumerate(st["racks"])]
             order = st["bag"][::-1]
-            wire += ["BO " + order[i:i + 60] for i in range(0, len(order), 60)] or ["BO -"]
-    wire += ["K %d %d" % (s, len(r)) for s, r in enumerate(st["racks"])]
-    wire.append("BAG %d" % len(st["bag"]))
-    wire += ["T %d %d" % (s, p) for s, p in enumerate(st["scores"])]
-    wire.append("W %d" % (-1 if st["over"] else st["turn"]))
+            wire += [["BO", order[i:i + 60]] for i in range(0, len(order), 60)] or [["BO", "-"]]
+    wire += [["K", str(s), str(len(r))] for s, r in enumerate(st["racks"])]
+    wire.append(["BAG", str(len(st["bag"]))])
+    wire += [["T", str(s), str(p)] for s, p in enumerate(st["scores"])]
+    wire.append(["W", str(-1 if st["over"] else st["turn"])])
     if st["last"]:
-        wire.append("LAST %d %d %d %s %s %d" % tuple(st["last"]))
+        wire.append(["LAST"] + [str(f) for f in st["last"]])
     if st["over"]:
         status = "Game over: " + st["result"]
     elif seat == st["turn"]:
@@ -606,7 +605,7 @@ def op_apply(req):
             if check:
                 return {"info": "0"}
             st = copy_state(st)
-            events = ["PASS %d" % seat]
+            events = [["PASS", str(seat)]]
             return idle_turn(st, events, rs)
     except Illegal as e:
         return {"error": str(e)}
@@ -637,13 +636,13 @@ def play(st, seat, move, check, rs):
     dx, dy = (1, 0) if d == "H" else (0, 1)
     word = "".join(at(st["cells"], x + dx * i, y + dy * i) for i in range(len(parse_letters(move[4]))))
     st["last"] = [seat, x, y, d, word, r["score"]]
-    events = ["PLAY %d %d %d %s %s %d" % (seat, x, y, d, word, r["score"]),
-              "X " + " ".join("%d %d %s" % p for p in r["placed"])]
+    events = [["PLAY", str(seat), str(x), str(y), d, word, str(r["score"])],
+              ["X"] + [str(f) for p in r["placed"] for f in p]]
     if k:
-        events.append("DRAW %d %d" % (seat, k))
+        events.append(["DRAW", str(seat), str(k)])
     if not rack and not st["bag"]:
         finish(st, events, rs, out_seat=seat)
-        return {"state": st, "events": events, "end": st["result"]}
+        return {"state": st, "events": events, "end": st["result"].split()}
     next_turn(st, events)
     return {"state": st, "events": events}
 
@@ -668,7 +667,7 @@ def exchange(st, seat, move, check, rs):
     st["bag"] = "".join(bag)
     st["shuffles"] += 1
     st["racks"][seat] = rack
-    return idle_turn(st, ["EXCH %d %d" % (seat, len(give))], rs)
+    return idle_turn(st, [["EXCH", str(seat), str(len(give))]], rs)
 
 
 def idle_turn(st, events, rs):
@@ -677,7 +676,7 @@ def idle_turn(st, events, rs):
     st["idle"] += 1
     if st["idle"] >= rs.idle_limit(st["np"]):
         finish(st, events, rs)
-        return {"state": st, "events": events, "end": st["result"]}
+        return {"state": st, "events": events, "end": st["result"].split()}
     next_turn(st, events)
     return {"state": st, "events": events}
 
@@ -688,8 +687,7 @@ INFO["say"] = True
 
 def op_say(req):
     """A turn in a few words, from its events: "played FRAULEIN for 65", "exchanged 3 tiles", "passed"."""
-    for e in req.get("events") or []:
-        p = e.split()
+    for p in req.get("events") or []:
         if len(p) < 2 or p[1] != str(req.get("seat")):
             continue
         if p[0] == "PLAY" and len(p) >= 7:

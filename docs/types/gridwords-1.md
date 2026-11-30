@@ -87,6 +87,8 @@ Squares are 1-based: `x` across from the left, `y` down from the top, so the cen
 
 ## Static geometry (flag `G`)
 
+Each geometry line is a list of strings, like a view line (View lines, below).
+
 | Line | Meaning |
 |---|---|
 | `BRD w h` | Board size: `BRD 15 15`. |
@@ -97,6 +99,8 @@ Squares are 1-based: `x` across from the left, `y` down from the top, so the cen
 About 680 bytes, sent once and cached by the client for the table's ruleset. A table still waiting for players gives its geometry too when the view asks for it with `G`, and `GEO gridwords/1 rules` gives a ruleset's geometry without a table (docs/protocol.md).
 
 ## View lines
+
+The plugin gives each line as a list of strings, one string for each field, and on the wire the fields are separated by TAB (written ^I in examples). This document writes a line as its fields with spaces. The letters of `R`, `RK` and `BO` are one field, and each tile of an `X` line is three fields: `x`, `y` and the letter.
 
 | Line | Meaning |
 |---|---|
@@ -122,6 +126,8 @@ Letters, the verb and the direction are case-insensitive.
 
 ## Events
 
+Each event is a list of strings, written here as its fields with spaces.
+
 | Event | Meaning |
 |---|---|
 | `PLAY seat x y H\|V word points` | A word played: the main word as it stands on the board, and the points scored for the whole play. |
@@ -129,13 +135,13 @@ Letters, the verb and the direction are case-insensitive.
 | `DRAW seat n` | The player drew n tiles; which ones only that player sees, in the next `VUE`. |
 | `EXCH seat n` | The player exchanged n tiles. |
 | `PASS seat` | The player passed. |
-| `TURN seat` | Whose turn it is now. |
+| `NEXT seat` | Whose turn it is now. |
 | `ADJ seat ±n letters` | At the end: the change to each seat's score and the tiles left on its rack (`-` for none: the player who went out, who gains the others' total). |
 | `END win seat s0/s1/...` or `END draw s0/s1/...` | The final scores, after the `ADJ` changes. |
 
 ## Size
 
-A play is four events of about 25, 40, 10 and 6 bytes (`PLAY`, `X`, `DRAW`, `TURN`), at most 80 bytes each with the `EVT` prefix. Static geometry about 680 bytes (once). Full view about 600 bytes mid-game.
+A play is four events of about 25, 40, 10 and 6 bytes (`PLAY`, `X`, `DRAW`, `NEXT`), at most 80 bytes each with the `EVT` prefix. Static geometry about 680 bytes (once). Full view about 600 bytes mid-game.
 
 ## Frontends
 

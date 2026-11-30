@@ -1,27 +1,27 @@
 """The slash commands: one set of commands, with one meaning and one help text each, for every place where a
 player types a line that starts with / (docs/chat-commands.md, docs/design.md).
 
-The core runs them for any frontend with the request CMD (docs/protocol.md, Commands), and the chat-style
+The core runs them for any frontend with the request COMMAND (docs/protocol.md, Commands), and the chat-style
 consoles of the server extensions run them through adapters/chatcmd.py. Both use this module, so there is
 one implementation. A command is carried out with the core's own requests (req), the same ones a client
-could send itself: through CMD the core sends them on the player's own connection, and a console sends them
-on its connection to the core. So a command can do nothing the player could not do directly.
+could send itself. Through COMMAND the core sends them on the player's own connection, and a console sends
+them on its connection to the core. So a command can do nothing the player could not do directly.
 
 The commands, in the order help lists them:
 
     /list               your games of this kind (table, opponent, whose move, time left) and open tables
     /resume [table]     a running game back (the first one when no table is given)
     /resign [table]     resign the game played now, or the table named, after asking first (ask)
-    /invite NAME        invite a player; /invite bot plays the bot
+    /invite NAME        invite a player. /invite bot plays the bot
     /uninvite NAME      withdraw an invitation to the table you are at
     /open               open a table anyone can join
-    /join TABLE         sit down at an open table, by its number (from /list); /join NAME sits down at
+    /join TABLE         sit down at an open table, by its number (from /list). /join NAME sits down at
                         NAME's open table. Neither needs an invitation. When NAME has invited you,
                         /join NAME takes the invitation, as /accept NAME does
     /close              close your open table
     /accept NAME        take NAME's invitation
     /decline NAME       turn NAME's invitation down
-    /who [NAME]         the players online; with a name, that player: online or idle, the machine they
+    /who [NAME]         the players online. With a name, that player: online or idle, the machine they
                         prefer (their profile) and their tables, as /tables NAME
     /tables NAME        the tables where NAME sits: open ones to join, games being played
     /top                the first five of the leaderboard, and the note that scores are easy to get
@@ -30,18 +30,17 @@ The commands, in the order help lists them:
                         your privacy options: who may invite you (invites known|anyone), whether other
                         players see your statistics (stats hidden|shown) and, where the server offers it,
                         whether it emails you about invitations (mail on|off)
-    /note [text]        the notes of the game you play now, or a note added to them
-    /say TEXT           a line said at the table you are at (CHT)
-    /phrases            the phrases chat allows, numbered, when the server uses set phrases (chat.mode preset);
-                        /say N or just N says phrase N (CHL)
+    /say TEXT           a line said at the table you are at (CHAT)
+    /phrases            the phrases chat allows, numbered, when the server uses set phrases (chat.mode preset).
+                        /say N or just N says phrase N (CHATMODE)
     /report [NAME] [TEXT]
-                        tell the operator about a player or a problem (RPT). Nobody else sees it
-    /ignore NAME        leave NAME's chat out of what you see, and turn down their invitations (IGN)
+                        tell the operator about a player or a problem (REPORT). Nobody else sees it
+    /ignore NAME        leave NAME's chat out of what you see, and turn down their invitations (IGNORE)
     /unignore NAME      stop ignoring NAME
     /ignored            the players you ignore
     /motd               the message of the day
-    /terms              the terms and privacy statement, as text (TXT terms)
-    /time               how long you have been signed in, and the server's time (TIM)
+    /terms              the terms and privacy statement, as text (GET terms)
+    /time               how long you have been signed in, and the server's time (TIME)
     /signin NAME PASSWORD
                         sign in, where a console signs in through chat
     /quit               sign out (also /bye)
@@ -58,7 +57,7 @@ The interface. Every console builds on it, so it is kept small and stable:
                                     word that is no command is Command("unknown", [word], text).
     help_lines(names, notes=(), compact=False, width=0)
                                     the help for the commands named (in help order), then the console's
-                                    notes; compact gives one "Commands: ..." line, wrapped to width
+                                    notes. compact gives one "Commands: ..." line, wrapped to width
     commands_line(names)            "Commands: /list, /resume [table], ..., /help."
     Console(say, req, me, commands, kinds=(), label="", new="standard", notes=(),
             handlers=None, seated=None, width=0, compact=False, current=None, rules=None)
@@ -67,55 +66,61 @@ The interface. Every console builds on it, so it is kept small and stable:
     game_lines(games, label, entering=False), open_lines(tables, me, join=True), clock_text(secs)
                                     the lines /list shows, for consoles that list their own way
     names_with(t, names=None), who_plays(name, say)
-                                    a table's players with what each plays with (LST clients)
+                                    a table's players with what each plays with (LIST clients)
     time_text(data, final, width=40)
-                                    /time's lines from TIM's reply: "Signed in 12:34. Server time 21:05 UTC.",
+                                    /time's lines from TIME's reply: "Signed in 12:34. Server time 21:05 UTC.",
                                     two lines where one would be wider than width
-    note_lines(data, last=0, day=True)
-                                    NOTE's lines as a console shows them
-    CoreConsole                     the console the core runs for CMD (below)
+    read_list(req, *fields)         one request for a list, and MORE while the reply says there is more ->
+                                    (the rows, the final line)
+    CoreConsole                     the console the core runs for COMMAND (below)
 
 The hooks a console gives Console:
 
-    say(lines)          shows lines to the player; a plain function or a coroutine function
-    req(text)           a coroutine function: one request on the player's core session -> (data, final)
+    say(lines)          shows lines to the player. A plain function or a coroutine function
+    req(*fields)        a coroutine function: one request on the player's core session, given as its fields
+                        -> (the data lines, the final line)
     me                  the player's name, or a function that returns it
-    commands            the names offered here (help lists them); any other command gets NOT_HERE
-    kinds               the game keys the console plays ("backgammon/1"): /list, /open, /join, /invite
+    commands            the names offered here (help lists them). Any other command gets NOT_HERE
+    kinds               the game keys the console plays ("backgammon/1"). /list, /open, /join, /invite
                         and /accept cover these, and /open and /invite make tables of the first
-    rules               the rules ids the console plays, or None for every one: /list, /join, /invite and
+    rules               the rules ids the console plays, or None for every one. /list, /join, /invite and
                         /accept cover only tables of these. A program that draws a game's board or
                         values itself plays only the rulesets that match it (docs/protocol.md, Game
                         identity)
-    label               the game's name for /list ("Backgammon"); "" for a console of several games
-    new                 what follows the key in NEW for /open and /invite ("standard cube=0")
+    label               the game's name for /list ("Backgammon"), or "" for a console of several games
+    new                 what follows the key in NEW for /open and /invite ("standard cube=0"), split at
+                        spaces into the request's fields
     notes               extra help lines (a bot that comes after a wait, for example)
-    handlers            {name: coroutine function(cmd)}: the console's own way to carry out a command; it
+    handlers            {name: coroutine function(cmd)}: the console's own way to carry out a command. It
                         replaces the default. A handler for a command not in commands is a quiet extra
                         (for a plain answer such as "Not available here. Use the Invite button.")
     seated(tid, seat, opponent, how)
                         an optional coroutine function, called after a default /open, /join, /invite or
-                        /accept has seated the player (how: "open", "join", "invite", "accept"); opponent
+                        /accept has seated the player (how: "open", "join", "invite", "accept"). opponent
                         is None at a table opened for anyone
     width               lines longer than this are wrapped at spaces (0: as they are)
     compact             /help as one "Commands:" line and the notes, for a small window
-    current             an optional function: the table of the game the player plays now, or None (/note,
-                        /resign, /say, /uninvite)
+    current             an optional function: the table of the game the player plays now, or None (/resign,
+                        /say, /uninvite)
     list_mark(t, view)  a method a console may override: a few words /list adds after one of my running
-                        games (t from LST, view the lines of its VUE), "" for none
+                        games (t from LIST, view the body of its newest BOARD), "" for none
     ask(kind, tid, t)   a method a console may override: how it asks before resigning. The default says
                         "Resign table 3? /resign again to confirm.", and a second /resign within
                         RESIGN_SECS, or /resign TABLE yes, confirms it
 
-The defaults, from the core alone: /help, /who (WHO; with a name WHO, PFL, GAM and LST player=NAME),
-/tables (GAM, LST player=NAME clients), /top (TOP), /score (PFL), /privacy (PRV), /motd (MOTD), /terms (TXT), /time (TIM), /list (LST clients, VUE),
-/invite (IVL and JON for NAME's own invitation, JON at NAME's open table, else NEW, JON and INV), /open (NEW,
-JON), /join (IVL and JON for NAME's invitation, else LST and JON), /close (LST, LVE), /accept (IVL, JON),
-/decline (IVL, UNV), /note (NOTE), /say (CHT), /uninvite (UNV), /report (RPM, RPT), /ignore, /unignore and
-/ignored (IGN). When /join, /accept or /invite seats the player
-with someone, the line says what they play with (LST clients, LST table=N clients), /resign (LST, RES: one of my running games of the console's kinds). /resume,
-/signin and /quit have no default: a console that offers them gives a handler. After /resign the table's
-END comes to the console as any game's end does.
+The defaults, from the core alone: /help, /who (WHO. With a name, WHO, PROFILE, GAMES and LIST player=NAME),
+/tables (GAMES, LIST player=NAME clients), /top (TOP), /score (PROFILE), /privacy (PROFILE, PROFILE SET),
+/motd (GET motd), /terms (GET terms), /time (TIME), /list (LIST clients, EVENTS kinds=BOARD for the clock),
+/invite (INVITATIONS and JOIN for NAME's own invitation, JOIN at NAME's open table, else NEW, JOIN and INVITE),
+/open (NEW, JOIN), /join (INVITATIONS and JOIN for NAME's invitation, else LIST and JOIN), /close (LIST,
+LEAVE), /accept (INVITATIONS, JOIN), /decline (INVITATIONS, UNINVITE), /say (CHAT), /uninvite (UNINVITE),
+/report (PROFILE, REPORTTEXT, REPORT), /ignore, /unignore and /ignored (IGNORE). When /join, /accept or
+/invite seats the player with someone, the line says what they play with (LIST clients, LIST table=N
+clients). /resign (LIST, RESIGN) resigns one of my running games of the console's kinds. /resume, /signin and
+/quit have no default. A console that offers them gives a handler. After /resign the table's END comes to the
+console as any game's end does.
+
+A list is read whole: a reply that ends with MORE is followed by MORE until it ends with OK (read_list).
 """
 import inspect
 import re
@@ -123,8 +128,9 @@ import time
 from collections import namedtuple
 
 from . import bots, phrases
-from .replies import (bot_waits, err_text, parse_games, parse_invites, parse_players, parse_privacy, parse_profile,
-                      parse_tables, parse_tim, parse_top, pending_invites)
+from .replies import (LIST_CONTROL, TAB, bot_waits, err_code, err_text, event_texts, is_ok, newest_board,
+                      ok_fields, parse_clock, parse_games, parse_idle, parse_invites, parse_players, parse_privacy,
+                      parse_profile, parse_tables, parse_text, parse_tim, parse_top, pending_invites, rows)
 
 # The message of the day as the text frontends show it: between a top and a bottom rule, 39 columns wide
 # like the message itself, so it is clear where it ends and the server's own instructions begin.
@@ -162,7 +168,7 @@ def score_text(s):
 
 NOT_HERE = "Not available here."
 NO_SCORES = "This server shows no scores."
-# What /privacy says about each option, the words that turn it on and off, and the option's name for PRV.
+# What /privacy says about each option, the words that turn it on and off, and the option's name for PROFILE.
 PRIVACY_WORDS = {"invites": ("invites.known", "known", "anyone"), "stats": ("stats.hidden", "hidden", "shown"),
                  "mail": ("mail.invites", "on", "off")}
 PRIVACY_SAYS = {"invites.known": ("Invitations: only players you have shared a table with can invite you.",
@@ -174,7 +180,7 @@ PRIVACY_SAYS = {"invites.known": ("Invitations: only players you have shared a t
 PRIVACY_USAGE = "Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."
 TOP_ROWS = 5                # /top: the first five
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
-REQUEST_MAX = 78            # the longest request a console sends: a request is 80 bytes at most
+REQUEST_MAX = 78            # the longest request a console sends: 78 printable characters
 
 # (name, usage, help): one meaning and one help text each, short enough for a narrow chat box
 COMMANDS = [
@@ -193,7 +199,6 @@ COMMANDS = [
     ("top", "/top", "the leaderboard"),
     ("score", "/score [NAME]", "your score, or NAME's"),
     ("privacy", "/privacy", "your privacy options"),
-    ("note", "/note [text]", "read or add a game note"),
     ("say", "/say TEXT", "say a line at the table"),
     ("phrases", "/phrases", "the phrases you can say"),
     ("report", "/report [NAME] [TEXT]", "report a problem"),
@@ -281,16 +286,14 @@ def clock_text(secs):
 
 
 def time_text(data, final, width=40):
-    """/time's lines from TIM's reply (data lines, final line): "Signed in 12:34. Server time 21:05 UTC." The
+    """/time's lines from TIME's reply (data lines, final line): "Signed in 12:34. Server time 21:05 UTC." The
     time signed in is m:ss, or h:mm:ss from an hour on, and the server's time is UTC, hours and minutes. Where
-    the line would be wider than width (from an hour on, on a 40-column screen) it is two lines. TIM counts
+    the line would be wider than width (from an hour on, on a 40-column screen) it is two lines. TIME counts
     from signing in and answers 0 before it, so with 0 seconds the line says the server's time alone. When the
-    connection has time limits, a sentence says each: "This call has 63 minutes left." from TIM's call=, "You
+    connection has time limits, a sentence says each: "This call has 63 minutes left." from TIME's call=, "You
     have 40 minutes left this month." from month=, and "The parlor's month has 10 minutes left." when the
     pool's time is the shortest (left= below both). Each is wrapped to width."""
-    if final.startswith("ERR UNKNOWN"):
-        return ["This server does not tell the time."]
-    if not final.startswith("OK"):
+    if not is_ok(final):
         return [err_text(final)]
     tim = parse_tim(data)
     if tim is None:
@@ -337,7 +340,7 @@ def who_plays(name, say):
 
 
 def names_with(t, names=None):
-    """A table's names (parse_tables) with what each plays with, where LST clients said it: 'bob (with
+    """A table's names (parse_tables) with what each plays with, where LIST clients said it: 'bob (with
     Netscape Navigator 3.0 on a Macintosh) and cy'."""
     clients = t.get("clients") or {}
     out = []
@@ -362,21 +365,15 @@ def open_lines(tables, me, join=True):
     return (["Open tables:"] + out) if out else ["No open tables are waiting for a player."]
 
 
-def note_lines(data, last=0, day=True):
-    """NOTE lines (the reply to NOTE table) -> lines to show, the last few only when last is given: the
-    core's own as they are, a player's as "name: text"; each starts with its day ("Nov 22") unless day is
-    False (a narrow chat box)."""
-    out = []
-    for l in data:
-        p = l.split(" ", 3)
-        if len(p) == 4 and p[0] == "NOTE":
-            try:
-                when = time.strftime("%b %d", time.strptime(p[1], "%Y-%m-%d")).replace(" 0", " ")
-            except ValueError:
-                when = p[1]
-            text = p[3] if p[2] == "-" else "%s: %s" % (p[2], p[3])
-            out.append("%s %s" % (when, text) if day else text)
-    return out[-last:] if last else out
+async def read_list(req, *fields):
+    """One request for a list -> (the rows, the final line). While the reply ends with MORE, the next part is
+    asked for with MORE, so the rows are the whole list. The TAG and MORE lines are left out. A reply that came
+    whole (the core runs a command's requests that way) ends with OK at once."""
+    data, final = await req(*fields)
+    while final.split(TAB, 1)[0] == "MORE":
+        more, final = await req("MORE")
+        data = data + more
+    return [l for l in data if l.split(TAB, 1)[0] not in LIST_CONTROL], final
 
 
 class Console:
@@ -437,8 +434,8 @@ class Console:
         if cmd.args:
             await self.who_one(cmd.args[0])
             return
-        data, final = await self.req("WHO")
-        names = bots.listed(parse_players(data)) if final.startswith("OK") else []
+        data, final = await read_list(self.req, "WHO")
+        names = bots.listed(parse_players(data)) if is_ok(final) else []
         await self.say("Online: " + (", ".join(names) or "nobody") + ".")
 
     async def who_one(self, name):
@@ -447,16 +444,15 @@ class Console:
         if not NAME_RE.match(name):
             await self.say("Type /who or /who NAME.")
             return
-        data, final = await self.req("PFL %s" % name)
-        if not final.startswith("OK"):
-            await self.say("No player called %s." % name if final.startswith("ERR NOPLAYER") else err_text(final))
+        data, final = await self.req("PROFILE", name)
+        if not is_ok(final):
+            await self.say("No player called %s." % name if err_code(final) == "NOPLAYER" else err_text(final))
             return
         prof = parse_profile(data)
         name = prof["name"] or name
-        data, final = await self.req("WHO")
-        idle = next((p[2] for p in (l.split() for l in data) if len(p) >= 3 and p[0] == "PLR"
-                     and p[1].lower() == name.lower()), None) if final.startswith("OK") else None
-        secs = int(idle[5:]) if idle and idle[5:].isdigit() else 0
+        data, final = await read_list(self.req, "WHO", "prefix=" + name)
+        idle = parse_idle(data).get(name.lower()) if is_ok(final) else None
+        secs = idle or 0
         state = ("not online" if idle is None else "online" if secs < IDLE_SECS
                  else "idle %s" % clock_text(secs - secs % 60))
         await self.say(["%s: %s%s." % (name, state, ", plays on %s" % prof["pref"] if prof["pref"] else "")]
@@ -466,17 +462,15 @@ class Console:
         await self.say(await self.player_tables(cmd.args[0]))
 
     async def player_tables(self, name):
-        """The lines for the tables where name sits (LST player=name): open ones first, then games."""
-        data, final = await self.req("LST player=%s clients" % name)
-        if not final.startswith("OK"):
+        """The lines for the tables where name sits (LIST player=name): open ones first, then games."""
+        data, final = await read_list(self.req, "LIST", "player=" + name, "clients")
+        if not is_ok(final):
             return [err_text(final)]
-        more = next((int(f[1]) for f in (l.split() for l in data) if len(f) == 2 and f[0] == "MORE"
-                     and f[1].isdigit()), 0)
         tables = sorted(parse_tables(data), key=lambda t: (t["status"] != "open", int(t["id"])))
         if not tables:
             return ["%s sits at no table." % name]
-        gdata, gfinal = await self.req("GAM")
-        games = {g["key"]: g["name"] for g in parse_games(gdata)} if gfinal.startswith("OK") else {}
+        gdata, gfinal = await self.req("GAMES")
+        games = {g["key"]: g["name"] for g in parse_games(gdata)} if is_ok(gfinal) else {}
         join = "join" in self.commands or "join" in self.handlers
         out = []
         for t in tables:
@@ -490,28 +484,28 @@ class Console:
                                                         " /join %s" % t["id"] if free else ""))
             else:
                 out.append("Table %s, %s: %s %s playing." % (t["id"], what, who, "is" if one else "are"))
-        return out + (["And %d more." % more] if more else [])
+        return out
 
     async def do_top(self, cmd):
         """/top: the first TOP_ROWS of the leaderboard on one line (TOP), then the note that scores are easy
         to get (SCORES_NOTE)."""
-        data, final = await self.req("TOP %d" % TOP_ROWS)
-        if not final.startswith("OK"):
-            await self.say(NO_SCORES if final.startswith(("ERR NOSCORES", "ERR UNKNOWN")) else err_text(final))
+        data, final = await self.req("TOP", str(TOP_ROWS))
+        if not is_ok(final):
+            await self.say(NO_SCORES if err_code(final) == "NOSCORES" else err_text(final))
             return
         rows = parse_top(data)
         await self.say(["Top: %s." % ", ".join("%d %s %d" % (r["rank"], r["name"], r["points"]) for r in rows)
                         if rows else "No scores yet.", SCORES_NOTE])
 
     async def do_score(self, cmd):
-        """/score [NAME]: a player's score (PFL SCORE), your own without a name."""
+        """/score [NAME]: a player's score (PROFILE SCORE), your own without a name."""
         name = cmd.args[0] if cmd.args else self.me
         if not NAME_RE.match(name or ""):
             await self.say("Type /score or /score NAME.")
             return
-        data, final = await self.req("PFL %s" % name)
-        if not final.startswith("OK"):
-            await self.say("No player called %s." % name if final.startswith("ERR NOPLAYER") else err_text(final))
+        data, final = await self.req("PROFILE", name)
+        if not is_ok(final):
+            await self.say("No player called %s." % name if err_code(final) == "NOPLAYER" else err_text(final))
             return
         prof = parse_profile(data)
         sc = prof["score"]
@@ -525,12 +519,12 @@ class Console:
                                       ", number %d" % sc["rank"] if sc["rank"] else ""))
 
     async def do_privacy(self, cmd):
-        """/privacy: what your privacy options are now (PRV); /privacy invites known|anyone, /privacy stats
-        hidden|shown and /privacy mail on|off change them (PRV SET). The mail option is there only while the
-        server emails invitations, and PRV says so by listing it."""
-        data, final = await self.req("PRV")
-        if not final.startswith("OK"):
-            await self.say(NOT_HERE if final.startswith("ERR UNKNOWN") else err_text(final))
+        """/privacy: what your privacy options are now (the option lines of PROFILE). /privacy invites
+        known|anyone, /privacy stats hidden|shown and /privacy mail on|off change them (PROFILE SET). The mail
+        option is there only while the server emails invitations, and PROFILE says so by listing it."""
+        data, final = await self.req("PROFILE")
+        if not is_ok(final):
+            await self.say(err_text(final))
             return
         have = parse_privacy(data)
         usage = PRIVACY_USAGE if "mail.invites" not in have else PRIVACY_USAGE[:-1] + ", or /privacy mail on or off."
@@ -541,35 +535,36 @@ class Console:
             return
         if cmd.args:
             key, on_word, _ = PRIVACY_WORDS[cmd.args[0].lower()]
-            _, final = await self.req("PRV SET %s %s" % (key, "on" if cmd.args[1].lower() == on_word else "off"))
-            if not final.startswith("OK"):
-                await self.say(err_text(final) if not final.startswith("ERR UNKNOWN") else NOT_HERE)
+            _, final = await self.req("PROFILE", "SET", key, "on" if cmd.args[1].lower() == on_word else "off")
+            if not is_ok(final):
+                await self.say(err_text(final))
                 return
-            data, final = await self.req("PRV")
-            if not final.startswith("OK"):
-                await self.say(NOT_HERE if final.startswith("ERR UNKNOWN") else err_text(final))
+            data, final = await self.req("PROFILE")
+            if not is_ok(final):
+                await self.say(err_text(final))
                 return
             have = parse_privacy(data)
         await self.say([PRIVACY_SAYS[k][0 if have.get(k) else 1] for k in PRIVACY_SAYS if k in have]
                        + ([] if cmd.args else [usage]))
 
     async def do_motd(self, cmd):
-        data, final = await self.req("MOTD")
-        lines = [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
+        data, final = await read_list(self.req, "GET", "motd")
+        lines = parse_text(data) if is_ok(final) else []
         await self.say(framed_motd(lines) or ["There is no message of the day."])
 
     async def do_terms(self, cmd):
-        data, final = await self.req("TXT terms")
-        lines = [l[4:] for l in data if l.startswith("TXT")] if final.startswith("OK") else []
+        data, final = await read_list(self.req, "GET", "terms")
+        lines = parse_text(data) if is_ok(final) else []
         await self.say(framed_terms(lines) or ["There is no terms and privacy page."])
 
     async def do_time(self, cmd):
-        """/time: TIM, as time_text says it."""
-        await self.say(time_text(*await self.req("TIM")))
+        """/time: TIME, as time_text says it."""
+        await self.say(time_text(*await self.req("TIME")))
 
     async def tables(self):
-        data, final = await self.req("LST game=%s clients" % self.kinds[0] if len(self.kinds) == 1 else "LST clients")
-        return [t for t in parse_tables(data) if self.plays(t)] if final.startswith("OK") else []
+        game = ["game=" + self.kinds[0]] if len(self.kinds) == 1 else []
+        data, final = await read_list(self.req, "LIST", *game, "clients")
+        return [t for t in parse_tables(data) if self.plays(t)] if is_ok(final) else []
 
     async def do_list(self, cmd):
         me = self.me.lower()
@@ -583,42 +578,24 @@ class Console:
             if t["status"] == "open":
                 mine_open.append("Your table %s is open." % t["id"])
                 continue
-            data, final = await self.req("VUE %s" % t["id"])
-            turn, left = -1, None
-            for l in data if final.startswith("OK") else []:
-                f = l.split()
-                if len(f) >= 3 and f[0] == "CLK" and f[1].isdigit():
-                    turn, left = int(f[1]), int(f[2])
+            data, final = await self.req("EVENTS", t["id"], "0", "kinds=BOARD")
+            body = (newest_board(data) if is_ok(final) else None) or []
+            turn, left = parse_clock(body)
             others = [n for i, n in enumerate(t["seated"]) if i != seat and n != "-"]
             mover = t["seated"][turn] if 0 <= turn < len(t["seated"]) else ""
             games.append((t["id"], seat, " and ".join(others) or "nobody", turn, left, mover,
-                          self.list_mark(t, data if final.startswith("OK") else [])))
+                          self.list_mark(t, body)))
         await self.say(game_lines(games, self.label) + mine_open
                        + open_lines(tables, self.me, "join" in self.commands or "join" in self.handlers))
 
     def list_mark(self, t, view):
-        """A few words /list adds after one of my running games ("" for none); a console may override it."""
+        """A few words /list adds after one of my running games ("" for none). A console may override it. view is
+        the body of the table's newest BOARD, as EVENTS gives it."""
         return ""
-
-    async def do_note(self, cmd):
-        """/note: the notes of the game the player plays now; /note text adds one (NOTE)."""
-        tid = self.current() if self.current else None
-        if not tid:
-            await self.say("Notes belong to a game: start or /resume one first.")
-            return
-        text = cmd.text.strip().split(None, 1)
-        if len(text) > 1:
-            _, final = await self.req("NOTE %s %s" % (tid, text[1].strip()))
-            await self.say("Noted at table %s." % tid if final.startswith("OK")
-                           else "Can't add that note: %s" % err_text(final))
-            return
-        data, final = await self.req("NOTE %s" % tid)
-        lines = note_lines(data) if final.startswith("OK") else []
-        await self.say(lines or "Table %s has no notes." % tid)
 
     async def do_resign(self, cmd):
         """/resign [table] [yes]: the game the player plays now (current), or the table named, once confirmed
-        (ask, sure) (RES). Only a running game of mine of this console's kinds."""
+        (ask, sure) (RESIGN). Only a running game of mine of this console's kinds."""
         args = [a.lstrip("#") for a in cmd.args[:2]]
         yes = bool(args) and args[-1].lower() == "yes"
         if yes:
@@ -641,8 +618,8 @@ class Console:
             await self.ask("resign", tid, t)
             return
         self.resign_ask = None
-        _, final = await self.req("RES %s" % tid)
-        await self.say("You resigned table %s." % tid if final.startswith("OK")
+        _, final = await self.req("RESIGN", tid)
+        await self.say("You resigned table %s." % tid if is_ok(final)
                        else "Can't resign table %s: %s" % (tid, err_text(final)))
 
     def sure(self, yes):
@@ -650,12 +627,12 @@ class Console:
         return yes
 
     async def ask(self, kind, tid, t):
-        """Ask before resigning (kind "resign") at table tid (t from LST). In chat, a second /resign within
+        """Ask before resigning (kind "resign") at table tid (t from LIST). In chat, a second /resign within
         RESIGN_SECS confirms it (do_resign)."""
         await self.say("Resign table %s? /resign again to confirm." % tid)
 
     async def do_say(self, cmd):
-        """/say TEXT: a line said at the table the player is at (CHT). It comes back as the table's CHT event,
+        """/say TEXT: a line said at the table the player is at (CHAT). It comes back as the table's CHAT event,
         so nothing more is said here."""
         tid = self.current() if self.current else None
         text = cmd.text.strip().split(None, 1)
@@ -665,86 +642,95 @@ class Console:
         if len(text) < 2:
             await self.say("Type /say and what you want to say.")
             return
-        _, final = await self.req("CHT %s %s" % (tid, text[1].strip()))
-        if not final.startswith("OK"):
+        said = text[1].strip()[:REQUEST_MAX - len(TAB.join(("CHAT", tid, "")))]
+        _, final = await self.req("CHAT", tid, said)
+        if not is_ok(final):
             await self.say("Your line was not said at table %s. %s" % (tid, sentence(err_text(final))))
 
     async def do_phrases(self, cmd):
-        """/phrases: the phrases the server allows in chat (CHL), numbered, or what chat is like when it has
-        none: free, or turned off."""
-        data, final = await self.req("CHL")
-        if not final.startswith("OK"):
+        """/phrases: the phrases the server allows in chat (CHATMODE), numbered, or what chat is like when it
+        has none: free, or turned off."""
+        data, final = await self.req("CHATMODE")
+        if not is_ok(final):
             await self.say(sentence(err_text(final)))
             return
-        mode = next((l.split()[2] for l in data if l.startswith("CHL MODE ") and len(l.split()) > 2), "open")
+        lines = [f for f in rows(data, "CHATMODE") if len(f) >= 3]
+        mode = next((f[2] for f in lines if f[1] == "MODE"), "open")
         if mode == "off":
             await self.say(phrases.CHAT_OFF)
         elif mode != "preset":
             await self.say("Chat here is free: type what you want to say. There are no set phrases.")
         else:
-            words = [l.split(" ", 2)[2] for l in data if l.startswith("CHL ") and l.split(" ", 2)[1].isdigit()]
+            words = [f[2] for f in lines if f[1].isdigit()]
             await self.say(["Chat here uses set phrases. Type a number to say one, as 3 or /say 3."]
                            + phrases.listing(words, (self.width or 78)))
+
     async def do_report(self, cmd):
-        """/report [NAME] [TEXT]: tell the operator about a player or a problem (RPT). If the first word is the
-        name of a player, that player is the one reported and the rest is the reason; otherwise the whole text
-        is the reason. The text may be empty. The server keeps the table's last chat lines itself (the table
-        the player is at, else the one they were at last), and tells nobody else. A text too long for one
-        request goes in more (RPM)."""
+        """/report [NAME] [TEXT]: tell the operator about a player or a problem (REPORT). If the first word is the
+        name of a player (PROFILE knows it), that player is the one reported and the rest is the reason.
+        Otherwise the whole text is the reason. The text may be empty. The server keeps the table's last chat
+        lines itself (the table the player is at, else the one they were at last), and tells nobody else. A
+        text too long for one request goes in more (REPORTTEXT)."""
         tid = (self.current() if self.current else None) or "-"
         parts = cmd.text.strip().split(None, 1)
         text = " ".join(parts[1].split()) if len(parts) > 1 else ""
-        room = REQUEST_MAX - len("RPT %s " % tid)
+        who = ""
+        first = text.split(" ", 1)
+        word = first[0].rstrip(",:")
+        if NAME_RE.match(word):
+            _, final = await self.req("PROFILE", word)
+            if is_ok(final):
+                who, text = word, first[1] if len(first) > 1 else ""
+        room = REQUEST_MAX - len(TAB.join(("REPORT", tid, who, "")))
         head, rest = text, ""
         if len(text) > room:
             cut = text.rfind(" ", 0, room + 1)
             head, rest = text[:cut if cut > 0 else room], text[cut if cut > 0 else room:].strip()
-        while rest:
-            more, rest = rest[:REQUEST_MAX - 4], rest[REQUEST_MAX - 4:]
-            _, final = await self.req("RPM " + more)
-            if not final.startswith("OK"):
+        for more in wrap([rest], REQUEST_MAX - len(TAB.join(("REPORTTEXT", "")))) if rest else []:
+            _, final = await self.req("REPORTTEXT", more)
+            if not is_ok(final):
                 await self.say("Your report was not sent. %s" % sentence(err_text(final)))
                 return
-        _, final = await self.req(("RPT %s %s" % (tid, head)).rstrip())
-        await self.say("Your report was sent." if final.startswith("OK")
+        _, final = await self.req(*(["REPORT", tid] + ([who] if who or head else []) + ([head] if head else [])))
+        await self.say("Your report was sent." if is_ok(final)
                        else "Your report was not sent. %s" % sentence(err_text(final)))
 
     async def do_ignore(self, cmd):
         """/ignore NAME: NAME's chat lines are left out of what the player sees, and NAME's invitations are
-        turned down for them (IGN ADD). NAME is told nothing."""
+        turned down for them (IGNORE ADD). NAME is told nothing."""
         name = cmd.args[0]
-        _, final = await self.req("IGN ADD %s" % name)
-        words = final.split()
-        if final.startswith("OK"):
+        _, final = await self.req("IGNORE", "ADD", name)
+        code = err_code(final)
+        if is_ok(final):
             await self.say("You ignore %s now. Their chat and their invitations no longer reach you, and they "
-                           "are not told." % (words[1] if len(words) > 1 else name))
-        elif final.startswith("ERR NOPLAYER"):
+                           "are not told." % next(iter(ok_fields(final)), name))
+        elif code == "NOPLAYER":
             await self.say("There is no player called %s here." % name)
-        elif final.startswith("ERR SELF"):
+        elif code == "SELF":
             await self.say("You cannot ignore yourself.")
-        elif final.startswith("ERR STATE"):
+        elif code == "STATE":
             await self.say("You ignore %s already." % name)
         else:
             await self.say(sentence(err_text(final)))
 
     async def do_unignore(self, cmd):
-        """/unignore NAME: NAME's chat and invitations reach the player again (IGN DEL)."""
+        """/unignore NAME: NAME's chat and invitations reach the player again (IGNORE DELETE)."""
         name = cmd.args[0]
-        _, final = await self.req("IGN DEL %s" % name)
-        if final.startswith("OK"):
+        _, final = await self.req("IGNORE", "DELETE", name)
+        if is_ok(final):
             await self.say("You do not ignore %s any more." % name)
-        elif final.startswith("ERR NOIGNORE"):
+        elif err_code(final) == "NOIGNORE":
             await self.say("You do not ignore %s." % name)
         else:
             await self.say(sentence(err_text(final)))
 
     async def do_ignored(self, cmd):
-        """/ignored: the players the player ignores (IGN LST)."""
-        data, final = await self.req("IGN LST")
-        if not final.startswith("OK"):
+        """/ignored: the players the player ignores (IGNORE LIST)."""
+        data, final = await read_list(self.req, "IGNORE", "LIST")
+        if not is_ok(final):
             await self.say(sentence(err_text(final)))
             return
-        names = [l.split(" ", 1)[1] for l in data if l.startswith("IGN ")]
+        names = [f[1] for f in rows(data, "IGNORE") if len(f) > 1]
         if not names:
             await self.say("You ignore nobody.")
         else:
@@ -752,18 +738,18 @@ class Console:
                                                             and_names(names)))
 
     async def do_uninvite(self, cmd):
-        """/uninvite NAME: withdraw NAME's invitation to the table the player is at (UNV)."""
+        """/uninvite NAME: withdraw NAME's invitation to the table the player is at (UNINVITE)."""
         tid = self.current() if self.current else None
         name = cmd.args[0]
         if not tid:
             await self.say("You can withdraw an invitation only at your table.")
             return
-        _, final = await self.req("UNV %s %s" % (tid, name))
-        if final.startswith("OK"):
+        _, final = await self.req("UNINVITE", tid, name)
+        if is_ok(final):
             await self.say("You withdrew %s's invitation." % name)
-        elif final.startswith("ERR NOINVITE"):
+        elif err_code(final) == "NOINVITE":
             await self.say("%s is not invited to table %s." % (name, tid))
-        elif final.startswith("ERR NOTSEATED"):
+        elif err_code(final) == "NOTSEATED":
             await self.say("Only a player seated at table %s can withdraw an invitation." % tid)
         else:
             await self.say("The invitation was not withdrawn. %s" % sentence(err_text(final)))
@@ -789,8 +775,8 @@ class Console:
         found = [t for t in tables if bot_waits(t) and t["filled"] < t["seats"] and name.lower() in
                  [n.lower() for n in t["names"]] and me not in [n.lower() for n in t["names"]]]
         if len(found) > 1:
-            gdata, gfinal = await self.req("GAM")
-            games = {g["key"]: g["name"] for g in parse_games(gdata)} if gfinal.startswith("OK") else {}
+            gdata, gfinal = await self.req("GAMES")
+            games = {g["key"]: g["name"] for g in parse_games(gdata)} if is_ok(gfinal) else {}
             await self.say("%s waits at a table of each of these games: %s. Type /join and the number." % (
                 name, ", ".join("%s %s" % (games.get(t["key"], t["key"].split("/")[0]), t["id"])
                                 for t in sorted(found, key=lambda t: int(t["id"])))))
@@ -801,16 +787,16 @@ class Console:
         return found[0]
 
     async def says_at(self, tid):
-        """{name: what they play with} at a table (LST table=N clients); {} when nothing is known."""
-        data, final = await self.req("LST table=%s clients" % tid)
-        t = next((x for x in parse_tables(data) if x["id"] == tid), None) if final.startswith("OK") else None
+        """{name: what they play with} at a table (LIST table=N clients); {} when nothing is known."""
+        data, final = await read_list(self.req, "LIST", "table=" + tid, "clients")
+        t = next((x for x in parse_tables(data) if x["id"] == tid), None) if is_ok(final) else None
         if t is None:
             return {}
         return {n: t["clients"][i] for n, i in t["seat_of"].items() if i in t["clients"]}
 
     async def sat_with(self, tid, opp, t=None):
         """'You sat down at table 5 with bob, who plays with ...' after a default /join or /accept; t: the
-        table as LST clients gave it, when the console has it, else it is asked for."""
+        table as LIST clients gave it, when the console has it, else it is asked for."""
         if t is not None:
             says = {n: t["clients"][i] for n, i in t["seat_of"].items() if i in t.get("clients", {})}
         else:
@@ -819,16 +805,16 @@ class Console:
         return "You sat down at table %s with %s." % (tid, who)
 
     async def invitations(self):
-        data, final = await self.req("IVL")
-        return parse_invites(data) if final.startswith("OK") else []
+        data, final = await read_list(self.req, "INVITATIONS")
+        return parse_invites(data) if is_ok(final) else []
 
     async def sit(self, tid, seat, opp, how):
-        """JON (at seat, or the seat held for me) -> my seat, or None after saying why not."""
-        _, final = await self.req("JON %s%s" % (tid, "" if seat is None else " %d" % seat))
-        if not final.startswith("OK"):
+        """JOIN (at seat, or the seat held for me) -> my seat, or None after saying why not."""
+        _, final = await self.req("JOIN", tid, *([] if seat is None else [str(seat)]))
+        if not is_ok(final):
             await self.say("Can't sit down at table %s: %s" % (tid, err_text(final)))
             return None
-        got = int(final.split()[1]) if len(final.split()) > 1 and final.split()[1].isdigit() else seat or 0
+        got = next((int(x) for x in ok_fields(final) if x.isdigit()), seat or 0)
         if self.seated is not None:
             await self.seated(tid, got, opp, how)
         return got
@@ -838,15 +824,15 @@ class Console:
         if not self.kinds:
             await self.say(NOT_HERE)
             return None
-        _, final = await self.req("NEW %s %s%s" % (self.kinds[0], self.new, " vis=private" if vis == "private"
-                                                    else ""))
-        if not final.startswith("OK"):
+        _, final = await self.req("NEW", self.kinds[0], *self.new.split(), *(["vis=private"] if vis == "private"
+                                                                           else []))
+        if not is_ok(final):
             await self.say("Can't open a table: %s" % err_text(final))
             return None
-        tid = final.split()[1]
-        _, final = await self.req("JON %s 0" % tid)
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
+        tid = ok_fields(final)[0]
+        _, final = await self.req("JOIN", tid, "0")
+        if not is_ok(final):
+            await self.req("LEAVE", tid)
             await self.say("Can't open a table: %s" % err_text(final))
             return None
         return tid
@@ -867,7 +853,7 @@ class Console:
             await self.say("You have no open table.")
             return
         for t in mine:
-            await self.req("LVE %s" % t["id"])
+            await self.req("LEAVE", t["id"])
         await self.say("Your table %s is closed." % ", ".join(t["id"] for t in mine))
 
     async def do_accept(self, cmd):
@@ -912,7 +898,7 @@ class Console:
             await self.say("You have no invitation from %s." % name)
             return
         for i in invs:
-            await self.req("UNV %s %s" % (i["id"], self.me))
+            await self.req("UNINVITE", i["id"], self.me)
         await self.say("You declined %s's invitation." % invs[0]["from"])
 
     async def do_invite(self, cmd):
@@ -936,15 +922,15 @@ class Console:
         tid = await self.new_table("private")
         if tid is None:
             return
-        _, final = await self.req("INV %s %s 1" % (tid, name))
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
-            await self.say("There is no player called %s here." % name if final.startswith("ERR NOPLAYER")
+        _, final = await self.req("INVITE", tid, name, "1")
+        if not is_ok(final):
+            await self.req("LEAVE", tid)
+            await self.say("There is no player called %s here." % name if err_code(final) == "NOPLAYER"
                            else "Can't invite %s: %s" % (name, err_text(final)))
             return
         if self.seated is not None:
             await self.seated(tid, 0, name, "invite")
-        if final == "OK offline":
+        if ok_fields(final) == ["offline"]:
             await self.say("%s is not online now. Your invitation waits at table %s." % (name, tid))
         elif bots.is_name(name):
             await self.say("You invited the bot to table %s. It will accept in a few seconds." % tid)
@@ -952,17 +938,17 @@ class Console:
             await self.say("You invited %s to table %s." % (name, tid))
 
 
-# ---- the commands the core runs for any frontend (CMD; docs/protocol.md, Commands) -----------------------
+# ---- the commands the core runs for any frontend (COMMAND; docs/protocol.md, Commands) -----------------------
 
-# The commands CMD offers, in help order. /resume and /signin belong to a frontend's own screens, and /accept
+# The commands COMMAND offers, in help order. /resume and /signin belong to a frontend's own screens, and /accept
 # and /decline would answer an invitation, which a player answers in its dialog (docs/design.md).
 CORE_COMMANDS = ("list", "resign", "invite", "uninvite", "open", "join", "close", "who", "tables", "top", "score",
-                 "privacy", "note", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit",
+                 "privacy", "say", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit",
                  "help")
-CONFIRM = "YES"     # CMD [table] YES /kind: the confirmed form, which a dialog's Yes button sends
+CONFIRM = "YES"     # COMMAND [table] YES /kind: the confirmed form, which a dialog's Yes button sends
 
 # The confirmations (docs/design.md, Dialogs): the words of each dialog. A command that asks first answers
-# DLG kind [table] with these words, and the dialog's Yes sends CMD [table] YES /kind.
+# DIALOG kind [table] with these words, and the dialog's Yes sends COMMAND [table] YES /kind.
 DIALOGS = {
     "resign": "Resign this game? %s Leaving the table never resigns.",
     "pass": "Pass your turn? You play nothing this turn.",
@@ -971,7 +957,7 @@ DIALOGS = {
 }
 IN_DIALOG = "An invitation or an offer is answered in its own dialog, not from the command line."
 ANSWERS = ("accept", "decline")     # the shared commands that would answer an invitation
-STEPS = {"undo": "UND", "end": "END"}
+STEPS = {"undo": "UNDO", "end": "END"}
 
 # The table a line was typed at: its id, game key and ruleset, status (open, playing, done), the player's seat
 # there (-1 for a watcher), and whether the player has left its game (GONE).
@@ -979,12 +965,13 @@ At = namedtuple("At", "id key rules status seat gone")
 
 
 class CoreConsole(Console):
-    """The commands the core runs for CMD [table] [YES] /line, for any frontend. req sends the core's requests
+    """The commands the core runs for COMMAND [table] [YES] /line, for any frontend. req sends the core's requests
     on the player's own connection. games: [(key, name, rules)], every game hosted with its first ruleset,
     for /list, /open and /invite. at: the table the line was typed at (At), or None. sure: the line came in
     the confirmed form. typed(words): the game's own reading of a typed move (the plugin's typed request,
     docs/plugins.md). After handle(), lines holds what to show, and dialog is (kind, table or None) when the
-    command asks first, with lines holding the dialog's words."""
+    command asks first, with lines holding the dialog's words. The core's req gives each reply whole, so the
+    lists a command reads have no MORE in them."""
 
     def __init__(self, req, me, games, at=None, sure=False, typed=None, width=0):
         self.lines, self.dialog = [], None
@@ -1018,25 +1005,19 @@ class CoreConsole(Console):
         who = "%s wins." % others[0] if len(t["seated"]) == 2 and others else "The others play on."
         self.open_dialog(kind, tid, DIALOGS[kind] % who)
 
-    async def do_note(self, cmd):
-        if self.at is None:
-            await self.say("Notes belong to a game, so type /note at its table.")
-            return
-        await super().do_note(cmd)
-
     async def do_quit(self, cmd):
-        """/quit: the sign-out dialog first. Confirmed, it ends the player's session here (OUT)."""
+        """/quit: the sign-out dialog first. Confirmed, it ends the player's session here (SIGNOUT)."""
         if not self.confirmed:
             self.open_dialog("quit", None, DIALOGS["quit"])
             return
-        _, final = await self.req("OUT")
-        await self.say("You are signed out. Your games go on without you." if final.startswith("OK")
+        _, final = await self.req("SIGNOUT")
+        await self.say("You are signed out. Your games go on without you." if is_ok(final)
                        else sentence(err_text(final)))
 
     # ---- a typed move at the player's table ---------------------------------------------------------
     async def play_typed(self, text):
-        """A typed move: the game reads the words (typed), and the move is played as the player's own MOV, UND or
-        END. False when the game does not know the words, so they are no command."""
+        """A typed move: the game reads the words (typed), and the move is played as the player's own MOVE, UNDO
+        or END. False when the game does not know the words, so they are no command."""
         at, words = self.at, text.strip()[1:].split()
         if not words:
             return False
@@ -1062,13 +1043,13 @@ class CoreConsole(Console):
             self.open_dialog(r["ask"], at.id, DIALOGS[r["ask"]])
             return True
         if r.get("step") in STEPS:
-            line = "%s %s" % (STEPS[r["step"]], at.id)
+            line = [STEPS[r["step"]], at.id]
         elif r.get("move"):
-            line = "MOV %s %s" % (at.id, " ".join(r["move"]))
+            line = ["MOVE", at.id] + [str(w) for w in r["move"]]
         else:
             return False
-        _, final = await self.req(line)
-        if not final.startswith("OK"):
+        _, final = await self.req(*line)
+        if not is_ok(final):
             await self.say("You can't %s. %s" % (r.get("what") or "play " + " ".join(words), sentence(err_text(final))))
         return True
 
@@ -1126,7 +1107,7 @@ class CoreConsole(Console):
         await super().do_invite(cmd)
 
     async def invite_here(self, name):
-        """INV at the table the player waits at. /invite bot invites the first bot name not seated or invited
+        """INVITE at the table the player waits at. /invite bot invites the first bot name not seated or invited
         there, since each bot name holds one seat (docs/bot.md)."""
         tid = self.at.id
         if name.lower() == self.me.lower():
@@ -1134,10 +1115,10 @@ class CoreConsole(Console):
             return
         bot = bots.is_name(name)
         if bot:
-            data, _ = await self.req("LST table=%s" % tid)
+            data, _ = await read_list(self.req, "LIST", "table=" + tid)
             t = next((x for x in parse_tables(data) if x["id"] == tid), None)
-            evts, _ = await self.req("SIN %s 0" % tid)
-            pending = pending_invites([l.split(" ", 3)[3] for l in evts if l.startswith("EVT ") and l.count(" ") >= 3])
+            evts, _ = await self.req("EVENTS", tid, "0", "kinds=INVITE,UNINVITE,JOIN")
+            pending = pending_invites(event_texts(evts))
             if t is not None and t["seats"] - t["filled"] <= len(pending):
                 await self.say("Every free seat at table %s is held for someone invited." % tid)
                 return
@@ -1147,17 +1128,17 @@ class CoreConsole(Console):
                 if name is None:
                     await self.say("Every bot is seated or invited at table %s already." % tid)
                     return
-        _, final = await self.req("INV %s %s" % (tid, name))
+        _, final = await self.req("INVITE", tid, name)
         if final == "OK":
             await self.say("You invited the bot to table %s. It will sit down in a few seconds." % tid if bot
                            else "You invited %s to table %s." % (name, tid))
-        elif final == "OK offline":
+        elif ok_fields(final) == ["offline"]:
             await self.say("%s is not online now. Your invitation waits at table %s."
                            % ("The bot" if bot else name, tid))
-        elif final.startswith("ERR NOPLAYER"):
+        elif err_code(final) == "NOPLAYER":
             await self.say("The bot does not play on this parlor." if bot
                            else "There is no player called %s here." % name)
-        elif final.startswith("ERR STATE"):
+        elif err_code(final) == "STATE":
             await self.say("%s is seated at table %s already." % (name, tid))
         else:
             await self.say("%s was not invited. %s" % (name, sentence(err_text(final))))
@@ -1168,10 +1149,10 @@ class CoreConsole(Console):
         if self.at is None:
             await super().do_close(cmd)
             return
-        data, _ = await self.req("LST table=%s" % self.at.id)
+        data, _ = await read_list(self.req, "LIST", "table=" + self.at.id)
         t = next((x for x in parse_tables(data) if x["id"] == self.at.id), None)
         if t is None or t["status"] != "open" or [n.lower() for n in t["names"]] != [self.me.lower()]:
             await self.say("Table %s can be closed only while you wait there alone." % self.at.id)
             return
-        await self.req("LVE %s" % self.at.id)
+        await self.req("LEAVE", self.at.id)
         await self.say("Your table %s is closed." % self.at.id)

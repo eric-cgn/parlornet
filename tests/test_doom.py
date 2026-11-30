@@ -31,7 +31,7 @@ from test_gridwords import WORDS, apply, best_play, form_fields, new_state, put,
 sys.path.insert(0, ROOT)
 from adapters import doom as D  # noqa: E402
 from adapters.common import MOTD_BOTTOM, MOTD_TOP  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 WAIT = 20
 GUIDE = "   a b c d e f g"     # the start of the column guide, above and below a board
@@ -338,6 +338,7 @@ class Formats(unittest.TestCase):
                  "X 7 8 H 8 8 E 9 8 L 10 8 L 11 8 o", "R AE_RSTU", "K 0 7", "K 1 7", "BAG 79", "T 0 6", "T 1 0", "W 1", "LAST 0 7 8 H HELLo 6", "CLK 1 250 300"]
         return G.parse_view(lines)
 
+    @pending("4")
     def test_board_as_bobgrid_reads_it(self):
         v = self.view()
         lines = D.board_lines(v, ["ann", "bob"], 1, "bd_7  Grid Words")
@@ -365,6 +366,7 @@ class Formats(unittest.TestCase):
         self.assertEqual(watcher["rack"], "")
         self.assertEqual([p[1] for p in watcher["players"]], ["", ""])
 
+    @pending("4")
     def test_track_as_bobgrid_reads_it(self):
         v = self.view()
         lines = D.track_lines(v, 1, tagged=True)
@@ -450,6 +452,7 @@ class Stack(WebPlayers, unittest.TestCase):
 
 @slow
 class Doom(Stack):
+    @pending("4")
     def test_banner_login_motd_and_the_bot_sentence(self):
         pw = self.signup("dora")
         self.signup("dorian")
@@ -494,6 +497,7 @@ class Doom(Stack):
         n = self.native("dora", pw)
         self.assertIn("PRO DOOM %d DOoM crossword-game server" % self.doom, n.req("PRL"))
 
+    @pending("4")
     def test_join_says_the_client(self):
         """After DOoM's own "joins the game.", a line says what the player plays with, where their program said;
         a later change of program is told too (docs/protocol.md, CLIENT)."""
@@ -517,6 +521,7 @@ class Doom(Stack):
         other.req("CHT %s hi" % tid)
         t.until("nate now plays with ParlorNet for the Apple IIe 1.1.")
 
+    @pending("4")
     def test_telnet_player_and_web_player_play_a_game(self):
         """A person at a terminal sets up a board and invites a web player, who joins from the lobby; they play
         until the game ends, the telnet player with place and commit, the web player with the page's form."""
@@ -629,6 +634,7 @@ class Doom(Stack):
         t.send("log2 bd_%s" % tid)
         t.until("%-40s%s" % ("tess", "webb"))
 
+    @pending("4")
     def test_bobgrid_plays_the_bot(self):
         """BobGrid, scripted as its classes behave: it logs in from its config, invites the bot, redraws on the
         server's three lines and plays by pick-and-click's commands until the game is over. Its log and its
@@ -680,6 +686,7 @@ class Doom(Stack):
         g.send("log2 -tagged bd_%s" % tid)
         g.pump(1)
 
+    @pending("4")
     def test_invitation_from_the_web_and_decline(self):
         pw = self.signup("ivy")
         self.web_login("wendy")

@@ -12,6 +12,8 @@ The dark squares are numbered in the standard way, 1 to n*n/2, n/2 to a row: 1-4
 
 ## View lines
 
+The words of a line are its fields. The plugin gives each line as a list of strings, and on the wire the fields are separated by TAB, written ^I in examples. This page writes a line with spaces between its fields. An event and a move are lists of fields in the same way, and the first field of an event is its kind.
+
 | Line | Meaning |
 |---|---|
 | `B cells` | The board: one character per dark square, in square-number order (32 for 8 by 8). `.` empty, `x` a man of seat 0, `X` a king of seat 0, `o` a man of seat 1, `O` a king of seat 1. |
@@ -51,9 +53,9 @@ A turn is a series of steps (flag `staged`), as in protocol.md:
 - `JUMP seat from to sq`: a jump; the piece on sq is captured and removed.
 - `CROWN seat sq`: the man on sq becomes a king.
 - `UNDO seat from to piece [sq captured]`: the step from-to is taken back: the piece on `to` returns to `from` as `piece` (`x`, `X`, `o`, `O`: a man again if it was crowned on that step), and, after a jump, `captured` returns to sq.
-- `DRAW seat`: a draw is offered. When the offer is made on the offerer's own turn, `TURN` passes to the other player for the answer and comes back after `REJECT`.
+- `DRAW seat`: a draw is offered. When the offer is made on the offerer's own turn, `NEXT` passes to the other player for the answer and comes back after `REJECT`.
 - `ACCEPT seat`, `REJECT seat`: the answer.
-- `TURN seat` after `END`, and `END result` with `result` one of: `win seat captured` (the other side has no pieces left), `win seat blocked` (it has pieces but no legal move), `draw agreed`, `draw limit` (the move limit was reached). Resigning and the turn timer give the common `END resign seat` and `END timeout seat`.
+- `NEXT seat` after `END`, and `END result` with `result` (the plugin's `end`, as a list of fields) one of: `win seat captured` (the other side has no pieces left), `win seat blocked` (it has pieces but no legal move), `draw agreed`, `draw limit` (the move limit was reached). Resigning and the turn timer give the common `END resign seat` and `END timeout seat`.
 
 Applying an event needs no rules knowledge: each says which squares change and to what.
 

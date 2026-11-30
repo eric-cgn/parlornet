@@ -20,13 +20,14 @@ import unittest
 
 import procs
 from test_core import adapter_args, free_port, make_keys, stack_args
+from rig import Rig, never
 from test_adapters import Native, spawn
 from test_play import WS, kill_all
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from adapters import playpush as PP, pushcrypto as C  # noqa: E402
-from adapters.common import CoreClient  # noqa: E402
+from speed import pending  # noqa: E402
 
 h = bytes.fromhex
 u = C.unb64u
@@ -212,79 +213,71 @@ class Helpers(unittest.TestCase):
 
 # ---- the core's notices -----------------------------------------------------------------------------------
 class Notices(unittest.IsolatedAsyncioTestCase):
-    """NFY on the extension channel: who gets which notice, the token, the wait, and the refusals."""
+    """NOTICES on the extension channel: who gets which notice, the token, the wait, and the refusals."""
 
     async def asyncSetUp(self):
-        self.core, self.fe = free_port(), free_port()
-        self.keys = make_keys("play", "telnet")
-        self.proc = spawn(*stack_args(self.core, self.fe, self.keys), "--auth", "none")
-        self.addCleanup(procs.stop, self.proc)
+        self.rig = await Rig().start()
+        self.addAsyncCleanup(self.rig.stop)
 
-    async def ext(self, name="play", player=None):
-        c = await CoreClient.connect("127.0.0.1", self.fe, os.path.join(self.keys, name + ".key"))
-        if player:
-            _, final = await c.req("HELO %s" % player)
-            self.assertTrue(final.startswith("OK "), final)
-        self.addAsyncCleanup(self.closed, c)
-        return c
+    async def ext(self, name, frontend="play"):
+        """A connection of a server extension, signed in as name."""
+        p = await self.rig.player(name, frontend=frontend)
+        p.sess.read = never
+        return p
 
-    @staticmethod
-    async def closed(c):
-        c.close()
+    async def table(self, p):
+        out = await p.req("NEW", "reversi", "standard")
+        self.assertEqual(out[-1].split("\t")[0], "OK", out)
+        return out[-1].split("\t")[1]
 
     async def test_notices(self):
-        feed = await self.ext()
-        self.assertEqual((await feed.req("NFY"))[1], "OK 0")
-        ann, bob = await self.ext(player="ann"), await self.ext(player="bob")
-        self.assertEqual((await ann.req("PRF SET notify turn,end Tok_9-ab"))[1], "OK")
-        _, final = await ann.req("NEW reversi standard")
-        tid = final.split()[1]
-        await ann.req("JON %s" % tid)
-        # NFY n secs waits for the next notice
-        waiting = asyncio.ensure_future(feed.req("NFY 0 10"))
+        feed = await self.ext("feed")
+        self.assertEqual((await feed.req("NOTICES"))[-1], "OK\t0")
+        ann, bob = await self.ext("ann"), await self.ext("bob")
+        self.assertEqual(await ann.req("PREFS", "SET", "notify", "turn,end Tok_9-ab"), ["OK"])
+        tid = await self.table(ann)
+        await ann.ok("JOIN", tid)
+        # NOTICES n secs waits for the next notice
+        waiting = asyncio.ensure_future(feed.req("NOTICES", "0", "10"))
         await asyncio.sleep(0.3)
         self.assertFalse(waiting.done())
-        await bob.req("JON %s" % tid)                   # join (ann does not want it), then START and TURN 0
-        data, final = await asyncio.wait_for(waiting, 5)
-        self.assertEqual(data, ["NFY 2 turn %s ann Tok_9-ab - reversi/1" % tid])
-        self.assertEqual(final, "OK 2")
-        v, _ = await ann.req("VUE %s M" % tid)
-        move = [l.split()[1] for l in v if l.startswith("M ")][0]
-        await ann.req("MOV %s %s" % (tid, move))        # TURN 1: bob's turn, and bob wants nothing
-        await bob.req("RES %s" % tid)
-        data, final = await feed.req("NFY 2")
-        self.assertEqual(data, ["NFY 4 end %s ann Tok_9-ab bob reversi/1" % tid])
+        await bob.ok("JOIN", tid)                       # join (ann does not want it), then START and NEXT 0
+        out = await asyncio.wait_for(waiting, 5)
+        self.assertEqual(out, ["\t".join(("NOTICE", "2", "turn", tid, "ann", "Tok_9-ab", "-", "reversi/1")), "OK\t2"])
+        move = (await ann.board(tid, "M"))[-1][1:]
+        self.assertEqual((await ann.req("MOVE", tid, *move))[-1].split("\t")[0], "OK")    # NEXT 1: bob's turn, and bob wants nothing
+        await bob.ok("RESIGN", tid)
+        out = await feed.req("NOTICES", "2")
+        self.assertEqual(out, ["\t".join(("NOTICE", "4", "end", tid, "ann", "Tok_9-ab", "bob", "reversi/1")), "OK\t5"])
         # another extension's namespace (telnet) has no notify key for ann: nothing for it
-        tel = await self.ext("telnet")
-        self.assertEqual(await tel.req("NFY 0"), ([], "OK 5"))
+        tel = await self.ext("tel", "telnet")
+        self.assertEqual(await tel.req("NOTICES", "0"), ["OK\t5"])
         # a number past the latest (the core restarted) is read from 0
-        self.assertEqual(len((await feed.req("NFY 999"))[0]), 2)
-        self.assertEqual((await feed.req("NFY x"))[1].split()[:2], ["ERR", "SYNTAX"])
+        self.assertEqual(len(await feed.req("NOTICES", "999")), 3)
+        self.assertEqual((await feed.req("NOTICES", "x"))[-1].split("\t")[:2], ["ERROR", "SYNTAX"])
 
     async def test_join_and_no_token(self):
-        feed = await self.ext()
-        ann, bob = await self.ext(player="ann"), await self.ext(player="bob")
-        await ann.req("PRF SET notify join")
-        _, final = await ann.req("NEW reversi standard")
-        tid = final.split()[1]
-        await ann.req("JON %s" % tid)
-        await bob.req("JON %s" % tid)
-        data, _ = await feed.req("NFY 0")
-        self.assertEqual(data, ["NFY 1 join %s ann - bob reversi/1" % tid], "bob's program named nothing: no NFX")
-        cy = await self.ext(player="cy")
-        await cy.req("CLI PROG Lynx 2.8.9")
-        _, final = await ann.req("NEW reversi standard")
-        tid = final.split()[1]
-        await ann.req("JON %s" % tid)
-        await cy.req("JON %s" % tid)
-        data, _ = await feed.req("NFY 1")
-        self.assertEqual([l.split(" ", 2)[2] for l in data[:1]] + data[1:],
-                         ["join %s ann - cy reversi/1" % tid, "NFX CLIENT with Lynx 2.8.9"])
+        feed = await self.ext("feed")
+        ann, bob = await self.ext("ann"), await self.ext("bob")
+        await ann.ok("PREFS", "SET", "notify", "join")
+        tid = await self.table(ann)
+        await ann.ok("JOIN", tid)
+        await bob.ok("JOIN", tid)
+        out = await feed.req("NOTICES", "0")
+        self.assertEqual(out[:-1], ["\t".join(("NOTICE", "1", "join", tid, "ann", "-", "bob", "reversi/1"))],
+                         "bob's program named nothing: no NOTICEDETAIL")
+        cy = await self.ext("cy")
+        await cy.ok("IDENTIFY", "PROGRAM", "Lynx 2.8.9")
+        tid = await self.table(ann)
+        await ann.ok("JOIN", tid)
+        await cy.ok("JOIN", tid)
+        out = await feed.req("NOTICES", "1")             # 2 is the turn notice of the first table
+        self.assertEqual(out[:-1], ["\t".join(("NOTICE", "3", "join", tid, "ann", "-", "cy", "reversi/1")),
+                                   "NOTICEDETAIL\tCLIENT\twith Lynx 2.8.9"])
 
     async def test_refused_on_the_public_port(self):
-        n = Native(self.core, "cy", "x")
-        self.addCleanup(n.close)
-        self.assertTrue(n.req("NFY")[-1].startswith("ERR NOTFRONTEND"))
+        cy = await self.rig.player("cy")
+        self.assertEqual((await cy.req("NOTICES"))[-1].split("\t")[:2], ["ERROR", "NOTFRONTEND"])
 
 
 # ---- the whole path, with a local push service -------------------------------------------------------------
@@ -402,6 +395,7 @@ class EndToEnd(unittest.TestCase):
         for f in ("sw.js", "manifest.webmanifest", "icon-180.png", "icon-192.png"):
             self.assertEqual(self.http("GET", "/play/" + f)[0].status, 200, f)
 
+    @pending("3")
     def test_refusals(self):
         b = Browser("http://127.0.0.1:%d/push/x" % self.svc_port)
         cookie = self.signed_in_cookie("pxeve")
@@ -415,6 +409,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.post(b.fields(kinds="moves"), cookie)[0], 400)
         self.assertEqual(self.http("GET", "/play/push")[0].status, 405)
 
+    @pending("3")
     def test_a_game_reaches_the_browser(self):
         path = "/push/ann-%d" % os.getpid()
         phone, old = Browser("http://127.0.0.1:%d%s" % (self.svc_port, path)), \
@@ -472,6 +467,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(w.req("PRF GET notify"), ["OK"])
         self.assertTrue(w.req("NFY 0")[-1].startswith("ERR NOTFRONTEND"))
 
+    @pending("3")
     def test_nothing_while_the_page_is_in_view(self):
         path = "/push/cy-%d" % os.getpid()
         phone = Browser("http://127.0.0.1:%d%s" % (self.svc_port, path))

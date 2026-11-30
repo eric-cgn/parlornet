@@ -474,7 +474,7 @@ def main():
     if os.path.isfile(phrases):         # the site directory's phrases for chat.mode preset
         core += ["--phrases", phrases]
     terms = os.path.join(SITE, "pages", "terms.htm")
-    if os.path.isfile(terms):           # the terms page, which the core can show as text (TXT terms)
+    if os.path.isfile(terms):           # the terms page, which the core can show as text (GET terms)
         core += ["--terms", terms]
     motd = os.path.join(SITE, "motd.txt")
     if os.path.isfile(motd):            # the site directory's message of the day comes first

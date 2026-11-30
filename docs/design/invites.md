@@ -6,23 +6,23 @@ This note covers the core's model of invitations and, for each protocol, what it
 
 An invitation belongs to an open table. It records who is invited, who invited them, the seat held for them if any, and when it was made. The full rules are in docs/protocol.md under "Invitations and private tables".
 
-A player seated at an open table invites someone with `INV table name [seat]`. Anyone with an account can be invited. If the invited player is not online, the core still keeps the invitation and answers `OK offline` instead of `OK`, so the frontend can tell the inviter.
+A player seated at an open table invites someone with `INVITE table name [seat]`. Anyone with an account can be invited. If the invited player is not online, the core still keeps the invitation and answers `OK offline` instead of `OK`, so the frontend can tell the inviter.
 
-The invited player sees the invitation in `IVL`. Everyone at the table sees an `INVITE` event. The invited player accepts by sitting down with `JON`, which puts them in the held seat. They decline with `UNV table theirname`.
+The invited player sees the invitation in `INVITATIONS`. Everyone at the table sees an `INVITE` event. The invited player accepts by sitting down with `JOIN`, which puts them in the held seat. They decline with `UNINVITE table theirname`.
 
-An invitation can end in several other ways. A seated player can withdraw it with `UNV`. It expires an hour after it was made, unless the inviter sends `INV` again to renew it. It ends when the inviter stands up from the open table, and when the game starts. If the table goes away altogether, the invitation disappears from `IVL`.
+An invitation can end in several other ways. A seated player can withdraw it with `UNINVITE`. It expires an hour after it was made, unless the inviter sends `INVITE` again to renew it. It ends when the inviter stands up from the open table, and when the game starts. If the table goes away altogether, the invitation disappears from `INVITATIONS`.
 
-Each of these endings, except sitting down, produces an `UNINVITE seat name why` event. The last word says why: `declined`, `withdrawn`, `expired`, `left` or `started`. The inviter is seated at the table, so these events are how the inviter learns what happened. The invited player learns about new and vanished invitations from `IVL`, which every frontend checks every few seconds.
+Each of these endings, except sitting down, produces an `UNINVITE seat name why` event. The last word says why: `declined`, `withdrawn`, `expired`, `left` or `started`. The inviter is seated at the table, so these events are how the inviter learns what happened. The invited player learns about new and vanished invitations from `INVITATIONS`, which every frontend checks every few seconds.
 
 A player can choose to accept invitations only from players they have shared a table with (`invites.known`, docs/accounts.md, Privacy options). The core then turns down an invitation from anyone else for them by the path it uses for a player they ignore: the invitation is hidden from them, and a few seconds later, while they are online, it ends with `UNINVITE seat name declined`, the same event as a decline by the player, so no frontend has anything extra to show or handle.
 
 `WHO` lists the players who are online now, including the bot while it runs. Every frontend builds its own player list from it. Online means signed in and active recently, as docs/accounts.md explains under "Who is online".
 
-The bot (docs/bot.md) is invited like anyone else. It sees the invitation in its own `IVL` and sits down within a few seconds.
+The bot (docs/bot.md) is invited like anyone else. It sees the invitation in its own `INVITATIONS` and sits down within a few seconds.
 
 ## Mail
 
-A server can email an invited player who is not online (docs/accounts.md, Invitation mail). The core does it at the next sweep, after an invitation is stored and not turned down for the invited player, so no frontend sends or handles it. Every frontend sets the player's option the same way, with `PRV`.
+A server can email an invited player who is not online (docs/accounts.md, Invitation mail). The core does it at the next sweep, after an invitation is stored and not turned down for the invited player, so no frontend sends or handles it. Every frontend sets the player's option the same way, with `PROFILE`.
 
 ## IOS
 
@@ -70,7 +70,7 @@ The GameMaster extension serves Dots and Boxes, Reversi, Naval Combat and Parlor
 
 When the rulebook starts a game, the extension seats the player at seat 0, because GameMaster's caller always plays the side that moves first. For a named player or the bot it opens a private table and invites them to seat 1, then waits up to three minutes for them to sit down. For anyone it first takes up an invitation to the player, then an open public table of the game where someone waits. A named player's own invitation is taken up the same way. Seat 0 is taken when it is free. In Othello and ParlorNet's own games, when the other player already holds seat 0, the extension asks the Mac to swap players (`~Request to swap`). After `~Swap` the GameMaster player takes seat 1, and after `~Dont Swap` the game ends. Otherwise it opens a public table that web and telnet players can join, and invites the bot if nobody joins within a minute. The Mac is told the game is on (`~Play it Sam`) once the table starts, or turned down (`~sorry, not interested`) if nobody comes.
 
-The rulebook's lobby window asks for the player's invitations (`IVL`) every five seconds and shows one at a time with Accept and Decline on its New game tab. Accept starts that game through the rulebook's connection with the inviter as the opponent, which takes the invitation up; Decline sends `UNV`. Its Opponent menu invites a player by name, as `/invite NAME` does: a player online from `WHO`, or any name typed after Other.... Its All games tab lists the open public tables where someone waits, and Join sits down there as `/join TABLE` does. Dots&Boxes and BattleShips cannot swap sides once connected, so for those two only an invitation that leaves seat 0 free can be taken. Othello and ParlorNet's own games swap.
+The rulebook's lobby window asks for the player's invitations (`INVITATIONS`) every five seconds and shows one at a time with Accept and Decline on its New game tab. Accept starts that game through the rulebook's connection with the inviter as the opponent, which takes the invitation up; Decline sends `UNINVITE`. Its Opponent menu invites a player by name, as `/invite NAME` does: a player online from `WHO`, or any name typed after Other.... Its All games tab lists the open public tables where someone waits, and Join sits down there as `/join TABLE` does. Dots&Boxes and BattleShips cannot swap sides once connected, so for those two only an invitation that leaves seat 0 free can be taken. Othello and ParlorNet's own games swap.
 
 ## batnav
 
@@ -96,7 +96,7 @@ Now the table log says how each invitation ended, and the lobby lists the player
 
 ## The native protocol
 
-`INV`, `UNV` and `IVL` work as before. `UNINVITE` now ends with its reason, and `INV` answers `OK offline` for a player who is not online. `WHO` lists the players online, and `ACT` reports a player's activity. docs/protocol.md and docs/pnp.md describe them. A client written before these changes sees an extra word after `UNINVITE` and after `OK`, and can ignore it.
+`INVITE`, `UNINVITE` and `INVITATIONS` work as before. `UNINVITE` now ends with its reason, and `INVITE` answers `OK offline` for a player who is not online. `WHO` lists the players online, and `ACTIVITY` reports a player's activity. docs/protocol.md and docs/pnp.md describe them. A client written before these changes sees an extra word after `UNINVITE` and after `OK`, and can ignore it.
 
 ## GGS
 

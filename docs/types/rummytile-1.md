@@ -33,9 +33,11 @@ Rummy Tile Classic is tile rummy for 2-4 players (`NEW rummytile standard player
 
 ## Static geometry (flag `G`)
 
-`TIL RBKY 13 2 2`: the color letters, the highest number, the copies of each tile, the jokers.
+`TIL RBKY 13 2 2` is a list of five strings: the color letters (one string, `RBKY`), the highest number, the copies of each tile and the jokers.
 
 ## View lines
+
+The plugin gives each line as a list of strings, one string for each field, and on the wire the fields are separated by TAB (written ^I in examples). This document writes a line as its fields with spaces. A tile is one field, so `ST 2 r B1 B2 B3` is the list `["ST", "2", "r", "B1", "B2", "B3"]`.
 
 | Line | Meaning |
 |---|---|
@@ -70,9 +72,9 @@ The order of the tiles in a set is fixed by the server, so a position means the 
 
 ## Events
 
-All events are seen by every player and watcher, so none of them names a tile from a rack that has not been played: a drawn tile is never named.
+All events are seen by every player and watcher, so none of them names a tile from a rack that has not been played: a drawn tile is never named. Each event is a list of strings, written here as its fields with spaces. The tiles of a `PUT` stay one field.
 
-- `DEAL 14 pool`: the deal, tiles each and the pool left. Then `TURN 0`.
+- `DEAL 14 pool`: the deal, tiles each and the pool left. Then `NEXT 0`.
 - `PUT seat tiles target`: rack tiles (written together, `R7B7K7`) put into set `target` (`n` a new set).
 - `MOVE seat k tile target`: a table tile moved from set k to set `target` (or `n`).
 - `BACK seat k tile`: a tile taken back from set k to the rack.
@@ -87,13 +89,13 @@ All events are seen by every player and watcher, so none of them names a tile fr
 - `PASS seat`: nothing played with the pool empty.
 - `OUT seat`: the player emptied the rack.
 - `GONE seat resign|timeout`: the seat left the game and the others play on (see Leaving).
-- `TURN seat`, and at the end `END win seat s0 s1 [s2 s3]` or `END draw s0 s1 [s2 s3]`, with every seat's score.
+- `NEXT seat`, and at the end `END win seat s0 s1 [s2 s3]` or `END draw s0 s1 [s2 s3]`, with every seat's score.
 
 A typical step is a step event and one or two `SET`/`DEL` lines, 40-120 bytes; ending a turn is 20-40 bytes.
 
 ## Leaving
 
-The state is built so that one seat can leave a game of three or four and the others play on. The plugin has an op for it (flag `drop`), `{"op":"drop","state","seat","why":"resign"|"timeout"}`, answering like `apply` (`state`, `events`, `end`). A staged turn of the leaving seat is undone (`UNDONE seat none`), then `GONE seat why`; if it was that seat's turn, `TURN` passes to the next seat still playing. From then on the turn skips the seat, the pool-out end needs only the seats still playing to pass, and the seat's rack stays out of play: at the end it scores minus its whole rack and cannot win. When only one seat is left, the game ends and that seat wins.
+The state is built so that one seat can leave a game of three or four and the others play on. The plugin has an op for it (flag `drop`), `{"op":"drop","state","seat","why":"resign"|"timeout"}`, answering like `apply` (`state`, `events`, `end`). A staged turn of the leaving seat is undone (`UNDONE seat none`), then `GONE seat why`; if it was that seat's turn, `NEXT` passes the turn to the next seat still playing. From then on the turn skips the seat, the pool-out end needs only the seats still playing to pass, and the seat's rack stays out of play: at the end it scores minus its whole rack and cannot win. When only one seat is left, the game ends and that seat wins.
 
 The core calls `drop` for `RES` and for a turn timeout while more than two seats are still playing, and keeps the table running. With two seats left, `RES` and a timeout end the whole table as in every game (`END resign seat`, `END timeout seat`).
 

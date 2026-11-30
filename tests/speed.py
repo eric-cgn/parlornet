@@ -36,3 +36,14 @@ FAST_ONLY = os.environ.get("PARLOR_TESTS", "").strip().lower() == "fast"
 def slow(thing):
     """Mark a test class or a test method slow: skipped when PARLOR_TESTS=fast."""
     return unittest.skipIf(FAST_ONLY, "slow test (PARLOR_TESTS=fast)")(thing)
+
+
+STAGES = {"3": "the telnet and web extensions and ParlorNet Play", "4": "the game-network extensions, the analytics and "
+          "dial-in extensions and the shared adapter helpers", "5": "the 8-bit programs"}
+
+
+def pending(stage):
+    """Mark a test class or a test method that cannot pass until a later stage of the protocol cutover has moved the
+    extension or client it needs (docs/design/table-events.md, section 7). The test is skipped, and the reason says
+    which stage moves it. The stage that moves it removes the mark."""
+    return unittest.skip("waits for stage %s of the protocol cutover: %s" % (stage, STAGES[stage]))

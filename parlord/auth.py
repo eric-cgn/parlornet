@@ -15,14 +15,14 @@ PENDING_SECS is deleted by the accounts component's sweep.
 
 A method only checks a credential or sets one up; sessions, suspension and
 everything after a successful check belong to parlord/accounts.py. begin()
-answers HELO (sign in, or sign up a free name), USER (sign in only) and REG
-(sign up only), answer() answers AUT, and each step is one of a few generic
+answers SIGNIN (sign in only) and REGISTER (sign up only), answer() answers
+ANSWER, and each step is one of a few generic
 kinds that any frontend able to show a line and read one back can handle:
     ("ok", player, None[, {"revoke": True} or {"key": n}])
                                         done; revoke: a credential was replaced,
                                         the player's other sessions end and
                                         its sign-in keys go; key: signed in
-                                        with sign-in key n (AUT key)
+                                        with sign-in key n (SIGNIN key=)
     ("ask", field, label, secret[, extra])
                                         the server wants a value; extra may hold
                                         "info" (lines the player needs first),
@@ -69,9 +69,9 @@ def ask(field, label, secret=False, info=None, yn=False, note=None, cred=False, 
     if new:
         extra["new"] = True      # a new password: never the one a client keeps, which may not answer it
     if text:
-        extra["text"] = list(text)   # a long text for a client that pages: TXT lines, never INF
+        extra["text"] = list(text)   # a long text for a client that pages: TEXT lines, never INFO
     if agree:
-        extra["agree"] = True    # the agreement question: a client that cannot show it is refused (ERR AGREE)
+        extra["agree"] = True    # the agreement question: a client that cannot show it is refused (ERROR AGREE)
     return ("ask", field, label, secret, extra)
 
 
@@ -276,9 +276,9 @@ class Mailer:
 
 # ---- passwords ---------------------------------------------------------------------
 
-PW_MIN, PW_MAX = 8, 64
+PW_MIN, PW_MAX = 8, 28
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
-PW_RULE = ("A password needs at least 8 characters (at most 64) and at least three of these four kinds: "
+PW_RULE = ("A password needs at least 8 characters (at most 28) and at least three of these four kinds: "
            "lowercase letters, capital letters, digits and symbols.")
 HASH_SLOTS = threading.BoundedSemaphore(2)              # scrypt runs at most this many at once
 TEMP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"       # temporary passwords: no 0/o, 1/l/i
@@ -794,7 +794,7 @@ class NoneSignIn(Part):
     name = "none"
     needs = None
 
-    def begin(self, conn, p, given):
+    def begin(self, conn, p):
         return ("ok", p, None)
 
     def answer(self, conn, field, value):
@@ -826,12 +826,10 @@ class PasswordSignIn(Part):
     def recoverable(p):
         return bool(p.email) and not p.pending
 
-    def begin(self, conn, p, given):
+    def begin(self, conn, p):
         lock = self.locked(p)
         if lock and not self.recoverable(p) and not temp_live(p.temp) and not self.acc.has_keys(p):
             return lock
-        if given:
-            return lock or ("err", "SYNTAX", "HELO name, then the password when it is asked")
         conn.pending = {"flow": "signin", "name": p.name, "step": "password"}
         if lock:
             left = int(p.locked_until - time.time())
@@ -906,7 +904,7 @@ class PasswordSignIn(Part):
         """AUT key: a sign-in key (docs/accounts.md, Staying signed in) answers the password question. A right
         key signs in like the password, also while the name is locked or the wrong-answer budgets are spent,
         as a temporary password does (128 random bits are not guessed). A wrong one, an expired one or a
-        forgotten one is refused with ERR NOKEY, so the computer forgets it and asks for the password. It
+        forgotten one is refused with ERROR NOKEY, so the computer forgets it and asks for the password. It
         counts toward the name's lockout and the budgets like a wrong password, unless the name is locked or
         the budgets are spent already, when it is refused with the wait and not counted again."""
         conn.pending = None
@@ -960,8 +958,8 @@ AGREE_SHOW = ("show", "view")
 
 
 def reads_long(conn):
-    """True for a connection that reads a long text a page at a time: it sent PAG with a size (the public
-    port), or declared the word more with CAN (a server extension, which PAG is refused for)."""
+    """True for a connection that reads a long text a page at a time: it sent PAGE with a size (the public
+    port), or declared the letter m in caps= (a server extension, which PAGE is refused for)."""
     return bool(getattr(conn, "pag", 0)) or "more" in getattr(conn, "can", ())
 
 
@@ -969,8 +967,8 @@ def agree_ask(acc, conn, pend, text=()):
     """The agreement question, a text ask step with its lines before it, or None when the server asks nothing
     (no terms page and no signup.min_age). The dialog's step becomes "agree". The explanation comes with every
     asking, so it is always the last thing shown before the question. The label offers the answer show to a
-    connection that asked for pages (PAG). text: the terms page's lines, sent ahead of the explanation as a
-    long text (TXT lines, which page) and never as INF lines."""
+    connection that asked for pages (PAGE). text: the terms page's lines, sent ahead of the explanation as a
+    long text (TEXT lines, which page) and never as INFO lines."""
     ag = acc.agreement()
     if ag is None:
         return None
@@ -1014,7 +1012,7 @@ class NoneSignUp(Part):
     """Claim a free name: nothing is asked (with sign-in none)."""
     name = "none"
 
-    def begin(self, conn, name, given, explicit=False):
+    def begin(self, conn, name):
         conn.pending = {"flow": "signup", "name": name}
         return agree_ask(self.acc, conn, conn.pending) or self.made(conn, name)
 
@@ -1034,12 +1032,9 @@ class PasswordSignUp(Part):
     """Choose a password and confirm it (with sign-in password)."""
     name = "password"
 
-    def begin(self, conn, name, given, explicit=False):
-        if given:
-            return ("err", "SYNTAX", "HELO name alone; then choose a password when it is asked")
+    def begin(self, conn, name):
         conn.pending = {"flow": "signup", "name": name, "step": "new"}
-        first = ("New account %s: choose a password." if explicit else
-                 "%s is new here. To sign up, choose a password.") % name
+        first = "New account %s: choose a password." % name
         return ask("password", "Choose a password", True, cred=True, note=[first, PW_RULE], new=True)
 
     def answer(self, conn, field, value):
@@ -1174,17 +1169,10 @@ class EmailSignUp(Part):
         super().__init__(acc, mail)
         self.signin = signin
 
-    def begin(self, conn, name, given, explicit=False):
-        """HELO for a free name first asks whether to sign up (the name may be a typing mistake); REG, an
-        explicit sign-up, goes straight to the address."""
-        if given:
-            return ("err", "NOPLAYER", "no such player; HELO name alone to sign up")
-        if explicit:
-            conn.pending = {"flow": "signup", "name": name, "step": "email"}
-            return self.address_question(["New account: %s." % name])
-        conn.pending = {"flow": "signup", "name": name, "step": "confirm"}
-        return ask("confirm", "Sign up as %s? (y/n)" % name, yn=True,
-                   info=["%s is not signed up on this server." % name])
+    def begin(self, conn, name):
+        """REGISTER goes straight to the address."""
+        conn.pending = {"flow": "signup", "name": name, "step": "email"}
+        return self.address_question(["New account: %s." % name])
 
     @staticmethod
     def address_question(first=()):
@@ -1195,14 +1183,6 @@ class EmailSignUp(Part):
         pend = conn.pending
         value = value.strip()
         step = pend["step"]
-        if step == "confirm" and field == "confirm":
-            if value.lower() in NO:
-                conn.pending = None
-                return ("err", "CANCELLED", "not signed up")
-            if value.lower() not in YES:
-                return ask("confirm", "Sign up as %s? (y/n)" % pend["name"], yn=True)
-            pend["step"] = "email"
-            return self.address_question()
         if step == "email" and field == "email":
             addr = value.lower()
             if not EMAIL_RE.match(addr):
@@ -1317,34 +1297,29 @@ class Auth:
         self.mailer = self.mail.mailer
 
     def greeting(self):
-        """AUTH=signin SIGNUP=signup, and LABEL when the operator set its own."""
-        g = "AUTH=%s SIGNUP=%s" % (self.signin.name, self.signup.name)
+        """The greeting's fields AUTH=signin and SIGNUP=signup, and LABEL=text when the operator set its own."""
+        g = ["AUTH=%s" % self.signin.name, "SIGNUP=%s" % self.signup.name]
         if self.label and self.label != type(self.signin).label:
-            g += " LABEL=%s" % self.label.replace(" ", "_")
+            g.append("LABEL=%s" % self.label)
         return g
 
-    def begin(self, conn, name, given, mode="any"):
-        """mode "any" (HELO): sign in a name that has an account, else sign it up; "signin" (USER): sign in
-        only, an unknown name is refused (ERR NOPLAYER); "signup" (REG): sign up only, a taken name is
-        refused (ERR NAMEINUSE). Neither tells more than HELO always has (a free name starts a sign-up
-        there); unknown names asked for with USER count against the client address as sign-ups do."""
+    def begin(self, conn, name, mode="signin"):
+        """mode "signin" (SIGNIN): sign in a name that has an account; an unknown name is refused (ERROR NOPLAYER)
+        and counts against the client address as a sign-up does. mode "signup" (REGISTER): sign up only, a taken
+        name is refused (ERROR NAMEINUSE)."""
         p = self.acc.player(name)
         if mode == "signup":
-            if given:
-                return ("err", "SYNTAX", "REG name; then answer what is asked")
-            return self.start_signup(conn, name, p, None, True)
+            return self.start_signup(conn, name, p)
         if p is not None and p.suspended:
             return ("err", "SUSPENDED", "this name is suspended")
         if p is not None:
-            return self.signin.begin(conn, p, given)
-        if mode == "signin":
-            busy = self.acc.rate(conn, "unknown", SIGNUPS_PER_SOURCE)
-            if busy:
-                return busy
-            return ("err", "NOPLAYER", "no account named %s here" % name)
-        return self.start_signup(conn, name, None, given, False)
+            return self.signin.begin(conn, p)
+        busy = self.acc.rate(conn, "unknown", SIGNUPS_PER_SOURCE)
+        if busy:
+            return busy
+        return ("err", "NOPLAYER", "no account named %s here" % name)
 
-    def start_signup(self, conn, name, p, given, explicit):
+    def start_signup(self, conn, name, p):
         """The sign-up method for a free name that is not a reserved word and fits the rule for new names."""
         refusal = new_name_refusal(name, getattr(self.acc, "server_name", None))
         if refusal:
@@ -1357,11 +1332,11 @@ class Auth:
                                   "started %d in %d minutes." % (conn.source, SIGNUPS_PER_SOURCE[0], SIGNUPS_PER_SOURCE[1] // 60),
                                   "too many sign-ups from %s" % conn.source, "source " + conn.source)
             return ("err", "BUSY", "wait=600 Too many sign-ups from your address; try again later")
-        if self.signup.name == "email" and not given:
+        if self.signup.name == "email":
             full = self.acc.signups.full()
             if full:
                 return full
-        return self.signup.begin(conn, name, given, explicit)
+        return self.signup.begin(conn, name)
 
     def signup_allowed(self, source, now=None):
         """At most SIGNUPS_PER_SOURCE sign-ups started from one client address

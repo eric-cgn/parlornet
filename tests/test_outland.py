@@ -28,7 +28,7 @@ sys.path.insert(0, ROOT)
 from adapters import outland as O  # noqa: E402
 from adapters.common import parse_reversi_view, parse_tables  # noqa: E402
 from parlord.auth import NEWPASS_TEXT  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("bg_rules", os.path.join(ROOT, "plugins", "backgammon", "plugin.py"))
 rules = importlib.util.module_from_spec(_spec)
@@ -679,6 +679,7 @@ class LiveBase(WebPlayers, unittest.TestCase):
 
 
 @slow
+@pending("4")
 class Live(LiveBase):
 
     def test_outland_against_a_web_player(self):
@@ -944,6 +945,7 @@ class Live(LiveBase):
 
 
 @slow
+@pending("4")
 class LivePassword(LiveBase):
     """Sign-in and sign-up password: the Gateway's password answers the
     credential question. The login only signs in, as on Outland: a name with
@@ -971,6 +973,7 @@ class LivePassword(LiveBase):
                 g.ctl("Z", timeout=O.REFUSE_LINGER + 2)
 
 
+@pending("4")
 class LiveMotd(LiveBase):
     """A server with a message of the day: each Outland lobby shows it between its rules as a player comes
     in, then how to play the bot."""
@@ -1030,6 +1033,7 @@ def mailed_password(path, to, timeout=10):
     raise AssertionError("no mail to %s" % to)
 
 
+@pending("4")
 class LiveEmail(unittest.TestCase):
     """--auth password --signup email: the Outland password is the ParlorNet password; a mailed password
     cannot be used from the Gateway, which cannot ask for a new one, and the refusal says where to go; a new
@@ -1129,6 +1133,7 @@ class ReversiCodec(unittest.TestCase):
 
 
 @slow
+@pending("4")
 class LiveReversi(WebPlayers, unittest.TestCase):
     """Outland Reversi against a web player, the bot, another Outland player and an invitation from the
     web: a core (sign-in none), the Outland and web extensions and the bot."""

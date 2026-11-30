@@ -1,14 +1,12 @@
 """The agreement step of sign-up (docs/accounts.md, The agreement step): the question's wording with a terms
 page, with only an age and with neither; the answer n; clients that declared they cannot answer, and clients
-that never answer; the record kept with the account, in a database from before it and deleted with the
+that never answer; the record kept with the account and deleted with the
 account; the settings; the admin menus' choice list; the web form's checkbox; telnet's question; and the
 WebSocket bridge, which carries the question and the answer to the page.
 
     python3 -m unittest discover -s tests -p "test_agreement.py"
 """
-import asyncio
 import os
-import sqlite3
 import sys
 import tempfile
 import time
@@ -19,33 +17,34 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from adapters import sitefiles, web as W  # noqa: E402
 from adapters.common import agreement_of  # noqa: E402
-from parlord import admin as PA, agreement, auth, core as pcore  # noqa: E402
-from parlord.core import Server, Session  # noqa: E402
+from parlord import admin as PA, agreement, auth, core as pcore, sitetext  # noqa: E402
+from parlord.core import Session  # noqa: E402
 from parlord.store import Store  # noqa: E402
-from test_admin import FakeWriter  # noqa: E402
-from test_auth import first_sign_in, frontend, inf, mail_password, public, say, server  # noqa: E402
+from test_auth import T, first_sign_in, frontend, inf, mail_password, public, req, say, server  # noqa: E402
 from test_site import check  # noqa: E402
 
-TERMS_HASH = "0123456789ab"
 ADDRESS = "https://games.example.org/terms.htm"
-LABEL = "Type_yes_to_agree"
+LABEL = "Type yes to agree"
 BOTH_LINES = ["You must be 13 or older and agree", "to the terms and privacy statement.",
               "You can read them at:", ADDRESS]
 TERMS_LINES = ["You must agree to the terms and", "privacy statement.", "You can read them at:", ADDRESS]
 AGE_LINES = ["You must be 16 or older."]
-LABEL_SHOW = "Type_yes_to_agree,_or_show"
+LABEL_SHOW = "Type yes to agree, or show"
 TERMS_HTML = ("<title>Terms and privacy</title>\n<h2>What we keep</h2>\n<p>%s</p>\n<ul><li>The name you chose."
               "</li><li>The time you agreed.</li></ul>\n" % " ".join("Sentence %d of the example terms." % i
                                                                       for i in range(40)))
+TERMS_HASH = sitetext.terms_hash(*sitetext.split_title(TERMS_HTML))
 
 
-async def declare_terms(srv, hash=TERMS_HASH):
-    """The web extension's TRM, and the web address that gives the page its address."""
-    ext = Session(FakeWriter(("127.0.0.1", 1)))
-    ext.frontend = "web"
-    assert (await srv.dispatch(ext, "TRM %s" % hash if hash else "TRM")) == ["OK"]
+def ask(label=LABEL):
+    """The line of the agreement question."""
+    return T("ASK", "agree", label)
+
+
+def declare_terms(srv):
+    """The core's own copy of the terms page, and the web address that gives the page its address."""
+    srv.default_terms = TERMS_HTML
     srv.set_setting("web.public_url", "https://games.example.org/")
-    return ext
 
 
 class Wording(unittest.TestCase):
@@ -68,8 +67,8 @@ class Wording(unittest.TestCase):
         self.assertEqual(ag.lines, ["You must be 18 or older and agree", "to the terms and privacy statement."])
 
     def test_every_line_fits_a_40_column_screen_and_the_protocol(self):
-        """With an address of 31 characters, no line is over 38 characters or over the protocol's 80 bytes
-        with its INF prefix, and the address is on a line of its own."""
+        """With an address of 31 characters, no line is over 38 characters or over the protocol's 78
+        characters with its INFO prefix, and the address is on a line of its own."""
         address = "https://games.example.org/t.htm"
         self.assertEqual(len(address), 31)
         asked = [agreement.Agreement(age, terms, address) for age in (0, 13, 16, 18) for terms in (True, False)
@@ -78,7 +77,7 @@ class Wording(unittest.TestCase):
         for ag in asked:
             for line in ag.lines:
                 self.assertLessEqual(len(line), 38, line)
-                self.assertLessEqual(len("INF " + line) + 2, pcore.MAXLINE, line)
+                self.assertLessEqual(len(T("INFO", line)), pcore.MAXLINE, line)
             if ag.terms:
                 self.assertEqual(ag.lines[-1], address)
             self.assertTrue(all(address not in l for l in ag.lines[:-1]), ag.lines)
@@ -149,56 +148,58 @@ class Question(unittest.IsolatedAsyncioTestCase):
 
     async def test_neither_a_terms_page_nor_an_age_asks_nothing(self):
         """A server without site data behaves exactly as before."""
-        for signin, signup, first in (("none", None, "OK -"), ("password", "password", "ASK password Choose_a_password"
-                                                                                 " secret cred new")):
+        for signin, signup, first in (("none", None, T("OK", "-")),
+                                      ("password", "password", T("ASK", "password", "Choose a password", "secret",
+                                                                 "cred", "new"))):
             srv = server(signin, signup)
             self.assertIsNone(srv.accounts.agreement())
-            self.assertFalse([l for l in await srv.dispatch(public(), "PRL") if l.startswith("AGR")])
-            self.assertEqual(await say(srv, public(), "REG zed"), first)
+            self.assertFalse([l for l in await req(srv, public(), "SERVICES") if l.startswith("SERVICE\tAGREE")])
+            self.assertEqual(await say(srv, public(), "REGISTER", "zed"), first)
         self.assertEqual(server("none").players.get("zed"), None)
 
     async def test_with_a_terms_page_and_an_age(self):
         srv = server("none")
         srv.set_setting("signup.min_age", "13")
-        await declare_terms(srv)
+        declare_terms(srv)
         c = public()
-        out = await srv.dispatch(c, "REG ann")
-        self.assertEqual(out, inf(*BOTH_LINES) + ["ASK agree " + LABEL])
-        self.assertTrue(all(len(l) + 2 <= 80 for l in out), out)
+        out = await req(srv, c, "REGISTER", "ann")
+        self.assertEqual(out, inf(*BOTH_LINES) + [ask()])
+        self.assertTrue(all(len(l) <= pcore.MAXLINE for l in out), out)
         self.assertNotIn("ann", srv.players)                    # nothing is made until the answer
-        self.assertRegex(await say(srv, c, "AUT agree yes"), r"^OK -$")
+        self.assertRegex(await say(srv, c, "ANSWER", "agree", "yes"), r"^OK\t-$")
         self.assertIn("ann", srv.players)
 
     async def test_with_only_a_terms_page(self):
         srv = server("none")
-        await declare_terms(srv)
-        out = await srv.dispatch(public(), "REG ann")
-        self.assertEqual(out, inf(*TERMS_LINES) + ["ASK agree " + LABEL])
-        self.assertTrue(all(len(l) + 2 <= 80 for l in out), out)
+        declare_terms(srv)
+        out = await req(srv, public(), "REGISTER", "ann")
+        self.assertEqual(out, inf(*TERMS_LINES) + [ask()])
+        self.assertTrue(all(len(l) <= pcore.MAXLINE for l in out), out)
 
     async def test_with_only_an_age(self):
         srv = server("none")
         srv.set_setting("signup.min_age", "16")
-        out = await srv.dispatch(public(), "REG ann")
-        self.assertEqual(out, inf(*AGE_LINES) + ["ASK agree " + LABEL])
+        out = await req(srv, public(), "REGISTER", "ann")
+        self.assertEqual(out, inf(*AGE_LINES) + [ask()])
 
     async def test_the_answer_no_ends_sign_up_and_makes_nothing(self):
-        for signup, steps in (("none", []), ("password", ["AUT password Abcdefg1", "AUT confirm Abcdefg1"]),
-                              ("email", ["AUT email nia@example.org"])):
+        for signup, steps in (("none", []),
+                              ("password", [("ANSWER", "password", "Abcdefg1"), ("ANSWER", "confirm", "Abcdefg1")]),
+                              ("email", [("ANSWER", "email", "nia@example.org")])):
             srv = server("none" if signup == "none" else "password", signup)
             srv.set_setting("signup.min_age", "16")
             c = public()
-            r = await say(srv, c, "REG nia")
+            r = await say(srv, c, "REGISTER", "nia")
             for step in steps:
-                r = await say(srv, c, step)
-            self.assertEqual(r, "ASK agree " + LABEL, signup)
+                r = await say(srv, c, *step)
+            self.assertEqual(r, ask(), signup)
             for word in ("n", "no", "N", " No ", ""):
                 c2 = public()
-                r2 = await say(srv, c2, "REG nia")
+                r2 = await say(srv, c2, "REGISTER", "nia")
                 for step in steps:
-                    r2 = await say(srv, c2, step)
-                self.assertEqual(await say(srv, c2, ("AUT agree %s" % word).rstrip()),
-                                 "ERR CANCELLED No account was made. An account needs the answer yes.")
+                    r2 = await say(srv, c2, *step)
+                self.assertEqual(await say(srv, c2, "ANSWER", "agree", *([word] if word else [])),
+                                 T("ERROR", "CANCELLED", "No account was made. An account needs the answer yes."))
                 self.assertIsNone(c2.pending)
             self.assertNotIn("nia", srv.players, signup)
             self.assertEqual(srv.store.load_players(), [])
@@ -210,136 +211,132 @@ class Question(unittest.IsolatedAsyncioTestCase):
         srv.set_setting("signup.min_age", "13")
         for word in ("y", "Y", "ye", "yes please", "ok", "true", "1"):
             c = public()
-            await say(srv, c, "REG ann")
-            self.assertEqual(await say(srv, c, "AUT agree " + word), "ASK agree " + LABEL, word)
+            await say(srv, c, "REGISTER", "ann")
+            self.assertEqual(await say(srv, c, "ANSWER", "agree", word), ask(), word)
             self.assertNotIn("ann", srv.players, word)
         c = public()
-        await say(srv, c, "REG ann")
-        self.assertEqual(await say(srv, c, "AUT agree  YeS "), "OK -")
+        await say(srv, c, "REGISTER", "ann")
+        self.assertEqual(await say(srv, c, "ANSWER", "agree", " YeS "), T("OK", "-"))
         self.assertIn("ann", srv.players)
 
     async def test_a_client_that_never_answers_makes_nothing(self):
-        """No CAN declaration, and anything but yes, no, n or nothing is not an answer: after three tries, or at
-        once for the wrong question, the sign-up ends and no account is made. The explanation comes again with
-        each asking."""
+        """Anything but yes, no, n or nothing is not an answer: after three tries, or at once for the wrong
+        question, the sign-up ends and no account is made. The explanation comes again with each asking."""
         srv = server("none")
         srv.set_setting("signup.min_age", "16")
         c = public()
-        await say(srv, c, "REG ann")
+        await say(srv, c, "REGISTER", "ann")
         for word in ("maybe", "y"):
-            out = await srv.dispatch(c, "AUT agree " + word)
-            self.assertEqual(out, inf(*AGE_LINES) + ["ASK agree " + LABEL])
-        self.assertEqual(await say(srv, c, "AUT agree hmm"),
-                         "ERR AGREE No account was made. The question needs the answer yes.")
+            out = await req(srv, c, "ANSWER", "agree", word)
+            self.assertEqual(out, inf(*AGE_LINES) + [ask()])
+        self.assertEqual(await say(srv, c, "ANSWER", "agree", "hmm"),
+                         T("ERROR", "AGREE", "No account was made. The question needs the answer yes."))
         self.assertIsNone(c.pending)
         d = public()
-        await say(srv, d, "REG bea")
-        self.assertEqual(await say(srv, d, "AUT password Abcdefg1"), "ERR STATE not what was asked")
+        await say(srv, d, "REGISTER", "bea")
+        self.assertEqual(await say(srv, d, "ANSWER", "password", "Abcdefg1"), T("ERROR", "STATE", "not what was asked"))
         self.assertEqual(srv.players, {})
         e = public()                                     # the connection simply stops: nothing was made either
-        await say(srv, e, "REG cy")
+        await say(srv, e, "REGISTER", "cy")
         self.assertNotIn("cy", srv.players)
 
-    async def test_a_client_that_cannot_answer_gets_err_agree(self):
-        """CAN without text or without info: ERR AGREE, as ERR NEWPASS for a new password, and nothing is made.
-        With text and info, the question is asked (it needs no yn)."""
-        text = "ERR AGREE To create an account, sign up on the web or by telnet first."
+    async def test_a_client_that_cannot_answer_gets_error_agree(self):
+        """A caps= without text or without info: ERROR AGREE, as ERROR NEWPASS for a new password, and nothing
+        is made. With text and info, the question is asked (it needs no yn)."""
+        text = T("ERROR", "AGREE", "To create an account, sign up on the web or by telnet first.")
         srv = server("none")
         srv.set_setting("signup.min_age", "13")
-        for kinds in ("secret", "secret,info", "secret,text", "yn", "secret,text,yn", "text"):
+        for caps in ("s", "si", "st", "y", "sty", "t"):
             c = frontend("outland")
-            await say(srv, c, "CAN " + kinds)
-            self.assertEqual(await say(srv, c, "REG kay"), text, kinds)
+            self.assertEqual(await say(srv, c, "REGISTER", "kay", "caps=" + caps), text, caps)
             self.assertIsNone(c.pending)
         ok = frontend("fibs")
-        await say(srv, ok, "CAN text,secret,info")
-        self.assertEqual(await say(srv, ok, "REG kay"), "ASK agree " + LABEL)
+        self.assertEqual(await say(srv, ok, "REGISTER", "kay", "caps=tsi"), ask())
         self.assertEqual(srv.players, {})
         pw = server("password", "password")             # a client that answers only its password field
         pw.set_setting("signup.min_age", "13")
         c = frontend("outland")
-        await say(pw, c, "CAN secret")
-        self.assertEqual(await say(pw, c, "REG lou"), "ASK password Choose_a_password secret cred new")
-        await say(pw, c, "AUT password Abcdefg1")
-        self.assertEqual(await say(pw, c, "AUT confirm Abcdefg1"), text)
+        self.assertEqual(await say(pw, c, "REGISTER", "lou", "caps=s"),
+                         T("ASK", "password", "Choose a password", "secret", "cred", "new"))
+        await say(pw, c, "ANSWER", "password", "Abcdefg1")
+        self.assertEqual(await say(pw, c, "ANSWER", "confirm", "Abcdefg1"), text)
         self.assertEqual(pw.players, {})                        # no account, not even a pending one
 
     async def test_the_password_and_email_methods(self):
         srv = server("password", "password")
         srv.set_setting("signup.min_age", "13")
         c = public()
-        await say(srv, c, "REG pat")
-        await say(srv, c, "AUT password Abcdefg1")
-        self.assertEqual(await say(srv, c, "AUT confirm Abcdefg1"), "ASK agree " + LABEL)
+        await say(srv, c, "REGISTER", "pat")
+        await say(srv, c, "ANSWER", "password", "Abcdefg1")
+        self.assertEqual(await say(srv, c, "ANSWER", "confirm", "Abcdefg1"), ask())
         self.assertNotIn("pat", srv.players)
-        self.assertRegex(await say(srv, c, "AUT agree yes"), "^OK -$")
+        self.assertRegex(await say(srv, c, "ANSWER", "agree", "yes"), "^OK\t-$")
         self.assertTrue(auth.check_password("Abcdefg1", srv.players["pat"].cred))
         em = server("password", "email")
         em.set_setting("signup.min_age", "13")
         c = public()
-        self.assertEqual(await say(em, c, "REG eve"), "ASK email Email_address")
-        out = await em.dispatch(c, "AUT email eve@example.org")
-        self.assertEqual(out[-1], "ASK agree " + LABEL)
+        self.assertEqual(await say(em, c, "REGISTER", "eve"), T("ASK", "email", "Email address"))
+        out = await req(em, c, "ANSWER", "email", "eve@example.org")
+        self.assertEqual(out[-1], ask())
         self.assertNotIn("eve", em.players)                    # not even a pending account, and no mail sent
         self.assertFalse(hasattr(em.auth.mailer, "last"))
-        out = await em.dispatch(c, "AUT agree yes")
-        self.assertEqual(out[-1], "ASK password Password_from_the_email secret")
+        out = await req(em, c, "ANSWER", "agree", "yes")
+        self.assertEqual(out[-1], T("ASK", "password", "Password from the email", "secret"))
         self.assertTrue(em.players["eve"].pending)
-        self.assertEqual(await first_sign_in(em, c, mail_password(em)), "OK -")
+        self.assertEqual(await first_sign_in(em, c, mail_password(em)), T("OK", "-"))
 
-    async def test_the_email_signup_with_the_confirm_question(self):
-        """HELO for a free name asks Sign up as ...? first; the agreement comes after the address."""
+    async def test_the_email_signup_asks_the_address_then_the_agreement(self):
+        """REGISTER goes straight to the address, and the agreement comes after it."""
         srv = server("password", "email")
-        await declare_terms(srv)
+        declare_terms(srv)
         c = public()
-        self.assertEqual((await srv.dispatch(c, "HELO fay"))[-1], "ASK confirm Sign_up_as_fay?_(y/n) yn")
-        self.assertEqual(await say(srv, c, "AUT confirm y"), "ASK email Email_address")
-        self.assertEqual(await say(srv, c, "AUT email fay@example.org"), "ASK agree " + LABEL)
-        self.assertEqual(await say(srv, c, "AUT agree n"),
-                         "ERR CANCELLED No account was made. An account needs the answer yes.")
+        self.assertEqual((await req(srv, c, "REGISTER", "fay"))[-1], T("ASK", "email", "Email address"))
+        self.assertEqual(await say(srv, c, "ANSWER", "email", "fay@example.org"), ask())
+        self.assertEqual(await say(srv, c, "ANSWER", "agree", "n"),
+                         T("ERROR", "CANCELLED", "No account was made. An account needs the answer yes."))
         self.assertNotIn("fay", srv.players)
 
     async def test_the_question_turns_off_with_the_page_and_the_age(self):
         srv = server("none")
-        ext = await declare_terms(srv)
+        declare_terms(srv)
         self.assertIsNotNone(srv.accounts.agreement())
-        ext.writer = None
-        srv.terms.discard(ext)
+        srv.default_terms = ""
         self.assertIsNone(srv.accounts.agreement())
         srv.set_setting("signup.min_age", "13")
         self.assertEqual(srv.accounts.agreement().token(), "13")
         srv.set_setting("signup.min_age", "0")
         self.assertIsNone(srv.accounts.agreement())
 
-    async def test_prl_says_what_sign_up_asks(self):
+    async def test_services_says_what_sign_up_asks(self):
         srv = server("none")
-        await declare_terms(srv)
+        declare_terms(srv)
         srv.set_setting("signup.min_age", "16")
-        out = await srv.dispatch(public(), "PRL")
-        self.assertIn("AGR 16,terms", out)
-        self.assertIn("TRM https://games.example.org/terms.htm", out)
+        out = await req(srv, public(), "SERVICES")
+        self.assertIn(T("SERVICE", "AGREE", "0", "16,terms"), out)
+        self.assertIn(T("SERVICE", "TERMS", "0", "https://games.example.org/terms.htm"), out)
+        self.assertEqual(out[-1], "OK")
 
     async def test_an_existing_account_signs_in_unaffected(self):
         """Players made before the step are never asked again, and a sign-in asks nothing about it."""
         srv = server("password", "password")
         c = public()
-        await say(srv, c, "REG old")
-        await say(srv, c, "AUT password Abcdefg1")
-        self.assertRegex(await say(srv, c, "AUT confirm Abcdefg1"), "^OK -$")
+        await say(srv, c, "REGISTER", "old")
+        await say(srv, c, "ANSWER", "password", "Abcdefg1")
+        self.assertRegex(await say(srv, c, "ANSWER", "confirm", "Abcdefg1"), "^OK\t-$")
         self.assertEqual(srv.players["old"].agreed_at, 0.0)
         srv.set_setting("signup.min_age", "18")
-        await declare_terms(srv)
+        declare_terms(srv)
         t = public()
-        self.assertEqual(await say(srv, t, "USER old"), "ASK password Password secret cred")
-        self.assertRegex(await say(srv, t, "AUT password Abcdefg1"), "^OK -$")
+        self.assertEqual(await say(srv, t, "SIGNIN", "old"), T("ASK", "password", "Password", "secret", "cred"))
+        self.assertRegex(await say(srv, t, "ANSWER", "password", "Abcdefg1"), "^OK\t-$")
         u = public()
-        self.assertEqual(await say(srv, u, "HELO old"), "ASK password Password secret cred")
-        self.assertRegex(await say(srv, u, "AUT password Abcdefg1"), "^OK -$")
+        self.assertRegex(await say(srv, u, "SIGNIN", "old", "password=Abcdefg1"), "^OK\t-$")
         self.assertEqual(srv.players["old"].agreed_at, 0.0)
 
 
 class ShowTerms(unittest.IsolatedAsyncioTestCase):
-    """The answer show: the terms page's text, as TXT lines that page, only for a connection that sent PAG."""
+    """The answer show: the terms page's text, as TEXT lines that page, only for a connection that sent PAGE or
+    that says it can read a long text a page at a time (caps= with m)."""
 
     async def asyncSetUp(self):
         env = mock.patch.dict(os.environ)
@@ -347,8 +344,7 @@ class ShowTerms(unittest.IsolatedAsyncioTestCase):
         os.environ.pop("PARLOR_SIGNUP_MIN_AGE", None)
         self.addCleanup(env.stop)
         self.srv = server("none")
-        self.srv.default_terms = TERMS_HTML
-        await declare_terms(self.srv)
+        declare_terms(self.srv)
         self.text = self.srv.text_lines("terms")
 
     def conn(self, pages):
@@ -357,120 +353,124 @@ class ShowTerms(unittest.IsolatedAsyncioTestCase):
         return c
 
     async def test_the_label_offers_show_only_to_a_connection_that_pages(self):
-        self.assertEqual(await say(self.srv, self.conn(False), "REG ann"), "ASK agree " + LABEL)
-        self.assertEqual(await say(self.srv, self.conn(True), "REG bea"), "ASK agree " + LABEL_SHOW)
+        self.assertEqual(await say(self.srv, self.conn(False), "REGISTER", "ann"), ask())
+        self.assertEqual(await say(self.srv, self.conn(True), "REGISTER", "bea"), ask(LABEL_SHOW))
 
-    async def test_a_server_extension_declares_more_with_can(self):
-        """A server extension cannot send PAG, so CAN more makes the offer. Without more, never."""
+    async def test_a_server_extension_declares_more_with_caps(self):
+        """A server extension cannot send PAGE, so caps= with m makes the offer. Without m, never."""
         ext = frontend("telnet")
-        self.assertEqual(await say(self.srv, ext, "CAN text,secret,yn,info,more"), "OK info,more,secret,text,yn")
-        self.assertEqual(await say(self.srv, ext, "REG ann"), "ASK agree " + LABEL_SHOW)
-        out = await self.srv.dispatch(ext, "AUT agree show")
-        self.assertEqual([l[4:] for l in out if l.startswith("TXT")], self.text)
-        self.assertTrue((await say(self.srv, frontend("telnet"), "PAG 600")).startswith("ERR NOTPUBLIC"))
+        self.assertEqual(await say(self.srv, ext, "REGISTER", "ann", "caps=tsyim"), ask(LABEL_SHOW))
+        out = await req(self.srv, ext, "ANSWER", "agree", "show")
+        self.assertEqual([l[5:] for l in out if l.startswith("TEXT")], self.text)
+        self.assertTrue((await say(self.srv, frontend("telnet"), "PAGE", "600")).startswith("ERROR\tNOTPUBLIC"))
         plain = frontend("telnet")
-        await say(self.srv, plain, "CAN text,secret,yn,info")
-        self.assertEqual(await say(self.srv, plain, "REG bea"), "ASK agree " + LABEL)
-        self.assertEqual(await say(self.srv, frontend("web"), "REG cy"), "ASK agree " + LABEL)       # no CAN at all
+        self.assertEqual(await say(self.srv, plain, "REGISTER", "bea", "caps=tsyi"), ask())
+        self.assertEqual(await say(self.srv, frontend("web"), "REGISTER", "cy"), ask())       # no caps= at all
         only = frontend("telnet")
-        self.assertEqual(await say(self.srv, only, "CAN more"), "OK more")
-        self.assertTrue((await say(self.srv, only, "REG dee")).startswith("ERR AGREE"))
-        self.assertTrue((await say(self.srv, frontend("telnet"), "CAN text,bogus")).startswith("ERR SYNTAX"))
+        self.assertTrue((await say(self.srv, only, "REGISTER", "dee", "caps=m")).startswith("ERROR\tAGREE"))
+        self.assertTrue((await say(self.srv, frontend("telnet"), "REGISTER", "dee", "caps=tb")).startswith("ERROR\tSYNTAX"))
 
     async def test_no_text_no_offer(self):
         """A server with a terms page but no text for the core to send does not offer show."""
         self.srv.default_terms = ""
-        self.assertEqual(await say(self.srv, self.conn(True), "REG ann"), "ASK agree " + LABEL)
+        self.srv.set_setting("signup.min_age", "13")
+        self.assertEqual(await say(self.srv, self.conn(True), "REGISTER", "ann"), ask())
 
-    async def test_show_sends_the_text_as_txt_lines_then_the_question(self):
+    async def test_show_sends_the_text_as_text_lines_then_the_question(self):
         c = self.conn(True)
-        await say(self.srv, c, "REG ann")
+        await say(self.srv, c, "REGISTER", "ann")
         for word in ("show", "VIEW", " Show "):
-            out = await self.srv.dispatch(c, "AUT agree " + word)
-            txt = [l for l in out if l.startswith("TXT")]
-            self.assertEqual([l[4:] for l in txt], self.text, word)
-            self.assertEqual(out[len(txt):], inf(*TERMS_LINES) + ["ASK agree " + LABEL_SHOW])
+            out = await req(self.srv, c, "ANSWER", "agree", word)
+            txt = [l for l in out if l.startswith("TEXT")]
+            self.assertEqual([l[5:] for l in txt], self.text, word)
+            self.assertEqual(out[len(txt):], inf(*TERMS_LINES) + [ask(LABEL_SHOW)])
             self.assertEqual(len(out), len(txt) + len(TERMS_LINES) + 1)
-            self.assertTrue(all(len(l) <= 77 for l in out), word)
+            self.assertTrue(all(len(l) <= pcore.MAXLINE for l in out), word)
         self.assertGreater(len(self.text), 24)
         self.assertNotIn("ann", self.srv.players)
         self.assertEqual(c.pending.get("tries", 0), 0)              # show is not a wrong answer
-        self.assertEqual(await say(self.srv, c, "AUT agree yes"), "OK -")
+        self.assertEqual(await say(self.srv, c, "ANSWER", "agree", "yes"), T("OK", "-"))
         self.assertIn("ann", self.srv.players)
 
-    async def test_no_long_text_is_ever_an_inf_line(self):
+    async def test_no_long_text_is_ever_an_info_line(self):
         c = self.conn(True)
-        await say(self.srv, c, "REG ann")
-        out = await self.srv.dispatch(c, "AUT agree show")
-        self.assertTrue(all(len(l) <= 4 + 38 for l in out if l.startswith("INF")), out)
-        self.assertLessEqual(len([l for l in out if l.startswith("INF")]), 5)
+        await say(self.srv, c, "REGISTER", "ann")
+        out = await req(self.srv, c, "ANSWER", "agree", "show")
+        self.assertTrue(all(len(l) <= len("INFO\t") + 38 for l in out if l.startswith("INFO")), out)
+        self.assertLessEqual(len([l for l in out if l.startswith("INFO")]), 5)
 
     async def test_the_sixth_show_has_no_text_and_counts_as_a_wrong_answer(self):
         c = self.conn(True)
-        await say(self.srv, c, "REG ann")
+        await say(self.srv, c, "REGISTER", "ann")
         for _ in range(5):
-            out = await self.srv.dispatch(c, "AUT agree show")
-            self.assertTrue(any(l.startswith("TXT") for l in out))
-        out = await self.srv.dispatch(c, "AUT agree show")
-        self.assertFalse(any(l.startswith("TXT") for l in out), out)
-        self.assertEqual(out[-1], "ASK agree " + LABEL_SHOW)
+            out = await req(self.srv, c, "ANSWER", "agree", "show")
+            self.assertTrue(any(l.startswith("TEXT") for l in out))
+        out = await req(self.srv, c, "ANSWER", "agree", "show")
+        self.assertFalse(any(l.startswith("TEXT") for l in out), out)
+        self.assertEqual(out[-1], ask(LABEL_SHOW))
         self.assertEqual(c.pending["tries"], 1)
-        await say(self.srv, c, "AUT agree show")
-        self.assertEqual(await say(self.srv, c, "AUT agree show"),
-                         "ERR AGREE No account was made. The question needs the answer yes.")
+        await say(self.srv, c, "ANSWER", "agree", "show")
+        self.assertEqual(await say(self.srv, c, "ANSWER", "agree", "show"),
+                         T("ERROR", "AGREE", "No account was made. The question needs the answer yes."))
         self.assertNotIn("ann", self.srv.players)
 
     async def test_show_from_a_connection_that_does_not_page(self):
-        """No TXT lines: the question again with its explanation, which has the page's address, and the answer
+        """No TEXT lines: the question again with its explanation, which has the page's address, and the answer
         is not a wrong one."""
         c = self.conn(False)
-        await say(self.srv, c, "REG ann")
-        out = await self.srv.dispatch(c, "AUT agree show")
-        self.assertEqual(out, inf(*TERMS_LINES) + ["ASK agree " + LABEL])
+        await say(self.srv, c, "REGISTER", "ann")
+        out = await req(self.srv, c, "ANSWER", "agree", "show")
+        self.assertEqual(out, inf(*TERMS_LINES) + [ask()])
         self.assertEqual(c.pending.get("tries", 0), 0)
-        self.assertEqual(await say(self.srv, c, "AUT agree yes"), "OK -")
+        self.assertEqual(await say(self.srv, c, "ANSWER", "agree", "yes"), T("OK", "-"))
 
     async def test_show_when_the_server_has_no_text_and_no_address(self):
         """With nothing to read it is only a wrong answer."""
         srv = server("none")
         srv.set_setting("signup.min_age", "13")
         c = self.conn(True)
-        await say(srv, c, "REG ann")
-        self.assertEqual(await say(srv, c, "AUT agree show"), "ASK agree " + LABEL)
+        await say(srv, c, "REGISTER", "ann")
+        self.assertEqual(await say(srv, c, "ANSWER", "agree", "show"), ask())
         self.assertEqual(c.pending["tries"], 1)
 
 
 class NamedTexts(unittest.IsolatedAsyncioTestCase):
-    """TXT name, the one facility behind MOTD and /terms, and the converter's use of the terms page."""
+    """GET name, the one facility behind the message of the day and /terms, which the core reads from its own
+    copy of the terms page."""
 
     async def asyncSetUp(self):
         self.srv = server("none")
         self.srv.default_terms = TERMS_HTML
 
-    async def test_txt_terms_and_motd(self):
-        out = await self.srv.dispatch(public(), "TXT terms")
+    async def test_get_terms_and_motd(self):
+        out = await req(self.srv, public(), "GET", "terms")
         self.assertEqual(out[-1], "OK")
-        lines = [l[4:] for l in out[:-1]]
+        lines = [l[5:] for l in out[:-1]]
         self.assertEqual(lines, self.srv.text_lines("terms"))
         self.assertEqual(lines[:2], ["Terms and privacy", ""])
         self.assertIn("What we keep", lines)
         self.assertIn("- The name you chose.", lines)
         self.assertTrue(all(len(l) <= 73 for l in lines))
         self.srv.set_setting("server.motd", "Hello.\n\nBye.")
-        self.assertEqual(await self.srv.dispatch(public(), "TXT motd"), ["TXT Hello.", "TXT", "TXT Bye.", "OK"])
-        self.assertEqual(await self.srv.dispatch(public(), "MOTD"), ["MOTD Hello.", "MOTD", "MOTD Bye.", "OK"])
+        self.assertEqual(await req(self.srv, public(), "GET", "motd"),
+                         [T("TEXT", "Hello."), "TEXT", T("TEXT", "Bye."), "OK"])
 
     async def test_no_text_is_only_ok_and_a_wrong_name_is_a_syntax_error(self):
         self.srv.default_terms = ""
-        self.assertEqual(await self.srv.dispatch(public(), "TXT terms"), ["OK"])
-        for line in ("TXT", "TXT nothing", "TXT motd terms"):
-            self.assertTrue((await self.srv.dispatch(public(), line))[0].startswith("ERR SYNTAX"), line)
+        self.assertEqual(await req(self.srv, public(), "GET", "terms"), ["OK"])
+        for fields in (("GET",), ("GET", "nothing"), ("GET", "motd", "terms")):
+            self.assertTrue((await req(self.srv, public(), *fields))[0].startswith("ERROR\tSYNTAX"), fields)
+
+    async def test_a_text_with_a_tab_has_none_on_the_wire(self):
+        self.srv.set_setting("server.motd", "a\tb")
+        out = await req(self.srv, public(), "GET", "motd")
+        self.assertEqual(out, [T("TEXT", "a    b"), "OK"])
 
     async def test_the_message_of_the_day_has_no_line_cap(self):
         self.srv.set_setting("server.motd", "\n".join("Line %d" % i for i in range(60)))
-        out = await self.srv.dispatch(public(), "MOTD")
+        out = await req(self.srv, public(), "GET", "motd")
         self.assertEqual(len(out), 61)
-        self.assertEqual(out[-2], "MOTD Line 59")
+        self.assertEqual(out[-2], T("TEXT", "Line 59"))
 
     async def test_a_terms_page_without_its_title_has_no_text(self):
         self.srv.default_terms = "<p>No title.</p>"
@@ -486,14 +486,13 @@ class NamedTexts(unittest.IsolatedAsyncioTestCase):
         from parlord import commands
         self.assertIn("terms", commands.CORE_COMMANDS)
         self.assertIn("terms", commands.NAMES)
-        c = Session(FakeWriter(("127.0.0.1", 1)))
-        c.player = None
         sess = public()
-        await self.srv.dispatch(sess, "HELO zed")
-        out = await self.srv.dispatch(sess, "CMD /terms")
+        await say(self.srv, sess, "REGISTER", "zed")
+        await say(self.srv, sess, "ANSWER", "agree", "yes")
+        out = await req(self.srv, sess, "COMMAND", "/terms")
         self.assertEqual(out[-1], "OK")
-        self.assertEqual(out[0], "INF " + commands.TERMS_TOP)
-        self.assertIn("INF " + commands.TERMS_BOTTOM, out)
+        self.assertEqual(out[0], T("INFO", commands.TERMS_TOP))
+        self.assertIn(T("INFO", commands.TERMS_BOTTOM), out)
 
 
 class Record(unittest.IsolatedAsyncioTestCase):
@@ -503,12 +502,12 @@ class Record(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "p.db")
             srv = server("none", db=db)
-            await declare_terms(srv)
+            declare_terms(srv)
             srv.set_setting("signup.min_age", "13")
             before = time.time()
             c = public()
-            await say(srv, c, "REG rae")
-            await say(srv, c, "AUT agree yes")
+            await say(srv, c, "REGISTER", "rae")
+            await say(srv, c, "ANSWER", "agree", "yes")
             p = srv.players["rae"]
             self.assertTrue(before <= p.agreed_at <= time.time())
             self.assertEqual(p.agreed_hash, TERMS_HASH)
@@ -528,49 +527,25 @@ class Record(unittest.IsolatedAsyncioTestCase):
         srv = server("none")
         srv.set_setting("signup.min_age", "16")
         c = public()
-        await say(srv, c, "REG sue")
-        await say(srv, c, "AUT agree yes")
+        await say(srv, c, "REGISTER", "sue")
+        await say(srv, c, "ANSWER", "agree", "yes")
         self.assertTrue(srv.players["sue"].agreed_at > 0)
         self.assertEqual(srv.players["sue"].agreed_hash, "")
 
     async def test_the_email_account_keeps_it_while_pending(self):
         srv = server("password", "email")
-        await declare_terms(srv)
+        declare_terms(srv)
         c = public()
-        await say(srv, c, "REG eli")
-        await say(srv, c, "AUT email eli@example.org")
-        await say(srv, c, "AUT agree yes")
+        await say(srv, c, "REGISTER", "eli")
+        await say(srv, c, "ANSWER", "email", "eli@example.org")
+        await say(srv, c, "ANSWER", "agree", "yes")
         p = srv.players["eli"]
         self.assertTrue(p.pending and p.agreed_at > 0 and p.agreed_hash == TERMS_HASH)
 
     async def test_no_question_no_record(self):
         srv = server("none")
-        await say(srv, public(), "REG sam")
+        await say(srv, public(), "REGISTER", "sam")
         self.assertEqual((srv.players["sam"].agreed_at, srv.players["sam"].agreed_hash), (0.0, ""))
-
-    def test_a_database_from_before_gains_the_columns(self):
-        """The players table of an earlier version has no agreed_at and agreed_hash: they are added, and what
-        the database held is kept."""
-        with tempfile.TemporaryDirectory() as d:
-            db = os.path.join(d, "old.db")
-            con = sqlite3.connect(db)
-            con.executescript(
-                "CREATE TABLE players (key TEXT PRIMARY KEY, name TEXT NOT NULL, cred TEXT NOT NULL DEFAULT '', "
-                "temp TEXT NOT NULL DEFAULT '', pending REAL NOT NULL DEFAULT 0, created REAL NOT NULL, "
-                "last_seen REAL NOT NULL, email TEXT, verified INTEGER NOT NULL DEFAULT 0, "
-                "suspended INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0, "
-                "locked_until REAL NOT NULL DEFAULT 0, missed_at REAL NOT NULL DEFAULT 0);"
-                "INSERT INTO players (key, name, cred, created, last_seen) VALUES ('ola', 'Ola', 'x', 5, 6);")
-            con.commit()
-            con.close()
-            st = Store(db)
-            cols = [r[1] for r in st.db.execute("PRAGMA table_info(players)").fetchall()]
-            self.assertIn("agreed_at", cols)
-            self.assertIn("agreed_hash", cols)
-            row = st.load_players()[0]
-            self.assertEqual((row[0], row[1], row[-2], row[-1]), ("Ola", "x", 0, ""))
-            Store(db)                                            # a second start adds nothing more
-            self.assertFalse(hasattr(st, "set_aside"))
 
 
 class Menus(unittest.IsolatedAsyncioTestCase):
@@ -601,23 +576,26 @@ class Menus(unittest.IsolatedAsyncioTestCase):
 
 
 class TermsHash(unittest.TestCase):
+    """The core hashes its own copy of the terms page (parlord.sitetext.terms_hash)."""
+
     def test_a_short_hash_of_the_text(self):
-        h = sitefiles.terms_hash(("Terms", "<p>One.</p>\n"))
+        h = sitetext.terms_hash("Terms", "<p>One.</p>\n")
         self.assertRegex(h, r"^[0-9a-f]{12}\Z")
-        self.assertEqual(h, sitefiles.terms_hash(("Terms", "<p>One.</p>\n")))
-        self.assertNotEqual(h, sitefiles.terms_hash(("Terms", "<p>Two.</p>\n")))
+        self.assertEqual(h, sitetext.terms_hash("Terms", "<p>One.</p>\n"))
+        self.assertNotEqual(h, sitetext.terms_hash("Terms", "<p>Two.</p>\n"))
+        self.assertNotEqual(h, sitetext.terms_hash("Other", "<p>One.</p>\n"))
 
-    async def _trm(self, text):
+    def test_the_web_extension_hashes_the_same_way(self):
+        self.assertEqual(sitefiles.terms_hash(("Terms", "<p>One.</p>\n")), sitetext.terms_hash("Terms", "<p>One.</p>\n"))
+
+    def test_the_core_hashes_the_page_it_reads_itself(self):
         srv = server("none")
-        ext = Session(FakeWriter(("127.0.0.1", 1)))
-        ext.frontend = "web"
-        return await srv.dispatch(ext, text)
-
-    def test_trm_takes_an_optional_hash(self):
-        self.assertEqual(asyncio.run(self._trm("TRM")), ["OK"])
-        self.assertEqual(asyncio.run(self._trm("TRM 0123456789ab")), ["OK"])
-        self.assertTrue(asyncio.run(self._trm("TRM nothex!!")) [0].startswith("ERR SYNTAX"))
-        self.assertTrue(asyncio.run(self._trm("TRM 0123456789ab extra"))[0].startswith("ERR SYNTAX"))
+        srv.default_terms = TERMS_HTML
+        self.assertEqual(srv.terms_info()[2], TERMS_HASH)
+        srv.default_terms = "<title>Terms and privacy</title>\n<p>Changed.</p>\n"
+        self.assertNotEqual(srv.terms_info()[2], TERMS_HASH)
+        srv.default_terms = ""
+        self.assertEqual(srv.terms_info(), (False, "", "", None))
 
 
 class WebForm(unittest.TestCase):

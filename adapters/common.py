@@ -14,9 +14,8 @@ from parlord.agreement import from_token, text as agreement_text
 from parlord.auth import NEWPASS_TEXT
 from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, score_text  # noqa: F401
 from parlord.frontends import client_context, read_key
-from parlord.replies import (SCORE_FIELDS, err_text, parse_client, parse_clients, parse_games,  # noqa: F401
-                             parse_invites, parse_players, parse_privacy, parse_profile, parse_score, parse_tables,
-                             parse_top, pending_invites)
+from parlord.replies import (SCORE_FIELDS, err_text, parse_client, parse_clients,  # noqa: F401
+                             parse_players, parse_privacy, parse_profile, parse_score, parse_top, pending_invites)
 
 from . import report  # noqa: E402
 
@@ -37,7 +36,7 @@ class Refused(ValueError):
 BAD_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
-CLAIM_LEN = 40      # CLI PROG and CLI MACH (docs/protocol.md, Clients and machines)
+CLAIM_LEN = 40      # IDENTIFY PROGRAM and IDENTIFY MACHINE (docs/protocol.md, Clients and machines)
 
 
 def claim_text(text, most=CLAIM_LEN):
@@ -53,19 +52,84 @@ def clean(value):
     return not BAD_CHARS.search(value)
 
 
-# The telnet extension's movement-key setting, kept with PRF (CoreClient.load_pref and save_pref):
+FINALS = ("OK", "ERROR", "ASK", "MORE")     # a reply ends at the first line that starts with one of these fields
+
+
+def split_line(line):
+    """A line the core sent -> its fields (cut at TAB; the empty ones at the end are dropped)."""
+    f = line.split("\t")
+    while len(f) > 1 and f[-1] == "":
+        f.pop()
+    return f
+
+
+def core_error(final):
+    """The ERROR line of a reply, or any other final line that is not OK -> CoreError (its code, its text)."""
+    f = split_line(final)
+    if f[0] == "ERROR":
+        return CoreError(f[2] if len(f) > 2 else "", f[1] if len(f) > 1 else "")
+    return CoreError(final.replace("\t", " "))
+
+
+def parse_games(lines):
+    """GAME lines -> [{key: type/ver, rules, name, min, max, flags}] (min and max are None if absent)."""
+    out = []
+    for l in lines:
+        f = split_line(l)
+        if f[0] == "GAME" and len(f) >= 4:
+            lo, hi = (int(f[4]), int(f[5])) if len(f) >= 6 and f[4].isdigit() and f[5].isdigit() else (None, None)
+            out.append({"key": f[1], "rules": f[2], "name": f[3], "min": lo, "max": hi,
+                        "flags": f[6].split(",") if len(f) > 6 and f[6] else []})
+    return out
+
+
+def parse_tables(lines):
+    """TABLE lines -> list of dicts ("vis" is "public" or "private"). "clients": {seat: what its player plays
+    with} from the CLIENT lines after a TABLE line (LIST clients), {} without them. "bots": the seats held by
+    bots (bot=)."""
+    out = []
+    for l in lines:
+        f = split_line(l)
+        if f[0] == "CLIENT" and out and len(f) >= 3 and f[1].isdigit() and f[2].strip():
+            out[-1]["clients"][int(f[1])] = f[2].strip()
+        if f[0] == "TABLE" and len(f) >= 7:
+            filled, seats = f[4].split("/")
+            seated = f[6].split(",")
+            turn = next((int(x[5:]) for x in f[7:] if x.startswith("turn=") and x[5:].isdigit()), 0)
+            vis = next((x[4:] for x in f[7:] if x.startswith("vis=")), "public")
+            held = next((x[4:] for x in f[7:] if x.startswith("bot=")), "")
+            out.append({"id": f[1], "key": f[2], "rules": f[3], "filled": int(filled),
+                        "seats": int(seats), "status": f[5], "seated": seated,
+                        "names": [n for n in seated if n != "-"],
+                        "seat_of": {n: i for i, n in enumerate(seated) if n != "-"}, "turn": turn, "vis": vis,
+                        "clients": {}, "bots": {int(x) for x in held.split(",") if x.isdigit()}})
+    return out
+
+
+def parse_invites(lines):
+    """INVITATION lines -> list of dicts; "seat" is -1 when no seat is held."""
+    out = []
+    for l in lines:
+        f = split_line(l)
+        if f[0] == "INVITATION" and len(f) >= 6:
+            seat = next((int(x[5:]) for x in f[6:] if x.startswith("seat=") and x[5:].isdigit()), -1)
+            out.append({"id": f[1], "key": f[2], "rules": f[3], "from": f[4], "status": f[5], "seat": seat})
+    return out
+
+
+# The telnet extension's movement-key setting, kept with PREFS (CoreClient.load_pref and save_pref):
 #     keys = await core.load_pref(MOVE_KEYS_PREF, MOVE_KEYS, MOVE_KEYS[0])    # at sign-in
 #     await core.save_pref(MOVE_KEYS_PREF, keys)                              # when the player changes it
 MOVE_KEYS_PREF = "movekeys"
 MOVE_KEYS = ("arrows", "ijkl", "esdf", "wasd", "hjkl")
 
-# Whether telnet has offered the tutorial (adapters/telnet_tutorial.py) at a sign-in, kept with PRF so the
+# Whether telnet has offered the tutorial (adapters/telnet_tutorial.py) at a sign-in, kept with PREFS so the
 # question comes once. It is "new" until it has been asked, and then the answer, "yes" or "no".
 TUTORIAL_PREF = "tutorial"
 TUTORIAL_STATES = ("new", "yes", "no")
 
 # Which side a Backgammon player's home board is drawn on (points 1-6 at the bottom right, or the mirror image
-# with them at the bottom left), kept with PRF by the telnet and web extensions (Play shares the web's).
+# with them at the bottom left), kept with PREFS by the telnet and web extensions (Play shares the web's).
 # Only the drawing changes: the moves and point numbers stay the same. A missing value is "right".
 BG_HOME_PREF = "bghome"
 BG_HOMES = ("right", "left")
@@ -228,15 +292,18 @@ class Ticket:
         self.state = "gone"
 
 
+CAPS_LETTERS = {"text": "t", "secret": "s", "yn": "y", "info": "i", "more": "m"}
+
+
 class NeedAuth(CoreError):
-    """The server asks for a value during sign-in, sign-up or a reset (INF lines
+    """The server asks for a value during sign-in, sign-up or a reset (INFO lines
     to show first, then ASK field label [secret] [yn] [cred] [new])."""
 
     def __init__(self, field, label, secret, info=(), yn=False, cred=False, new=False, text=()):
         super().__init__("needs %s" % label)
         self.field, self.label, self.secret = field, label, secret
         self.info, self.yn, self.cred, self.new = list(info), yn, cred, new
-        self.text = list(text)      # a long text to read first (TXT lines), sent only to a connection that pages
+        self.text = list(text)      # a long text to read first (TEXT lines), sent only to a connection that pages
 
 
 class CoreClient:
@@ -245,7 +312,11 @@ class CoreClient:
     PARLOR_FRONTEND_KEY). An adapter is just a client of the core, as
     architecture.md says. After sign-in it holds the session id (sid) the
     core issued; it never keeps a credential. It signs in with the name alone
-    and answers only what the core asks (docs/accounts.md)."""
+    and answers only what the core asks (docs/accounts.md).
+
+    A request is its fields, and the core's lines are TAB separated:
+    req("MOVE", "3", "d3") -> (the lines before the final one, the final line). A reply ends at the first
+    line whose first field is OK, ERROR, ASK or MORE. split_line() cuts a line into its fields."""
 
     key_file = os.environ.get("PARLOR_FRONTEND_KEY")
 
@@ -256,8 +327,8 @@ class CoreClient:
         self.name = None
         self.auth, self.label, self.signup = "password", "Password", "password"   # from the greeting
         self.chat = "open"       # chat.mode, from the greeting's CHAT=: open, preset or off
-        self.input_at = self.act_at = 0.0     # the player's last input; the last ACT sent for it
-        self.act_ok = True                     # False on a core without ACT
+        self.input_at = self.act_at = 0.0     # the player's last input; the last ACTIVITY sent for it
+        self.act_ok = True                     # False on a core without ACTIVITY
 
     @classmethod
     async def connect(cls, host, port, key_file=None):
@@ -282,7 +353,7 @@ class CoreClient:
             raise CoreError("the frontend channel is not TLS 1.3 with this frontend's key")
         c = cls(r, w)
         c.greeting = await c.readline()
-        for f in c.greeting.split()[2:]:
+        for f in split_line(c.greeting)[2:]:
             k, _, v = f.partition("=")
             if k == "CHAT":
                 c.chat = v
@@ -292,7 +363,7 @@ class CoreClient:
             elif k == "SIGNUP":
                 c.signup = v
             elif k == "LABEL":
-                c.label = v.replace("_", " ")
+                c.label = v
         return c
 
     async def readline(self):
@@ -303,54 +374,52 @@ class CoreClient:
 
     def user_input(self):
         """The player typed or clicked something (the adapter calls this for every command): the next
-        request reports it to the core first (ACT, at most every ACT_EVERY seconds), so a player who only
+        request reports it to the core first (ACTIVITY, at most every ACT_EVERY seconds), so a player who only
         uses this frontend's own commands (a chat, who) still counts as online. What the adapter does on
         its own (its polls) never calls this."""
         self.input_at = time.monotonic()
 
-    async def req(self, text):
-        """Send one request; returns (data_lines, final_line). A request with a
-        control character in it (CR or LF from a form field or a login packet,
-        which would make a second request) is refused here, for every adapter.
-        Input the player made since the last ACT is reported first (user_input)."""
-        if (self.act_ok and self.sid and self.input_at > self.act_at and text != "ACT"
+    async def req(self, *fields):
+        """Send one request, its fields joined with TAB; returns (data_lines, final_line). A field with a
+        control character in it (TAB, CR or LF from a form field or a login packet, which would make another
+        field or a second request) is refused here, for every adapter. Input the player made since the last
+        ACTIVITY is reported first (user_input)."""
+        if (self.act_ok and self.sid and self.input_at > self.act_at and fields != ("ACTIVITY",)
                 and time.monotonic() - self.act_at >= ACT_EVERY):
             self.act_at = time.monotonic()
-            _, final = await self._req("ACT")
-            if final.startswith("ERR UNKNOWN"):
+            _, final = await self._req("ACTIVITY")
+            if split_line(final)[:2] == ["ERROR", "UNKNOWN"]:
                 self.act_ok = False
-        return await self._req(text)
+        return await self._req(*fields)
 
-    async def batch(self, text, body):
-        """Send a request whose line gives the length of a body that follows it (ANL, docs/protocol.md,
-        Analytics): text has one %d, which becomes the body's length in bytes. -> (data_lines, final_line)
-        as req() does."""
-        return await self._req(text % len(body), body)
+    async def batch(self, fields, body):
+        """Send a request whose last field gives the length of a body that follows its line (ANALYTICS,
+        docs/protocol.md, Analytics): fields are the fields before the length, which is added here, in bytes.
+        -> (data_lines, final_line) as req() does."""
+        return await self._req(*fields, len(body), body=body)
 
-    async def _req(self, text, body=b""):
-        if not clean(text):
+    async def _req(self, *fields, body=b""):
+        fields = [str(f) for f in fields]
+        if not all(clean(f) for f in fields):
             raise CoreError("that has characters that cannot be used")
-        self.w.write((text + "\r\n").encode("ascii", "replace") + body)
+        self.w.write(("\t".join(fields) + "\r\n").encode("ascii", "replace") + body)
         await self.w.drain()
         out = []
         while True:
             line = await self.readline()
-            if line.startswith("OK") or line.startswith("ERR") or line.startswith("ASK"):
+            if line.split("\t", 1)[0] in FINALS:
                 return out, line
             out.append(line)
 
     def _signed(self, name, final, data=()):
-        if final.startswith("ASK"):
-            f = final.split()
-            info = [l[4:] if l.startswith("INF ") else "" for l in data if l == "INF" or l.startswith("INF ")]
-            text = [l[4:] for l in data if l == "TXT" or l.startswith("TXT ")]
-            raise NeedAuth(f[1], f[2].replace("_", " ") if len(f) > 2 else f[1], "secret" in f[3:], info,
+        f = split_line(final)
+        if f[0] == "ASK":
+            info = [(split_line(l) + [""])[1] for l in data if l.split("\t", 1)[0] == "INFO"]
+            text = [(split_line(l) + [""])[1] for l in data if l.split("\t", 1)[0] == "TEXT"]
+            raise NeedAuth(f[1], f[2] if len(f) > 2 else f[1], "secret" in f[3:], info,
                            "yn" in f[3:], "cred" in f[3:], "new" in f[3:], text)
-        if not final.startswith("OK"):
-            if final.startswith("ERR"):
-                raise CoreError(final[4:].split(" ", 1)[-1], (final.split() + [""])[1])
-            raise CoreError(final)
-        f = final.split()
+        if f[0] != "OK":
+            raise core_error(final)
         if len(f) < 2 and self.sid:         # the end of a flow while signed in (a password change)
             return self.sid
         if len(f) < 2:
@@ -359,41 +428,49 @@ class CoreClient:
         self.sid = f[1]
         return self.sid
 
-    async def helo(self, name):
-        """Sign in with the name alone (a frontend never sends a credential the
-        core has not asked for); returns the session id. Raises NeedAuth when
-        the server asks for a value: answer with aut()."""
+    @staticmethod
+    def _caps(kinds):
+        """The caps= option for the step kinds this client can show (text, secret, yn, info, more); none for no choice."""
+        letters = "".join(CAPS_LETTERS[k] for k in sorted(kinds or ()) if k in CAPS_LETTERS)
+        return ["caps=" + letters] if letters else []
+
+    async def signin(self, name, caps=None, key=None, password=None):
+        """SIGNIN: sign in with the name alone (a frontend never sends a credential the core has not asked
+        for); returns the session id. A name with no account is refused (CoreError, code NOPLAYER): sign up
+        with register(). caps: the step kinds this client can show; the core refuses a step outside them
+        (CoreError, code CANNOT). key and password are a credential the caller has in hand already (a stored
+        sign-in key, a password a client sent in its login packet). Raises NeedAuth when the server asks for
+        a value: answer with answer()."""
         self.name = name
-        data, final = await self.req("HELO %s" % name)
+        fields = ["SIGNIN", name] + self._caps(caps)
+        if key:
+            fields.append("key=" + key)
+        if password:
+            fields.append("password=" + password)
+        data, final = await self.req(*fields)
         return self._signed(name, final, data)
 
-    async def user(self, name):
-        """Sign in only (USER): like helo(), but a name with no account is refused (CoreError, code
-        NOPLAYER) instead of starting a sign-up."""
-        self.name = name
-        data, final = await self.req("USER %s" % name)
-        return self._signed(name, final, data)
-
-    async def reg(self, name):
-        """Sign up only (REG): the server's sign-up steps for a new name (NeedAuth for each); a taken name
+    async def register(self, name, caps=None):
+        """REGISTER: sign up only, the server's sign-up steps for a new name (NeedAuth for each); a taken name
         is refused (CoreError, code NAMEINUSE), a reserved word too (RESERVED)."""
         self.name = name
-        data, final = await self.req("REG %s" % name)
+        data, final = await self.req("REGISTER", name, *self._caps(caps))
         return self._signed(name, final, data)
 
     async def resume(self, sid):
-        """SES: resume a session this frontend was issued; returns the player's name."""
-        data, final = await self.req("SES %s" % sid)
-        if not final.startswith("OK") or len(final.split()) < 2:
-            raise CoreError(final[4:].split(" ", 1)[-1] if final.startswith("ERR") else final)
-        self.name, self.sid = final.split()[1], sid
+        """SESSION: resume a session this frontend was issued; returns the player's name."""
+        data, final = await self.req("SESSION", sid)
+        f = split_line(final)
+        if f[0] != "OK" or len(f) < 2:
+            raise core_error(final)
+        self.name, self.sid = f[1], sid
         return self.name
 
     async def out(self, everywhere=False):
-        """OUT (this session) or OUT all."""
-        data, final = await self.req("OUT all" if everywhere else "OUT")
+        """SIGNOUT (this session) or SIGNOUT all."""
+        data, final = await self.req(*(("SIGNOUT", "all") if everywhere else ("SIGNOUT",)))
         self.sid = None
-        return final.startswith("OK")
+        return split_line(final)[0] == "OK"
 
     async def finish(self):
         """End this connection's session (if any) and close: for frontends that
@@ -406,41 +483,43 @@ class CoreClient:
         self.close()
 
     async def source(self, addr):
-        """SRC: the client's address, for the core's per-address limits on
-        sign-up and mail (sent once, before HELO; ignored if not an address)."""
+        """SOURCE: the client's address, for the core's per-address limits on
+        sign-up and mail (sent once, before SIGNIN; ignored if not an address)."""
         if addr:
-            await self.req("SRC %s" % addr)
+            await self.req("SOURCE", addr)
 
     async def claim(self, prog, mach=""):
-        """CLI: tell the core which client program (and version) and which machine the player this
+        """IDENTIFY: tell the core which client program (and version) and which machine the player this
         connection serves is using, so their turns are recorded with them (docs/protocol.md, Clients and
         machines). Each is cleaned here as the core cleans it (claim_text); an empty one is not sent. Never
-        raises for a refusal: a core older than CLI answers ERR UNKNOWN, and play goes on without it."""
-        for field, text in (("PROG", claim_text(prog)), ("MACH", claim_text(mach))):
+        raises for a refusal: play goes on without it."""
+        for field, text in (("PROGRAM", claim_text(prog)), ("MACHINE", claim_text(mach))):
             if text:
                 try:
-                    await self.req("CLI %s %s" % (field, text))
+                    await self.req("IDENTIFY", field, text)
                 except CoreError:
                     pass
 
     async def motd(self):
         """The message of the day as a list of lines ([] if none)."""
-        data, final = await self.req("MOTD")
-        return [l[5:] for l in data if l.startswith("MOTD")] if final.startswith("OK") else []
+        return await self.text("motd")
 
     async def text(self, name):
-        """A named text of the server, motd or terms (TXT name), as a list of lines ([] if it has none)."""
-        data, final = await self.req("TXT %s" % name)
-        return [l[4:] for l in data if l == "TXT" or l.startswith("TXT ")] if final.startswith("OK") else []
+        """A named text of the server, motd or terms (GET name), as a list of lines ([] if it has none)."""
+        data, final = await self.req("GET", name)
+        if split_line(final)[0] != "OK":
+            return []
+        return [(l.split("\t", 1) + [""])[1] for l in data if l.split("\t", 1)[0] == "TEXT"]
 
-    async def aut(self, field, value):
-        data, final = await self.req("AUT %s %s" % (field, value))
+    async def answer(self, field, value):
+        """ANSWER: the value the server asked for (NeedAuth); returns the session id when the flow is done."""
+        data, final = await self.req(*(("ANSWER", field, value) if value != "" else ("ANSWER", field)))
         return self._signed(self.name, final, data)
 
     async def pwd(self):
         """Start a password change (sign-in password): raises NeedAuth for each
-        step (answer with aut()); returns when it is done."""
-        data, final = await self.req("PWD")
+        step (answer with answer()); returns when it is done."""
+        data, final = await self.req("PASSWORD")
         return self._signed(self.name, final, data)
 
     # ---- staying signed in (KEY; docs/protocol.md, Staying signed in) ----------------------------------
@@ -450,44 +529,32 @@ class CoreClient:
     async def key_new(self, label=""):
         """KEY NEW: a sign-in key for this computer, right after signing in with the password. The key, or
         None when the core gives none (the reason does not matter: the player just signs in next time)."""
-        data, final = await self.req(("KEY NEW %s" % claim_text(label, 32)).rstrip())
-        f = final.split()
-        return f[1] if final.startswith("OK") and len(f) == 2 else None
+        label = claim_text(label, 32)
+        data, final = await self.req(*(("KEY", "NEW", label) if label else ("KEY", "NEW")))
+        f = split_line(final)
+        return f[1] if f[0] == "OK" and len(f) == 2 else None
 
     async def key_signin(self, name, key):
-        """Sign in with a sign-in key: USER name, then the key answers the password question (AUT key).
-        Returns the session id. It raises CoreError when the key is refused (code NOKEY, so forget it) or
-        anything else stops it."""
-        self.name = name
-        data, final = await self.req("USER %s" % name)
-        if final.startswith("ASK"):
-            f = final.split()
-            if len(f) < 2 or f[1] != "password":
-                raise CoreError("the server asks something else first", "STATE")
-            data, final = await self.req("AUT key %s" % key)
-        return self._signed(name, final, data)
+        """Sign in with a sign-in key (SIGNIN name key=key), which answers the password question. Returns the
+        session id. It raises CoreError when the key is refused (code NOKEY, so forget it) or anything else
+        stops it."""
+        return await self.signin(name, key=key)
 
     async def keys(self):
-        """KEY LST: [{"n", "made", "used", "here", "label"}] of the signed-in player's sign-in keys."""
-        data, final = await self.req("KEY LST")
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final), (final.split() + [""])[1])
+        """KEY LIST: [{"n", "made", "used", "here", "label"}] of the signed-in player's sign-in keys."""
+        data, final = await self.req("KEY", "LIST")
+        if split_line(final)[0] != "OK":
+            raise core_error(final)
+        rows = [split_line(l) for l in data]
         return [{"n": int(f[1]), "made": f[2], "used": f[3], "here": f[4] == "here", "label": f[5] if len(f) > 5 else ""}
-                for f in (l.split(" ", 5) for l in data if l.startswith("KEY "))
-                if len(f) >= 5 and f[1].isdigit()]
+                for f in rows if f[0] == "KEY" and len(f) >= 5 and f[1].isdigit()]
 
     async def key_del(self, which=None):
-        """KEY DEL [n|all]: forget this session's key, a listed one or every one. True if the core did."""
-        data, final = await self.req("KEY DEL" + ("" if which is None else " %s" % which))
-        return final.startswith("OK")
+        """KEY DELETE [n|all]: forget this session's key, a listed one or every one. True if the core did."""
+        data, final = await self.req(*(("KEY", "DELETE") if which is None else ("KEY", "DELETE", which)))
+        return split_line(final)[0] == "OK"
 
-    async def can(self, kinds):
-        """Tell the core which sign-in step kinds this frontend can show (text,
-        secret, yn, info); it refuses a step outside them with ERR CANNOT."""
-        data, final = await self.req("CAN %s" % ",".join(sorted(kinds)))
-        return final.startswith("OK")
-
-    # ---- a little data per player for this server extension (PRF; docs/protocol.md) -------------
+    # ---- a little data per player for this server extension (PREFS; docs/protocol.md) -------------
     # The core keeps it under this extension's key name for the player signed in on this connection,
     # and only that. Keys are 1 to 12 of A-Z a-z 0-9 _ - (case-insensitive), values 1 to 56 printable
     # ASCII characters; at most 16 keys and 1024 bytes per player. Never a secret: no credential, code
@@ -495,34 +562,34 @@ class CoreClient:
 
     async def prefs(self):
         """Every key this extension keeps for the signed-in player: {key: value}. CoreError if refused."""
-        data, final = await self.req("PRF LST")
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final), (final.split() + [""])[1])
-        return dict(l[4:].split(" ", 1) for l in data if l.startswith("PRF ") and " " in l[4:])
+        data, final = await self.req("PREFS", "LIST")
+        if split_line(final)[0] != "OK":
+            raise core_error(final)
+        rows = [split_line(l) for l in data]
+        return {f[1]: f[2] for f in rows if f[0] == "PREF" and len(f) == 3}
 
     async def pref_get(self, key):
         """One key's value, or None if it is not set. CoreError if refused."""
-        data, final = await self.req("PRF GET %s" % key)
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final), (final.split() + [""])[1])
-        got = [l.split(" ", 2) for l in data if l.startswith("PRF ")]
+        data, final = await self.req("PREFS", "GET", key)
+        if split_line(final)[0] != "OK":
+            raise core_error(final)
+        got = [split_line(l) for l in data if l.split("\t", 1)[0] == "PREF"]
         return got[0][2] if got and len(got[0]) == 3 else None
 
     async def pref_set(self, key, value):
         """Keep a value (CoreError with code BADKEY, BADVALUE or LIMIT if refused)."""
-        data, final = await self.req("PRF SET %s %s" % (key, value))
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final), (final.split() + [""])[1])
+        data, final = await self.req("PREFS", "SET", key, value)
+        if split_line(final)[0] != "OK":
+            raise core_error(final)
 
     async def pref_del(self, key):
-        data, final = await self.req("PRF DEL %s" % key)
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final), (final.split() + [""])[1])
+        data, final = await self.req("PREFS", "DELETE", key)
+        if split_line(final)[0] != "OK":
+            raise core_error(final)
 
     async def load_pref(self, key, choices, default):
         """For a setting read at sign-in: the kept value if it is one of choices (compared in lower
-        case), else default. Never raises for a refusal or an older core without PRF, so a sign-in
-        never fails over a preference."""
+        case), else default. Never raises for a refusal, so a sign-in never fails over a preference."""
         try:
             value = await self.pref_get(key)
         except CoreError:

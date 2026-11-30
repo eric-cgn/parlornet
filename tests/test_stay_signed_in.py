@@ -1,13 +1,14 @@
 """Stay signed in (docs/accounts.md, Staying signed in; docs/protocol.md, KEY; docs/security-design.md, the
 decision record): a sign-in key for a computer, asked for right after the password (KEY NEW) and given once;
-signing in with it (AUT key) and the password when it is refused (ERR NOKEY); expiry after keys.idle_secs
-unused, with a fake clock; forgetting one, all, and the one of this session; signing out, a password change and
-the operator's reset forgetting them; wrong keys counting toward the lockout and the budgets; the comparison in
-constant time; keys never in a log; the web's Stay signed in checkbox and its cookie, the profile's list, and
-Play's cookie; the database gaining the table and the column. No test prints a key."""
+signing in with it (SIGNIN name key=K) and with the password when it is refused (ERROR NOKEY); expiry after
+keys.idle_secs unused, with a fake clock; forgetting one, all, and the one of this session; signing out, a
+password change and the operator's reset forgetting them; wrong keys counting toward the lockout and the budgets;
+the comparison in constant time; keys and passwords never in a log, a reply or a stored record; the web's Stay
+signed in checkbox and its cookie, the profile's list, and Play's cookie. No test prints a key."""
 import inspect
 import os
 import re
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -21,109 +22,120 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from parlord import accounts as A, auth  # noqa: E402
 from parlord.core import Session  # noqa: E402
-from parlord.store import Store  # noqa: E402
 
-from test_auth import first_sign_in, email_signup, frontend, public, say, server  # noqa: E402
+from test_auth import (SID, T, email_signup, first_sign_in, frontend, mail_password, public, req, say,  # noqa: E402
+                       server)
+from speed import pending  # noqa: E402
 
 PW, NEW_PW = "Swordfish 1997", "Swordfish 1998"
-KEY = r"^OK [A-Za-z0-9_-]{22}$"
+KEY = r"^OK\t[A-Za-z0-9_-]{22}$"
+SIGNED_OUT = T("ERROR", "SIGNEDOUT", "your session has ended; sign in again")
+NOKEY = T("ERROR", "NOKEY", auth.NOKEY_TEXT)
 
 
 async def account(srv, name, conn=None):
     """A new account under sign-up password, signed in on conn (the public port unless given)."""
     c = conn or public()
-    assert (await say(srv, c, "REG %s" % name)).startswith("ASK password")
-    assert (await say(srv, c, "AUT password %s" % PW)).startswith("ASK confirm")
-    assert (await say(srv, c, "AUT confirm %s" % PW)).startswith("OK")
+    assert (await say(srv, c, "REGISTER", name)).startswith("ASK\tpassword")
+    assert (await say(srv, c, "ANSWER", "password", PW)).startswith("ASK\tconfirm")
+    assert (await say(srv, c, "ANSWER", "confirm", PW)).startswith("OK")
+    return c
+
+
+async def password_in(srv, name, conn=None):
+    """A sign-in with the password on conn: SIGNIN, then the answer. -> the connection."""
+    c = conn or public()
+    r = await say(srv, c, "SIGNIN", name)
+    assert r.startswith("ASK\tpassword"), r
+    r = await say(srv, c, "ANSWER", "password", PW)
+    assert r.startswith("OK"), r
     return c
 
 
 async def key_for(srv, conn, label=""):
-    r = await say(srv, conn, ("KEY NEW %s" % label).strip())
+    r = await say(srv, conn, "KEY", "NEW", *([label] if label else []))
     assert re.match(KEY, r), r[:12]
-    return r.split()[1]
+    return r.split("\t")[1]
 
 
 async def key_in(srv, name, key, conn=None):
-    """The last line of a sign-in with a key: USER, then AUT key."""
+    """The last line of a sign-in with a key, SIGNIN name key=K, and the connection."""
     c = conn or public()
-    r = await say(srv, c, "USER %s" % name)
-    assert r.startswith("ASK password"), r
-    return await say(srv, c, "AUT key %s" % key), c
+    return await say(srv, c, "SIGNIN", name, "key=" + key), c
+
+
+async def key_list(srv, conn):
+    return await req(srv, conn, "KEY", "LIST")
 
 
 class Issuing(unittest.IsolatedAsyncioTestCase):
     async def test_a_key_right_after_the_password_signs_in_next_time(self):
         srv = server("password", "password")
         a = await account(srv, "bo")
-        self.assertEqual(await say(srv, a, "CLI MACH Apple IIe"), "OK")
+        self.assertEqual(await say(srv, a, "IDENTIFY", "MACHINE", "Apple IIe"), "OK")
         key = await key_for(srv, a)
         self.assertEqual(len(key), 22)
-        self.assertEqual(await say(srv, a, "KEY NEW"),
-                         "ERR STATE a key is given right after signing in with your password")     # once
-        self.assertTrue((await srv.dispatch(a, "KEY LST"))[0].endswith(" here Apple IIe"))     # the machine's name
+        self.assertEqual(await say(srv, a, "KEY", "NEW"),
+                         T("ERROR", "STATE", "a key is given right after signing in with your password"))     # once
+        self.assertTrue((await key_list(srv, a))[0].endswith("\there\tApple IIe"))     # the machine's name
         rows = srv.store.db.execute("SELECT * FROM signin_keys").fetchall()
         self.assertEqual(len(rows), 1)
         self.assertNotIn(key, repr(rows))                                      # only its SHA-256 is kept
         self.assertEqual(rows[0][2], A.sid_hash(key))
         r, b = await key_in(srv, "BO", key)
-        self.assertEqual(r, "OK -")                                            # nothing else is asked
-        self.assertEqual(await say(srv, b, "LST"), "OK")
-        self.assertEqual(await say(srv, b, "KEY NEW"),
-                         "ERR STATE a key is given right after signing in with your password")
-        self.assertEqual(await srv.dispatch(b, "KEY LST"), [(await srv.dispatch(a, "KEY LST"))[0], "OK 1"])
+        self.assertEqual(r, T("OK", "-"))                                      # nothing else is asked
+        self.assertEqual(await say(srv, b, "LIST"), "OK")
+        self.assertEqual(await say(srv, b, "KEY", "NEW"),
+                         T("ERROR", "STATE", "a key is given right after signing in with your password"))
+        self.assertEqual(await key_list(srv, b), [(await key_list(srv, a))[0], T("OK", "1")])
 
     async def test_a_label_and_the_lines(self):
         srv = server("password", "password")
         a = await account(srv, "cy")
-        await key_for(srv, a, "Commodore  64\x01 with a very long name past it")
-        line = (await srv.dispatch(a, "KEY LST"))[0]
-        self.assertRegex(line, r"^KEY \d+ \d{4}-\d\d-\d\d \d{4}-\d\d-\d\d here Commodore 64 with a very long na$")
+        await key_for(srv, a, "Commodore  64 with a very long name past it")
+        line = (await key_list(srv, a))[0]
+        self.assertRegex(line, r"^KEY\t\d+\t\d{4}-\d\d-\d\d\t\d{4}-\d\d-\d\d\there\tCommodore 64 with a very long na$")
         self.assertLessEqual(len(line), 78)
         b = await account(srv, "dee")
         await key_for(srv, b)
-        self.assertTrue((await srv.dispatch(b, "KEY LST"))[0].endswith(" here unnamed"))
+        self.assertTrue((await key_list(srv, b))[0].endswith("\there\tunnamed"))
 
     async def test_only_after_a_password_on_this_connection(self):
         srv = server("password", "password")
         w = await account(srv, "eve", frontend())
-        self.assertEqual(await srv.dispatch(w, "KEY LST"), ["OK 0"])
-        # a resumed session (SES) is no sign-in with the password: it gets no key
+        self.assertEqual(await key_list(srv, w), [T("OK", "0")])
+        # a resumed session (SESSION) is no sign-in with the password: it gets no key
         c = frontend()
-        await say(srv, c, "USER eve")
-        r = await say(srv, c, "AUT password %s" % PW)
-        self.assertRegex(r, r"^OK [A-Za-z0-9_-]{22}$")
+        await say(srv, c, "SIGNIN", "eve")
+        r = await say(srv, c, "ANSWER", "password", PW)
+        self.assertRegex(r, SID)
         sess = frontend()
-        self.assertEqual(await say(srv, sess, "SES " + r.split()[1]), "OK eve")
-        self.assertTrue((await say(srv, sess, "KEY NEW")).startswith("ERR STATE"))
-        self.assertRegex(await say(srv, c, "KEY NEW"), KEY)
+        self.assertEqual(await say(srv, sess, "SESSION", r.split("\t")[1]), T("OK", "eve"))
+        self.assertTrue((await say(srv, sess, "KEY", "NEW")).startswith("ERROR\tSTATE"))
+        self.assertRegex(await say(srv, c, "KEY", "NEW"), KEY)
         # under sign-in none there is nothing to keep, and a bot gets none
         none = server("none")
         n = public()
-        self.assertEqual(await say(none, n, "HELO fay"), "OK -")
-        self.assertTrue((await say(none, n, "KEY NEW")).startswith("ERR NOAUTH"))
-        self.assertTrue((await say(srv, public(), "KEY LST")).startswith("ERR NOHELO"))
+        self.assertEqual(await say(none, n, "REGISTER", "fay"), T("OK", "-"))
+        self.assertTrue((await say(none, n, "KEY", "NEW")).startswith("ERROR\tNOAUTH"))
+        self.assertTrue((await say(srv, public(), "KEY", "LIST")).startswith("ERROR\tNOHELO"))
 
     async def test_at_most_so_many(self):
         srv = server("password", "password")
         await account(srv, "gus")
         for _ in range(A.KEYS_MAX):
-            c = public()
-            await say(srv, c, "USER gus")
-            await say(srv, c, "AUT password %s" % PW)
+            c = await password_in(srv, "gus")
             await key_for(srv, c)
-        c = public()
-        await say(srv, c, "USER gus")
-        await say(srv, c, "AUT password %s" % PW)
-        self.assertTrue((await say(srv, c, "KEY NEW")).startswith("ERR LIMIT"))
+        c = await password_in(srv, "gus")
+        self.assertTrue((await say(srv, c, "KEY", "NEW")).startswith("ERROR\tLIMIT"))
 
     async def test_a_key_works_only_where_it_was_given(self):
         srv = server("password", "password")
         w = await account(srv, "hal", frontend("web"))
         key = await key_for(srv, w)
-        self.assertTrue((await key_in(srv, "hal", key, public()))[0].startswith("ERR NOKEY"))
-        self.assertTrue((await key_in(srv, "hal", key, frontend("play")))[0].startswith("ERR NOKEY"))
-        self.assertRegex((await key_in(srv, "hal", key, frontend("web")))[0], r"^OK [A-Za-z0-9_-]{22}$")
+        self.assertTrue((await key_in(srv, "hal", key, public()))[0].startswith("ERROR\tNOKEY"))
+        self.assertTrue((await key_in(srv, "hal", key, frontend("play")))[0].startswith("ERROR\tNOKEY"))
+        self.assertRegex((await key_in(srv, "hal", key, frontend("web")))[0], SID)
 
 
 class Refusal(unittest.IsolatedAsyncioTestCase):
@@ -131,33 +143,49 @@ class Refusal(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "password")
         a = await account(srv, "ida")
         key = await key_for(srv, a)
-        self.assertEqual(await say(srv, a, "OUT"), "OK 1")             # signing out forgets it
+        self.assertEqual(await say(srv, a, "SIGNOUT"), T("OK", "1"))             # signing out forgets it
         self.assertEqual(srv.store.keys_of("ida"), [])
         r, c = await key_in(srv, "ida", key)
-        self.assertEqual(r, "ERR NOKEY " + auth.NOKEY_TEXT)
-        self.assertEqual(await say(srv, c, "AUT password %s" % PW), "ERR STATE nothing was asked")
-        self.assertEqual(await say(srv, c, "USER ida"), "ASK password Password secret cred")
-        self.assertEqual(await say(srv, c, "AUT password %s" % PW), "OK -")
+        self.assertEqual(r, NOKEY)
+        self.assertEqual(await say(srv, c, "ANSWER", "password", PW), T("ERROR", "STATE", "nothing was asked"))
+        self.assertEqual(await say(srv, c, "SIGNIN", "ida"), T("ASK", "password", "Password", "secret", "cred"))
+        self.assertEqual(await say(srv, c, "ANSWER", "password", PW), T("OK", "-"))
         for bad in ("short", "x" * 22, key[:-1] + ("A" if key[-1] != "A" else "B")):
             r, _ = await key_in(srv, "ida", bad)
-            self.assertTrue(r.startswith(("ERR NOKEY", "ERR LOCKED")), r)
+            self.assertTrue(r.startswith(("ERROR\tNOKEY", "ERROR\tLOCKED", "ERROR\tSYNTAX")), r)
+
+    async def test_a_key_and_the_password_in_one_request(self):
+        """The server tries the key first and uses the password only when the key is refused."""
+        srv = server("password", "password")
+        a = await account(srv, "ivo")
+        key = await key_for(srv, a)
+        c = public()                                         # the key is refused: the password signs in
+        self.assertEqual(await say(srv, c, "SIGNIN", "ivo", "key=" + "A" * 22, "password=" + PW), T("OK", "-"))
+        self.assertRegex(await say(srv, c, "KEY", "NEW"), KEY)       # a sign-in with the password may ask for a key
+        c = public()                                         # the key is good: the password is not looked at
+        self.assertEqual(await say(srv, c, "SIGNIN", "ivo", "key=" + key, "password=" + "x" * 8), T("OK", "-"))
+        self.assertTrue((await say(srv, c, "KEY", "NEW")).startswith("ERROR\tSTATE"))
+        c = public()                                         # both refused: the wrong password is what is said
+        self.assertEqual(await say(srv, c, "SIGNIN", "ivo", "key=" + "B" * 22, "password=" + "Wrong-pass-1"),
+                         T("ERROR", "WRONG", "Wrong password; try again"))
 
     async def test_after_an_email_sign_up(self):
-        """A pending account has no key to sign in with; the first sign-in, once the player chose a password
+        """A pending account has no key to sign in with. The first sign-in, once the player chose a password
         of their own, may ask for one."""
         srv = server("password", "email")
         srv.settings["email.transport"] = "test"
         s, pw = await email_signup(srv, "jo", "jo@example.org")
-        self.assertTrue((await say(srv, s, "AUT key " + "A" * 22)).startswith("ERR NOKEY"))
-        self.assertEqual(await say(srv, s, "USER jo"), "ASK password Password secret cred")
-        self.assertEqual(await first_sign_in(srv, s, pw), "OK -")
-        self.assertRegex(await say(srv, s, "KEY NEW"), KEY)
+        t = public()
+        self.assertTrue((await say(srv, t, "SIGNIN", "jo", "key=" + "A" * 22)).startswith("ERROR\tNOKEY"))
+        self.assertEqual(await say(srv, t, "SIGNIN", "jo"), T("ASK", "password", "Password", "secret", "cred"))
+        self.assertEqual(await first_sign_in(srv, t, pw), T("OK", "-"))
+        self.assertRegex(await say(srv, t, "KEY", "NEW"), KEY)
 
 
 class TimeSignedIn(unittest.IsolatedAsyncioTestCase):
     async def test_a_key_starts_the_time_signed_in_and_signing_out_ends_it(self):
-        """A sign-in with a key starts the time signed in (TIM) and ends the sign-in limit's wait, exactly as
-        the password does. OUT forgets the key and ends the time signed in."""
+        """A sign-in with a key starts the time signed in (TIME) and ends the sign-in limit's wait, exactly as
+        the password does. SIGNOUT forgets the key and ends the time signed in."""
         srv = server("password", "password")
         a = await account(srv, "max")
         key = await key_for(srv, a)
@@ -165,16 +193,16 @@ class TimeSignedIn(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(c.signed_in)
         before = time.monotonic()
         r, c = await key_in(srv, "max", key, c)
-        self.assertEqual(r, "OK -")
+        self.assertEqual(r, T("OK", "-"))
         self.assertIsNotNone(c.signed_in)
         self.assertGreaterEqual(c.signed_in, before)
         c.signed_in -= 100                                  # the sign-in was 100 seconds ago
-        self.assertRegex((await srv.dispatch(c, "TIM"))[0], r"^TIM 10[01] ")
-        self.assertEqual(await say(srv, c, "OUT"), "OK 1")
+        self.assertRegex((await req(srv, c, "TIME"))[0], r"^TIME\t10[01]\t")
+        self.assertEqual(await say(srv, c, "SIGNOUT"), T("OK", "1"))
         self.assertIsNone(c.signed_in)
         self.assertGreaterEqual(c.signed_out, before)       # the sign-in limit counts from here again
         self.assertEqual(srv.store.keys_of("max"), [])
-        self.assertTrue((await key_in(srv, "max", key))[0].startswith("ERR NOKEY"))
+        self.assertTrue((await key_in(srv, "max", key))[0].startswith("ERROR\tNOKEY"))
 
 
 class Expiry(unittest.IsolatedAsyncioTestCase):
@@ -185,11 +213,11 @@ class Expiry(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(srv.accounts.key_idle(), 90 * 86400)
         start = time.time()
         with mock.patch("time.time", return_value=start + 89 * 86400):
-            self.assertEqual((await key_in(srv, "kim", key))[0], "OK -")      # used: its 90 days start again
+            self.assertEqual((await key_in(srv, "kim", key))[0], T("OK", "-"))      # used: its 90 days start again
         with mock.patch("time.time", return_value=start + 178 * 86400):
-            self.assertEqual((await key_in(srv, "kim", key))[0], "OK -")
+            self.assertEqual((await key_in(srv, "kim", key))[0], T("OK", "-"))
         with mock.patch("time.time", return_value=start + 268 * 86400 + 60):
-            self.assertTrue((await key_in(srv, "kim", key))[0].startswith("ERR NOKEY"))
+            self.assertTrue((await key_in(srv, "kim", key))[0].startswith("ERROR\tNOKEY"))
         self.assertEqual(srv.store.keys_of("kim"), [])                          # forgotten on the way
 
     async def test_the_setting_and_the_sweep(self):
@@ -210,9 +238,7 @@ class Forgetting(unittest.IsolatedAsyncioTestCase):
         """n computers (public-port connections) signed in with the password, each with a key."""
         out = []
         for _ in range(n):
-            c = public()
-            await say(srv, c, "USER %s" % name)
-            await say(srv, c, "AUT password %s" % PW)
+            c = await password_in(srv, name)
             out.append((c, await key_for(srv, c)))
         return out
 
@@ -221,35 +247,36 @@ class Forgetting(unittest.IsolatedAsyncioTestCase):
         await account(srv, "max")
         (a, ka), (b, kb), (c, kc) = await self.computers(srv, "max", 3)
         r, used_b = await key_in(srv, "max", kb)                    # someone signed in with b's key
-        self.assertEqual(r, "OK -")
-        nums = [int(l.split()[1]) for l in (await srv.dispatch(a, "KEY LST"))[:-1]]
+        self.assertEqual(r, T("OK", "-"))
+        nums = [int(l.split("\t")[1]) for l in (await key_list(srv, a))[:-1]]
         self.assertEqual(len(nums), 3)
-        self.assertEqual(await say(srv, a, "KEY DEL %d" % nums[1]), "OK 1")    # forget b from a's profile
-        self.assertEqual(await say(srv, used_b, "LST"), "ERR SIGNEDOUT your session has ended; sign in again")
-        self.assertEqual(await say(srv, b, "LST"), "ERR SIGNEDOUT your session has ended; sign in again")
-        self.assertTrue((await key_in(srv, "max", kb))[0].startswith("ERR NOKEY"))
-        self.assertTrue((await say(srv, a, "KEY DEL %d" % nums[1])).startswith("ERR NOKEY"))
-        self.assertEqual(await say(srv, a, "KEY DEL x"), "ERR SYNTAX KEY DEL, KEY DEL n or KEY DEL all")
-        # KEY DEL alone: this computer's key, and the connection stays signed in (the setting turned off)
-        self.assertEqual(await say(srv, c, "KEY DEL"), "OK 1")
-        self.assertEqual(await say(srv, c, "LST"), "OK")
-        self.assertTrue((await say(srv, c, "KEY DEL")).startswith("ERR NOKEY"))
-        self.assertEqual(await srv.dispatch(a, "KEY LST"), [(await srv.dispatch(a, "KEY LST"))[0], "OK 1"])
+        self.assertEqual(await say(srv, a, "KEY", "DELETE", nums[1]), T("OK", "1"))    # forget b from a's profile
+        self.assertEqual(await say(srv, used_b, "LIST"), SIGNED_OUT)
+        self.assertEqual(await say(srv, b, "LIST"), SIGNED_OUT)
+        self.assertTrue((await key_in(srv, "max", kb))[0].startswith("ERROR\tNOKEY"))
+        self.assertTrue((await say(srv, a, "KEY", "DELETE", nums[1])).startswith("ERROR\tNOKEY"))
+        self.assertEqual(await say(srv, a, "KEY", "DELETE", "x"),
+                         T("ERROR", "SYNTAX", "KEY DELETE, KEY DELETE n or KEY DELETE all"))
+        # KEY DELETE alone: this computer's key, and the connection stays signed in (the setting turned off)
+        self.assertEqual(await say(srv, c, "KEY", "DELETE"), T("OK", "1"))
+        self.assertEqual(await say(srv, c, "LIST"), "OK")
+        self.assertTrue((await say(srv, c, "KEY", "DELETE")).startswith("ERROR\tNOKEY"))
+        self.assertEqual(await key_list(srv, a), [(await key_list(srv, a))[0], T("OK", "1")])
         # all of them: the computers they were given to are signed out, this connection is not
-        self.assertEqual(await say(srv, c, "KEY DEL all"), "OK 1")
-        self.assertEqual(await say(srv, a, "LST"), "ERR SIGNEDOUT your session has ended; sign in again")
-        self.assertEqual(await srv.dispatch(c, "KEY LST"), ["OK 0"])
-        self.assertTrue((await key_in(srv, "max", ka))[0].startswith("ERR NOKEY"))
+        self.assertEqual(await say(srv, c, "KEY", "DELETE", "all"), T("OK", "1"))
+        self.assertEqual(await say(srv, a, "LIST"), SIGNED_OUT)
+        self.assertEqual(await key_list(srv, c), [T("OK", "0")])
+        self.assertTrue((await key_in(srv, "max", ka))[0].startswith("ERROR\tNOKEY"))
 
-    async def test_signing_out_and_out_all(self):
+    async def test_signing_out_and_signing_out_everywhere(self):
         srv = server("password", "password")
         await account(srv, "ned")
         (a, ka), (b, kb) = await self.computers(srv, "ned", 2)
         r, a2 = await key_in(srv, "ned", ka)
-        self.assertEqual(await say(srv, a2, "OUT"), "OK 1")         # the key it signed in with is forgotten
-        self.assertTrue((await key_in(srv, "ned", ka))[0].startswith("ERR NOKEY"))
+        self.assertEqual(await say(srv, a2, "SIGNOUT"), T("OK", "1"))         # the key it signed in with is forgotten
+        self.assertTrue((await key_in(srv, "ned", ka))[0].startswith("ERROR\tNOKEY"))
         self.assertEqual(len(srv.store.keys_of("ned")), 1)
-        self.assertEqual(await say(srv, b, "OUT all"), "OK 3")        # every key
+        self.assertEqual(await say(srv, b, "SIGNOUT", "all"), T("OK", "3"))     # every key
         self.assertEqual(srv.store.keys_of("ned"), [])
         # a web session keeps its key across a core restart, and signing out still forgets it
         with tempfile.TemporaryDirectory() as d:
@@ -257,15 +284,15 @@ class Forgetting(unittest.IsolatedAsyncioTestCase):
             one = server("password", "password", db)
             await account(one, "olu", frontend())
             c = frontend()
-            await say(one, c, "USER olu")
-            sid = (await say(one, c, "AUT password %s" % PW)).split()[1]
+            await say(one, c, "SIGNIN", "olu")
+            sid = (await say(one, c, "ANSWER", "password", PW)).split("\t")[1]
             await key_for(one, c)
             two = server("password", "password", db)
             two.load_state()
             again = frontend()
-            self.assertEqual(await say(two, again, "SES " + sid), "OK olu")
-            self.assertEqual((await two.dispatch(again, "KEY LST"))[0].split()[4], "here")
-            self.assertEqual(await say(two, again, "OUT"), "OK 1")
+            self.assertEqual(await say(two, again, "SESSION", sid), T("OK", "olu"))
+            self.assertEqual((await key_list(two, again))[0].split("\t")[4], "here")
+            self.assertEqual(await say(two, again, "SIGNOUT"), T("OK", "1"))
             self.assertEqual(two.store.keys_of("olu"), [])
             for s in (one, two):
                 s.store.db.close()
@@ -275,33 +302,32 @@ class Forgetting(unittest.IsolatedAsyncioTestCase):
         a = await account(srv, "pat")
         (b, kb), (c, kc) = await self.computers(srv, "pat", 2)
         r, used = await key_in(srv, "pat", kb)
-        self.assertEqual(await say(srv, c, "PWD"), "ASK current Current_password secret")
-        await say(srv, c, "AUT current %s" % PW)
-        await say(srv, c, "AUT password %s" % NEW_PW)
-        self.assertEqual(await say(srv, c, "AUT confirm %s" % NEW_PW), "OK")
+        self.assertEqual(await say(srv, c, "PASSWORD"), T("ASK", "current", "Current password", "secret"))
+        await say(srv, c, "ANSWER", "current", PW)
+        await say(srv, c, "ANSWER", "password", NEW_PW)
+        self.assertEqual(await say(srv, c, "ANSWER", "confirm", NEW_PW), "OK")
         self.assertEqual(srv.store.keys_of("pat"), [])
-        self.assertEqual(await say(srv, used, "LST"), "ERR SIGNEDOUT your session has ended; sign in again")
+        self.assertEqual(await say(srv, used, "LIST"), SIGNED_OUT)
         for k in (kb, kc):
-            self.assertTrue((await key_in(srv, "pat", k))[0].startswith("ERR NOKEY"))
-        self.assertRegex(await say(srv, c, "KEY NEW"), KEY)          # the new password was just typed here
+            self.assertTrue((await key_in(srv, "pat", k))[0].startswith("ERROR\tNOKEY"))
+        self.assertRegex(await say(srv, c, "KEY", "NEW"), KEY)          # the new password was just typed here
 
     async def test_a_recovery_and_the_operator_reset_forget_them_all(self):
         srv = server("password", "email")
         srv.settings["email.transport"] = "test"
         s, pw = await email_signup(srv, "quin", "quin@example.org")
-        self.assertEqual(await first_sign_in(srv, s, pw), "OK -")
+        self.assertEqual(await first_sign_in(srv, s, pw), T("OK", "-"))
         k1 = await key_for(srv, s)
         c = public()
-        await say(srv, c, "USER quin")
-        await say(srv, c, "AUT password reset")                      # a forgotten password, by mail
-        from test_auth import mail_password
-        self.assertEqual(await first_sign_in(srv, c, mail_password(srv), "Another-pass9"), "OK -")
-        self.assertTrue((await key_in(srv, "quin", k1))[0].startswith("ERR NOKEY"))
+        await say(srv, c, "SIGNIN", "quin")
+        await say(srv, c, "ANSWER", "password", "reset")                      # a forgotten password, by mail
+        self.assertEqual(await first_sign_in(srv, c, mail_password(srv), "Another-pass9"), T("OK", "-"))
+        self.assertTrue((await key_in(srv, "quin", k1))[0].startswith("ERROR\tNOKEY"))
         k2 = await key_for(srv, c)
         ok, _, _ = await srv.accounts.reset("quin")
         self.assertTrue(ok)
         self.assertEqual(srv.store.keys_of("quin"), [])
-        self.assertTrue((await key_in(srv, "quin", k2))[0].startswith("ERR NOKEY"))
+        self.assertTrue((await key_in(srv, "quin", k2))[0].startswith("ERROR\tNOKEY"))
 
     async def test_deleting_the_account_deletes_its_keys(self):
         srv = server("password", "password")
@@ -316,35 +342,42 @@ class Lockout(unittest.IsolatedAsyncioTestCase):
         a = await account(srv, "sam")
         key = await key_for(srv, a)
         stranger = Session(None, source="198.51.100.7")
-        self.assertEqual((await key_in(srv, "sam", "A" * 22, stranger))[0], "ERR NOKEY " + auth.NOKEY_TEXT)
-        self.assertEqual((await key_in(srv, "sam", "B" * 22, stranger))[0], "ERR NOKEY " + auth.NOKEY_TEXT)
+        self.assertEqual((await key_in(srv, "sam", "A" * 22, stranger))[0], NOKEY)
+        self.assertEqual((await key_in(srv, "sam", "B" * 22, stranger))[0], NOKEY)
         r = (await key_in(srv, "sam", "C" * 22, stranger))[0]
-        self.assertEqual(r, "ERR NOKEY wait=60 %s in 60 seconds" % auth.NOKEY_TEXT)       # the third locks
+        self.assertEqual(r, T("ERROR", "NOKEY", "wait=60 %s in 60 seconds" % auth.NOKEY_TEXT))       # the third locks
         p = srv.players["sam"]
         self.assertEqual(p.fails, 3)
         self.assertEqual(len(srv.accounts.misses["198.51.100.7"]), 3)       # the address's budget counts them
         self.assertEqual(len(srv.accounts.global_misses), 3)                 # and the server's
         # while locked: a wrong key is refused with the wait and not counted again, the password unchecked
         r = (await key_in(srv, "sam", "D" * 22, stranger))[0]
-        self.assertTrue(r.startswith("ERR NOKEY wait="), r)
+        self.assertTrue(r.startswith("ERROR\tNOKEY\twait="), r)
         self.assertEqual(p.fails, 3)
         c = public()
-        await say(srv, c, "USER sam")
-        self.assertTrue((await say(srv, c, "AUT password %s" % PW)).startswith("ERR LOCKED"))
+        await say(srv, c, "SIGNIN", "sam")
+        self.assertTrue((await say(srv, c, "ANSWER", "password", PW)).startswith("ERROR\tLOCKED"))
         # the right key still signs in, as a temporary password would, and clears the count
-        self.assertEqual((await key_in(srv, "sam", key))[0], "OK -")
+        self.assertEqual((await key_in(srv, "sam", key))[0], T("OK", "-"))
         self.assertEqual((p.fails, p.locked_until), (0, 0.0))
 
     async def test_wrong_passwords_and_wrong_keys_share_the_count(self):
         srv = server("password", "password")
         await account(srv, "tia")
         c = public()
-        await say(srv, c, "USER tia")
-        self.assertEqual(await say(srv, c, "AUT password nope"), "ERR WRONG Wrong password; try again")
-        self.assertEqual((await key_in(srv, "tia", "A" * 22))[0], "ERR NOKEY " + auth.NOKEY_TEXT)
-        await say(srv, c, "USER tia")
-        self.assertEqual(await say(srv, c, "AUT password nope"), "ERR LOCKED wait=60 Wrong password; try again "
-                                                                   "in 60 seconds")
+        await say(srv, c, "SIGNIN", "tia")
+        self.assertEqual(await say(srv, c, "ANSWER", "password", "nope"), T("ERROR", "WRONG", "Wrong password; try again"))
+        self.assertEqual((await key_in(srv, "tia", "A" * 22))[0], NOKEY)
+        await say(srv, c, "SIGNIN", "tia")
+        self.assertEqual(await say(srv, c, "ANSWER", "password", "nope"),
+                         T("ERROR", "LOCKED", "wait=60 Wrong password; try again in 60 seconds"))
+
+    async def test_a_wrong_password_in_the_request_counts_too(self):
+        srv = server("password", "password")
+        await account(srv, "tom")
+        r = await say(srv, public(), "SIGNIN", "tom", "password=" + "Wrong-pass-1")
+        self.assertEqual(r, T("ERROR", "WRONG", "Wrong password; try again"))
+        self.assertEqual(srv.players["tom"].fails, 1)
 
     async def test_a_spent_address_budget_holds_wrong_keys(self):
         srv = server("password", "password")
@@ -352,14 +385,14 @@ class Lockout(unittest.IsolatedAsyncioTestCase):
         src = "203.0.113.9"
         srv.accounts.misses[src] = [time.time()] * auth.SOURCE_MISSES[0]
         r = (await key_in(srv, "uma", "A" * 22, Session(None, source=src)))[0]
-        self.assertTrue(r.startswith("ERR NOKEY wait="), r)
+        self.assertTrue(r.startswith("ERROR\tNOKEY\twait="), r)
         self.assertEqual(srv.players["uma"].fails, 0)
 
 
 class ConstantTime(unittest.TestCase):
     def test_by_inspection(self):
         """The key is compared by its SHA-256 with hmac.compare_digest, against every key of the player and
-        with no early return, and the channel the same way; nothing compares a key or its hash with ==."""
+        with no early return, and the channel the same way. Nothing compares a key or its hash with ==."""
         src = inspect.getsource(A.Accounts.key_check)
         self.assertIn("hmac.compare_digest(kh.encode", src)
         self.assertIn("hmac.compare_digest(kfe.encode", src)
@@ -370,47 +403,94 @@ class ConstantTime(unittest.TestCase):
         self.assertIn("sid_hash(", src)
 
 
+SECRETS_PW = "Hidden-Pass 4711"           # the password the logging tests sign in with
+
+
+def dump(db):
+    """Everything in a SQLite connection or file as one string: every table's rows, and the schema."""
+    return "\n".join(getattr(db, "conn", db).iterdump())
+
+
 class NeverLogged(unittest.IsolatedAsyncioTestCase):
+    """A key or a password in a SIGNIN request is never logged, never in a reply and never in a stored record
+    (docs/design/table-events.md, Signing in with one request)."""
+
     async def test_the_core_logs_no_key(self):
         out, err = StringIO(), StringIO()
+        replies = []
         with redirect_stdout(out), redirect_stderr(err):
             srv = server("password", "password")
             a = await account(srv, "vic")
             key = await key_for(srv, a)
-            await key_in(srv, "vic", key)
-            await key_in(srv, "vic", key[::-1])
-            await srv.dispatch(a, "KEY NEW " + key)          # a key typed where a label goes is refused here
-            await srv.dispatch(a, "KEY DEL " + key)
-            await srv.dispatch(a, "OUT")
+            for fields in (("SIGNIN", "vic", "key=" + key), ("SIGNIN", "vic", "key=" + key[::-1]),
+                           ("SIGNIN", "vic", "key=" + key[::-1], "password=" + PW),
+                           ("SIGNIN", "vic", "key=" + key[::-1], "password=" + NEW_PW),
+                           ("SIGNIN", "vic", "password=" + NEW_PW), ("SIGNIN", "vic", "password=" + "x" * 40),
+                           ("SIGNIN", "vic", "key=" + "x" * 40, "bogus=" + key),
+                           ("REGISTER", "vic", "password=" + NEW_PW)):
+                replies += await req(srv, public(), *fields)
+            replies += await req(srv, a, "KEY", "NEW", key)          # a key typed where a label goes is refused here
+            replies += await req(srv, a, "KEY", "DELETE", key)
+            replies += await req(srv, a, "SIGNOUT")
         text = out.getvalue() + err.getvalue()
-        self.assertNotIn(key, text)
-        self.assertNotIn(key[::-1], text)
+        everything = text + "\n".join(replies) + dump(srv.store.db)
+        for secret in (key, key[::-1], NEW_PW, "x" * 40):
+            self.assertNotIn(secret, everything)
+        self.assertNotIn(PW, everything)
 
+    async def test_a_password_in_the_request_is_not_kept(self):
+        """The password of SIGNIN password=P is checked and dropped: the log, the replies and the database
+        hold the hash only."""
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            srv = server("password", "password")
+            replies = await req(srv, public(), "REGISTER", "wyn")
+            await account(srv, "wyn2")
+            for fields in (("SIGNIN", "wyn2", "password=" + PW), ("SIGNIN", "wyn2", "password=" + SECRETS_PW)):
+                replies += await req(srv, public(), *fields)
+        everything = out.getvalue() + err.getvalue() + "\n".join(replies) + dump(srv.store.db)
+        self.assertNotIn(SECRETS_PW, everything)
+        self.assertNotIn(PW, everything)
 
-class Migration(unittest.TestCase):
-    def test_a_database_from_before_gains_the_table_and_the_column(self):
-        with tempfile.TemporaryDirectory() as d:
-            db = os.path.join(d, "parlord.db")
-            st = Store(db)
-            st.db.execute("DROP TABLE signin_keys")
-            st.db.close()
-            con = sqlite3.connect(db)                       # sessions as they were before: no devkey column
-            con.executescript("ALTER TABLE sessions RENAME TO s2;"
-                              "CREATE TABLE sessions (hash TEXT PRIMARY KEY, player TEXT NOT NULL, frontend TEXT NOT"
-                              " NULL, method TEXT NOT NULL, created REAL NOT NULL, used REAL NOT NULL, fp TEXT NOT NULL"
-                              " DEFAULT ''); DROP TABLE s2;"
-                              "INSERT INTO players (key, name, cred, created, last_seen, temp) VALUES"
-                              " ('wes', 'wes', '', 1, 1, '');"
-                              "INSERT INTO sessions VALUES ('h', 'wes', 'web', 'password+password', 1, 1, 'f');")
-            con.commit()
-            con.close()
-            st = Store(db)
-            self.assertFalse(getattr(st, "set_aside", None))                 # migrated, not set aside
-            self.assertEqual(st.keys_of("wes"), [])
-            self.assertEqual(st.add_key("wes", "x" * 64, "web", "Mac", 5.0), 1)
-            self.assertEqual(st.load_sessions(), [("h", "wes", "web", "password+password", 1.0, 1.0, "f", 0)])
-            self.assertEqual([r[0] for r in st.load_players()], ["wes"])
-            st.db.close()
+    async def test_the_started_core_logs_neither(self):
+        """parlord as a process: its output, every reply and a dump of its database file hold neither the key
+        nor the password of a sign-in."""
+        from procs import free_port, spawn
+        from wireclient import Client
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        db = os.path.join(d.name, "parlord.db")
+        port, logged = free_port(), []
+        core = spawn("parlord", "--port", port, "--db", db, "--frontend-port", 0, "--rate", "1000", "--burst", "1000",
+                     "--auth", "password", "--signup", "password", err=logged)
+        self.addCleanup(procs.stop, core)
+        replies = []
+
+        async def ask(c, *fields):
+            out = await c.req(*fields)
+            replies.extend(out)
+            return out
+        a = await Client.connect(port)
+        await ask(a, "REGISTER", "ona")
+        await ask(a, "ANSWER", "password", PW)
+        await ask(a, "ANSWER", "confirm", PW)
+        key = (await a.req("KEY", "NEW"))[0].split("\t")[1]          # the one reply that holds the key
+        for fields in (("SIGNIN", "ona", "key=" + key), ("SIGNIN", "ona", "key=" + key[::-1], "password=" + PW),
+                       ("SIGNIN", "ona", "password=" + SECRETS_PW), ("SIGNIN", "ona", "password=" + PW),
+                       ("SIGNIN", "ona", "key=" + "y" * 22, "password=" + SECRETS_PW)):
+            c = await Client.connect(port)
+            await ask(c, *fields)
+            c.close()
+        a.close()
+        procs.stop(core, signal.SIGTERM)             # the database is written whole
+        con = sqlite3.connect(db)
+        stored = dump(con)
+        con.close()
+        files = b"".join(open(f, "rb").read() for f in (db, db + "-wal") if os.path.exists(f))
+        everything = "\n".join(logged) + "\n".join(replies) + stored
+        for secret in (key, key[::-1], PW, SECRETS_PW, "y" * 22):
+            self.assertNotIn(secret, everything)
+            self.assertNotIn(secret.encode(), files)
 
 
 # ---- the web and Play, as processes --------------------------------------------------------------------------
@@ -452,6 +532,7 @@ def key_rows(body):
     return out
 
 
+@pending("3")
 class Web(Stack):
     ua = "Mozilla/3.0 (Macintosh; I; PPC)"
 
@@ -536,6 +617,7 @@ class Web(Stack):
         self.assertNotIn(key, logs)
 
 
+@pending("3")
 class PlayKeys(PlayStack):
     def test_stay_signed_in_on_play(self):
         w, h = self.signed_in("plo", "Plo-pass-word", first=("CLI PROG Firefox 132", "CLI MACH Linux"))

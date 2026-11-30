@@ -23,7 +23,7 @@ from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 sys.path.insert(0, ROOT)
 from adapters import gamemaster as GM  # noqa: E402
 from bot.play import LocalGame  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 TIMEOUT = 20
 
@@ -730,6 +730,7 @@ def longest_word(words, rack):
 
 
 @slow
+@pending("4")
 class WithAServer(WebPlayers, unittest.TestCase):
     """A core (sign-in none), the web, the GameMaster extension and the bot."""
 

@@ -196,7 +196,7 @@ When a place holds more pieces than the screen draws, as a Backgammon point or t
 
 | What | How it reads |
 |---|---|
-| the time signed in | "0m" in the first minute, then "42m", then "1h 3m" from an hour on. The time left follows it, so the clock reads "12m onl 63m rem" on a connection with a time limit and "12m onl unl rem" on one without. The time left is in whole minutes, from `TIM`'s `left=` (protocol.md, Time allowance). The clock starts when sign-in completes, and no screen shows it before then. |
+| the time signed in | "0m" in the first minute, then "42m", then "1h 3m" from an hour on. The time left follows it, so the clock reads "12m onl 63m rem" on a connection with a time limit and "12m onl unl rem" on one without. The time left is in whole minutes, from `TIME`'s `left=` (protocol.md, Time allowance). The clock starts when sign-in completes, and no screen shows it before then. |
 | your clock | "You have 4:12 left." It shows in red, or in bold on a black and white screen, under a minute. |
 | another player's clock | "ann has 2:03 left." |
 | a clock from an hour up | "You have 1h 3m left." |
@@ -257,7 +257,7 @@ The frontend reaches the parlor. It says what it is doing in a sentence, as in "
 
 The parlor asks its questions one at a time, and the frontend shows each one as the parlor words it. A new name starts a sign-up. A password is never shown on screen. Esc goes back to the step before.
 
-**Stay signed in.** A frontend that can keep a little data of its own offers the setting Stay signed in, with that label. On the 8-bit program it is in the settings, and on the web pages and in Play it is a checkbox on the sign-in form. With it on, the first successful sign-in with the password gets a sign-in key for this computer (`KEY NEW`), and nothing more is asked. The frontend keeps the key and never the password. Next time it signs in with the name and the key (`AUT key`), and the player goes straight to the lobby. When the parlor refuses the key (`ERR NOKEY`), the frontend forgets it and asks for the password as usual, in the parlor's words. Turning the setting off forgets the key (`KEY DEL`). A frontend that cannot keep anything does not show the setting. Telnet is one, because a telnet program has nowhere to keep a key. The player's profile lists the computers where they stay signed in, with each one's label and when it was last used, and lets them forget any of them.
+**Stay signed in.** A frontend that can keep a little data of its own offers the setting Stay signed in, with that label. On the 8-bit program it is in the settings, and on the web pages and in Play it is a checkbox on the sign-in form. With it on, the first successful sign-in with the password gets a sign-in key for this computer (`KEY NEW`), and nothing more is asked. The frontend keeps the key and never the password. Next time it signs in with the name and the key (`SIGNIN` with `key=`), and the player goes straight to the lobby. When the parlor refuses the key (`ERROR NOKEY`), the frontend forgets it and asks for the password as usual, in the parlor's words. Turning the setting off forgets the key (`KEY DELETE`). A frontend that cannot keep anything does not show the setting. Telnet is one, because a telnet program has nowhere to keep a key. The player's profile lists the computers where they stay signed in, with each one's label and when it was last used, and lets them forget any of them.
 
 At the first sign-in on telnet's full screen or the 8-bit program, a player who has never seen the tutorial gets the tutorial dialog. It asks whether the player wants the lesson, and it says that `/tutorial` runs it again any time. The answer is kept with the player either way, so the dialog never comes back.
 
@@ -382,9 +382,9 @@ The steps are below in telnet's keys. The 8-bit program names its own keys in ea
 
 ## Commands the client handles itself
 
-A few `/` commands belong to the client. The client runs them on its own and never sends them to the server. Every other `/` line, a typed move included, goes to the server with the `CMD` request ([What the server provides](#what-the-server-provides)), and the server answers it in the shared words.
+A few `/` commands belong to the client. The client runs them on its own and never sends them to the server. Every other `/` line, a typed move included, goes to the server with the `COMMAND` request ([What the server provides](#what-the-server-provides)), and the server answers it in the shared words.
 
-**A client-side command must never be sent to the server.** It is not a command line for `CMD`, it is not chat and it is not a request of any other kind. These commands belong to the client's own screens, so they mean nothing to the server. Some of them open a screen of the client's that then asks the server for what it shows, as the lobby's `/password` does with its own requests. `/tutorial` goes further, because it never contacts the parlor at all.
+**A client-side command must never be sent to the server.** It is not a command line for `COMMAND`, it is not chat and it is not a request of any other kind. These commands belong to the client's own screens, so they mean nothing to the server. Some of them open a screen of the client's that then asks the server for what it shows, as the lobby's `/password` does with its own requests. `/tutorial` goes further, because it never contacts the parlor at all.
 
 Every full-screen client handles at least these two commands itself. Today those clients are telnet's full screen and the 8-bit program.
 
@@ -426,7 +426,7 @@ A client may add commands of its own, such as one that redraws the screen or one
 
 ### The browser (ParlorNet Play)
 
-- The board fills the left, and the cards on the right hold the players with their clocks, the game's panel with its buttons, the notes and the chat. The sentence line sits over the board. The header shows the time signed in after "Signed in as eric".
+- The board fills the left, and the cards on the right hold the players with their clocks, the game's panel with its buttons and the chat. The sentence line sits over the board. The header shows the time signed in after "Signed in as eric".
 - Touch, a mouse and the keyboard all work. A tap or click does what Enter does on the place you touch, and dragging moves pieces where a game allows it.
 - The letters work while the board has the keyboard. Tab moves between controls as it does in every browser. T moves the keyboard to the chat box, and `/` does the same with the slash typed. The chat box takes chat lines and `/` commands.
 - `?` opens a help dialog with the two pages. Esc cancels, and with nothing to cancel it goes back to the lobby. In full screen, the browser takes the first Esc to leave full screen. Full screen is the header's button, and no letter switches it.
@@ -467,22 +467,20 @@ Every frontend reaches the server through a protocol. ParlorNet's own frontends 
 
 | Request | What it carries |
 |---|---|
-| `HELO`, `USER`, `REG`, `AUT`, `CAN` | signing in and signing up, one question at a time |
-| `LST`, `IVL` | the lobby's games, open tables and invitations |
-| `NEW`, `JON`, `INV`, `UNV`, `SEE`, `LVE` | opening, joining, inviting, watching and leaving |
-| `VUE` | the board, whose turn it is (`W`), the clock (`CLK`), the legal moves (`M`) and the status text (`S`) |
-| `MOV`, `CHK`, `UND`, `END`, `RES` | playing, checking, undoing, ending a turn and resigning |
-| `SIN`, `WAT` | what happened since you last looked, including chat |
-| `CHT` | a line said at the table |
-| `CMD` | a command line typed after the slash, at a table or in the lobby, run on the server with the lines to show, and the confirmation dialog for the commands that ask first |
-| `NOTE` | the table's notes |
-| `TIM` | the time signed in and the time left, for frontends without a clock |
-| `PRF` | small settings kept with the player, such as the display choice and the answer to the tutorial dialog |
-| `KEY` | Stay signed in, with a sign-in key for this computer (`KEY NEW`), the player's list of keys (`KEY LST`) and forgetting them (`KEY DEL`). `AUT key` signs in with one. |
-| `PAG`, `CNT` | long replies in pages of a size the frontend chooses, so a frontend with little memory reads one page at a time |
-| `OUT`, `BYE` | signing out, which forgets this computer's sign-in key, and closing |
+| `SIGNIN`, `REGISTER`, `ANSWER` | signing in and signing up, one question at a time. `SIGNIN` signs in only, and a name with no account is `ERROR NOPLAYER`. `REGISTER` signs up only. |
+| `LIST`, `INVITATIONS` | the lobby's games, open tables and invitations |
+| `NEW`, `JOIN`, `INVITE`, `UNINVITE`, `WATCH`, `LEAVE` | opening, joining, inviting, watching and leaving |
+| `EVENTS` | what happened since you last looked, and the board. The newest `BOARD` event carries the board, whose turn it is (`W`), the clock (`CLK`), the legal moves (`M`) and the status text (`S`). Chat comes as `CHAT` events. |
+| `MOVE`, `CHECK`, `UNDO`, `END`, `RESIGN` | playing, checking, undoing, ending a turn and resigning |
+| `CHAT` | a line said at the table |
+| `COMMAND` | a command line typed after the slash, at a table or in the lobby, run on the server with the lines to show, and the confirmation dialog for the commands that ask first |
+| `TIME` | the time signed in and the time left, for frontends without a clock |
+| `PREFS` | small settings kept with the player, such as the display choice and the answer to the tutorial dialog |
+| `KEY` | Stay signed in, with a sign-in key for this computer (`KEY NEW`), the player's list of keys (`KEY LIST`) and forgetting them (`KEY DELETE`). `SIGNIN` with `key=` signs in with one. |
+| `PAGE`, `MORE` | long replies in pages of a size the frontend chooses, so a frontend with little memory reads one page at a time |
+| `SIGNOUT`, `BYE` | signing out, which forgets this computer's sign-in key, and closing |
 
-The server runs every command in one place, with `CMD` ([protocol.md](protocol.md), Commands). It has the names of [chat-commands.md](chat-commands.md), and a typed move goes to the game's own reading of it. Telnet's command line, Play's chat box, the web's Say form and the 8-bit command line all send their slash lines this way. A command that ends a turn or a game, such as `/resign` or `/pass`, answers with the dialog to open, and the dialog's Yes sends the confirmed form. No command answers an offer. The commands the client handles itself never take this path ([Commands the client handles itself](#commands-the-client-handles-itself)).
+The server runs every command in one place, with `COMMAND` ([protocol.md](protocol.md), Commands). It has the names of [chat-commands.md](chat-commands.md), and a typed move goes to the game's own reading of it. Telnet's command line, Play's chat box, the web's Say form and the 8-bit command line all send their slash lines this way. A command that ends a turn or a game, such as `/resign` or `/pass`, answers with the dialog to open, and the dialog's Yes sends the confirmed form. No command answers an offer. The commands the client handles itself never take this path ([Commands the client handles itself](#commands-the-client-handles-itself)).
 
 The design also asks the server for these, which are decided and not yet in the protocol.
 
@@ -490,7 +488,7 @@ The design also asks the server for these, which are decided and not yet in the 
 - **The last-move sentence.** The server writes the sentence for each move from the move's events, and a frontend reads it with the events or the view.
 - **The actions open now.** A view line lists the actions that apply now, with the verb phrase for each, so that a frontend can build the second sentence and its buttons without knowing each game's rules.
 - **Offers.** A view line says that an offer waits for your answer, with its dialog's words. Today each game shows its offers in its own view lines ([types/](types/)).
-- **Refusals in the player's terms.** Each game's `ERR ILLEGAL` reason is a sentence for the player, as in "You can't play d3. It flips no discs."
+- **Refusals in the player's terms.** Each game's `ERROR ILLEGAL` reason is a sentence for the player, as in "You can't play d3. It flips no discs."
 - **Help pages.** A request returns a game's two help pages, with the keys left as slots for each frontend to fill.
 
 The tutorial needs nothing from the server, because it never reaches it.

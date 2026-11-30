@@ -69,7 +69,6 @@ from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CLAIM_LEN, CoreC
                      describe_integrity_event, parse_turns,
                      turn_sentence, turn_time)
 from .common import CUT_ENDS, fit, parse_client, parse_clients
-from .chatcmd import note_lines
 from . import botflag
 from . import games
 from .webstyle import TAGLINE
@@ -2469,15 +2468,7 @@ class GameBase:
         # what each other player plays with, when the events shown did not say it (VUE C)
         self.log += ["%s plays %s" % (self.name(i), say) for i, say in sorted(self.clients.items())
                      if i != self.me and i not in self.told and 0 <= i < len(self.names) and self.names[i] != "-"]
-        self.log += ["Note: " + n for n in (await self.notes())[-self.NOTES:]]
         return True
-
-    NOTES = 3           # the latest notes, shown in the log when the screen opens
-
-    async def notes(self):
-        """The table's notes as lines to show (NOTE)."""
-        data, final = await self.core.req("NOTE %s" % self.tid)
-        return note_lines(data) if final.startswith("OK") else []
 
     def playing(self):
         return bool(self.v and self.v["rows"]) and not self.over

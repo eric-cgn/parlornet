@@ -14,7 +14,7 @@ from the admin store or the settings file, else from the environment as PARLOR_ 
 _ for the dot (dialin.call_mins is PARLOR_DIALIN_CALL_MINS), else the default here. Without dialin.gateways no
 connection is in the dial-in class. A connection is metered when its class has a limit at the moment it
 connects. The values are read again each time, so a change takes effect at once. Connections on the extension
-channel are not metered, except one that the dial-in extension says carries a call (DIA, parlord/core.py), which
+channel are not metered, except one that the dial-in extension says carries a call (SOURCE, parlord/core.py), which
 is in the dial-in class.
 
 The minutes used are kept by month, class and player in the table allowance, with the empty name for the
@@ -22,7 +22,7 @@ pool, and in memory while the server runs. A connection's time is charged when i
 closes, and at every sweep. Time not yet charged counts too, so the time left is always current. The time
 left for a connection is the smallest of the call's, the player's month and the pool's, or None when none of
 them has a limit. At NOTICE_SECS left the connection gets a notice, an INF line in front of its next reply.
-When no time is left it gets ERR LIMIT with the limit that ran out, and it is closed. A player whose month is
+When no time is left it gets ERROR LIMIT with the limit that ran out, and it is closed. A player whose month is
 used up may still sign in. They are told so and closed GRACE_SECS later.
 """
 import calendar
@@ -274,7 +274,7 @@ class Allowance:
         return "The parlor's %stime this month ends in %s." % (kind, when)
 
     def reason(self, m, which):
-        """ERR LIMIT's text when which ran out: "closing: this call has had its 75 minutes"."""
+        """ERROR LIMIT's text when which ran out: "closing: this call has had its 75 minutes"."""
         one, kind = WORDS[m.cls]
         call, user, pool = (n // 60 if n else 0 for n in self.limits(m.cls))
         if which == "call":

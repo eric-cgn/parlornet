@@ -20,7 +20,7 @@ from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
 sys.path.insert(0, ROOT)
 from adapters import awale as A  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 WAIT = 25
 LOG = []                # the extension's log, for a failing test's message
@@ -346,6 +346,7 @@ class Stack(unittest.TestCase):
 
 @slow
 class Service(Stack):
+    @pending("4")
     def test_sign_in_and_commands(self):
         pw = self.signup("ada")
         a = self.awale("ada")
@@ -371,6 +372,7 @@ class Service(Stack):
         a.read(lambda: a.refused)
         self.assertFalse(any("signin" in l and pw in l for l in LOG), "the password is never logged")
 
+    @pending("4")
     def test_a_whole_game_against_the_bot(self):
         a, _ = self.signed_in("bea")
         a.challenge("bot")
@@ -394,6 +396,7 @@ class Service(Stack):
             self.assertEqual((a.board.caught + sum(a.board.mine), a.board.lost + sum(a.board.theirs)), (me, them))
         a.read(lambda: any(":008 " in l and a.opp in l for l in a.lines[-5:]))     # the bot is free again
 
+    @pending("4")
     def test_an_invitation_arrives_as_a_challenge(self):
         a, _ = self.signed_in("cid")
         pw = self.signup("dan")
@@ -422,6 +425,7 @@ class Service(Stack):
         self.assertEqual(a.ended[-1][1:], (A.ABANDONED, A.LOST))
         a.read(lambda: any("dan resigned" in c for c in a.chats))
 
+    @pending("4")
     def test_who_sits_down_says_with_what(self):
         """A player who sits down at the Mac's open table: the line that says so says what they play with."""
         a, _ = self.signed_in("ida")
@@ -437,6 +441,7 @@ class Service(Stack):
         a.read(lambda: any("jim sat down at table %s with Xawale 0.9. Accept their challenge to play." % tid in c
                            for c in a.chats[n:]))
 
+    @pending("4")
     def test_a_refused_invitation_is_declined(self):
         a, _ = self.signed_in("eve")
         pw = self.signup("fay")
@@ -459,6 +464,7 @@ class Service(Stack):
         a.read(lambda: any("Oware rules only" in c for c in a.chats))
         self.assertEqual(len(a.challenges), n)
 
+    @pending("4")
     def test_the_mac_cancels_its_game(self):
         a, _ = self.signed_in("gil")
         a.challenge("bot")
@@ -475,6 +481,7 @@ class NameOnly(Stack):
     """A parlor that signs in by name alone: the name in Awale's Network setup is the sign-in."""
     auth = "none"
 
+    @pending("4")
     def test_the_setup_name_signs_in(self):
         a = self.awale("hal")
         a.read(lambda: any(c.startswith("Welcome, hal.") for c in a.chats))

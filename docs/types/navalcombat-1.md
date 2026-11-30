@@ -15,12 +15,14 @@ Seat 0 fires first. There is no draw: the game ends when one fleet is entirely s
 ## Phases
 
 1. **Placing** (`Q place`). Both players place at the same time, each ship in the order of `FL` (largest first). A player may take back the last ship (`undo`), remove them all (`clear`) or have the server place the ships not yet placed at random (`random`; with the whole fleet placed, `random` places the whole fleet again). Once the fleet is complete the player sends `ready`; after that the fleet cannot change. Random placements come from the table's seed, so a game replays.
-2. **Shooting** (`Q shoot`) starts when both fleets are ready. One shot per turn, hit or miss; the turn then passes to the other player. Under `salvo` the same player fires six shots, each a `MOV` that is answered at once, and the turn passes after the sixth (or sooner, when no square of the other grid is left to fire at). Each shot of a salvo is followed by `TURN` for the same seat, which starts its clock afresh.
+2. **Shooting** (`Q shoot`) starts when both fleets are ready. One shot per turn, hit or miss; the turn then passes to the other player. Under `salvo` the same player fires six shots, each a `MOV` that is answered at once, and the turn passes after the sixth (or sooner, when no square of the other grid is left to fire at). Each shot of a salvo is followed by `NEXT` for the same seat, which starts its clock afresh.
 3. **Over** (`Q over`): every ship of one fleet is sunk.
 
-The turn clock: the game starts with `TURN 0`, so seat 0 is on the clock while placing. When seat 0 is ready and seat 1 is not, `TURN 1` puts seat 1 on the clock. When both are ready, `TURN 0` starts the shooting with a fresh clock. A player who never places their fleet loses on time like any other.
+The turn clock: the game starts with `NEXT 0`, so seat 0 is on the clock while placing. When seat 0 is ready and seat 1 is not, `NEXT 1` puts seat 1 on the clock. When both are ready, `NEXT 0` starts the shooting with a fresh clock. A player who never places their fleet loses on time like any other.
 
 ## Static geometry (flag `G`)
+
+Each geometry line is a list of strings, like a view line.
 
 | Line | Meaning |
 |---|---|
@@ -29,7 +31,7 @@ The turn clock: the game starts with `TURN 0`, so seat 0 is on the clock while p
 
 ## View lines
 
-What a line shows depends on who asks: the server builds each seat's view (and the watchers' view) from what that viewer may know.
+What a line shows depends on who asks: the server builds each seat's view (and the watchers' view) from what that viewer may know. The plugin gives each line as a list of strings, one string for each field, and on the wire the fields are separated by TAB (written ^I in examples). This document writes a line as its fields with spaces.
 
 | Line | Meaning |
 |---|---|
@@ -53,6 +55,8 @@ The rows are a dense encoding because a grid fills with shots: 20 rows of 17 byt
 
 ## Move tokens
 
+The plugin gives each move as a list of strings. Every move here is a list of one token.
+
 - Placing: `from-to`, the two end squares of the next ship (`a1-e1` across, `a1-a5` down; either end first; a one-square ship is `c4-c4`). The length must be that of the next ship in `FL`. `random`, `undo`, `clear`, `ready` as above. `M` lists every legal place for the next ship (top or left end first), then `random`, `undo` and `clear` when a ship is placed, and `ready` once the fleet is complete.
 - Shooting: a square, `e5` (columns a-j, rows 1-10 from the top). `M` lists every square of the other grid not fired at yet, only to the player whose turn it is.
 
@@ -60,11 +64,11 @@ The rows are a dense encoding because a grid fills with shots: 20 rows of 17 byt
 
 ## Events
 
-Events go to every player and watcher, so none names a square of a ship that has not been hit:
+Events go to every player and watcher, so none names a square of a ship that has not been hit. Each event is a list of strings, written here as its fields with spaces:
 
 - `READY seat`: that seat's fleet is placed. Placing ships (one by one or with `random`), undoing and clearing send no event.
 - `SHOT seat sq miss`, `SHOT seat sq hit`, `SHOT seat sq sunk len from-to`: seat fired at sq on the other grid; on `sunk`, the ship that went down (all its squares are hit by then). Under 30 bytes.
-- `TURN seat`; `END win seat h0-h1`, where `h0-h1` are the hits each seat landed (the winner's equals the fleet's squares: 17 classic and salvo, 20 batnav).
+- `NEXT seat`; `END win seat h0-h1`, where `h0-h1` are the hits each seat landed (the winner's equals the fleet's squares: 17 classic and salvo, 20 batnav).
 
 ## Size
 

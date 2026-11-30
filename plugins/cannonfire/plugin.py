@@ -229,8 +229,8 @@ def result_text(st):
     alive = [s for s, (_, hp) in enumerate(st["tanks"]) if hp > 0]
     pts = "-".join(str(p) for p in st["score"])
     if len(alive) == 1:
-        return "win %d %s" % (alive[0], pts)
-    return "draw %s" % pts
+        return ["win", str(alive[0]), pts]
+    return ["draw", pts]
 
 
 def next_seat(st, seat):
@@ -243,24 +243,24 @@ def next_seat(st, seat):
 
 
 def shoot(st, seat, angle, power):
-    """Apply one shot to a copy of the state. -> (state, events, end result or None)."""
+    """Apply one shot to a copy of the state. -> (state, events, end result as a list of fields or None)."""
     st = json.loads(json.dumps(st))
     h, tanks = st["h"], st["tanks"]
     st["aim"][seat] = [angle, power]
     st["shots"] += 1
-    ev = ["FIRE %d %d %d" % (seat, angle, power)]
+    ev = [["FIRE", str(seat), str(angle), str(power)]]
     path, impact, out = fly(st, seat, angle, power)
     pts = sample(path)
     for i in range(0, len(pts), TRJ_PER_LINE):
-        ev.append("TRJ " + " ".join("%d %d" % p for p in pts[i:i + TRJ_PER_LINE]))
+        ev.append(["TRJ"] + [str(v) for p in pts[i:i + TRJ_PER_LINE] for v in p])
     hp0 = [hp for _, hp in tanks]
     if impact is None:
-        ev.append("OUT %d" % out)
+        ev.append(["OUT", str(out)])
         st["hit"] = None
     else:
         cx, cy = impact
         st["hit"] = [cx, cy]
-        ev.append("HIT %d %d %d" % (cx, cy, RADIUS))
+        ev.append(["HIT", str(cx), str(cy), str(RADIUS)])
         ground = [h[x] for x, _ in tanks]
         for s, (x, hp) in enumerate(tanks):             # blast damage, by distance from the tank's center
             if hp <= 0:
@@ -268,21 +268,21 @@ def shoot(st, seat, angle, power):
             d = isqrt((x - cx) ** 2 + (ground[s] + 1 - cy) ** 2)
             if d < REACH:
                 tanks[s][1] = max(0, hp - DMG_MAX * (REACH - d) // REACH)
-                ev.append("DMG %d %d" % (s, tanks[s][1]))
+                ev.append(["DMG", str(s), str(tanks[s][1])])
         changed = crater(h, cx, cy, RADIUS)
         if changed:
             lo, hi = changed[0], changed[-1]
             for i in range(lo, hi + 1, ZCH_PER_LINE):
-                ev.append("ZCH %d %s" % (i, enc(h[i:min(hi + 1, i + ZCH_PER_LINE)])))
+                ev.append(["ZCH", str(i), enc(h[i:min(hi + 1, i + ZCH_PER_LINE)])])
         for s, (x, hp) in enumerate(tanks):             # tanks fall with the ground under them, unharmed
             if hp > 0 and h[x] < ground[s]:
-                ev.append("FALL %d %d %d" % (s, x, hp))
+                ev.append(["FALL", str(s), str(x), str(hp)])
     killed = 0
     for s, (_, hp) in enumerate(tanks):
         if s != seat:
             st["score"][seat] += hp0[s] - hp
         if hp0[s] > 0 and hp <= 0:
-            ev.append("DIE %d" % s)
+            ev.append(["DIE", str(s)])
             if s != seat:
                 killed += 1
     st["score"][seat] += KILL_BONUS * killed
@@ -293,10 +293,10 @@ def shoot(st, seat, angle, power):
         wind = min(9, max(-9, st["wind"] + rnd(st, 5) - 2))
         if wind != st["wind"]:
             st["wind"] = wind
-            ev.append("N %d" % wind)
+            ev.append(["N", str(wind)])
     st["turn"] = next_seat(st, seat)
     st["moved"] = False
-    ev.append("TURN %d" % st["turn"])
+    ev.append(["NEXT", str(st["turn"])])
     return st, ev, None
 
 
@@ -354,7 +354,7 @@ def drive(st, seat, d, n):
     st["moves"] = list(left)
     st["moves"][seat] -= 1
     st["moved"] = True
-    return st, ["MOVE %d %d %d %d %d" % (seat, x0, x, used, st["moves"][seat])]
+    return st, [["MOVE", str(seat), str(x0), str(x), str(used), str(st["moves"][seat])]]
 
 
 # ---- the plugin operations -------------------------------------------------------------
@@ -374,28 +374,28 @@ def op_new(req):
     if w < 8 * n:
         return {"error": "the arena needs 8 columns per player (w=%d or more)" % (8 * n)}
     st = new_state(n, seed if seed is not None else int(req.get("seed") or 0), w, windon)
-    return {"state": st, "events": ["N %d" % st["wind"], "TURN 0"]}
+    return {"state": st, "events": [["N", str(st["wind"])], ["NEXT", "0"]]}
 
 
 def op_view(req):
     st, seat = req["state"], req.get("seat", -1)
     w, h = st["w"], st["h"]
-    wire = ["Z %d %s" % (i, enc(h[i:i + Z_PER_LINE])) for i in range(0, w, Z_PER_LINE)]
-    wire += ["K %d %d %d" % (s, x, hp) for s, (x, hp) in enumerate(st["tanks"])]
-    wire += ["A %d %d %d" % (s, a, p) for s, (a, p) in enumerate(st["aim"])]
+    wire = [["Z", str(i), enc(h[i:i + Z_PER_LINE])] for i in range(0, w, Z_PER_LINE)]
+    wire += [["K", str(s), str(x), str(hp)] for s, (x, hp) in enumerate(st["tanks"])]
+    wire += [["A", str(s), str(a), str(p)] for s, (a, p) in enumerate(st["aim"])]
     left = moves_left(st)
-    wire += ["L %d %d" % (s, m) for s, m in enumerate(left)]
-    wire.append("N %d" % st["wind"])
+    wire += [["L", str(s), str(m)] for s, m in enumerate(left)]
+    wire.append(["N", str(st["wind"])])
     if st.get("hit"):
-        wire.append("H %d %d" % tuple(st["hit"]))
-    wire.append("W %d" % (-1 if st["over"] else st["turn"]))
-    wire.append("B %d %d" % (budget(st), 1 if st.get("moved") else 0))
-    wire += ["T %d %d" % (s, p) for s, p in enumerate(st["score"])]
+        wire.append(["H", str(st["hit"][0]), str(st["hit"][1])])
+    wire.append(["W", str(-1 if st["over"] else st["turn"])])
+    wire.append(["B", str(budget(st)), "1" if st.get("moved") else "0"])
+    wire += [["T", str(s), str(p)] for s, p in enumerate(st["score"])]
     gone = st.get("gone") or []
     if any(gone):
-        wire.append("G " + " ".join("1" if g else "0" for g in gone))
+        wire.append(["G"] + ["1" if g else "0" for g in gone])
     if st["over"]:
-        r = result_text(st).split()
+        r = result_text(st)
         status = ("Game over: tank %s wins" % letter(int(r[1]))) if r[0] == "win" else "Game over: no tank left"
     elif seat == st["turn"]:
         status = "Your shot"
@@ -403,7 +403,7 @@ def op_view(req):
         status = "Tank %s to fire" % letter(st["turn"])
     else:
         status = "Waiting for tank %s to fire" % letter(st["turn"])
-    return {"wire": wire, "geometry": ["ARN %d %d" % (w, HMAX)], "status": status,
+    return {"wire": wire, "geometry": [["ARN", str(w), str(HMAX)]], "status": status,
             "data": {"w": w, "h": h, "tanks": st["tanks"], "aim": st["aim"], "wind": st["wind"],
                      "turn": st["turn"], "score": st["score"], "hit": st.get("hit"), "gone": gone,
                      "moves": left, "moved": bool(st.get("moved")), "budget": budget(st)}}
@@ -456,7 +456,7 @@ def op_apply(req):
         if isinstance(got, str):
             return {"error": got}
         st2, events = got
-        f = events[0].split()
+        f = events[0]
         if req.get("check"):
             return {"info": "from %s to %s used %s of %d" % (f[2], f[3], f[4], budget(st))}
         return {"state": st2, "events": events}
@@ -470,7 +470,7 @@ def op_apply(req):
     out = {"state": st, "events": events}
     if end:
         out["end"] = end
-        if end.startswith("draw"):      # the last tanks destroyed each other: they share the draw (scores)
+        if end[0] == "draw":      # the last tanks destroyed each other: they share the draw (scores)
             out["tied"] = standing
     return out
 
@@ -484,7 +484,7 @@ def op_result(req):
 
 def op_drop(req):
     """A seat leaves a running game (it resigned or ran out of time) and the others fire on. Its tank becomes
-    a wreck: GONE seat why, then DIE seat if it was still standing, then TURN for the next living tank if it
+    a wreck: GONE seat why, then DIE seat if it was still standing, then NEXT for the next living tank if it
     was that seat's turn. Points it scored stay. With one tank left, that seat wins (with none, a draw)."""
     st = json.loads(json.dumps(req["state"]))
     seat, why = req.get("seat", -1), str(req.get("why") or "resign")
@@ -495,11 +495,11 @@ def op_drop(req):
     if not isinstance(seat, int) or not 0 <= seat < len(tanks) or gone[seat]:
         return {"error": "that seat is not playing"}
     gone[seat] = True
-    events = ["GONE %d %s" % (seat, why if why in ("resign", "timeout") else "resign")]
+    events = [["GONE", str(seat), why if why in ("resign", "timeout") else "resign"]]
     out = {"state": st, "events": events}
     if tanks[seat][1] > 0:
         tanks[seat][1] = 0
-        events.append("DIE %d" % seat)
+        events.append(["DIE", str(seat)])
     if sum(1 for _, hp in tanks if hp > 0) <= 1:
         st["over"] = True
         out["end"] = result_text(st)
@@ -507,7 +507,7 @@ def op_drop(req):
     if seat == st["turn"]:
         st["turn"] = next_seat(st, seat)
         st["moved"] = False
-        events.append("TURN %d" % st["turn"])
+        events.append(["NEXT", str(st["turn"])])
     return out
 
 # ---- a turn in words (the core's say request; docs/plugins.md) ----------------------------------------
@@ -516,9 +516,9 @@ INFO["say"] = True
 
 
 def op_say(req):
-    """A turn in a few words, from its events: "fired at angle 45, power 60", "moved 3 columns left"."""
-    for e in req.get("events") or []:
-        p = e.split()
+    """A turn in a few words, from its events (lists of fields): "fired at angle 45, power 60",
+    "moved 3 columns left"."""
+    for p in req.get("events") or []:
         if len(p) < 2 or p[1] != str(req.get("seat")):
             continue
         if p[0] == "FIRE" and len(p) >= 4:

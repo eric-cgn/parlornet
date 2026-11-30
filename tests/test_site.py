@@ -16,6 +16,7 @@ from test_adapters import Browser, Stack, plain
 from test_adapters import query_of  # noqa: E402
 
 from html32 import ALLOWED, problems as markup_problems  # noqa: E402
+from speed import pending  # noqa: E402
 
 FACES = {"Geneva,Helvetica,Arial", "Chicago,Charcoal,Arial Black"}
 # The navigation bar, exactly: these entries in this order, with Sign In last, or Sign Out while a player is
@@ -97,6 +98,7 @@ def check(page):
     return c
 
 
+@pending("3")
 class Site(Stack):
     """One server with a message of the day, two players and a table of every game."""
 

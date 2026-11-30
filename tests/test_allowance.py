@@ -1,7 +1,7 @@
 """Dial-in gateways and the time allowance (docs/protocol.md, Dial-in gateways and Time allowance;
 parlord/native.py and parlord/allowance.py): the PROXY v2 header (good, cut short, from an address that is not a
 gateway, with a wrong signature), the classes of connections, the minutes charged across a month boundary, the
-smallest limit, TIM's left=, the notices at 5 minutes and 1 minute, ERR LIMIT and the close.
+smallest limit, TIME's left=, the notices at 5 minutes and 1 minute, ERROR LIMIT and the close.
 
     python3 -m unittest discover -s tests -p "test_allowance.py"
 """
@@ -14,9 +14,9 @@ import unittest
 from unittest import mock
 
 from test_core import ROOT, make_keys
+from wireclient import Client
 
 sys.path.insert(0, ROOT)
-from adapters.common import CoreClient  # noqa: E402
 from parlord import allowance as A  # noqa: E402
 from parlord import admin, frontends, native  # noqa: E402
 from parlord.core import MAXLINE, Server  # noqa: E402
@@ -54,12 +54,12 @@ class Header(unittest.IsolatedAsyncioTestCase):
         return lines, await lines.proxy(secs, trusted)
 
     async def test_good(self):
-        lines, h = await self.proxy(header(prior=12) + b"PARLORNET/1\r\nHELO ann\r\n")
+        lines, h = await self.proxy(header(prior=12) + b"PARLORNET/1\r\nSIGNIN\tann\r\n")
         self.assertFalse(h.local)
         self.assertEqual((h.src, h.prior), ("192.0.2.7", 12))
         self.assertEqual(h.call, {"caller": "5551", "modulation": "V.34"})
         self.assertEqual(await lines.start(1.0, 0.1), b"\r\n")        # the opening comes after it
-        self.assertEqual(await lines.line(1.0), (b"HELO ann", True))
+        self.assertEqual(await lines.line(1.0), (b"SIGNIN\tann", True))
 
     async def test_unspecified_ipv6_and_local(self):
         _, h = await self.proxy(header(family=0x00) + b"PARLORNET/1\r")
@@ -210,8 +210,8 @@ class Accounting(unittest.TestCase):
         self.assertEqual(self.a.reason(d, "call"), "closing: this connection has had its 45 minutes")
         self.settings.update({k: str(A.MOST_MINS) for k in A.setting_keys() if k != A.GATEWAYS})
         for which in ("call", "user", "pool"):
-            self.assertLessEqual(len("ERR LIMIT " + self.a.reason(m, which)) + 2, MAXLINE)
-            self.assertLessEqual(len("INF " + self.a.notice(m, which, A.MOST_MINS * 60)) + 2, MAXLINE)
+            self.assertLessEqual(len("ERROR\tLIMIT\t" + self.a.reason(m, which)), MAXLINE)
+            self.assertLessEqual(len("INFO\t" + self.a.notice(m, which, A.MOST_MINS * 60)), MAXLINE)
 
     def test_admin_settings(self):
         self.assertEqual(admin.SETTINGS["dialin.call_mins"]("30"), "30")
@@ -225,27 +225,41 @@ class Accounting(unittest.TestCase):
             admin.SETTINGS["dialin.gateways"]("gateway.example.org")
 
 
-class Public:
-    """One public-port connection: request -> (data lines, final line)."""
+class Public(Client):
+    """One public-port connection, with what the client sends before its opening (a PROXY header)."""
 
-    def __init__(self, r, w):
-        self.r, self.w = r, w
+    @classmethod
+    async def open(cls, port, first=b""):
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(first + b"PARLORNET/1\r\n")
+        c = cls(r, w)
+        c.greeting = await c.line(10)
+        return c
 
     async def read(self):
-        return (await asyncio.wait_for(self.r.readline(), 10)).decode().rstrip("\r\n")
+        return await self.line(10)
 
-    async def req(self, line):
-        self.w.write(line.encode() + b"\r\n")
-        data = []
-        while True:
-            got = await self.read()
-            if got.startswith(("OK", "ERR", "ASK")):
-                return data, got
-            data.append(got)
+
+class Ext(Client):
+    """A connection of the extension channel: TLS with the extension's key, no opening, the greeting first."""
+
+    @classmethod
+    async def connect(cls, port, key_file):
+        ident, _, key = frontends.read_key(key_file)
+        r, w = await asyncio.open_connection("127.0.0.1", port, ssl=frontends.client_context(ident, key),
+                                             server_hostname="parlord", limit=4096)
+        c = cls(r, w)
+        c.greeting = await c.line()
+        return c
+
+
+def code(out):
+    """The first two fields of the first line of a reply: ERROR and its code."""
+    return out[0].split("\t")[:2]
 
 
 class Served(unittest.IsolatedAsyncioTestCase):
-    """The core: who is in which class, TIM's left=, the notices and the close."""
+    """The core: who is in which class, TIME's left=, the notices and the close."""
 
     async def asyncSetUp(self):
         self.srv = Server(os.path.join(ROOT, "plugins"), "test", ":memory:", "none")
@@ -261,28 +275,25 @@ class Served(unittest.IsolatedAsyncioTestCase):
         self.pub.close()
 
     async def connect(self, first=b""):
-        r, w = await asyncio.open_connection("127.0.0.1", self.pub.sockets[0].getsockname()[1])
-        w.write(first + b"PARLORNET/1\r\n")
-        c = Public(r, w)
+        c = await Public.open(self.pub.sockets[0].getsockname()[1], first)
         self.held.append(c)
-        c.greeting = await c.read()
         return c
 
     def newest(self):
         return max(self.srv.sessions, key=lambda s: s.opened)
 
     async def tim_left(self, c):
-        data, final = await c.req("TIM")
-        self.assertEqual(final, "OK")
-        tim = [l for l in data if l.startswith("TIM ")]
-        self.assertLessEqual(len(tim[0]) + 2, MAXLINE)
-        self.assertEqual([f.split("=")[0] for f in tim[0].split()[3:]], ["left", "call", "month"])
-        self.fields = tim[0].split()[4:]
-        return tim[0].split()[3], [l for l in data if l.startswith("INF ")]
+        out = await c.req("TIME")
+        self.assertEqual(out[-1], "OK")
+        tim = [l.split("\t") for l in out if l.startswith("TIME\t")][0]
+        self.assertLessEqual(len("\t".join(tim)), MAXLINE)
+        self.assertEqual([f.split("=")[0] for f in tim[3:]], ["left", "call", "month"])
+        self.fields = tim[4:]
+        return tim[3], [l for l in out if l.startswith("INFO\t")]
 
     async def test_classes(self):
         c = await self.connect(header(prior=5 * 60))
-        self.assertTrue(c.greeting.startswith("PARLORNET/1 test"))
+        self.assertTrue(c.greeting.startswith("PARLORNET/1\ttest"))
         s = self.newest()
         self.assertEqual((s.cls, s.source, s.call["caller"]), (A.DIALIN, "192.0.2.7", "5551"))
         self.assertEqual(await self.tim_left(c), ("left=%d" % (70 * 60), []))      # the call's 5 minutes count
@@ -297,21 +308,21 @@ class Served(unittest.IsolatedAsyncioTestCase):
         for gateways in ("10.0.0.1", ""):                              # another address; none, the feature off
             self.srv.settings["dialin.gateways"] = gateways
             c = await self.connect(header())
-            self.assertTrue(c.greeting.startswith("ERR PROTOCOL wrong protocol"), c.greeting)
+            self.assertTrue(c.greeting.startswith("ERROR\tPROTOCOL\twrong protocol"), c.greeting)
             self.assertEqual(await c.r.read(), b"")                    # and closed
         self.srv.settings["dialin.gateways"] = GATEWAY
         c = await self.connect(header(size=3))                         # a gateway's malformed header
-        self.assertTrue(c.greeting.startswith("ERR PROTOCOL"), c.greeting)
+        self.assertTrue(c.greeting.startswith("ERROR\tPROTOCOL"), c.greeting)
 
     async def test_the_extension_channel_has_no_limit(self):
         keys = make_keys("web")
         self.srv.keyring = frontends.Keyring(keys)
         self.srv.settings["default.call_mins"] = "10"
         fe = await asyncio.start_server(self.srv.handle_frontend, "127.0.0.1", 0)
-        x = await CoreClient.connect("127.0.0.1", fe.sockets[0].getsockname()[1], os.path.join(keys, "web.key"))
-        await x.req("HELO ann")
-        data, _ = await x.req("TIM")
-        self.assertTrue(data[0].endswith(" left=unl call=unl month=unl"), data)
+        x = await Ext.connect(fe.sockets[0].getsockname()[1], os.path.join(keys, "web.key"))
+        await x.signin("ann")
+        out = await x.req("TIME")
+        self.assertTrue(out[0].endswith("\tleft=unl\tcall=unl\tmonth=unl"), out)
         x.close()
         fe.close()
         d = await self.connect()                                       # on the public port the default class has it
@@ -320,37 +331,38 @@ class Served(unittest.IsolatedAsyncioTestCase):
     async def test_notices_and_the_close(self):
         self.srv.settings["dialin.call_mins"] = "10"
         c = await self.connect(header())
-        self.assertEqual((await c.req("HELO ann"))[1], "OK -")
+        self.assertEqual((await c.signin("ann"))[-1], "OK\t-")
         self.clock.at += 5 * 60 + 1
-        self.assertEqual(await self.tim_left(c), ("left=299", ["INF This call ends in 5 minutes."]))
+        self.assertEqual(await self.tim_left(c), ("left=299", ["INFO\tThis call ends in 5 minutes."]))
         self.assertEqual(await self.tim_left(c), ("left=299", []))                 # once
         self.assertEqual(self.fields, ["call=299", "month=%d" % (60 * 60 - 301)])
         self.clock.at += 4 * 60 - 1
-        data, final = await c.req("LST")                                           # any reply carries it
-        self.assertEqual((data[0], final), ("INF This call ends in 1 minute.", "OK"))
+        out = await c.req("LIST")                                                  # any reply carries it
+        self.assertEqual((out[0], out[-1]), ("INFO\tThis call ends in 1 minute.", "OK"))
         self.clock.at += 61
-        _, final = await c.req("TIM")
-        self.assertEqual(final, "ERR LIMIT closing: this call has had its 10 minutes")
+        out = await c.req("TIME")
+        self.assertEqual(out[-1], "ERROR\tLIMIT\tclosing: this call has had its 10 minutes")
         self.assertEqual(await c.r.read(), b"")
         self.assertEqual(self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann"), 10 * 60 + 1)
 
     async def test_closed_without_a_request(self):
-        """The time runs out while the client waits: ERR LIMIT comes by itself, and the connection closes."""
+        """The time runs out while the client waits: ERROR LIMIT comes by itself, and the connection closes."""
         c = await self.connect(header(prior=75 * 60 - 1))
         await asyncio.sleep(0.1)
         self.clock.at += 2
-        self.assertEqual(await c.read(), "ERR LIMIT closing: this call has had its 75 minutes")
+        self.assertEqual(await c.read(), "ERROR\tLIMIT\tclosing: this call has had its 75 minutes")
         self.assertEqual(await c.r.read(), b"")
 
     def test_the_longest_tim_fits(self):
-        line = "TIM %d 2026-11-24T21:05:33Z left=%d call=%d month=%d" % ((2 ** 32,) + (A.MOST_MINS * 60,) * 3)
-        self.assertLessEqual(len(line) + 2, MAXLINE)
+        line = "\t".join(("TIME", str(2 ** 32), "2026-11-24T21:05:33Z", "left=%d" % (A.MOST_MINS * 60),
+                          "call=%d" % (A.MOST_MINS * 60), "month=%d" % (A.MOST_MINS * 60)))
+        self.assertLessEqual(len(line), MAXLINE)
 
     async def test_the_pool_is_empty(self):
         self.srv.allowance.add(A.DIALIN, "bob", self.clock.at - 3 * 3600, self.clock.at - 30 * 60)
         c = await self.connect(header())
-        self.assertTrue(c.greeting.startswith("PARLORNET/1 "))
-        self.assertEqual(await c.read(), "ERR LIMIT closing: the parlor has used its 150 dial-in minutes this month")
+        self.assertTrue(c.greeting.startswith("PARLORNET/1\t"))
+        self.assertEqual(await c.read(), "ERROR\tLIMIT\tclosing: the parlor has used its 150 dial-in minutes this month")
         self.assertEqual(await c.r.read(), b"")
         d = await self.connect()                                       # the default class is not touched
         self.assertEqual(await self.tim_left(d), ("left=unl", []))
@@ -359,35 +371,34 @@ class Served(unittest.IsolatedAsyncioTestCase):
         self.srv.allowance.add(A.DIALIN, "ann", self.clock.at - 2 * 3600, self.clock.at - 3600)
         c = await self.connect(header())
         with mock.patch.object(A, "GRACE_SECS", 0.5):
-            data, final = await c.req("HELO ann")
-        self.assertEqual(final, "OK -")                                # ann may sign in, and is told
-        self.assertEqual(data, ["INF You have used your 60 dial-in minutes this month.",
-                                "INF This call closes in 0.5 seconds."])
-        self.assertEqual(await c.read(), "ERR LIMIT closing: you have used your 60 dial-in minutes this month")
+            out = await c.signin("ann")
+        self.assertEqual(out[-1], "OK\t-")                              # ann may sign in, and is told
+        self.assertEqual(out[:-1], ["INFO\tYou have used your 60 dial-in minutes this month.",
+                                    "INFO\tThis call closes in 0.5 seconds."])
+        self.assertEqual(await c.read(), "ERROR\tLIMIT\tclosing: you have used your 60 dial-in minutes this month")
         self.assertEqual(await c.r.read(), b"")
 
     async def test_the_month_runs_out_during_the_call(self):
         self.srv.allowance.add(A.DIALIN, "ann", self.clock.at - 2 * 3600, self.clock.at - 2 * 3600 + 58 * 60)
         c = await self.connect(header())
-        _, final = await c.req("HELO ann")
-        self.assertEqual(final, "OK -")
+        out = await c.signin("ann")
+        self.assertEqual(out[-1], "OK\t-")
         self.assertEqual(await self.tim_left(c),                       # under 5 minutes: told at once
-                         ("left=120", ["INF Your dial-in time this month ends in 2 minutes."]))
+                         ("left=120", ["INFO\tYour dial-in time this month ends in 2 minutes."]))
         self.assertEqual(self.fields, ["call=%d" % (75 * 60), "month=120"])
         self.clock.at += 61
         self.assertEqual(await self.tim_left(c),
-                         ("left=59", ["INF Your dial-in time this month ends in 1 minute."]))
-        self.assertEqual((await c.req("OUT"))[1], "OK 1")              # signed out: the call goes on
+                         ("left=59", ["INFO\tYour dial-in time this month ends in 1 minute."]))
+        self.assertEqual((await c.req("SIGNOUT"))[-1], "OK\t1")        # signed out: the call goes on
         self.clock.at += 120
         self.assertEqual(await self.tim_left(c), ("left=%d" % (75 * 60 - 181), []))
         self.assertEqual(self.fields, ["call=%d" % (75 * 60 - 181), "month=unl"])    # signed out: no month
-        self.assertEqual((await c.req("HELO bob"))[1], "OK -")
-        _, final = await c.req("HELO x")                               # another request, still open
-        self.assertTrue(final.startswith("ERR STATE"), final)
+        self.assertEqual((await c.signin("bob"))[-1], "OK\t-")
+        self.assertEqual(code(await c.req("SIGNIN", "x")), ["ERROR", "STATE"])       # another request, still open
 
     async def test_deleting_the_account_forgets_its_minutes(self):
         c = await self.connect(header())
-        await c.req("HELO ann")
+        await c.signin("ann")
         self.clock.at += 60
         self.srv.allowance.charge_all()
         self.clock.at += 60

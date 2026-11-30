@@ -18,7 +18,7 @@ LANGUAGE = "en"
 # name the terms page, the line that leads to its address. Every line is at most 38 characters, so it fits
 # a 40-column screen, and the address goes on a line of its own, last, after "where". A template is at most
 # four lines, so the five that RSCARDS shows on its sign-in screen are enough. {age} is the number. The
-# question's label is the same for all three. A connection that asked for pages (PAG) and a server that has
+# question's label is the same for all three. A connection that asked for pages (PAGE) and a server that has
 # the terms page's text get the label that offers the answer show.
 TEXTS = {
     "en": {
@@ -101,7 +101,7 @@ class Agreement:
         return self.text() if self.can_show else []
 
     def label_for(self, pages=False):
-        """The question's label. With pages (the connection reads a long text a page at a time: it sent PAG
+        """The question's label. With pages (the connection reads a long text a page at a time: it sent PAGE
         with a size, or declared more with CAN) and the terms page's text to send, it offers the answer show."""
         return text("label_show" if pages and self.can_show else "label", self.lang)
 

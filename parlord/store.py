@@ -1,13 +1,10 @@
-"""SQLite storage for parlord: players, sessions, tables (with game state),
-events, invitations, each table's notes and data, the turns played (who, with which client program, on
+"""SQLite storage for parlord: players, sessions, tables (with game state), events, one stored state for
+every board update, invitations, each table's data, the turns played (who, with which client program, on
 which machine), the players' profiles and their scores, and the sign-in keys of the computers where players
 stay signed in. Passwords (temporary ones too) are stored as scrypt hashes, session ids and sign-in keys as
 SHA-256 hashes, and the mail tables' addresses as keyed hashes (docs/security-design.md, data at rest).
 
-A database in an earlier format (players without the temp column: from before sign-up mailed a
-password) is not migrated: it is moved aside to <path>.old-<date and time> and a new one is made. A later
-one gains the tables it lacks (CREATE TABLE IF NOT EXISTS: the sign-in keys' table, say), and its tables
-gain the columns they lack (MIGRATE_COLUMNS), so everything it held is kept.
+The schema is made once, in an empty database file. Nothing reads an older format.
 
 Write-through: every change is saved when it happens, and the server loads
 everything back on start, so a restart loses nothing."""
@@ -17,93 +14,89 @@ import json
 import os
 import secrets
 import sqlite3
-import sys
 import threading
 import time
 
 MET_MAX = 200       # players met, kept for each account (met_add): past it, the one met longest ago is forgotten
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS players (
+CREATE TABLE players (
     key TEXT PRIMARY KEY, name TEXT NOT NULL, cred TEXT NOT NULL DEFAULT '', temp TEXT NOT NULL DEFAULT '',
     pending REAL NOT NULL DEFAULT 0, created REAL NOT NULL, last_seen REAL NOT NULL, email TEXT,
     verified INTEGER NOT NULL DEFAULT 0, suspended INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0,
-    locked_until REAL NOT NULL DEFAULT 0, missed_at REAL NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS tables (
+    locked_until REAL NOT NULL DEFAULT 0, missed_at REAL NOT NULL DEFAULT 0,
+    agreed_at REAL NOT NULL DEFAULT 0, agreed_hash TEXT NOT NULL DEFAULT '', muted INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE tables (
     id TEXT PRIMARY KEY, gtype TEXT NOT NULL, rules TEXT NOT NULL, options TEXT NOT NULL,
     seed INTEGER NOT NULL, seats TEXT NOT NULL, status TEXT NOT NULL, state TEXT,
     seq INTEGER NOT NULL, turn_secs INTEGER NOT NULL, turn_seat INTEGER NOT NULL,
     deadline REAL NOT NULL, created REAL NOT NULL, touched REAL NOT NULL,
     vis TEXT NOT NULL DEFAULT 'public', owner TEXT NOT NULL DEFAULT '', gone TEXT NOT NULL DEFAULT '[]',
-    clients TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS invites (
+    clients TEXT NOT NULL DEFAULT '{}', rule_lines TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE invites (
     table_id TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, inviter TEXT NOT NULL,
     seat INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (table_id, key));
-CREATE TABLE IF NOT EXISTS events (
+CREATE TABLE events (
     table_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+    who TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '', machine TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (table_id, seq));
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE boards (
+    table_id TEXT NOT NULL, seq INTEGER NOT NULL, state TEXT NOT NULL, quiet TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (table_id, seq)) WITHOUT ROWID;
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE sessions (
     hash TEXT PRIMARY KEY, player TEXT NOT NULL, frontend TEXT NOT NULL, method TEXT NOT NULL,
     created REAL NOT NULL, used REAL NOT NULL, fp TEXT NOT NULL DEFAULT '', devkey INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS signin_keys (player TEXT NOT NULL, n INTEGER NOT NULL, hash TEXT NOT NULL UNIQUE,
+CREATE TABLE signin_keys (player TEXT NOT NULL, n INTEGER NOT NULL, hash TEXT NOT NULL UNIQUE,
     frontend TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', created REAL NOT NULL, used REAL NOT NULL,
     PRIMARY KEY (player, n));
-CREATE TABLE IF NOT EXISTS email_log (addr TEXT NOT NULL, name TEXT NOT NULL, at REAL NOT NULL, new INTEGER NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'signup', source TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS email_blocked (addr TEXT PRIMARY KEY, why TEXT NOT NULL, at REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS trusted (key TEXT NOT NULL, source TEXT NOT NULL, at REAL NOT NULL,
+CREATE TABLE email_log (addr TEXT NOT NULL, name TEXT NOT NULL, at REAL NOT NULL, new INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'signup', source TEXT NOT NULL DEFAULT '', inviter TEXT NOT NULL DEFAULT '');
+CREATE TABLE email_blocked (addr TEXT PRIMARY KEY, why TEXT NOT NULL, at REAL NOT NULL);
+CREATE TABLE trusted (key TEXT NOT NULL, source TEXT NOT NULL, at REAL NOT NULL,
     PRIMARY KEY (key, source));
-CREATE TABLE IF NOT EXISTS prefs (ns TEXT NOT NULL, player TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+CREATE TABLE prefs (ns TEXT NOT NULL, player TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY (ns, player, key));
-CREATE TABLE IF NOT EXISTS signup_cooldown (h TEXT PRIMARY KEY, until REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS notes (table_id TEXT NOT NULL, n INTEGER NOT NULL, at REAL NOT NULL, who TEXT NOT NULL,
-    text TEXT NOT NULL, PRIMARY KEY (table_id, n));
-CREATE TABLE IF NOT EXISTS tdata (table_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+CREATE TABLE signup_cooldown (h TEXT PRIMARY KEY, until REAL NOT NULL);
+CREATE TABLE tdata (table_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY (table_id, key));
-CREATE TABLE IF NOT EXISTS turns (table_id TEXT NOT NULL, seq INTEGER NOT NULL, at REAL NOT NULL, gtype TEXT NOT NULL,
+CREATE TABLE turns (table_id TEXT NOT NULL, seq INTEGER NOT NULL, at REAL NOT NULL, gtype TEXT NOT NULL,
     vis TEXT NOT NULL, seat INTEGER NOT NULL, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '',
     machine TEXT NOT NULL DEFAULT '', say TEXT NOT NULL DEFAULT '', PRIMARY KEY (table_id, seq));
-CREATE INDEX IF NOT EXISTS turns_at ON turns (at);
-CREATE TABLE IF NOT EXISTS profiles (player TEXT PRIMARY KEY, machine TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS playstats (player TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+CREATE INDEX turns_at ON turns (at);
+CREATE TABLE profiles (player TEXT PRIMARY KEY, machine TEXT NOT NULL DEFAULT '');
+CREATE TABLE playstats (player TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
     n INTEGER NOT NULL, last REAL NOT NULL, PRIMARY KEY (player, kind, value));
-CREATE TABLE IF NOT EXISTS scores (player TEXT PRIMARY KEY, points INTEGER NOT NULL DEFAULT 0,
+CREATE TABLE scores (player TEXT PRIMARY KEY, points INTEGER NOT NULL DEFAULT 0,
     wins INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0,
     resigns INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0, last REAL NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS scored (table_id TEXT NOT NULL, player TEXT NOT NULL, gtype TEXT NOT NULL,
+CREATE TABLE scored (table_id TEXT NOT NULL, player TEXT NOT NULL, gtype TEXT NOT NULL,
     points INTEGER NOT NULL, reason TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (table_id, player));
-CREATE INDEX IF NOT EXISTS scored_at ON scored (at);
-CREATE TABLE IF NOT EXISTS choices (player TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+CREATE INDEX scored_at ON scored (at);
+CREATE TABLE choices (player TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY (player, key));
-CREATE TABLE IF NOT EXISTS met (player TEXT NOT NULL, other TEXT NOT NULL, at REAL NOT NULL,
+CREATE TABLE met (player TEXT NOT NULL, other TEXT NOT NULL, at REAL NOT NULL,
     PRIMARY KEY (player, other));
-CREATE INDEX IF NOT EXISTS met_other ON met (other);
-CREATE TABLE IF NOT EXISTS allowance (month TEXT NOT NULL, class TEXT NOT NULL, player TEXT NOT NULL,
+CREATE INDEX met_other ON met (other);
+CREATE TABLE allowance (month TEXT NOT NULL, class TEXT NOT NULL, player TEXT NOT NULL,
     secs REAL NOT NULL, PRIMARY KEY (month, class, player));
-CREATE TABLE IF NOT EXISTS ignores (player TEXT NOT NULL, target TEXT NOT NULL, at REAL NOT NULL,
+CREATE TABLE ignores (player TEXT NOT NULL, target TEXT NOT NULL, at REAL NOT NULL,
     PRIMARY KEY (player, target));
-CREATE INDEX IF NOT EXISTS ignores_target ON ignores (target);
-CREATE TABLE IF NOT EXISTS reports (
+CREATE INDEX ignores_target ON ignores (target);
+CREATE TABLE reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, reporter TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT '', reported TEXT NOT NULL DEFAULT '', table_id TEXT NOT NULL DEFAULT '',
     game TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'new');
-CREATE INDEX IF NOT EXISTS reports_at ON reports (at);
+CREATE INDEX reports_at ON reports (at);
+CREATE TABLE report_boards (
+    table_id TEXT NOT NULL, seq INTEGER NOT NULL, state TEXT NOT NULL, quiet TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (table_id, seq)) WITHOUT ROWID;
+CREATE TABLE report_events (
+    table_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+    who TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '', machine TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (table_id, seq));
 """
-# Columns a table gained after it was first made: (table, column, its definition). A database made before
-# them gets them, empty, when the server starts (Store.migrate); the rows it had are kept.
-MIGRATE_COLUMNS = [
-    ("events", "who", "TEXT NOT NULL DEFAULT ''"),        # the player whose move or chat line made the event
-    ("events", "client", "TEXT NOT NULL DEFAULT ''"),     # ... the client program they said they used (CLI)
-    ("events", "machine", "TEXT NOT NULL DEFAULT ''"),    # ... and the machine
-    ("tables", "clients", "TEXT NOT NULL DEFAULT '{}'"),  # what each seat's player plays with (CLIENT events)
-    ("sessions", "devkey", "INTEGER NOT NULL DEFAULT 0"),  # the sign-in key the session signed in with or was given
-    ("players", "agreed_at", "REAL NOT NULL DEFAULT 0"),   # when the player agreed to the age and terms at sign-up
-    ("players", "agreed_hash", "TEXT NOT NULL DEFAULT ''"),  # a short hash of the terms page's text then
-    ("players", "muted", "INTEGER NOT NULL DEFAULT 0"),    # chat turned off by the operator (docs/accounts.md)
-    ("email_log", "inviter", "TEXT NOT NULL DEFAULT ''"),  # the player whose invitation a mail of kind invite was about
-]
 
 
 class Rows:
@@ -143,61 +136,16 @@ class OneAtATime:
             self.conn.close()
 
 
-def set_aside(path, now=None):
-    """Move a database file of an earlier format (and its -wal and -shm files) aside, to
-    <path>.old-<date and time>, so a fresh one is made in its place. Returns the new name."""
-    con = sqlite3.connect(path)
-    try:
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    finally:
-        con.close()
-    aside = "%s.old-%s" % (path, time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)))
-    os.replace(path, aside)
-    for ext in ("-wal", "-shm"):
-        if os.path.exists(path + ext):
-            os.replace(path + ext, aside + ext)
-    return aside
-
-
-def old_format(db):
-    """True if the database holds players in an earlier format (no temp column)."""
-    cols = [r[1] for r in db.execute("PRAGMA table_info(players)").fetchall()]
-    return bool(cols) and "temp" not in cols
-
-
 class Store:
     def __init__(self, path=":memory:"):
-        if path != ":memory:" and os.path.exists(path):
-            probe = sqlite3.connect(path)
-            try:
-                old = old_format(probe)
-            finally:
-                probe.close()
-            if old:
-                aside = set_aside(path)
-                print("store: %s was in an earlier format (accounts from before sign-up mailed a password); "
-                      "it is now %s, and a new, empty database starts in its place: players, tables and "
-                      "settings start over, and the admin menus ask to be set up again" % (path, aside),
-                      file=sys.stderr, flush=True)
-                self.set_aside = aside
         # sign-in work (mail, hashing) runs in worker threads; statements are short and taken one at a time
         self.db = OneAtATime(sqlite3.connect(path, isolation_level=None, check_same_thread=False))
         if path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("PRAGMA secure_delete=ON")     # a deleted row (a pending account's address) is overwritten
-        first_met = not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='met'").fetchall()
-        self.db.executescript(SCHEMA)
-        self.migrate()
-        if first_met:
-            self.fill_met()
-
-    def migrate(self):
-        """Add the columns of MIGRATE_COLUMNS that a database from an earlier version lacks."""
-        for table, col, decl in MIGRATE_COLUMNS:
-            have = [r[1] for r in self.db.execute("PRAGMA table_info(%s)" % table).fetchall()]
-            if col not in have:
-                self.db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, decl))
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='players'").fetchall():
+            self.db.executescript(SCHEMA)
 
     # ---- players --------------------------------------------------------
     def save_player(self, p):
@@ -269,6 +217,29 @@ class Store:
 
     def delete_report(self, rid):
         self.db.execute("DELETE FROM reports WHERE id=?", (rid,))
+        self.forget_report_copies()
+
+    def copy_for_report(self, tid):
+        """Copy a table's stored states and events into the report records (report_boards, report_events), the
+        part that an earlier report of the same table has not copied yet. Reports of one table share the copy.
+        Table numbers are never used again, so the table's number is the copy's key."""
+        for table, report in (("boards", "report_boards"), ("events", "report_events")):
+            cols = "table_id, seq, state, quiet" if table == "boards" else "table_id, seq, text, at, who, client, machine"
+            have = self.db.execute("SELECT COALESCE(MAX(seq), 0) FROM %s WHERE table_id=?" % report, (tid,)).fetchone()[0]
+            self.db.execute("INSERT OR REPLACE INTO %s (%s) SELECT %s FROM %s WHERE table_id=? AND seq>?"
+                            % (report, cols, cols, table), (tid, have))
+
+    def report_copy(self, tid):
+        """(the events, the boards) a report kept for a table: ([(seq, text)], [(seq, state as JSON text, quiet)])."""
+        events = self.db.execute("SELECT seq, text FROM report_events WHERE table_id=? ORDER BY seq", (tid,)).fetchall()
+        boards = self.db.execute("SELECT seq, state, quiet FROM report_boards WHERE table_id=? ORDER BY seq",
+                                 (tid,)).fetchall()
+        return events, boards
+
+    def forget_report_copies(self):
+        """The copies of tables that no report names any more go."""
+        self.db.execute("DELETE FROM report_boards WHERE table_id NOT IN (SELECT table_id FROM reports)")
+        self.db.execute("DELETE FROM report_events WHERE table_id NOT IN (SELECT table_id FROM reports)")
 
     def report_count(self, since, reporter=None, source=None):
         """Reports made since a time, by one reporter (a name, lower case) or from one address."""
@@ -287,10 +258,12 @@ class Store:
         return n, oldest or 0.0
 
     def forget_reports(self, before):
-        """The reports older than a time go. Returns how many."""
+        """The reports older than a time go, with the table copies that no report names any more. Returns how
+        many reports went."""
         n = self.db.execute("SELECT COUNT(*) FROM reports WHERE at < ?", (before,)).fetchone()[0]
         if n:
             self.db.execute("DELETE FROM reports WHERE at < ?", (before,))
+            self.forget_report_copies()
         return n
 
     # ---- a player's own choices (PRV): options kept per player, only when they differ from the default -----
@@ -335,32 +308,7 @@ class Store:
         return bool(self.db.execute("SELECT 1 FROM met WHERE player=? AND other=?",
                                     (a.lower(), b.lower())).fetchall())
 
-    def fill_met(self):
-        """A database from before the players met were kept: start each player with the players they shared
-        a table with in what the tables already record, which are the games scored (bots are not scored) and
-        the tables still held. Run once, when the met table is first made."""
-        seen = {}
-        for tid, player, at in self.db.execute("SELECT table_id, player, at FROM scored ORDER BY at"):
-            seen.setdefault(tid, []).append((player, at))
-        groups = [[(p, at) for p, at in rows] for rows in seen.values()]
-        for seats, touched in self.db.execute("SELECT seats, touched FROM tables"):
-            try:
-                names = [n.lower() for n in json.loads(seats) if n]
-            except ValueError:
-                continue
-            groups.append([(n, touched) for n in names])
-        for rows in groups:
-            for i, (a, at) in enumerate(rows):
-                for b, bt in rows[i + 1:]:
-                    if a != b:
-                        for x, y in ((a, b), (b, a)):
-                            self.db.execute("INSERT INTO met (player, other, at) VALUES (?,?,?) ON CONFLICT"
-                                            "(player, other) DO UPDATE SET at=max(at, excluded.at)",
-                                            (x, y, max(at, bt)))
-        for (player,) in self.db.execute("SELECT DISTINCT player FROM met").fetchall():
-            self.trim_met(player)
-
-    # ---- profiles (PFL): what the player entered, and the facts counted from their play ----------
+    # ---- profiles (PROFILE): what the player entered, and the facts counted from their play ----------
     def profile_machine(self, player):
         r = self.db.execute("SELECT machine FROM profiles WHERE player=?", (player.lower(),)).fetchone()
         return r[0] if r else ""
@@ -385,7 +333,7 @@ class Store:
         return self.db.execute("SELECT value, n FROM playstats WHERE player=? AND kind=? ORDER BY n DESC, last DESC"
                                " LIMIT ?", (player.lower(), kind, most)).fetchall()
 
-    # ---- scores (TOP, PFL SCORE): the totals since the last reset, and each game's points per player -------
+    # ---- scores (TOP, PROFILE SCORE): the totals since the last reset, and each game's points per player -------
     # A reset empties the totals (scores) and starts the per-game counts afresh (meta scores:since); the record
     # of each game's points (scored) stays, as the tables, events and turns do.
     SCORE_COLS = ("points", "wins", "draws", "losses", "resigns", "games")
@@ -433,7 +381,7 @@ class Store:
         self.set("scores:since", repr(at or time.time()))
         return n
 
-    # ---- the turns played (TRN, FEED): one row per turn, kept when its table goes ----------------
+    # ---- the turns played (TURN events, FEED): one row per turn, kept when its table goes ------------
     TURN_COLS = ("table_id", "seq", "at", "gtype", "vis", "seat", "name", "client", "machine", "say")
 
     def add_turn(self, row, keep):
@@ -450,7 +398,8 @@ class Store:
         return [dict(zip(self.TURN_COLS, r)) for r in rows]
 
     def table_turns(self, tid, after, most):
-        """The turns of one table after event number after, oldest first: the latest most of them."""
+        """The turns of one table after event number after, oldest first: the latest most of them. A row's
+        seq is the number of its TURN event."""
         rows = self.db.execute("SELECT %s FROM turns WHERE table_id=? AND seq>? ORDER BY seq DESC LIMIT ?"
                                % ", ".join(self.TURN_COLS), (tid, after, most)).fetchall()
         return list(reversed(self._turn_rows(rows)))
@@ -467,7 +416,7 @@ class Store:
             a.append(name.lower())
         return self._turn_rows(self.db.execute(q + " ORDER BY at DESC, rowid DESC LIMIT ?", a + [most]).fetchall())
 
-    # ---- what server extensions keep for a player (PRF; the core checks the limits) ----
+    # ---- what server extensions keep for a player (PREFS; the core checks the limits) ----
     def prefs(self, ns, player):
         """[(key, value)] of one namespace and player, by key."""
         return self.db.execute("SELECT key, value FROM prefs WHERE ns=? AND player=? ORDER BY key",
@@ -580,23 +529,25 @@ class Store:
     def save_table(self, t):
         self.db.execute(
             "INSERT OR REPLACE INTO tables (id, gtype, rules, options, seed, seats, status, state, seq,"
-            " turn_secs, turn_seat, deadline, created, touched, vis, owner, gone, clients)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " turn_secs, turn_seat, deadline, created, touched, vis, owner, gone, clients, rule_lines)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (t.id, "%s/%d" % (t.type, t.ver), t.rules, json.dumps(t.options), t.seed, json.dumps(t.seats),
              t.status, json.dumps(t.state) if t.state is not None else None, t.seq, t.turn_secs,
              t.turn_seat, t.deadline, t.created, t.touched, t.vis, t.owner, json.dumps(sorted(t.gone)),
-             json.dumps({str(k): list(v) for k, v in sorted(getattr(t, "clients", {}).items())})))
+             json.dumps({str(k): list(v) for k, v in sorted(t.clients.items())}), json.dumps(t.rule_lines)))
 
     def delete_table(self, tid):
+        """The table, its events, its stored states and its data go. The turns played stay (the profiles and
+        the feed are built from them) and so do the copies that reports made."""
         self.db.execute("DELETE FROM tables WHERE id=?", (tid,))
         self.db.execute("DELETE FROM events WHERE table_id=?", (tid,))
+        self.db.execute("DELETE FROM boards WHERE table_id=?", (tid,))
         self.db.execute("DELETE FROM invites WHERE table_id=?", (tid,))
-        self.db.execute("DELETE FROM notes WHERE table_id=?", (tid,))
         self.db.execute("DELETE FROM tdata WHERE table_id=?", (tid,))
 
     def load_tables(self):
         cols = ("id", "gtype", "rules", "options", "seed", "seats", "status", "state", "seq", "turn_secs",
-                "turn_seat", "deadline", "created", "touched", "vis", "owner", "gone", "clients")
+                "turn_seat", "deadline", "created", "touched", "vis", "owner", "gone", "clients", "rule_lines")
         rows = self.db.execute("SELECT %s FROM tables" % ", ".join(cols)).fetchall()
         out = []
         for r in rows:
@@ -604,10 +555,27 @@ class Store:
             d["options"] = json.loads(d["options"])
             d["seats"] = json.loads(d["seats"])
             d["state"] = json.loads(d["state"]) if d["state"] else None
-            d["gone"] = json.loads(d["gone"] or "[]")
-            d["clients"] = json.loads(d["clients"] or "{}")
+            d["gone"] = json.loads(d["gone"])
+            d["clients"] = json.loads(d["clients"])
+            d["rule_lines"] = json.loads(d["rule_lines"])
             out.append(d)
         return out
+
+    # ---- the state of every board update (docs/design/table-events.md, storage) ----------------------------
+    def add_board(self, tid, seq, state, quiet):
+        """The game's whole state after the board update that is event seq, and the seats (as text, a number
+        for each, - for a watcher) for which that board changed nothing."""
+        self.db.execute("INSERT OR REPLACE INTO boards (table_id, seq, state, quiet) VALUES (?,?,?,?)",
+                        (tid, seq, json.dumps(state, separators=(",", ":")), quiet))
+
+    def board_quiet(self, tid, first):
+        """{seq: set of quiet seats as text} of a table's boards from event number first on."""
+        rows = self.db.execute("SELECT seq, quiet FROM boards WHERE table_id=? AND seq>=?", (tid, first)).fetchall()
+        return {seq: set(q.split(",")) - {""} for seq, q in rows}
+
+    def boards_of(self, tid):
+        """[(seq, state as JSON text, quiet)] of a table, oldest first."""
+        return self.db.execute("SELECT seq, state, quiet FROM boards WHERE table_id=? ORDER BY seq", (tid,)).fetchall()
 
     # ---- invitations ----------------------------------------------------
     def save_invite(self, tid, key, inv):
@@ -622,18 +590,7 @@ class Store:
         rows = self.db.execute("SELECT key, name, inviter, seat, at FROM invites WHERE table_id=?", (tid,)).fetchall()
         return {k: {"name": n, "from": f, "seat": s, "at": a} for k, n, f, s, a in rows}
 
-    # ---- a table's notes and its data (NOTE, TDL/TDS/TDD; the core checks the limits) ----------------
-    def add_note(self, tid, n, at, who, text):
-        self.db.execute("INSERT OR REPLACE INTO notes (table_id, n, at, who, text) VALUES (?,?,?,?,?)",
-                        (tid, n, at, who, text))
-
-    def delete_note(self, tid, n):
-        self.db.execute("DELETE FROM notes WHERE table_id=? AND n=?", (tid, n))
-
-    def load_notes(self, tid):
-        """[(n, at, who, text)] of one table, oldest first."""
-        return self.db.execute("SELECT n, at, who, text FROM notes WHERE table_id=? ORDER BY n", (tid,)).fetchall()
-
+    # ---- a table's data (TABLEDATA; the core checks the limits) ----------------------------------------
     def set_tdata(self, tid, key, value):
         if value is None:
             self.db.execute("DELETE FROM tdata WHERE table_id=? AND key=?", (tid, key))
@@ -654,23 +611,23 @@ class Store:
     def forget_client_events(self, tid, seat):
         """A table's CLIENT events for a seat keep only the seat (CLIENT seat): an account was deleted."""
         self.db.execute("UPDATE events SET text=? WHERE table_id=? AND text LIKE ?",
-                        ("CLIENT %d" % seat, tid, "CLIENT %d %%" % seat))
+                        ("CLIENT\t%d" % seat, tid, "CLIENT\t%d\t%%" % seat))
 
     def chat_lines(self, tid, most):
         """The latest most chat lines of a table, oldest first: [(at, who, seat, text)]. who is the name of the
         player who said it, "" when the table's events did not keep it."""
-        rows = self.db.execute("SELECT at, who, text FROM events WHERE table_id=? AND text LIKE 'CHT %' "
-                               "ORDER BY seq DESC LIMIT ?", (tid, most)).fetchall()
+        rows = self.db.execute("SELECT at, who, text FROM events WHERE table_id=? AND text LIKE ? "
+                               "ORDER BY seq DESC LIMIT ?", (tid, "CHAT\t%", most)).fetchall()
         out = []
         for at, who, text in reversed(rows):
-            p = text.split(" ", 2)
+            p = text.split("\t", 2)
             out.append((at, who, p[1] if len(p) > 1 else "-", p[2] if len(p) > 2 else ""))
         return out
 
     def load_speakers(self, tid, keep):
         """{event number: lower-case name} of the chat lines among a table's last keep events."""
-        rows = self.db.execute("SELECT seq, lower(who) FROM events WHERE table_id=? AND text LIKE 'CHT %' "
-                               "AND who != '' ORDER BY seq DESC LIMIT ?", (tid, keep)).fetchall()
+        rows = self.db.execute("SELECT seq, lower(who) FROM events WHERE table_id=? AND text LIKE ? "
+                               "AND who != '' ORDER BY seq DESC LIMIT ?", (tid, "CHAT\t%", keep)).fetchall()
         return dict(reversed(rows))
 
     def load_events(self, tid, keep):

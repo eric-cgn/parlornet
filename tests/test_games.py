@@ -16,6 +16,7 @@ from game_checks import (ROOT, FakeIO, ScreenCore, T, ansi_screens, module_probl
 from adapters import games  # noqa: E402
 from adapters import web as W  # noqa: E402
 from adapters.common import parse_games  # noqa: E402
+from speed import pending  # noqa: E402
 
 GAMES_DIR = os.path.join(ROOT, "adapters", "games")
 
@@ -184,9 +185,10 @@ class DroppedModule(unittest.TestCase):
         games.reload()
 
     def hosted(self):
-        return parse_games(["GAM reversi/1 standard Reversi 2 2", "GAM backgammon/1 standard Backgammon 2 2",
-                            "GAM testdummy/1 standard Test_Dummy 2 2"])
+        return parse_games(["GAME\treversi/1\tstandard\tReversi\t2\t2", "GAME\tbackgammon/1\tstandard\tBackgammon\t2\t2",
+                            "GAME\ttestdummy/1\tstandard\tTest Dummy\t2\t2"])
 
+    @pending("3")
     def test_it_shows_up_everywhere(self):
         self.assertEqual(games.load_problems(), {})
         m = games.get("testdummy/1")

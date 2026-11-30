@@ -12,7 +12,7 @@ Analytics is on by default. Nothing in it is needed to play. If it breaks, the g
 
 **Its own extension.** The stack runs in a server extension named `analytics`, with its own key and its own uid (`pn-analytics`, 10064), as the other extensions do. It does not run inside the core. A slow provider, a network outage or a bug in custom code cannot stall a game. The core never loads the operator's custom directory.
 
-**How events reach it.** The core and the other extensions send their events to the core over the extension channel, in small batches every few seconds, with the request `ANL` (docs/protocol.md, Analytics). The core keeps them in a short queue in memory. The analytics extension takes them from the queue every second. A full queue drops events and counts them, so no caller ever waits. Events from the operator's own tools, such as a web server's log shipper or a deployer, come in over HTTP (below).
+**How events reach it.** The core and the other extensions send their events to the core over the extension channel, in small batches every few seconds, with the request `ANALYTICS` (docs/protocol.md, Analytics). The core keeps them in a short queue in memory. The analytics extension takes them from the queue every second. A full queue drops events and counts them, so no caller ever waits. Events from the operator's own tools, such as a web server's log shipper or a deployer, come in over HTTP (below).
 
 ## The built-in provider
 
@@ -105,7 +105,7 @@ These events are reported from the start. Each has a name and a few properties. 
 | `signin.ok` | core | `method`, `new` | A player signed in. `method` is `none`, `password`, `key` (a sign-in key) or `bot`. `new` is true for a new account. The actor is the player's name. |
 | `signin.fail` | core | `method`, `exists`, `why` | A sign-in failed. `exists` says whether the name has an account. `why` is `wrong`, `locked`, `nokey`, `noplayer` or `suspended`. The actor is the name that was tried. The password is never in it. |
 | `conn.open` | core, extensions | `ext`, `port` | A connection opened. `ext` is `native` for the core's own port, or the extension's name, and `port` is the port the player connected to. |
-| `conn.failed` | core | `ext`, `port`, `reason` | A connection failed its opening, so no session began. `reason` is `protocol` (the first bytes were not the opening, which is `ERR PROTOCOL`), `version` or `timeout`. |
+| `conn.failed` | core | `ext`, `port`, `reason` | A connection failed its opening, so no session began. `reason` is `protocol` (the first bytes were not the opening, which is `ERROR PROTOCOL`), `version` or `timeout`. |
 | `limit.hit` | core, extensions | `limit`, `ext`, `port` | A request was refused by a per-address limit. `limit` is `check` or `unknown` (password checks and unknown names), `signup`, `wrong_answers`, `per_address` (too many connections that had not signed in, from one address) or `full` (an extension had no place left). |
 | `web.page` | web | `path`, `status`, `crawler`, `ext`, `port` | A web page or file was served. `path` has no query string, and so no session id. `status` is the HTTP status. `crawler` is the name of a known crawler, or empty. |
 | `report.filed` | core | `game`, `named` | A report was filed with `/report` or the report form. The actor is the reporter's name, or none for a visitor. `named` says whether the report names a player. The reason, the chat kept with it and the name it gives are not in the event. |
