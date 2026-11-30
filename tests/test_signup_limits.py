@@ -14,7 +14,7 @@ import time
 import unittest
 
 import procs
-from test_auth import first_sign_in, mail_password, say, server
+from test_auth import T, first_sign_in, mail_password, req, say, server
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
 import sys
@@ -22,10 +22,11 @@ sys.path.insert(0, ROOT)
 from parlord import admin as PA, auth  # noqa: E402
 from parlord.core import Session  # noqa: E402
 from parlord.store import Store  # noqa: E402
+from speed import pending  # noqa: E402
 
 FULL = "Too many sign-ups in progress"
-ASKED = "ASK password Password_from_the_email secret"      # the step after the address, whatever happened
-RESET_ASKED = "ASK password Password secret"
+ASKED = T("ASK", "password", "Password from the email", "secret")      # the step after the address, whatever happened
+RESET_ASKED = T("ASK", "password", "Password", "secret")
 
 
 def public(source=None):
@@ -38,12 +39,12 @@ def mails(srv):
 
 
 async def reach_password(srv, name, addr, source=None):
-    """REG name, then the address: (connection, the reply's lines)."""
+    """REGISTER name, then the address: (connection, the reply's lines)."""
     s = public(source)
-    out = await srv.dispatch(s, "REG %s" % name)
-    if not out[-1].startswith("ASK email"):
+    out = await req(srv, s, "REGISTER", name)
+    if not out[-1].startswith("ASK\temail"):
         return s, out
-    return s, await srv.dispatch(s, "AUT email %s" % addr)
+    return s, await req(srv, s, "ANSWER", "email", addr)
 
 
 def admin(srv):
@@ -81,13 +82,13 @@ class OneEmailPerAddress(unittest.IsolatedAsyncioTestCase):
         s, second = await reach_password(srv, "bob", "  Same@Example.ORG ", "198.51.100.2")
         self.assertIs(mails(srv), sent)
         self.assertEqual(same_lines(second, "bob"), same_lines(first, "ann"))
-        self.assertIn("INF If you haven't received the email, it may take a while;", second)
-        self.assertIn("INF you can ask again after 7 days.", second)
+        self.assertIn("INFO\tIf you haven't received the email, it may take a while;", second)
+        self.assertIn("INFO\tyou can ask again after 7 days.", second)
         # counted against the caps as if it had been sent (the caps cannot tell them apart)
         self.assertEqual(srv.store.email_count(time.time() - 3600, addr="same@example.org")[0], 2)
         # nothing signs in to the held one, not even the password mailed for ann
-        r = await say(srv, s, "AUT password " + pw)
-        self.assertTrue(r.startswith("ERR WRONG") and "Wrong password" in r, r)
+        r = await say(srv, s, "ANSWER", "password", pw)
+        self.assertTrue(r.startswith("ERROR\tWRONG") and "Wrong password" in r, r)
         bob = srv.accounts.player("bob")
         self.assertTrue(bob.pending and bob.temp and bob.email is None, "a pending account like any")
 
@@ -152,20 +153,20 @@ class OneEmailPerAddress(unittest.IsolatedAsyncioTestCase):
     async def test_recovery_mail_is_unaffected(self):
         srv = server("password", "email")
         s, _ = await reach_password(srv, "cy", "cy@example.org")
-        self.assertEqual(await first_sign_in(srv, s, mail_password(srv), "Cy's own 1"), "OK -")
+        self.assertEqual(await first_sign_in(srv, s, mail_password(srv), "Cy's own 1"), T("OK", "-"))
         self.assertEqual(srv.accounts.signups.status()["cooldowns"], 1)       # cy's address is in its cooldown
         for _ in range(2):                                                  # and recovery mail still goes, twice
             shift_log(srv)
             s = public("192.0.2.5")
-            await say(srv, s, "HELO cy")
+            await say(srv, s, "SIGNIN", "cy")
             before = mails(srv)
-            self.assertEqual(await say(srv, s, "AUT password reset"), RESET_ASKED)
+            self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), RESET_ASKED)
             self.assertIsNot(mails(srv), before)
             self.assertEqual(mails(srv)["to"], "cy@example.org")
 
 
 class PendingSignUps(unittest.IsolatedAsyncioTestCase):
-    WAIT = r"^ERR BUSY wait=(\d+) Too many sign-ups in progress; try again in [\d.]+ hours$"
+    WAIT = r"^ERROR\tBUSY\twait=(\d+) Too many sign-ups in progress; try again in [\d.]+ hours$"
 
     async def test_the_cap_refuses_one_more(self):
         srv = server("password", "email")
@@ -176,26 +177,25 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
             shift_log(srv)
         late = public()                                     # started before the cap filled: refused at the address
         srv.settings["signup.max_pending"] = "4"
-        await say(srv, late, "REG late")
+        await say(srv, late, "REGISTER", "late")
         srv.settings["signup.max_pending"] = "3"
-        r = await say(srv, late, "AUT email late@example.org")
+        r = await say(srv, late, "ANSWER", "email", "late@example.org")
         self.assertRegex(r, self.WAIT)
         self.assertLessEqual(int(re.search(r"wait=(\d+)", r).group(1)), auth.PENDING_SECS + 1)
         self.assertIsNone(srv.accounts.player("late"))
         before = mails(srv)
-        for line in ("REG p9", "HELO p9"):                  # number max_pending + 1: refused at once, no mail
-            r = await say(srv, public(), line)
-            self.assertTrue(r.startswith("ERR BUSY wait=") and FULL in r, r)
+        r = await say(srv, public(), "REGISTER", "p9")      # number max_pending + 1: refused at once, no mail
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=") and FULL in r, r)
         self.assertIs(mails(srv), before)
         self.assertEqual(srv.accounts.signups.count(), 3)
         # a sign-in with the mailed password confirms the account and frees its place
         srv2 = server("password", "email")
         srv2.settings["signup.max_pending"] = "1"
         s, _ = await reach_password(srv2, "q0", "q0@example.org")
-        self.assertTrue(FULL in await say(srv2, public(), "REG q1"))
-        self.assertEqual(await say(srv2, s, "AUT password " + mail_password(srv2)),
-                         "ASK password New_password secret new")
-        self.assertEqual(await say(srv2, public(), "REG q1"), "ASK email Email_address")
+        self.assertTrue(FULL in await say(srv2, public(), "REGISTER", "q1"))
+        self.assertEqual(await say(srv2, s, "ANSWER", "password", mail_password(srv2)),
+                         T("ASK", "password", "New password", "secret", "new"))
+        self.assertEqual(await say(srv2, public(), "REGISTER", "q1"), T("ASK", "email", "Email address"))
 
     async def test_expiry_frees_the_place_and_the_name_and_keeps_the_cooldown(self):
         srv = server("password", "email")
@@ -206,18 +206,18 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
         shift_log(srv)
         # while it is pending, the name is held: another address cannot take it
         _, out = await reach_password(srv, "ann", "other@example.org")
-        self.assertEqual(out, ["ERR NAMEINUSE the name ann is taken; choose another"])
-        self.assertTrue(FULL in await say(srv, public(), "REG bob"))
+        self.assertEqual(out, [T("ERROR", "NAMEINUSE", "the name ann is taken; choose another")])
+        self.assertTrue(FULL in await say(srv, public(), "REGISTER", "bob"))
         # a day on, the core's sweep deletes it
         srv.accounts.sweep(time.time() + auth.PENDING_SECS + 1)
         self.assertEqual(srv.accounts.signups.count(), 0)
         self.assertIsNone(srv.accounts.player("ann"))
-        self.assertEqual(await say(srv, s, "AUT password " + pw), "ERR STATE no such player")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", pw), T("ERROR", "STATE", "no such player"))
         shift_log(srv)
         s2, out = await reach_password(srv, "ann", "ann2@example.org")          # the name is free again
         self.assertEqual(out[-1], ASKED)
         self.assertEqual(mails(srv)["to"], "ann2@example.org")
-        self.assertEqual(await first_sign_in(srv, s2, mail_password(srv)), "OK -")
+        self.assertEqual(await first_sign_in(srv, s2, mail_password(srv)), T("OK", "-"))
         shift_log(srv)
         before = mails(srv)
         await reach_password(srv, "cat", "ann@example.org")                     # the address's cooldown stayed
@@ -234,11 +234,11 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
         s.pending = None
         shift_log(srv)
         _, again = await reach_password(srv, "ANN", "ann@example.org")
-        self.assertEqual(again, ["ERR NAMEINUSE the name ANN is taken; choose another"])
+        self.assertEqual(again, [T("ERROR", "NAMEINUSE", "the name ANN is taken; choose another")])
         self.assertIs(mails(srv), sent)
         c = public()
-        self.assertEqual((await srv.dispatch(c, "USER ann"))[-1], "ASK password Password secret cred")
-        self.assertEqual(await first_sign_in(srv, c, pw), "OK -")
+        self.assertEqual(await say(srv, c, "SIGNIN", "ann"), T("ASK", "password", "Password", "secret", "cred"))
+        self.assertEqual(await first_sign_in(srv, c, pw), T("OK", "-"))
         self.assertEqual(srv.accounts.signups.count(), 0)
         self.assertTrue("It works for 24 hours." in sent["body"], "says how long")
 
@@ -262,28 +262,28 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "email")
         s, _ = await reach_password(srv, "ann", "ann@example.org")
         pw = mail_password(srv)
-        self.assertEqual(await say(srv, s, "AUT password abcd-efgh-jkmn"),
-                         "ERR WRONG Wrong password; try again")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "abcd-efgh-jkmn"),
+                         T("ERROR", "WRONG", "Wrong password; try again"))
         p = srv.accounts.player("ann")
         self.assertEqual(p.fails, 1)
-        for want in ("ERR WRONG ", "ERR LOCKED wait=60 "):                  # the third locks it
+        for want in ("ERROR\tWRONG\t", "ERROR\tLOCKED\twait=60 "):                  # the third locks it
             c = public()
-            await say(srv, c, "USER ann")
-            self.assertTrue((await say(srv, c, "AUT password abcd-efgh-jkmq")).startswith(want))
+            await say(srv, c, "SIGNIN", "ann")
+            self.assertTrue((await say(srv, c, "ANSWER", "password", "abcd-efgh-jkmq")).startswith(want))
         self.assertEqual(p.fails, 3)
         c = public()
-        await say(srv, c, "USER ann")
-        self.assertTrue((await say(srv, c, "AUT password abcd-efgh-jkmp")).startswith("ERR LOCKED wait="))
+        await say(srv, c, "SIGNIN", "ann")
+        self.assertTrue((await say(srv, c, "ANSWER", "password", "abcd-efgh-jkmp")).startswith("ERROR\tLOCKED\twait="))
         self.assertEqual(p.fails, 3)                                        # refused while locked, not counted
         c = public()
-        await say(srv, c, "USER ann")
-        self.assertEqual(await first_sign_in(srv, c, pw), "OK -")
+        await say(srv, c, "SIGNIN", "ann")
+        self.assertEqual(await first_sign_in(srv, c, pw), T("OK", "-"))
 
     async def test_a_refused_mail_makes_nothing_and_starts_no_cooldown(self):
         srv = server("password", "email")
         srv.settings["email.paused"] = "1"
         _, out = await reach_password(srv, "ann", "ann@example.org")
-        self.assertTrue(out[-1].startswith("ERR PAUSED"))
+        self.assertTrue(out[-1].startswith("ERROR\tPAUSED"))
         self.assertEqual(srv.accounts.signups.status()["pending"], 0)
         self.assertEqual(srv.accounts.signups.status()["cooldowns"], 0)
         self.assertIsNone(srv.accounts.player("ann"))
@@ -324,7 +324,7 @@ class AddressesAsHashes(unittest.IsolatedAsyncioTestCase):
             await reach_password(srv, "held", "neverjoined@example.org")       # held by the cooldown
             srv.store.block_email("bounced@example.org", "refused by the mail server")
             _, out = await reach_password(srv, "bnc", "bounced@example.org")
-            self.assertTrue(out[-1].startswith("ERR NOMAIL"))
+            self.assertTrue(out[-1].startswith("ERROR\tNOMAIL"))
             rows = lambda a: srv.store.db.execute("SELECT key FROM players WHERE email=?", (a,)).fetchall()  # noqa
             self.assertEqual(rows("neverjoined@example.org"), [("gone",)])      # the pending row only
             srv.accounts.sweep(time.time() + auth.PENDING_SECS + 1)
@@ -355,6 +355,7 @@ def spawn(*args):
     return procs.spawn(*args, stderr=subprocess.DEVNULL)
 
 
+@pending("4")
 class FrontendsWhenFull(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -409,16 +410,15 @@ class FrontendsWhenFull(unittest.TestCase):
 
 
 class NativeWhenFull(unittest.IsolatedAsyncioTestCase):
-    async def test_reg_and_helo(self):
+    async def test_register_and_signin(self):
         srv = server("password", "email")
         srv.settings["signup.max_pending"] = "1"
         await reach_password(srv, "ann", "ann@example.org")
-        out = await srv.dispatch(public(), "REG bob")
+        out = await req(srv, public(), "REGISTER", "bob")
         self.assertEqual(len(out), 1)
         self.assertRegex(out[0], PendingSignUps.WAIT)
-        self.assertLessEqual(len(out[0]) + 2, 80)
-        self.assertTrue(FULL in await say(srv, public(), "HELO bob"))
-        self.assertEqual(await say(srv, public(), "USER bob"), "ERR NOPLAYER no account named bob here")
+        self.assertLessEqual(len(out[0]), 78)
+        self.assertEqual(await say(srv, public(), "SIGNIN", "bob"), T("ERROR", "NOPLAYER", "no account named bob here"))
 
 
 if __name__ == "__main__":

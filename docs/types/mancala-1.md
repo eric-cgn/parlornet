@@ -19,6 +19,8 @@ The ruleset is the word after the type on `NEW` (`NEW mancala oware`). The plugi
 
 ## View lines
 
+The words of a line are its fields. The plugin gives each line as a list of strings, and on the wire the fields are separated by TAB, written ^I in examples. This page writes a line with spaces between its fields. An event and a move are lists of fields in the same way, and the first field of an event is its kind.
+
 | Line | Meaning |
 |---|---|
 | `RU rules seeds` | The ruleset (`kalah` or `oware`) and the seeds each pit started with. |
@@ -38,11 +40,11 @@ A pit number, `1` to `6`, counted along the mover's own row from the mover's lef
 - `SOW seat pit n c1 ... c14`: seat played its pit, sowing n seeds; the board after the sowing and any capture, in the order of `B`. A client applies it by replacing the board.
 - `CAP seat n`: that sowing captured n seeds into seat's store (already in the `SOW` board).
 - `GRAND seat`: oware: the sowing would have captured every seed on the opponent's row, so it captured nothing.
-- `AGAIN seat`: kalah: the last seed landed in seat's store; seat moves again (`TURN` follows with the same seat).
+- `AGAIN seat`: kalah: the last seed landed in seat's store; seat moves again (`NEXT` follows with the same seat).
 - `SWEEP seat n why`: at the end of the game, the n seeds left on seat's row go into seat's store. `why` is `empty` (kalah: a row is empty), `nofeed` (oware: the player to move cannot move or feed the opponent) or `cycle` (oware: an endless cycle). Sent after `SOW` and before `END`, one per seat with seeds left.
-- `TURN seat`, `END result` with `result` of the form `win seat s0-s1` or `draw s0-s1` (the final stores).
+- `NEXT seat`, `END result` with `result` of the form `win seat s0-s1` or `draw s0-s1` (the final stores). The plugin's `end` is the list of fields of `result`.
 
-A typical move: `SOW 0 3 4 4 4 0 5 5 5 1 4 4 4 4 4 4 0`, `AGAIN 0`, `TURN 0`.
+A typical move: `SOW 0 3 4 4 4 0 5 5 5 1 4 4 4 4 4 4 0`, `AGAIN 0`, `NEXT 0`.
 
 ## Size
 

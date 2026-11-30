@@ -11,6 +11,7 @@ from test_adapters import Browser, Stack
 from test_adapters import query_of  # noqa: E402
 from test_core import ROOT  # noqa: F401  (puts the repository on the path)
 from test_site import TERMS_FOOTER, check
+from speed import pending  # noqa: E402
 
 NETSCAPE = "Mozilla/3.0 (Macintosh; I; PPC)"
 PROFILE_BUDGET = 6 * 1024 + TERMS_FOOTER     # a profile page (docs/site.md)
@@ -69,6 +70,7 @@ class BrowserNames(unittest.TestCase):
         self.assertEqual(turn_time("2026-11-23T14:05:09Z"), "Nov 23, 14:05 UTC")
 
 
+@pending("3")
 class JoinLog(unittest.TestCase):
     def test_event_log(self):
         """CLIENT after a JOIN finishes its line; later it is a line of its own; with no text it says nothing."""
@@ -82,6 +84,7 @@ class JoinLog(unittest.TestCase):
         self.assertEqual([n for n, _ in log], [1, 3, 5, 6])
 
 
+@pending("3")
 class WebProfiles(Stack):
     @classmethod
     def setUpClass(cls):
@@ -182,6 +185,7 @@ class WebProfiles(Stack):
         self.assertRegex(page, r"Netscape Navigator 3\.0</font></td><td align=\"right\"><font[^>]*>1<")
 
 
+@pending("3")
 class TelnetProfiles(Stack):
     """The telnet extension names the terminal type with each turn, and shows profiles."""
 

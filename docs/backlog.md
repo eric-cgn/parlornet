@@ -6,7 +6,7 @@ These ideas are recorded for later. None is designed or approved, and each needs
 
 Telling a player who is not connected that something needs them: an invitation, their turn, a move by the opponent, a game ending, a turn clock running low.
 
-ParlorNet Play sends push notifications for a player's turn, a game's end and someone sitting down at a waiting table (docs/play-notifications.md), from the core's notices (`NFY`). Other channels and events are still open.
+ParlorNet Play sends push notifications for a player's turn, a game's end and someone sitting down at a waiting table (docs/play-notifications.md), from the core's notices (`NOTICES`). Other channels and events are still open.
 
 Questions to settle before building:
 

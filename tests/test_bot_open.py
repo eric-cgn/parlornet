@@ -14,13 +14,13 @@ import tempfile
 import time
 import unittest
 
-from test_bot import Native
+from test_bot import Native, frontend, say
 from test_core import ROOT, free_port, make_keys
 
 sys.path.insert(0, ROOT)
 from adapters.common import parse_tables  # noqa: E402
 from bot import play, service  # noqa: E402
-from parlord import bots, frontends  # noqa: E402
+from parlord import bots, frontends, wire  # noqa: E402
 from parlord import core  # noqa: E402
 from parlord.core import Server  # noqa: E402
 from parlord.commands import Console  # noqa: E402
@@ -42,6 +42,11 @@ async def until(pred, what, timeout=15, step=0.05):
         if time.time() > end:
             raise AssertionError("timed out waiting for %s" % what)
         await asyncio.sleep(step)
+
+
+def chat_of(table):
+    """The texts said at a table, in order (its CHAT events)."""
+    return [e.split("\t", 2)[2] for _, e in table.events if e.startswith("CHAT\t")]
 
 
 class Parlor:
@@ -110,8 +115,8 @@ class Parlor:
         return s if sorted(s) == sorted(TWO) and all(len(v) == 1 for v in s.values()) else None
 
     def all_seated(self):
-        """Every table of standing() has someone at seat 0. The bot makes a table (NEW), marks it (TDS) and then
-        sits down (JON), so for a few requests a table stands marked and empty. A test that looks at who sits,
+        """Every table of standing() has someone at seat 0. The bot makes a table (NEW), marks it (TABLEDATA SET) and
+        then sits down (JOIN), so for a few requests a table stands marked and empty. A test that looks at who sits,
         or joins a table and expects the second seat, waits for this first."""
         return all(self.table(i).seats[0] for v in self.standing().values() for i in v)
 
@@ -136,8 +141,9 @@ class BotRun:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-@slow
-class OpenTables(unittest.TestCase):
+class OpenBase(unittest.TestCase):
+    """A core and the bot in one event loop, for the tests of the open tables."""
+
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="pnopen")
         self.rate = core.Limits.rate_per_sec, core.Limits.rate_burst
@@ -158,7 +164,7 @@ class OpenTables(unittest.TestCase):
                     await r.stop()
                 await parlor.stop()
                 rest = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-                for t in rest:                  # the core's connections still waiting (WAT)
+                for t in rest:                  # the core's connections still waiting (EVENTS)
                     t.cancel()
                 await asyncio.gather(*rest, return_exceptions=True)
                 for srv in parlor.closed:
@@ -172,6 +178,9 @@ class OpenTables(unittest.TestCase):
                     "an open table of every two-player game, with the bot sitting at each")
         return r
 
+
+@slow
+class OpenTables(OpenBase):
     def test_one_open_table_of_every_two_player_game(self):
         async def body(parlor, runs):
             await self.started(parlor, runs)
@@ -189,7 +198,7 @@ class OpenTables(unittest.TestCase):
             self.assertEqual(parlor.standing(), before)
             c = await Native.connect(parlor.pub, "ann")
             try:
-                data, _ = await c.req("LST open")
+                data, _ = await c.req("LIST", "open")
                 shown = [t for t in parse_tables(data) if bot_waits(t)]
                 self.assertEqual(sorted(t["key"] for t in shown), sorted(TWO))
                 self.assertTrue(all(t["names"] == ["bot"] and t["bots"] == {0} for t in shown))
@@ -205,7 +214,7 @@ class OpenTables(unittest.TestCase):
             old = parlor.standing()["reversi/1"][0]
             c = await Native.connect(parlor.pub, "ann")
             try:
-                self.assertEqual((await c.req("JON %s" % old))[1], "OK 1")       # one step: the game starts
+                self.assertEqual((await c.req("JOIN", old))[1], "OK\t1")        # one step: the game starts
                 self.assertEqual(parlor.table(old).status, "playing")
                 fresh = await until(lambda: [x for x in parlor.standing().get("reversi/1", []) if x != old],
                                     "the next reversi table", 15)
@@ -214,12 +223,10 @@ class OpenTables(unittest.TestCase):
                 why = await play.run(play.NetTable(c, old, 1, 0, random.Random(3), wait_secs=5), (0, 0), "random",
                                      log=self.fail)
                 self.assertEqual(why, "over")
-                said = [e.split(" ", 2)[2] for _, e in parlor.table(old).events if e.startswith("CHT ")]
-                self.assertEqual(said[0], service.GREETING)
+                self.assertEqual(chat_of(parlor.table(old))[0], service.GREETING)
             finally:
                 c.close()
-            await until(lambda: service.FAREWELL in [e.split(" ", 2)[2] for _, e in parlor.table(old).events
-                                                     if e.startswith("CHT ")], "the bot's last words")
+            await until(lambda: service.FAREWELL in chat_of(parlor.table(old)), "the bot's last words")
             self.assertTrue(parlor.one_each())
             self.assertEqual(parlor.doubles, [])
         self.go(body)
@@ -230,14 +237,14 @@ class OpenTables(unittest.TestCase):
             tid = parlor.standing()["checkers/1"][0]
             a, b = await Native.connect(parlor.pub, "amy"), await Native.connect(parlor.pub, "bob")
             try:
-                got = await asyncio.gather(a.req("JON %s" % tid), b.req("JON %s" % tid))
+                got = await asyncio.gather(a.req("JOIN", tid), b.req("JOIN", tid))
                 finals = sorted(f for _, f in got)
-                self.assertEqual(finals[0], "ERR CLOSED table is not open")          # exactly one sat down
-                self.assertEqual(finals[1], "OK 1")
-                loser = a if got[0][1].startswith("ERR") else b
+                self.assertEqual(finals[0], "ERROR\tCLOSED\ttable is not open")        # exactly one sat down
+                self.assertEqual(finals[1], "OK\t1")
+                loser = a if got[0][1].startswith("ERROR") else b
                 fresh = await until(lambda: [x for x in parlor.standing().get("checkers/1", []) if x != tid],
                                     "the next checkers table", 15)
-                self.assertEqual((await loser.req("JON %s" % fresh[0]))[1], "OK 1")
+                self.assertEqual((await loser.req("JOIN", fresh[0]))[1], "OK\t1")
                 await until(lambda: len([x for x in parlor.standing().get("checkers/1", [])
                                          if x not in (tid, fresh[0])]) == 1, "a third checkers table", 15)
             finally:
@@ -295,9 +302,8 @@ class OpenTables(unittest.TestCase):
             tid = before["fiveinarow/1"][0]
             c = await Native.connect(parlor.pub, "ann")
             try:
-                self.assertEqual((await c.req("JON %s" % tid))[1], "OK 1")
-                await until(lambda: any(e.endswith(service.GREETING) for _, e in parlor.table(tid).events),
-                            "the bot's greeting", 15)
+                self.assertEqual((await c.req("JOIN", tid))[1], "OK\t1")
+                await until(lambda: service.GREETING in chat_of(parlor.table(tid)), "the bot's greeting", 15)
                 await until(parlor.one_each, "the next five in a row table", 15)
             finally:
                 c.close()
@@ -318,9 +324,8 @@ class OpenTables(unittest.TestCase):
             tid = before["reversi/1"][0]
             c = await Native.connect(parlor.pub, "ann")
             try:
-                self.assertEqual((await c.req("JON %s" % tid))[1], "OK 1")
-                await until(lambda: any(e.endswith(service.GREETING) for _, e in parlor.table(tid).events),
-                            "the bot's greeting", 15)
+                self.assertEqual((await c.req("JOIN", tid))[1], "OK\t1")
+                await until(lambda: service.GREETING in chat_of(parlor.table(tid)), "the bot's greeting", 15)
                 await until(parlor.one_each, "the next reversi table", 15)
             finally:
                 c.close()
@@ -331,16 +336,15 @@ class OpenTables(unittest.TestCase):
         """Tables from a bot that stopped halfway: a marked table nobody sits at yet, and two of one game."""
         async def body(parlor, runs):
             srv = parlor.srv
-            from test_auth import frontend, say
             conn = frontend("bot")
-            await say(srv, conn, "HELO bot")
-            empty = (await say(srv, conn, "NEW reversi standard")).split()[1]
-            await say(srv, conn, "TDS %s bot open" % empty)
+            await say(srv, conn, "SIGNIN", "bot")
+            empty = (await say(srv, conn, "NEW", "reversi", "standard")).split()[1]
+            await say(srv, conn, "TABLEDATA", "SET", empty, "bot", "open")
             pair = []
             for _ in range(2):
-                tid = (await say(srv, conn, "NEW checkers american")).split()[1]
-                await say(srv, conn, "TDS %s bot open" % tid)
-                await say(srv, conn, "JON %s" % tid)
+                tid = (await say(srv, conn, "NEW", "checkers", "american")).split()[1]
+                await say(srv, conn, "TABLEDATA", "SET", tid, "bot", "open")
+                await say(srv, conn, "JOIN", tid)
                 pair.append(tid)
             parlor.doubles = []
             await self.started(parlor, runs)
@@ -369,7 +373,7 @@ class OpenTables(unittest.TestCase):
             tid = parlor.standing()["reversi/1"][0]
             c = await Native.connect(parlor.pub, "ann")
             try:
-                self.assertEqual((await c.req("JON %s" % tid))[1], "OK 1")    # bot now plays its one game
+                self.assertEqual((await c.req("JOIN", tid))[1], "OK\t1")     # bot now plays its one game
                 fresh = await until(lambda: [x for x in parlor.standing().get("reversi/1", []) if x != tid],
                                     "the next reversi table", 15)
                 await until(lambda: parlor.table(fresh[0]).seats[0], "bot1 to sit at the next reversi table", 15)
@@ -389,21 +393,27 @@ class OpenTables(unittest.TestCase):
             before = parlor.standing()
             c = await Native.connect(parlor.pub, "ann")
             try:
-                for opts in ("", " turn=5m vis=private"):           # the defaults too, and settings of the player's
-                    tid = (await c.req("NEW reversi standard%s" % opts))[1].split()[1]
-                    self.assertEqual((await c.req("JON %s" % tid))[1], "OK 0")
-                    self.assertEqual((await c.req("INV %s bot" % tid))[1], "OK")
+                for opts in ((), ("turn=5m", "vis=private")):       # the defaults too, and settings of the player's
+                    tid = (await c.req("NEW", "reversi", "standard", *opts))[1].split("\t")[1]
+                    self.assertEqual((await c.req("JOIN", tid))[1], "OK\t0")
+                    self.assertEqual((await c.req("INVITE", tid, "bot"))[1], "OK")
                     await until(lambda: parlor.table(tid).status == "playing", "the bot to sit down", 15)
                     self.assertEqual(parlor.table(tid).seats, ["ann", "bot"])
                     self.assertNotIn(service.OPEN_KEY, parlor.table(tid).data)
                     await asyncio.sleep(1)                          # several looks: nothing else changes
                     self.assertEqual(parlor.standing(), before)
-                    self.assertEqual((await c.req("RES %s" % tid))[1], "OK")
+                    self.assertEqual((await c.req("RESIGN", tid))[1], "OK")
             finally:
                 c.close()
             self.assertEqual(parlor.doubles, [])
         self.go(body)
 
+
+# This one needs the shared console of parlord/commands.py, which still speaks the old protocol (the telnet and
+# web stage).
+
+@slow
+class OpenTablesWithTheConsole(OpenBase):
     def test_invite_bot_still_makes_a_table(self):
         """The shared /invite bot makes the player's own table, and /join bot names the games to pick from."""
         async def body(parlor, runs):
@@ -433,13 +443,14 @@ class OpenTables(unittest.TestCase):
 
 
 class Listing(unittest.TestCase):
-    """How the lobbies tell the bot's open tables from the others, from LST alone."""
+    """How the lobbies tell the bot's open tables from the others, from LIST alone."""
 
-    LINES = ["TAB 7 reversi/1 standard 1/2 open bot,- turn=86400 bot=0",
-             "TAB 8 reversi/1 standard 1/2 open ann,- turn=3600",
-             "TAB 9 checkers/1 american 2/2 playing bob,bot turn=86400 bot=1",
-             "TAB 10 reversi/1 standard 1/2 open bot,- turn=86400 vis=private bot=0",
-             "TAB 11 rummytile/1 standard 2/4 open amy,bot,-,- turn=86400 bot=1", "OK"]
+    LINES = [wire.join(*row) for row in (
+        ("TABLE", "7", "reversi/1", "standard", "1/2", "open", "bot,-", "turn=86400", "bot=0"),
+        ("TABLE", "8", "reversi/1", "standard", "1/2", "open", "ann,-", "turn=3600"),
+        ("TABLE", "9", "checkers/1", "american", "2/2", "playing", "bob,bot", "turn=86400", "bot=1"),
+        ("TABLE", "10", "reversi/1", "standard", "1/2", "open", "bot,-", "turn=86400", "vis=private", "bot=0"),
+        ("TABLE", "11", "rummytile/1", "standard", "2/4", "open", "amy,bot,-,-", "turn=86400", "bot=1"), ("OK",))]
 
     def test_the_bots_open_tables(self):
         from adapters import botflag

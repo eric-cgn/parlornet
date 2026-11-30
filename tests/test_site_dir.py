@@ -25,6 +25,7 @@ sys.path.insert(0, ROOT)
 from adapters import sitefiles, telnet as T, web as W  # noqa: E402
 from adapters.common import Where  # noqa: E402
 from parlord import PROJECT_URL, agreement, sitetext  # noqa: E402
+from speed import pending  # noqa: E402
 
 
 def read(*parts):
@@ -294,6 +295,7 @@ SITE_TERMS = ("<title>Terms and privacy</title>\n<p>{name} keeps sign-up emails 
 SITE_PAGE = "<title>Dial-in access</title>\n<p>{name} answers modem calls. Telnet port {port:TELNET}.</p>\n"
 
 
+@pending("3")
 class Live(Stack):
     """A server with a site directory: its message of the day, the welcome page's fragment and an extra page."""
 

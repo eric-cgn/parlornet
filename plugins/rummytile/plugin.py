@@ -219,17 +219,17 @@ def begin_turn(st, seat, events):
     st["start"] = {"table": [list(s) for s in st["table"]], "rack": list(st["racks"][seat]),
                    "k0": len(st["table"])}
     st["steps"] = []
-    events.append("TURN %d" % seat)
+    events.append(["NEXT", str(seat)])
 
 
 def deltas(old, new, removed):
     """Events that turn the old table into the new one: DEL k (old numbers, highest
     first), then SET k kind tiles for every set changed or added (new numbers)."""
-    out = ["DEL %d" % (i + 1) for i in sorted(removed, reverse=True)]
+    out = [["DEL", str(i + 1)] for i in sorted(removed, reverse=True)]
     kept = [i for i in range(len(old)) if i not in removed]
     for j, s in enumerate(new):
         if j >= len(kept) or old[kept[j]] != s:
-            out.append("SET %d %s %s" % (j + 1, kind(s), " ".join(s)))
+            out.append(["SET", str(j + 1), kind(s)] + list(s))
     return out
 
 
@@ -286,7 +286,7 @@ class Work:
                 self.table[k - 1] = tidy(s + tiles)
             for x in tiles:
                 self.rack.remove(x)
-            self.events.append("PUT %d %s %s" % (seat, "".join(tiles), m.group(2).lower()))
+            self.events.append(["PUT", str(seat), "".join(tiles), m.group(2).lower()])
             return self.finish(old)
         m = MOVE_RE.match(t)
         if m:
@@ -307,10 +307,10 @@ class Work:
                 if played_from(self.st, self.rack)[tile] <= 0:
                     raise Illegal("only tiles played from your rack this turn can go back to it")
                 self.rack.append(tile)
-                self.events.append("BACK %d %d %s" % (seat, k, tile))
+                self.events.append(["BACK", str(seat), str(k), tile])
             elif dest == "N":
                 self.new_set([tile])
-                self.events.append("MOVE %d %d %s n" % (seat, k, tile))
+                self.events.append(["MOVE", str(seat), str(k), tile, "n"])
             else:
                 d = int(dest)
                 if d == k:
@@ -318,7 +318,7 @@ class Work:
                 ds = self.set_at(d)
                 self.room(ds, 1)
                 self.table[d - 1] = tidy(ds + [tile])
-                self.events.append("MOVE %d %d %s %d" % (seat, k, tile, d))
+                self.events.append(["MOVE", str(seat), str(k), tile, str(d)])
             self.table[k - 1] = tidy(rest)
             return self.finish(old)
         m = MERGE_RE.match(t)
@@ -330,7 +330,7 @@ class Work:
             self.room(sb, len(sa))
             self.table[b - 1] = tidy(sb + sa)
             self.table[a - 1] = []
-            self.events.append("MERGE %d %d %d" % (seat, a, b))
+            self.events.append(["MERGE", str(seat), str(a), str(b)])
             return self.finish(old)
         m = SPLIT_RE.match(t)
         if m:
@@ -341,7 +341,7 @@ class Work:
                               else "set %d has one tile" % k)
             self.new_set(s[pos - 1:])
             self.table[k - 1] = tidy(s[:pos - 1])
-            self.events.append("SPLIT %d %d %d" % (seat, k, pos))
+            self.events.append(["SPLIT", str(seat), str(k), str(pos)])
             return self.finish(old)
         if t == "RESET":
             start = self.st["start"]
@@ -349,7 +349,7 @@ class Work:
                 raise Illegal("nothing to start over")
             self.table = [list(s) for s in start["table"]]
             self.rack = list(start["rack"])
-            self.events.append("RESET %d" % seat)
+            self.events.append(["RESET", str(seat)])
             return None
         raise Illegal("not a step: try R7-3, R7B7K7-n, 3.2-5, 3-5, 3/4 or reset")
 
@@ -370,10 +370,10 @@ def finish_game(st, events, out_seat):
     st["over"], st["scores"] = True, scores
     st["steps"] = []
     if out_seat is not None:
-        events.append("OUT %d" % out_seat)
+        events.append(["OUT", str(out_seat)])
     txt = " ".join(str(x) for x in scores)
     st["result"] = ("win %d %s" % (winners[0], txt)) if len(winners) == 1 else "draw %s" % txt
-    return st["result"]
+    return st["result"].split()
 
 
 def end_turn(st, seat, check):
@@ -393,8 +393,8 @@ def end_turn(st, seat, check):
     if code == "ok":
         if pts is not None:
             st["melded"][seat] = True
-            events.append("MELD %d %d" % (seat, pts))
-        events.append("DONE %d %d" % (seat, n))
+            events.append(["MELD", str(seat), str(pts)])
+        events.append(["DONE", str(seat), str(n)])
         st["passes"] = 0
         if not st["racks"][seat]:
             out["end"] = finish_game(st, events, seat)
@@ -403,14 +403,14 @@ def end_turn(st, seat, check):
         if code != "none" or st["steps"]:
             st["table"] = [list(s) for s in st["start"]["table"]]
             st["racks"][seat] = list(st["start"]["rack"])
-            events.append("UNDONE %d %s" % (seat, code))
+            events.append(["UNDONE", str(seat), code])
         if st["pool"]:
             st["racks"][seat].append(st["pool"].pop())
             st["racks"][seat] = sort_rack(st["racks"][seat])
-            events.append("DRAW %d %d" % (seat, len(st["pool"])))
+            events.append(["DRAW", str(seat), str(len(st["pool"]))])
             st["passes"] = 0
         else:
-            events.append("PASS %d" % seat)
+            events.append(["PASS", str(seat)])
             st["passes"] += 1
             if st["passes"] >= len(live_seats(st)):
                 out["end"] = finish_game(st, events, None)
@@ -447,9 +447,9 @@ def op_drop(req):
     if seat == st["turn"] and st["steps"]:
         st["table"] = [list(s) for s in st["start"]["table"]]
         st["racks"][seat] = list(st["start"]["rack"])
-        events.append("UNDONE %d none" % seat)
+        events.append(["UNDONE", str(seat), "none"])
     st["gone"][seat] = True
-    events.append("GONE %d %s" % (seat, why if why in ("resign", "timeout") else "resign"))
+    events.append(["GONE", str(seat), why if why in ("resign", "timeout") else "resign"])
     live = live_seats(st)
     if len(live) == 1:
         out["end"] = finish_game(st, events, None)
@@ -477,7 +477,7 @@ def op_new(req):
     st = {"n": n, "pool": tiles[n * HAND:], "racks": racks, "table": [], "melded": [False] * n,
           "turn": 0, "over": False, "result": None, "scores": None, "passes": 0, "start": None, "steps": [],
           "gone": [False] * n}
-    events = ["DEAL %d %d" % (HAND, len(st["pool"]))]
+    events = [["DEAL", str(HAND), str(len(st["pool"]))]]
     begin_turn(st, 0, events)
     return {"state": st, "events": events}
 
@@ -508,23 +508,23 @@ def op_view(req):
     st, seat = req["state"], req.get("seat", -1)
     n = st["n"]
     start = st["start"]["table"] if st["start"] and not st["over"] else st["table"]
-    wire = ["P %d" % len(st["pool"]),
-            "C " + " ".join(str(len(r)) for r in st["racks"]),
-            "I " + " ".join("1" if m else "0" for m in st["melded"]),
-            "G " + " ".join("1" if g else "0" for g in (st.get("gone") or [False] * n)),
-            "W %s" % ("-" if st["over"] else st["turn"])]
+    wire = [["P", str(len(st["pool"]))],
+            ["C"] + [str(len(r)) for r in st["racks"]],
+            ["I"] + ["1" if m else "0" for m in st["melded"]],
+            ["G"] + ["1" if g else "0" for g in (st.get("gone") or [False] * n)],
+            ["W", "-" if st["over"] else str(st["turn"])]]
     for i, s in enumerate(st["table"]):
-        wire.append("ST %d %s%s %s" % (i + 1, kind(s), "" if s in start else "*", " ".join(s)))
+        wire.append(["ST", str(i + 1), kind(s) + ("" if s in start else "*")] + list(s))
     if 0 <= seat < n:
         rack = st["racks"][seat]
         for i in range(0, len(rack), RACK_LINE):
-            wire.append("H " + " ".join(rack[i:i + RACK_LINE]))
+            wire.append(["H"] + rack[i:i + RACK_LINE])
     if not st["over"]:
         code, played, pts, _ = evaluate(st)
-        wire.append("TP %d %s %s" % (played, "-" if pts is None else pts, code))
+        wire.append(["TP", str(played), "-" if pts is None else str(pts), code])
     else:
-        wire += ["T %d %d" % (i, x) for i, x in enumerate(st["scores"])]
-    return {"wire": wire, "geometry": ["TIL %s 13 2 2" % COLOURS], "status": status_text(st, seat),
+        wire += [["T", str(i), str(x)] for i, x in enumerate(st["scores"])]
+    return {"wire": wire, "geometry": [["TIL", COLOURS, "13", "2", "2"]], "status": status_text(st, seat),
             "data": {"pool": len(st["pool"]), "racks": [len(r) for r in st["racks"]], "melded": st["melded"],
                      "turn": st["turn"], "table": st["table"], "over": st["over"], "scores": st["scores"],
                      "rack": st["racks"][seat] if 0 <= seat < n else None}}
@@ -553,7 +553,7 @@ def op_apply(req):
             return {"info": "undo"}
         last = st["steps"].pop()
         st["table"], st["racks"][seat] = last["table"], last["rack"]
-        return {"state": st, "events": ["UNDO %d" % seat], "staged": "more"}
+        return {"state": st, "events": [["UNDO", str(seat)]], "staged": "more"}
     if any(m.startswith("!") for m in move):
         return {"error": "UND and END go alone"}
     if len(st["steps"]) >= MAX_STEPS:
@@ -585,8 +585,7 @@ def op_say(req):
     """A turn in a few words, from its events: "played 5 tiles", "made the first meld, 30 points", "drew a
     tile", "passed"."""
     seat, out = str(req.get("seat")), ""
-    for e in req.get("events") or []:
-        p = e.split()
+    for p in req.get("events") or []:
         if len(p) < 2 or p[1] != seat:
             continue
         if p[0] == "MELD" and len(p) >= 3:

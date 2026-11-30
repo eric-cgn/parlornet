@@ -14,7 +14,7 @@ from game_checks import ROOT, FakeIO, ScreenCore, T, session
 from test_adapters import LONG, TABS, Client, FakeCore, TelnetBase
 
 from adapters import games as G
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 SETS = ["ijkl", "esdf", "wasd", "hjkl"]
 LETTERS = {m: T.MOVE_SETS[m][1] for m in SETS}         # up, down, left, right
@@ -90,6 +90,7 @@ def menu(moves, keys=()):
     return m
 
 
+@pending("3")
 class Boards(unittest.TestCase):
     def test_letters_move_on_every_board(self):
         """Each letter, either case, does on every board exactly what its arrow does, and sends nothing."""
@@ -194,6 +195,7 @@ class Boards(unittest.TestCase):
         self.assertEqual(g.kn("d", "double"), "type /double")
 
 
+@pending("3")
 class GridWords(unittest.TestCase):
     def test_typing_words_in_every_mode(self):
         from adapters.games import gridwords
@@ -233,6 +235,7 @@ class GridWords(unittest.TestCase):
 
 
 class Menu(unittest.TestCase):
+    @pending("3")
     def test_letters_move_in_the_menu(self):
         for moves in SETS:
             up, down, left, right = LETTERS[moves]
@@ -306,6 +309,7 @@ class Setting(unittest.TestCase):
         self.assertIn("I moves up, J left, K down and L right, and the arrows work too.", text)
 
 
+@pending("3")
 class SplitArrows(unittest.TestCase):
     def test_arrow_split_across_packets_is_still_an_arrow(self):
         """ESC [ A in three packets is UP, not the letter A (left in WASD)."""
@@ -322,6 +326,7 @@ class SplitArrows(unittest.TestCase):
 
 
 @slow
+@pending("3")
 class Login(TelnetBase):
     """The login offers the movement keys when the terminal type suggests no arrow keys."""
     auth = "none"

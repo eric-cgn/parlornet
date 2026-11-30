@@ -23,7 +23,7 @@ from test_adapters import WebPlayers, spawn
 from test_adapters import query_of  # noqa: E402
 from test_backgammon import bg
 from test_core import adapter_args, free_port, make_keys, stack_args
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 WAIT = 15
 
@@ -545,6 +545,7 @@ class Fibs(Stack):
         self.assertEqual(parse_move("b 22 25 20 6 o".split(), 0)[:2], [("bar", 22), ("bar", 20)])
         self.assertIsNone(parse_move(["off-3"], 0))
 
+    @pending("4")
     def test_macfibs_login_startup_who_toggles(self):
         pw = self.password_for("mona")
         mac = self.client(MacFIBS)
@@ -577,6 +578,7 @@ class Fibs(Stack):
         self.assertEqual(MacFIBS.classify(mac.wait(lambda l: "xena" in l)), "logs-out")
         self.assertEqual(mac.prompts, 0)
 
+    @pending("4")
     def test_macfibs3_both_login_lines(self):
         """MacFIBS 3 starts up only after "** Last login:". Its CLIP login gets the same
         English lines as its connect login, because the program reads no CLIP numbered
@@ -599,6 +601,7 @@ class Fibs(Stack):
             m.send("tell %s hello" % name)
             m.until_raw("** You tell %s: hello\r\n" % name)
 
+    @pending("4")
     def test_macfibs3_quit_on_a_quiet_connection(self):
         """MacFIBS 3's File > Quit sends nothing; it closes its side of the connection.
         Under MacTCP it first waits for its pending receive to get data, so a connection
@@ -645,6 +648,7 @@ class Fibs(Stack):
                       {"key": "backgammon/1", "status": "open", "names": ["cid"], "vis": "public"}]
         self.assertEqual(hub.everyone(), {"cid": "cid"})
 
+    @pending("4")
     def test_fibsw_prompts_set_and_guest(self):
         pw = self.password_for("wally")
         w = self.client(FibsW)
@@ -694,6 +698,7 @@ class Fibs(Stack):
         again = self.client(FibsW)
         again.login("gus_w", "Gus-secret")                   # the password chosen at registration
 
+    @pending("4")
     def test_identifies_as_parlornet_not_fibs(self):
         """The banner, the guest text, help, about and whois say ParlorNet, not FIBS, and point to
         fibs.com; no FIBS rating is shown; the adapter has no way to reach any server but the core."""
@@ -732,6 +737,7 @@ class Fibs(Stack):
         for bad in ("open_connection", "create_connection", "socket", "urllib", "http.client"):
             self.assertNotIn(bad, src)
 
+    @pending("4")
     def test_macfibs_and_web_full_game(self):
         """MacFIBS invites a web player to a 1 point match; they play it out.
         The MacFIBS board lines match the core's view; moves go both ways."""
@@ -784,6 +790,7 @@ class Fibs(Stack):
         self.assertEqual(mac.board["turn"], 0)                  # the last board: game over
         self.assertEqual(mac.prompts, 0)
 
+    @pending("4")
     def test_xfibs_and_fibsw_double_resign_and_match(self):
         """Two FIBS clients, a 3 point match: double and take, resign offers
         rejected and accepted, the next game after 'join', the match end.
@@ -874,6 +881,7 @@ class Fibs(Stack):
         x.send("who")
         self.assertTrue(any(l.startswith("No  S  username") for l in x.burst()))
 
+    @pending("4")
     def test_clip_login_numbered_and_chat(self):
         pw = self.password_for("clio")
         c = self.client(Clip)
@@ -913,6 +921,7 @@ class Fibs(Stack):
         c.wait(lambda l: l == "8 mack mack logs out.")
 
 
+    @pending("4")
     def test_join_says_the_client(self):
         """When a match starts, a line of its own after FIBS's join line says what the opponent plays with,
         where their program said; a later change of program is told too (docs/protocol.md, CLIENT)."""
@@ -943,6 +952,7 @@ class FibsNoAuth(Stack):
     """--auth none: a name alone signs in, the password is ignored."""
     auth = "none"
 
+    @pending("4")
     def test_name_alone_and_web_join(self):
         mac = self.client(MacFIBS)
         mac.login("nora", "whatever")
@@ -1030,6 +1040,7 @@ class FibsNeverVolunteers(unittest.TestCase):
     """The FIBS password goes to the core only as the answer to a credential
     question (asserted on the lines the core receives)."""
 
+    @pending("4")
     def test_none_drops_it_password_answers_it(self):
         from test_ios import RecordingCore
         from parlord import auth

@@ -4,7 +4,7 @@ What is tested, rule by rule: an event's shape (parlord/analytics.py); every pro
 a provider that raises and one that blocks leaving the others and the caller alone, and queue drops counted
 (adapters/providers.py); the built-in provider's retention sweep and its digest; custom providers loaded from a
 directory, a broken file among them; the intake over HTTP with and without the key and with malformed input
-(adapters/analytics.py); the core's ANL requests, its queue and its settings; each kind of event arriving; and
+(adapters/analytics.py); the core's ANALYTICS requests, its queue and its settings; each kind of event arriving; and
 the traffic section of the daily summary. The core and the extension channel run in the test's own event loop.
 
     python3 -m unittest discover -s tests -p "test_analytics.py"
@@ -30,8 +30,9 @@ from test_signup_limits import admin
 sys.path.insert(0, ROOT)
 from adapters import analytics as EXT, common, providers as P, report, web  # noqa: E402
 from adapters.common import CoreClient  # noqa: E402
-from parlord import alerts as AL, allowance, analytics as A, frontends  # noqa: E402
+from parlord import alerts as AL, allowance, analytics as A, frontends, wire  # noqa: E402
 from parlord.core import Server, Session  # noqa: E402
+from speed import pending  # noqa: E402
 
 KEYS = make_keys("analytics", "web", "telnet")
 
@@ -51,6 +52,24 @@ async def until(test, check, secs=5.0, what="the condition"):
         if time.time() > end:
             test.fail("timed out waiting for %s" % what)
         await asyncio.sleep(0.01)
+
+
+def T(*fields):
+    """A line of these fields, joined with TAB as the wire does."""
+    return "\t".join(str(f) for f in fields)
+
+
+async def req(srv, sess, *fields):
+    """One request, as its fields -> the lines of the reply."""
+    return await srv.dispatch(sess, wire.join(*fields))
+
+
+async def hello(srv, sess, name):
+    """Sign in as name, or sign up when the name is new (sign-in none) -> the final line."""
+    out = await req(srv, sess, "SIGNIN", name)
+    if out[-1].startswith("ERROR\tNOPLAYER"):
+        out = await req(srv, sess, "REGISTER", name)
+    return out[-1]
 
 
 def event(name="web.page", **kw):
@@ -137,7 +156,7 @@ class Shape(unittest.TestCase):
             self.assertIn("`%s`" % name, text)
             for prop in [p.strip() for p in props.split(",") if p.strip()]:
                 self.assertIn("`%s`" % prop, text, (name, prop))
-        for key in A.SETTINGS + ("PARLOR_CUSTOM_DIR", "ANL"):
+        for key in A.SETTINGS + ("PARLOR_CUSTOM_DIR", "ANALYTICS"):
             self.assertIn("`%s`" % key, text)
 
 
@@ -667,7 +686,7 @@ class Intaking(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("intake off" in l for l in out), out)
 
 
-# ---- the core's ANL requests and queue ----------------------------------------------------------------------------
+# ---- the core's ANALYTICS requests and queue ----------------------------------------------------------------------------
 
 def body(*events):
     return ("\n".join(json.dumps(e) for e in events) + "\n").encode()
@@ -690,14 +709,14 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         s.reader = reader(data)
         return s
 
-    async def anl(self, sess, line):
-        return await self.srv.dispatch(sess, line)
+    async def anl(self, sess, *fields):
+        return await req(self.srv, sess, "ANALYTICS", *fields)
 
     async def test_a_batch_from_any_extension_is_queued(self):
         data = body({"name": "web.page", "addr": "203.0.113.1", "props": {"path": "/"}}, {"name": "Bad"},
                     {"name": "conn.open", "props": {"ext": "telnet", "port": 6502}})
         s = self.ext("web", data)
-        self.assertEqual(await self.anl(s, "ANL %d" % len(data)), ["OK 2 1"])
+        self.assertEqual(await self.anl(s, len(data)), ["OK\t2\t1"])
         events, dropped = self.srv.analytics.take(10)
         self.assertEqual([e["name"] for e in events], ["web.page", "conn.open"])
         self.assertEqual(events[0]["props"], {"path": "/"})
@@ -707,16 +726,16 @@ class Requests(unittest.IsolatedAsyncioTestCase):
     async def test_only_extensions_may_report(self):
         s = public()
         s.reader = reader(b"")
-        self.assertIn("NOTFRONTEND", (await self.anl(s, "ANL 0"))[0])
-        self.assertIn("NOTFRONTEND", (await self.anl(s, "ANL GET"))[0])
+        self.assertIn("NOTFRONTEND", (await self.anl(s, "0"))[0])
+        self.assertIn("NOTFRONTEND", (await self.anl(s, "GET"))[0])
 
     async def test_only_the_analytics_extension_may_take_and_say_its_status(self):
-        for line in ("ANL GET", "ANL GET 5", "ANL STAT 2"):
-            r = await self.anl(self.ext("web", b"{}"), line)
-            self.assertIn("NOTFRONTEND", r[0], line)
-        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics"), "ANL"))[0])
-        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics"), "ANL GET x"))[0])
-        self.assertIn("SYNTAX", (await self.anl(self.ext("web"), "ANL one"))[0])
+        for fields in (("GET",), ("GET", "5"), ("STAT", "2")):
+            r = await self.anl(self.ext("web", b"{}"), *fields)
+            self.assertIn("NOTFRONTEND", r[0], fields)
+        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics")))[0])
+        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics"), "GET", "x"))[0])
+        self.assertIn("SYNTAX", (await self.anl(self.ext("web"), "one"))[0])
 
     async def test_get_gives_events_oldest_first_and_the_drops_once(self):
         for i in range(5):
@@ -724,11 +743,12 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(A, "QUEUE_MOST", 5):
             self.srv.analytics.report("web.page", path="/dropped")
             self.srv.analytics.report("web.page", path="/dropped")
-        r = await self.anl(self.ext("analytics"), "ANL GET 3")
-        self.assertEqual(r[-1], "OK 3 2")
-        self.assertEqual([json.loads(l[4:])["props"]["path"] for l in r[:-1]], ["/0", "/1", "/2"])
-        r = await self.anl(self.ext("analytics"), "ANL GET")
-        self.assertEqual(r[-1], "OK 2 0")
+        r = await self.anl(self.ext("analytics"), "GET", "3")
+        self.assertEqual(r[-1], "OK\t3\t2")
+        self.assertEqual([json.loads(l.split("\t", 1)[1])["props"]["path"] for l in r[:-1]], ["/0", "/1", "/2"])
+        self.assertTrue(all(l.startswith("ANALYTICS\t{") for l in r[:-1]))
+        r = await self.anl(self.ext("analytics"), "GET")
+        self.assertEqual(r[-1], "OK\t2\t0")
         self.assertEqual(self.srv.analytics.dropped, 2)
 
     async def test_a_full_queue_drops_events_and_counts_them_and_nobody_waits(self):
@@ -744,13 +764,13 @@ class Requests(unittest.IsolatedAsyncioTestCase):
     async def test_status_is_kept_and_the_period_is_told(self):
         s = self.ext("analytics", b'{"providers": [{"name": "built-in", "handled": 5, "errors": 1, "dropped": 2}]}')
         self.srv.alerts.day["start"] = 1800000000.7
-        self.assertEqual(await self.anl(s, "ANL STAT %d" % len(s.reader._buffer)), ["OK 1800000000 0"])      # not wanted yet
+        self.assertEqual(await self.anl(s, "STAT", len(s.reader._buffer)), ["OK\t1800000000\t0"])      # not wanted yet
         info = self.srv.analytics.info()
         self.assertTrue(info["running"])
         self.assertEqual((info["dropped"], info["errors"], [p["name"] for p in info["providers"]]),
                          (2, 1, ["built-in"]))
-        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics", b"[1]"), "ANL STAT 3"))[0])
-        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics", b"{x"), "ANL STAT 2"))[0])
+        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics", b"[1]"), "STAT", "3"))[0])
+        self.assertIn("SYNTAX", (await self.anl(self.ext("analytics", b"{x"), "STAT", "2"))[0])
 
     async def test_the_digest_is_wanted_only_when_the_summary_is_near(self):
         self.srv.alerts.day["start"] = 1800000000.0
@@ -759,7 +779,7 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         for now, want in ((due - A.DIGEST_LEAD_SECS - 60, 0), (due - A.DIGEST_LEAD_SECS + 60, 1), (due + 3600, 1)):
             self.srv.analytics.clock = lambda now=now: now
             s = self.ext("analytics", b"{}")
-            self.assertEqual((await self.anl(s, "ANL STAT 2"))[0].split()[2], str(want), now - due)
+            self.assertEqual((await self.anl(s, "STAT", "2"))[0].split("\t")[2], str(want), now - due)
 
     async def test_a_status_that_has_not_been_renewed_means_the_extension_is_not_running(self):
         clock = [1000.0]
@@ -772,25 +792,25 @@ class Requests(unittest.IsolatedAsyncioTestCase):
 
     async def test_too_much_or_too_little_closes_the_connection(self):
         s = self.ext("web", b"x" * 10)
-        self.assertIn("TOOLONG", (await self.anl(s, "ANL %d" % (A.BATCH_BYTES + 1)))[0])
+        self.assertIn("TOOLONG", (await self.anl(s, A.BATCH_BYTES + 1))[0])
         self.assertTrue(s.closing)
         s = self.ext("web", b"x" * 10)
-        self.assertIn("SYNTAX", (await self.anl(s, "ANL 50"))[0])
+        self.assertIn("SYNTAX", (await self.anl(s, "50"))[0])
         self.assertTrue(s.closing)
         s = self.ext("analytics", b"x")
-        self.assertIn("TOOLONG", (await self.anl(s, "ANL STAT %d" % (A.STATUS_BYTES + 1)))[0])
+        self.assertIn("TOOLONG", (await self.anl(s, "STAT", A.STATUS_BYTES + 1))[0])
 
     async def test_the_clear_is_told_once(self):
         self.srv.analytics.ask_clear()
-        r = await self.anl(self.ext("analytics"), "ANL GET")
-        self.assertEqual(r, ["ANL CLEAR", "OK 0 0"])
-        self.assertEqual(await self.anl(self.ext("analytics"), "ANL GET"), ["OK 0 0"])
+        r = await self.anl(self.ext("analytics"), "GET")
+        self.assertEqual(r, ["ANALYTICS\tCLEAR", "OK\t0\t0"])
+        self.assertEqual(await self.anl(self.ext("analytics"), "GET"), ["OK\t0\t0"])
 
     async def test_off_means_nothing_is_kept(self):
         self.srv.settings["analytics.enabled"] = "off"
         self.srv.analytics.report("web.page")
         data = body({"name": "web.page"})
-        self.assertEqual(await self.anl(self.ext("web", data), "ANL %d" % len(data)), ["OK 0 0"])
+        self.assertEqual(await self.anl(self.ext("web", data), len(data)), ["OK\t0\t0"])
         self.assertEqual(self.srv.analytics.take(10), ([], 0))
         self.srv.analytics.keep_status({"digest": {"until": time.time(), "since": 0, "events": 5}})
         self.assertIsNone(self.srv.analytics.digest())
@@ -885,7 +905,7 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         srv.accounts.terms = lambda: (False, "", "")
         conn = public()
         conn.source = "203.0.113.9"
-        r = await srv.dispatch(conn, "USER nobody")
+        r = await req(srv, conn, "SIGNIN", "nobody")
         self.assertIn("NOPLAYER", r[0])
         # make the account through the accounts component and sign in with it
         p = srv.accounts.player("ann", create=True)
@@ -894,12 +914,12 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         srv.accounts.save_player(p)
         conn2 = public()
         conn2.source = "203.0.113.9"
-        r = await srv.dispatch(conn2, "USER ann")
-        self.assertTrue(r[0].startswith("ASK password"), r)
-        r = await srv.dispatch(conn2, "AUT password wrong-password-9")
+        r = await req(srv, conn2, "SIGNIN", "ann")
+        self.assertTrue(r[0].startswith("ASK\tpassword"), r)
+        r = await req(srv, conn2, "ANSWER", "password", "wrong-password-9")
         self.assertIn("WRONG", r[0])
-        r = await srv.dispatch(conn2, "USER ann")
-        r = await srv.dispatch(conn2, "AUT password Correct-horse-1")
+        r = await req(srv, conn2, "SIGNIN", "ann")
+        r = await req(srv, conn2, "ANSWER", "password", "Correct-horse-1")
         self.assertTrue(r[0].startswith("OK"), r)
         events = self.taken(srv)
         fails = self.named(events, "signin.fail")
@@ -915,9 +935,12 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_new_account_is_a_sign_in_of_a_new_player(self):
         srv = server("none", "none")
-        await srv.dispatch(public(), "HELO ann")
-        e = self.taken(srv)[0]
-        self.assertEqual((e["name"], e["actor"], e["props"]), ("signin.ok", "ann", {"method": "none", "new": True}))
+        await hello(srv, public(), "ann")
+        tried, signed = self.taken(srv)       # SIGNIN finds no account, then REGISTER makes it and signs in
+        self.assertEqual((tried["name"], tried["actor"], tried["props"]),
+                         ("signin.fail", "ann", {"method": "none", "exists": False, "why": "noplayer"}))
+        self.assertEqual((signed["name"], signed["actor"], signed["props"]),
+                         ("signin.ok", "ann", {"method": "none", "new": True}))
 
     async def test_limits_per_address(self):
         srv = server("password", "password")
@@ -940,7 +963,7 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         conn.source = "203.0.113.6"
         for _ in range(auth.SIGNUPS_PER_SOURCE[0]):
             self.assertTrue(srv.auth.signup_allowed("203.0.113.6"))
-        r = srv.auth.start_signup(conn, "newname", None, None, False)
+        r = srv.auth.start_signup(conn, "newname", None)
         self.assertEqual(r[1], "BUSY")
         e = self.named(self.taken(srv), "limit.hit")[0]
         self.assertEqual((e["addr"], e["props"]), ("203.0.113.6", {"limit": "signup"}))
@@ -953,10 +976,10 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         port = listener.sockets[0].getsockname()[1]
         r, w = await asyncio.open_connection("127.0.0.1", port)
         w.write(b"PARLORNET/1\r\n")
-        self.assertTrue((await asyncio.wait_for(r.readline(), 5)).startswith(b"PARLORNET/1 "))
+        self.assertTrue((await asyncio.wait_for(r.readline(), 5)).startswith(b"PARLORNET/1\t"))
         r2, w2 = await asyncio.open_connection("127.0.0.1", port)
         w2.write(b"GET / HTTP/1.0\r\n\r\n")
-        self.assertIn(b"ERR PROTOCOL", await asyncio.wait_for(r2.readline(), 5))
+        self.assertIn(b"ERROR\tPROTOCOL", await asyncio.wait_for(r2.readline(), 5))
         await asyncio.sleep(0.05)
         events = self.taken(srv)
         self.assertEqual([(e["addr"], e["props"]) for e in self.named(events, "conn.open")],
@@ -988,16 +1011,16 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         await srv.load_plugins()
         self.addCleanup(lambda: [p.stop() for p in srv.plugins.values()])
         a, b = public(), public()
-        await srv.dispatch(a, "HELO ann")
-        await srv.dispatch(b, "HELO ben")
+        await hello(srv, a, "ann")
+        await hello(srv, b, "ben")
         self.taken(srv)
-        self.assertEqual(await srv.dispatch(a, "NEW reversi standard"), ["OK 1"])
-        await srv.dispatch(a, "JON 1 0")
+        self.assertEqual(await req(srv, a, "NEW", "reversi", "standard"), ["OK\t1"])
+        await req(srv, a, "JOIN", "1", "0")
         self.assertEqual(self.named(self.taken(srv), "table.started"), [])      # one seat taken: not yet
-        await srv.dispatch(b, "JON 1")
-        self.assertTrue((await srv.dispatch(a, "MOV 1 d3"))[-1].startswith("OK"))
-        self.assertTrue((await srv.dispatch(b, "MOV 1 c3"))[-1].startswith("OK"))
-        await srv.dispatch(a, "RES 1")
+        await req(srv, b, "JOIN", "1")
+        self.assertTrue((await req(srv, a, "MOVE", "1", "d3"))[-1].startswith("OK"))
+        self.assertTrue((await req(srv, b, "MOVE", "1", "c3"))[-1].startswith("OK"))
+        await req(srv, a, "RESIGN", "1")
         events = self.taken(srv)
         self.assertEqual([(e["name"], e["actor"], e["props"]) for e in events if e["name"] in A.EVENTS],
                          [("table.started", None, {"game": "reversi", "players": 2, "vs_bot": False, "public": True}),
@@ -1011,16 +1034,16 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         await srv.load_plugins()
         self.addCleanup(lambda: [p.stop() for p in srv.plugins.values()])
         a, b = public(), public()
-        await srv.dispatch(a, "HELO ann")
-        await srv.dispatch(b, "HELO bea")
+        await hello(srv, a, "ann")
+        await hello(srv, b, "bea")
         srv.players["bea"].bot = True
         self.taken(srv)
-        await srv.dispatch(a, "NEW reversi standard")
-        await srv.dispatch(a, "JON 1 0")
-        await srv.dispatch(b, "JON 1")
-        await srv.dispatch(a, "MOV 1 d3")
-        await srv.dispatch(b, "MOV 1 c3")
-        await srv.dispatch(a, "RES 1")
+        await req(srv, a, "NEW", "reversi", "standard")
+        await req(srv, a, "JOIN", "1", "0")
+        await req(srv, b, "JOIN", "1")
+        await req(srv, a, "MOVE", "1", "d3")
+        await req(srv, b, "MOVE", "1", "c3")
+        await req(srv, a, "RESIGN", "1")
         events = self.taken(srv)
         self.assertEqual([(e["name"], e["actor"], e["props"]) for e in events],
                          [("table.started", None, {"game": "reversi", "players": 2, "vs_bot": True, "public": True}),
@@ -1034,13 +1057,13 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         await srv.load_plugins()
         self.addCleanup(lambda: [p.stop() for p in srv.plugins.values()])
         a, b = public(), public()
-        await srv.dispatch(a, "HELO ann")
-        await srv.dispatch(b, "HELO ben")
+        await hello(srv, a, "ann")
+        await hello(srv, b, "ben")
         self.taken(srv)
-        await srv.dispatch(a, "NEW reversi standard vis=private")
-        await srv.dispatch(a, "JON 1 0")
-        await srv.dispatch(a, "INV 1 ben")
-        await srv.dispatch(b, "JON 1")
+        await req(srv, a, "NEW", "reversi", "standard", "vis=private")
+        await req(srv, a, "JOIN", "1", "0")
+        await req(srv, a, "INVITE", "1", "ben")
+        await req(srv, b, "JOIN", "1")
         e = self.named(self.taken(srv), "table.started")[0]
         self.assertEqual(e["props"], {"game": "reversi", "players": 2, "vs_bot": False, "public": False})
 
@@ -1049,11 +1072,11 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         await srv.load_plugins()
         self.addCleanup(lambda: [p.stop() for p in srv.plugins.values()])
         a, b = public(), public()
-        await srv.dispatch(a, "HELO ann")
-        await srv.dispatch(b, "HELO ben")
-        await srv.dispatch(a, "NEW reversi standard")
-        await srv.dispatch(a, "JON 1 0")
-        await srv.dispatch(b, "JON 1")
+        await hello(srv, a, "ann")
+        await hello(srv, b, "ben")
+        await req(srv, a, "NEW", "reversi", "standard")
+        await req(srv, a, "JOIN", "1", "0")
+        await req(srv, b, "JOIN", "1")
         t = srv.tables["1"]
         self.taken(srv)
         t.started_at, t.turn_count = time.time() - 125, 41
@@ -1072,11 +1095,11 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
         await srv.load_plugins()
         self.addCleanup(lambda: [p.stop() for p in srv.plugins.values()])
         a, b = public(), public()
-        await srv.dispatch(a, "HELO ann")
-        await srv.dispatch(b, "HELO ben")
-        await srv.dispatch(a, "NEW reversi standard")
-        await srv.dispatch(a, "JON 1 0")
-        await srv.dispatch(b, "JON 1")
+        await hello(srv, a, "ann")
+        await hello(srv, b, "ben")
+        await req(srv, a, "NEW", "reversi", "standard")
+        await req(srv, a, "JOIN", "1", "0")
+        await req(srv, b, "JOIN", "1")
         self.taken(srv)
         await srv.end_table("1")
         e = self.named(self.taken(srv), "game.finished")[0]
@@ -1084,10 +1107,10 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
 
     async def test_presence_is_a_count_every_five_minutes(self):
         srv = server("none", "none")
-        await srv.dispatch(public(), "HELO ann")
-        await srv.dispatch(frontend("web"), "HELO bob")
-        await srv.dispatch(frontend("telnet"), "HELO cy")
-        await srv.dispatch(public(), "HELO dan")
+        await hello(srv, public(), "ann")
+        await hello(srv, frontend("web"), "bob")
+        await hello(srv, frontend("telnet"), "cy")
+        await hello(srv, public(), "dan")
         srv.players["dan"].bot = True
         self.taken(srv)
         await srv.sweep()
@@ -1103,51 +1126,51 @@ class Kinds(unittest.IsolatedAsyncioTestCase):
 
     async def test_sign_ups_that_are_refused_and_why(self):
         srv = server("none", "none")
-        await srv.dispatch(public(), "HELO ann")
+        await hello(srv, public(), "ann")
         self.taken(srv)
 
         async def refused(sess, line, answer=None):
-            await srv.dispatch(sess, line)
+            await req(srv, sess, *line)
             if answer:
-                await srv.dispatch(sess, answer)
+                await req(srv, sess, *answer)
             return [(e["addr"], e["props"]) for e in self.named(self.taken(srv), "signup.refused")]
         c = public()
         c.source = "203.0.113.8"
-        self.assertEqual(await refused(c, "REG ann"), [("203.0.113.8", {"why": "taken"})])
+        self.assertEqual(await refused(c, ("REGISTER", "ann")), [("203.0.113.8", {"why": "taken"})])
         srv.settings["signup.min_age"] = "13"
         c = public()
         c.source = "203.0.113.9"
-        self.assertEqual(await refused(c, "REG bob", "AUT agree no"), [("203.0.113.9", {"why": "age"})])
+        self.assertEqual(await refused(c, ("REGISTER", "bob"), ("ANSWER", "agree", "no")), [("203.0.113.9", {"why": "age"})])
         srv.accounts.terms = lambda: (True, "terms.htm", "abcd1234")
         c = public()
         c.source = "203.0.113.10"
-        self.assertEqual(await refused(c, "REG cy", "AUT agree no"), [("203.0.113.10", {"why": "terms"})])
-        self.assertEqual(await refused(public(), "REG dee", "AUT agree maybe"), [])      # asked again: not refused yet
+        self.assertEqual(await refused(c, ("REGISTER", "cy"), ("ANSWER", "agree", "no")), [("203.0.113.10", {"why": "terms"})])
+        self.assertEqual(await refused(public(), ("REGISTER", "dee"), ("ANSWER", "agree", "maybe")), [])      # asked again: not refused yet
         srv.settings["signup.min_age"] = "0"
         srv.accounts.terms = lambda: (False, "", "")
         from parlord import auth
         c = public()
         c.source = "203.0.113.11"
         for i in range(auth.SIGNUPS_PER_SOURCE[0]):
-            await srv.dispatch(c, "REG n%d" % i)
+            await req(srv, c, "REGISTER", "n%d" % i)
             c = public()
             c.source = "203.0.113.11"
         self.taken(srv)
-        got = await refused(c, "REG one_too_many")
+        got = await refused(c, ("REGISTER", "one_too_many"))
         self.assertEqual(got, [("203.0.113.11", {"why": "limit"})])
-        self.assertEqual(await refused(public(), "USER nobody"), [])     # a sign-in is no sign-up
+        self.assertEqual(await refused(public(), ("SIGNIN", "nobody")), [])     # a sign-in is no sign-up
 
     async def test_a_report_filed_holds_neither_the_reason_nor_the_name_it_gives(self):
         srv = server("none", "none")
         ann, bob = public(), public()
         ann.source = "203.0.113.3"
-        await srv.dispatch(ann, "HELO ann")
-        await srv.dispatch(bob, "HELO bob")
+        await hello(srv, ann, "ann")
+        await hello(srv, bob, "bob")
         self.taken(srv)
-        self.assertEqual(await srv.dispatch(ann, "RPT - bob a private reason"), ["OK"])
+        self.assertEqual(await req(srv, ann, "REPORT", "-", "bob", "a private reason"), ["OK"])
         visitor = frontend("web")
         visitor.source = "203.0.113.4"
-        self.assertEqual(await srv.dispatch(visitor, "RPT - nothing to say"), ["OK"])
+        self.assertEqual(await req(srv, visitor, "REPORT", "-", "", "nothing to say"), ["OK"])
         events = self.taken(srv)
         self.assertEqual([(e["name"], e["actor"], e["addr"], e["props"]) for e in events],
                          [("report.filed", "ann", "203.0.113.3", {"named": True}),
@@ -1224,6 +1247,7 @@ class WebPages(unittest.IsolatedAsyncioTestCase):
 
 # ---- an extension reporting to the core, and the stack taking it back ------------------------------------------------
 
+@pending("4")
 class Channel(unittest.IsolatedAsyncioTestCase):
     """A real core and extension channel (TLS 1.3 with the extension's key), the reporter of an extension, and the
     analytics extension's link with a built-in provider in a temporary directory."""

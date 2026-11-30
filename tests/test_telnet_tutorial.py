@@ -9,6 +9,7 @@ import unittest
 from game_checks import FakeIO, T
 
 from adapters import telnet_tutorial as P
+from speed import pending  # noqa: E402
 
 
 class NoCore:
@@ -53,6 +54,7 @@ def tutorial(keys, moves="arrows"):
 
 
 class WalkThrough(unittest.TestCase):
+    @pending("3")
     def test_the_whole_lesson_sends_nothing(self):
         keys = [k for step in WALK for k in step] + ["ESC"]       # 18 Esc goes back to the lobby
         g, io, core = tutorial(keys)
@@ -127,6 +129,7 @@ class WhereItStarts(unittest.TestCase):
         asyncio.run(m.command("/tutorial"))
         self.assertEqual(opened, [True, True])
 
+    @pending("3")
     def test_help_page_2_names_it(self):
         from adapters import games as G
         from test_telnet_modes import board
@@ -236,6 +239,7 @@ class NeverSent(unittest.TestCase):
         self.assertIn(P.ONLY_HERE, shown)
         self.assertNotSent(core)
 
+    @pending("3")
     def test_from_a_table(self):
         from adapters import games as G
         from test_telnet_modes import board

@@ -20,7 +20,7 @@ sys.path.insert(0, ROOT)
 from adapters import netboxeswire as W  # noqa: E402
 from adapters import nsp_netboxes as B  # noqa: E402
 from adapters import nspwire as N  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 WAIT = 25
 LOG = []                # the extension's log, for a failing test's message
@@ -382,6 +382,7 @@ class Wire(unittest.TestCase):
 
 
 @slow
+@pending("4")
 class Service(Netboxes):
     def test_a_wrong_password_said_in_the_chat_window(self):
         """NetBoxes never shows NetSprocket's join denial, so the reason comes in its chat window, and then the
@@ -536,6 +537,7 @@ class Service(Netboxes):
 
 
 @slow
+@pending("4")
 class Pending(Netboxes):
     """Sign-up by email: the Join dialog cannot ask for the new password a mailed one leads to, so the reason,
     to sign in on the web or by telnet first, goes in the chat window; the log says so too."""

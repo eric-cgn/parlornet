@@ -17,6 +17,7 @@ every line that holds one (as it always has for a cleared {contribute}).
     {port:KEY}    the public port of the protocol KEY as the core lists it in PRL: {port:TELNET},
                   {port:PARLORNET/1}, {port:FIBS} and so on
 """
+import hashlib
 import re
 import sys
 import textwrap
@@ -220,3 +221,9 @@ def split_title(text):
     <title>Its title</title>."""
     m = TITLE_RE.match(text)
     return (m.group(1).strip(), text[m.end():]) if m and m.group(1).strip() else (None, text)
+
+
+def terms_hash(title, body):
+    """A short hash (12 hexadecimal digits) of the terms page's text, given as its title and its HTML body: what
+    the core records with an account that agrees to the page."""
+    return hashlib.sha256(("%s\n%s" % (title, body)).encode("utf-8")).hexdigest()[:12]

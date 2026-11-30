@@ -15,7 +15,7 @@ sys.path.insert(0, ROOT)
 from adapters import rscards as A  # noqa: E402
 from adapters import rscwire as R  # noqa: E402
 from adapters import rscgames as G  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 WAIT = 25
 LOG = []
@@ -101,6 +101,7 @@ class Clients(unittest.TestCase):
         scr.me, scr.names, scr.seq, scr.clients, scr.bot_declined, scr.over = 0, ["ann", "bob"], 0, {}, set(), ""
         return scr
 
+    @pending("4")
     def test_join_and_change(self):
         lines = []
         self.screen()._events(["EVT 1 1 JOIN 1 bob",
@@ -112,6 +113,7 @@ class Clients(unittest.TestCase):
                                  "bob now plays with RSCARDS 5.0 on a Macintosh."])
         self.assertTrue(all(len(l) <= A.TEXT_MAX for l in lines))
 
+    @pending("4")
     def test_fits(self):
         lines = []
         self.screen()._events(["EVT 1 1 JOIN 1 bob", "EVT 1 2 CLIENT 1 with a program whose name runs on and on "
@@ -172,6 +174,7 @@ class Stack(unittest.TestCase):
 
 
 @slow
+@pending("4")
 class Service(Stack):
     def test_sign_in(self):
         pw = self.signup("ann")

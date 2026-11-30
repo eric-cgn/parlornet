@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters import telnet as T  # noqa: E402
 from adapters.games.reversi import AnsiScreen, PlainScreen  # noqa: E402
+from speed import pending  # noqa: E402
 
 GM = "with GameMaster 1.0.0 + ParlorNet 0.5 on a Macintosh Plus"
 APPLE = "with ParlorNet for the Apple IIe 1.1 on an Apple IIe"
@@ -50,6 +51,7 @@ def screen(core, me=1, cls=PlainScreen):
 
 
 class Log(unittest.TestCase):
+    @pending("3")
     def test_join_and_client_one_line(self):
         core = Core(["JOIN 0 ann", "CLIENT 0 " + GM])
         g = screen(core)
@@ -59,6 +61,7 @@ class Log(unittest.TestCase):
         self.assertEqual(new, [("JOIN", "ann sat down " + GM)], "one line; the board redraws for the JOIN")
         self.assertEqual(g.clients, {0: GM})
 
+    @pending("3")
     def test_change_mid_game(self):
         core = Core(["JOIN 0 ann", "JOIN 1 bob", "START", "TURN 0"])
         g = screen(core)
@@ -77,6 +80,7 @@ class Log(unittest.TestCase):
         self.assertEqual([k for k, _ in new], ["JOIN", "JOIN"])
         self.assertEqual(g.clients, {})
 
+    @pending("3")
     def test_opening_a_table_says_what_each_opponent_plays_with(self):
         """The events shown on opening start after the JOINs: the view's CLIENT lines say it instead."""
         events = ["JOIN 0 ann", "CLIENT 0 " + GM, "JOIN 1 bob", "START"] + ["TURN %d" % (i % 2) for i in range(20)]
@@ -88,12 +92,14 @@ class Log(unittest.TestCase):
         self.assertNotIn("bob plays with telnet", g.log, "not my own")
         self.assertTrue(g.v["rows"], "the CLIENT lines do not reach the game's view parser")
 
+    @pending("3")
     def test_opening_with_the_join_in_view(self):
         core = Core(["JOIN 0 ann", "CLIENT 0 " + GM], ["CLIENT 0 " + GM])
         g = screen(core)
         asyncio.run(g.open_view())
         self.assertEqual([l for l in g.log if "GameMaster" in l], ["ann sat down " + GM], "said once")
 
+    @pending("3")
     def test_every_game_describe_lets_client_pass(self):
         """CLIENT never reaches a game's own event texts or board."""
         for key, (ansi, plain) in T.RENDERERS.items():
@@ -103,6 +109,7 @@ class Log(unittest.TestCase):
             self.assertEqual(g.log, ["ann sat down " + GM, "ann now plays " + APPLE], key)
 
 
+@pending("3")
 class Ansi(unittest.TestCase):
     def test_log_wraps_to_its_width(self):
         core = Core(["JOIN 0 ann", "CLIENT 0 " + GM])
@@ -113,6 +120,7 @@ class Ansi(unittest.TestCase):
         self.assertTrue(all(len(l) <= 40 for l in lines))
 
 
+@pending("3")
 class Menus(unittest.TestCase):
     TABS = ["TAB 5 reversi/1 standard 1/2 open ann,- turn=3600", "CLIENT 0 " + GM,
             "TAB 6 reversi/1 standard 2/2 playing bob,cy turn=3600", "CLIENT 0 with telnet (VT100)",

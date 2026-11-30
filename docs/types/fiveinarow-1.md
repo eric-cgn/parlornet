@@ -28,6 +28,8 @@ A point is a column letter and a row number, `h8`: columns `a` to `t` from the l
 
 ## View lines
 
+The words of a line are its fields. The plugin gives each line as a list of strings, and on the wire the fields are separated by TAB, written ^I in examples. This page writes a line with spaces between its fields. An event and a move are lists of fields in the same way, and the first field of an event is its kind.
+
 | Line | Meaning |
 |---|---|
 | `P seat pt pt ...` | The stones of one seat, as a list of points in the order they were played. A seat with many stones has several `P` lines, each at most 78 characters; a client appends them. No `P` line before the seat's first stone. |
@@ -46,8 +48,8 @@ One point per move: `MOV 3 h8`. The point must be on the board and empty. Errors
 ## Events
 
 - `PUT seat pt`: a stone placed, for example `PUT 0 h8`.
-- `TURN seat` after every move that does not end the game.
-- `END result`, with `result` either `win seat pt-pt` (the ends of the winning line, as in `F`) or `draw n0-n1` (the stone counts, when the board is full). Resignation and running out of time are the shared `END resign seat` and `END timeout seat`.
+- `NEXT seat` after every move that does not end the game.
+- `END result`, with `result` (the plugin's `end`, as a list of fields) either `win seat pt-pt` (the ends of the winning line, as in `F`) or `draw n0-n1` (the stone counts, when the board is full). Resignation and running out of time are the shared `END resign seat` and `END timeout seat`.
 
 ## Size
 

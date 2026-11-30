@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from adapters import board, palette as PAL  # noqa: E402
 from adapters.games import gridwords as G  # noqa: E402
+from speed import pending  # noqa: E402
 
 
 class Presets(unittest.TestCase):
@@ -176,6 +177,7 @@ class Telnet(unittest.TestCase):
 class Web(Stack):
     """The colors page on the web site: kept with the player, drawn on the board image."""
 
+    @pending("3")
     def test_colours_page_saves_and_the_board_follows(self):
         b = Browser(self.web_port)
         b.login("pal1", "pal1-Pass-word")

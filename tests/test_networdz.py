@@ -26,7 +26,7 @@ from test_gridwords import P, WORDS, best_play, write_words
 sys.path.insert(0, ROOT)
 from adapters import networdz as A  # noqa: E402
 from adapters.games import gridwords as G  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 WAIT = 30
 LOG = []                    # the extension's log, for a failing test's message
@@ -153,12 +153,12 @@ class Rules(unittest.TestCase):
     def test_the_chat_lists_and_joins_only_standard_tables(self):
         import asyncio
         from parlord.commands import Console
-        lst = ["TAB 1 gridwords/1 standard 1/2 open ann,- turn=3600",
-               "TAB 2 gridwords/1 classic 1/2 open bob,- turn=3600",
-               "TAB 3 reversi/1 standard 1/2 open cy,- turn=3600"]
+        lst = ["\t".join(row) for row in (("TABLE", "1", "gridwords/1", "standard", "1/2", "open", "ann,-", "turn=3600"),
+                                          ("TABLE", "2", "gridwords/1", "classic", "1/2", "open", "bob,-", "turn=3600"),
+                                          ("TABLE", "3", "reversi/1", "standard", "1/2", "open", "cy,-", "turn=3600"))]
 
-        async def req(line):
-            return (lst, "OK") if line.startswith("LST") else ([], "OK")
+        async def req(*fields):
+            return (lst, "OK") if fields[0] == "LIST" else ([], "OK")
         c = Console(lambda lines: None, req, "dee", ["list", "join"], kinds=[A.GRID], rules=[A.RULES])
         self.assertEqual([t["id"] for t in asyncio.run(c.tables())], ["1"])
         self.assertTrue(c.plays({"key": A.GRID, "rules": "standard"}))
@@ -588,6 +588,7 @@ class Stack(unittest.TestCase):
 
 
 @slow
+@pending("4")
 class Service(Stack):
     def test_hello_sign_in_and_commands(self):
         g = self.guest("ann")

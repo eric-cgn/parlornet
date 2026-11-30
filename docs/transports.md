@@ -5,7 +5,7 @@ The client protocol (protocol.md) needs only one of:
 - **Stream profile:** a reliable, ordered byte stream (TCP, serial, modem, AppleTalk ADSP, IPX/SPX, DECnet). Lines as in protocol.md.
 - **Transaction profile:** one request per packet, one reply back (AppleTalk ATP, UDP, Econet, AX.25 UI). This works because every request is self-contained and polling needs no server push. Bridges retry on loss; requests that change state carry a client sequence number so a retry is not applied twice.
 
-A **bridge** is a separate transport-layer process: it speaks a network on one side and the core's trusted port for server extensions (loopback or LAN) on the other. The core never knows which network a player came from. Each bridge maps its network's identity to a handle for `HELO`: an AppleTalk NBP name or node, an Econet station number, a modem caller's typed name, and so on. Bridges also announce the service on networks that have service discovery.
+A **bridge** is a separate transport-layer process: it speaks a network on one side and the core's trusted port for server extensions (loopback or LAN) on the other. The core never knows which network a player came from. Each bridge maps its network's identity to a handle for `SIGNIN`: an AppleTalk NBP name or node, an Econet station number, a modem caller's typed name, and so on. Bridges also announce the service on networks that have service discovery.
 
 Several bridges can run on one server at once; a Mac on LocalTalk, a CoCo on a serial line and a modern browser can sit at the same table.
 
@@ -24,7 +24,7 @@ Pre-TCP networks and the machines that used them. None is designed yet.
 | Econet | BBC Micro, school nets | transaction | Station numbers as identity. |
 | NetBIOS / NetBEUI | IBM PC LANs | stream (sessions) | |
 | AX.25 packet radio | amateur radio, 80s TNCs | transaction or stream | Callsign as identity. |
-| FidoNet and BBS mail | pre-internet store and forward | async | Works for slow correspondence games using the `SIN`/event model. |
+| FidoNet and BBS mail | pre-internet store and forward | async | Works for slow correspondence games using the `EVENTS` model. |
 | Minitel and videotex | Minitel, Prestel | stream | Terminal-class, 40x24: a narrow rendering per type in the telnet extension. |
 | Device-side adapters (FujiNet, DriveWire, Uthernet, WiFi modems) | Atari, CoCo, Apple II, C64 | stream | These present TCP or serial to the machine. They need no bridge of ours; they reach the plain port. |
 

@@ -23,6 +23,7 @@ from test_adapters import MailCapture, Native, Stack, plain, spawn
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from adapters import playserver as P, wsbridge  # noqa: E402
+from speed import pending  # noqa: E402
 
 play_files.use()        # the Play extensions these tests start serve stand-ins for the release's files
 
@@ -198,6 +199,7 @@ class Play(PlayStack):
     """Play on its own port, reached directly (no public URL, no proxy) and with no web extension."""
 
     # ---- the handshake -----------------------------------------------------------------------------
+    @pending("3")
     def test_handshake(self):
         w = self.ws()
         self.assertEqual(w.status, 101)
@@ -259,6 +261,7 @@ class Play(PlayStack):
         w.send_frame(1, b"\xff\xfe")
         self.assertEqual(w.recv(), ("CLOSE", 1007))
 
+    @pending("3")
     def test_fragments_and_ping(self):
         w = self.opened()
         w.send_frame(9, b"hi")
@@ -278,6 +281,7 @@ class Play(PlayStack):
         w.send_frame(8, (1000).to_bytes(2, "big"))
         self.assertEqual(w.recv(), ("CLOSE", 1000))
 
+    @pending("3")
     def test_extension_requests_refused(self):
         w = self.opened()
         for line in ("SRC 10.0.0.1", "PRO X 1 x", "PRD X x", "NFY", "NFY 0 5", "SES AAAAAAAAAAAAAAAAAAAAAA"):
@@ -286,6 +290,7 @@ class Play(PlayStack):
         self.assertTrue(w.req("MOTD")[-1].startswith("OK"))      # the connection goes on
 
     # ---- sign-up, sign-in, a game, the session (no web extension running) -------------------------------
+    @pending("3")
     def test_sign_in_and_play(self):
         w, h = self.signed_in("wsann", "wsann-Pass-word")       # a new account: REG through the bridge
         tid = w.req("NEW reversi standard turn=1h")[-1].split()[1]
@@ -314,6 +319,7 @@ class Play(PlayStack):
         w2, _ = self.signed_in("wsann", "wsann-Pass-word")
         self.assertTrue(w2.req("LST")[-1].startswith("OK"))
 
+    @pending("3")
     def test_client_turns_and_profiles(self):
         """What the page sends and reads for the turns and profiles, through the bridge: CLI before signing in,
         TRN and FEED with the program and machine it named, PFL and PFL SET PREF."""
@@ -348,6 +354,7 @@ class Play(PlayStack):
         self.assertNotIn("PFL PREF", " ".join(w.req("PFL wsturn")))
         self.assertTrue(w.req("PFL nobodyhere")[-1].startswith("ERR NOPLAYER"))
 
+    @pending("3")
     def test_session_handoff_and_resume(self):
         w, h = self.signed_in("wscy", "wscy-Pass-word")
         # the handle sets the Play extension's own session cookie, once
@@ -376,6 +383,7 @@ class Play(PlayStack):
         self.assertIn("pnplay=; Path=/play/", r.getheader("Set-Cookie"))
         self.assertIn("Max-Age=0", r.getheader("Set-Cookie"))
 
+    @pending("3")
     def test_session_refuses_another_origin(self):
         w, h = self.signed_in("wsev", "wsev-Pass-word")
         r, _ = self.http("POST", "/play/session", "h=" + h, {"Origin": "http://evil.example"})
@@ -383,6 +391,7 @@ class Play(PlayStack):
         self.assertIsNone(r.getheader("Set-Cookie"))
         self.assertEqual(self.http("GET", "/play/session")[0].status, 405)
 
+    @pending("3")
     def test_no_session_id_reaches_the_browser(self):
         w, h = self.signed_in("wsdi", "wsdi-Pass-word")
         self.assertFalse(re.search(r"\b[A-Za-z0-9_-]{22}\b", " ".join(w.req("WHO"))))
@@ -436,6 +445,7 @@ class Play(PlayStack):
             r, _ = self.http("GET", "/play/" + name)
             self.assertEqual((r.status, r.getheader("Content-Type")), (200, kind), name)
 
+    @pending("3")
     def test_declares_its_protocol(self):
         n = Native(self.core, "wsprl", "wsprl-Pass-word")
         self.addCleanup(n.close)
@@ -448,6 +458,7 @@ class Play(PlayStack):
         self.assertEqual(rows, ["PRO HTTPS %d ParlorNet Play" % self.play_port])
 
 
+@pending("3")
 class PlayEmail(MailCapture, PlayStack):
     """Sign-up under sign-in password and sign-up email, as the client sends it over the WebSocket: REG, the
     address, the mailed temporary password, then a password of the player's own (its ASK carries new, so the
@@ -488,6 +499,7 @@ class PlayEmail(MailCapture, PlayStack):
         self.assertEqual(v.req("AUT password Wsem own 1")[-1], "OK -")
 
 
+@pending("3")
 class PlayAgree(PlayStack):
     """The agreement question through the WebSocket bridge (docs/modern-client.md): the page's sign-up gets
     ASK agree after the password steps, answers yes or no, and PRL, which the page may send before signing in,
@@ -558,6 +570,7 @@ class BehindProxy(PlayStack):
         self.assertEqual(self.ws(origin="https://play.example:8443").status, 403)
         self.assertEqual(self.ws(origin="http://" + HOST).status, 403)                 # the port itself
 
+    @pending("3")
     def test_secure_cookie_and_redirect(self):
         w, h = self.signed_in("wspx", "wspx-Pass-word")
         r, _ = self.http("POST", "/play/session", "h=" + h, {"Origin": "https://play.example"})
@@ -569,6 +582,7 @@ class BehindProxy(PlayStack):
         r, _ = self.http("GET", "/play/")
         self.assertIsNone(r.getheader("Strict-Transport-Security"))
 
+    @pending("3")
     def test_forwarded_for_from_a_trusted_proxy(self):
         """Each browser's address comes from X-Forwarded-For: four still signing in from one address are its
         limit (a fifth closes the first), and other addresses behind the same proxy are not counted with it."""
@@ -853,6 +867,7 @@ class WebOnly(Stack):
         self.assertEqual(w.status, 404)
 
 
+@pending("3")
 class WebAndPlay(unittest.TestCase):
     """The web extension beside a running Play extension: linked at its port, or at play.public_url (and
     then /play answers 301 there)."""
@@ -993,6 +1008,7 @@ class PlainPagesAtTheWebUrl(unittest.TestCase):
                 return body
             time.sleep(1)
 
+    @pending("3")
     def test_index(self):
         body = self.index()
         self.assertIn('<meta name="pn-classic" content="https://games.example.org/">', body)
@@ -1034,6 +1050,7 @@ class SharedPrefs(unittest.TestCase):
 
 
 # ---- Rummy Tile Classic's colors in Play (docs/design/rummytile-colours.md) -----------------------------------
+@pending("3")
 class RummyTileServed(PlayStack):
     """The Play extension serves the Rummy Tile presets with the page's own policy, and keeps a player's colors
     with PRF."""

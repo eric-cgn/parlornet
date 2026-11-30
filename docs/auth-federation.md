@@ -4,7 +4,7 @@ This file covers who may connect and how servers relate; architecture.md has the
 
 ## Deployments
 
-- **LAN / event (e.g. VCF):** one server, no accounts. The network is the trust boundary. `HELO name` claims a handle (sign-in `none`) for as long as the connection lasts; optional table PINs; admin kick/ban; tables expire. A read-only spectator frontend can drive a scoreboard display.
+- **LAN / event (e.g. VCF):** one server, no accounts. The network is the trust boundary. `SIGNIN name` claims a handle (sign-in `none`, with `REGISTER name` after `ERROR NOPLAYER`) for as long as the connection lasts; optional table PINs; admin kick/ban; tables expire. A read-only spectator frontend can drive a scoreboard display.
 - **Open internet:** the server keeps its own accounts (accounts.md): sign-in by password, sign-up by email, with rate limits and lockouts in the core. The native protocol on 6501 is plain text and open to the internet, because period machines cannot do TLS. Server extensions speak the other protocols and ParlorNet Play adds HTTPS; each signs its players in through the core over its own trusted channel, and the core asks them the same questions it asks a native client.
 
 ## Federation (transport layer)

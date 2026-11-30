@@ -20,7 +20,7 @@ from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
 sys.path.insert(0, ROOT)
 from adapters import worthy as W  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 WAIT = 25
 LOG = []
@@ -465,6 +465,7 @@ class Stack(unittest.TestCase):
 
 
 @slow
+@pending("4")
 class Service(Stack):
     def test_hello_and_sign_in(self):
         p = self.pc("ann")

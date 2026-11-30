@@ -12,14 +12,15 @@ import time
 import unittest
 
 import procs
-from test_core import ROOT, Client as CoreClient, free_port, make_keys
+from test_core import ROOT, free_port, make_keys
+from wireclient import Client as CoreClient
 from test_adapters import Client
 
 sys.path.insert(0, ROOT)
 from adapters import admin as A  # noqa: E402
 from adapters import catalog  # noqa: E402
 from parlord import admin as PA  # noqa: E402
-from parlord import auth  # noqa: E402
+from parlord import auth, wire  # noqa: E402
 from parlord.core import Server, Session  # noqa: E402
 from speed import slow  # noqa: E402
 
@@ -66,11 +67,16 @@ class Base(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r, {"ok": True, "setup": True})
         self.assertTrue((await self.req("set_password", password="correct horse"))["ok"])
 
+    @staticmethod
+    def send(srv, sess, *fields):
+        """One request of a connection, written as its fields -> the lines of the reply."""
+        return srv.dispatch(sess, wire.join(*fields))
+
     async def player_with(self, srv, name, password):
         sess = Session(FakeWriter(("127.0.0.1", 1)))
-        r = await srv.dispatch(sess, "HELO %s" % name)
-        if r[-1].startswith("ASK password"):
-            r = await srv.dispatch(sess, "AUT password %s" % password)
+        r = await self.send(srv, sess, "SIGNIN", name)
+        if r[-1].startswith("ASK\tpassword"):
+            r = await self.send(srv, sess, "ANSWER", "password", password)
         self.assertTrue(r[-1].startswith("OK"), r)
         srv.sessions.add(sess)
         return sess
@@ -84,12 +90,14 @@ class Base(unittest.IsolatedAsyncioTestCase):
         """A connection signed in as name (with the password name-Pass-word, chosen at the first sign-in)."""
         sess = Session(FakeWriter(("127.0.0.1", 1)))
         pw = name + "-Pass-word"
-        r = await self.srv.dispatch(sess, "HELO %s" % name)
-        if r[-1].startswith("ASK password Choose"):         # sign up
-            await self.srv.dispatch(sess, "AUT password %s" % pw)
-            r = await self.srv.dispatch(sess, "AUT confirm %s" % pw)
-        elif r[-1].startswith("ASK password"):
-            r = await self.srv.dispatch(sess, "AUT password %s" % pw)
+        r = await self.send(self.srv, sess, "SIGNIN", name)
+        if r[-1].startswith("ERROR\tNOPLAYER"):               # sign up
+            r = await self.send(self.srv, sess, "REGISTER", name)
+        if r[-1].startswith(wire.join("ASK", "password", "Choose a password")):
+            await self.send(self.srv, sess, "ANSWER", "password", pw)
+            r = await self.send(self.srv, sess, "ANSWER", "confirm", pw)
+        elif r[-1].startswith("ASK\tpassword"):
+            r = await self.send(self.srv, sess, "ANSWER", "password", pw)
         self.assertTrue(r[-1].startswith("OK"), r)
         self.srv.sessions.add(sess)
         return sess
@@ -185,7 +193,7 @@ class Requests(Base):
         self.assertTrue(r["ok"])
         self.assertEqual(r["note"], "Sign-up is now none, which sign-in none needs.")
         self.assertEqual(srv.auth.name, "none+none")
-        self.assertEqual(srv.auth.greeting(), "AUTH=none SIGNUP=none")
+        self.assertEqual(srv.auth.greeting(), ["AUTH=none", "SIGNUP=none"])
         self.assertFalse((await self.req("set", key="auth.signin", value="ldap"))["ok"])
         r = await self.req("set", key="auth.signup", value="email")
         self.assertFalse(r["ok"])
@@ -199,23 +207,23 @@ class Requests(Base):
         motd = "Welcome to the club.\n\nTables close at midnight."
         self.assertTrue((await self.req("set", key="server.motd", value=motd))["ok"])
         sess = await self.player("ann")
-        out = await srv.cmd_motd(sess, [], "MOTD")
-        self.assertEqual(out, ["MOTD Welcome to the club.", "MOTD", "MOTD Tables close at midnight.", "OK"])
+        out = await self.send(srv, sess, "GET", "motd")
+        self.assertEqual(out, ["TEXT\tWelcome to the club.", "TEXT", "TEXT\tTables close at midnight.", "OK"])
         self.assertFalse((await self.req("set", key="server.motd", value="x" * (32 * 1024 + 1)))["ok"])
         self.assertTrue((await self.req("set", key="server.motd", value="\n".join("x" * 60)))["ok"])   # no line cap
         # games offered
-        gam = await srv.cmd_gam(sess, [], "GAM")
-        self.assertTrue(any(l.startswith("GAM reversi/1 standard") for l in gam))
+        gam = await self.send(srv, sess, "GAMES")
+        self.assertTrue(any(l.startswith("GAME\treversi/1\tstandard") for l in gam))
         self.assertTrue((await self.req("set", key="games.off", value="reversi/1:standard"))["ok"])
-        gam = await srv.cmd_gam(sess, [], "GAM")
-        self.assertFalse(any(l.startswith("GAM reversi") for l in gam))
-        self.assertTrue(any(l.startswith("GAM backgammon/1 standard") for l in gam))
-        self.assertEqual((await srv.cmd_new(sess, ["reversi", "standard"], ""))[0][:10], "ERR NOGAME")
-        self.assertTrue((await srv.cmd_new(sess, ["backgammon", "standard"], ""))[0].startswith("OK"))
+        gam = await self.send(srv, sess, "GAMES")
+        self.assertFalse(any(l.startswith("GAME\treversi") for l in gam))
+        self.assertTrue(any(l.startswith("GAME\tbackgammon/1\tstandard") for l in gam))
+        self.assertEqual((await self.send(srv, sess, "NEW", "reversi", "standard"))[0][:12], "ERROR\tNOGAME")
+        self.assertTrue((await self.send(srv, sess, "NEW", "backgammon", "standard"))[0].startswith("OK"))
         self.assertTrue((await self.req("set", key="games.off", value=""))["ok"])
         # default time per turn
         self.assertTrue((await self.req("set", key="server.turn_default", value="15m"))["ok"])
-        tid = (await srv.cmd_new(sess, ["reversi", "standard"], ""))[0].split()[1]
+        tid = (await self.send(srv, sess, "NEW", "reversi", "standard"))[0].split("\t")[1]
         self.assertEqual(srv.tables[tid].turn_secs, 900)
         self.assertFalse((await self.req("set", key="server.turn_default", value="5s"))["ok"])
         # get shows them, never the SMTP password
@@ -246,8 +254,8 @@ class Requests(Base):
         # suspend signs the player out and refuses sign-in
         self.assertTrue((await self.req("suspend", name="bob"))["ok"])
         self.assertTrue(bob.closing and bob.writer.closed)
-        r = await srv.dispatch(Session(None), "HELO bob")
-        self.assertEqual(r, ["ERR SUSPENDED this name is suspended"])
+        r = await self.send(srv, Session(None), "SIGNIN", "bob")
+        self.assertEqual(r, ["ERROR\tSUSPENDED\tthis name is suspended"])
         self.assertTrue((await self.req("unsuspend", name="bob"))["ok"])
         self.assertFalse(srv.player("bob").suspended)
         self.assertFalse((await self.req("suspend", name="nobody"))["ok"])
@@ -259,26 +267,28 @@ class Requests(Base):
         self.assertEqual(srv.player("ann").locked_until, 0)
         self.assertTrue(ann.closing)
         ann = Session(FakeWriter(("127.0.0.1", 1)))
-        await srv.dispatch(ann, "HELO ann")
-        self.assertEqual((await srv.dispatch(ann, "AUT password ann-Pass-word"))[-1], "ERR WRONG Wrong password; try again")
+        await self.send(srv, ann, "SIGNIN", "ann")
+        self.assertEqual((await self.send(srv, ann, "ANSWER", "password", "ann-Pass-word"))[-1],
+                         "ERROR\tWRONG\tWrong password; try again")
         srv.player("ann").locked_until = 0
-        await srv.dispatch(ann, "HELO ann")
-        self.assertEqual((await srv.dispatch(ann, "AUT password " + r["code"]))[-1][:16], "ASK password New")
-        await srv.dispatch(ann, "AUT password Ann-new-word")
-        self.assertEqual((await srv.dispatch(ann, "AUT confirm Ann-new-word"))[-1], "OK -")
+        await self.send(srv, ann, "SIGNIN", "ann")
+        self.assertTrue((await self.send(srv, ann, "ANSWER", "password", r["code"]))[-1].startswith(
+            wire.join("ASK", "password", "New password")))
+        await self.send(srv, ann, "ANSWER", "password", "Ann-new-word")
+        self.assertEqual((await self.send(srv, ann, "ANSWER", "confirm", "Ann-new-word"))[-1], "OK\t-")
         srv.sessions.add(ann)
         # tables: a running game ends as abandoned; an open table goes
-        tid = (await srv.cmd_new(ann, ["reversi", "standard"], ""))[0].split()[1]
+        tid = (await self.send(srv, ann, "NEW", "reversi", "standard"))[0].split("\t")[1]
         bob2 = await self.player("bob")
-        await srv.cmd_jon(ann, [tid], "")
-        await srv.cmd_jon(bob2, [tid], "")
-        open_tid = (await srv.cmd_new(bob2, ["reversi", "standard"], ""))[0].split()[1]
+        await self.send(srv, ann, "JOIN", tid)
+        await self.send(srv, bob2, "JOIN", tid)
+        open_tid = (await self.send(srv, bob2, "NEW", "reversi", "standard"))[0].split("\t")[1]
         t = await self.req("tables")
         self.assertEqual([(x["id"], x["status"]) for x in t["tables"]], [(tid, "playing"), (open_tid, "open")])
         self.assertEqual(t["tables"][0]["seats"], ["ann", "bob"])
         self.assertTrue((await self.req("end_table", id=tid))["ok"])
         self.assertEqual(srv.tables[tid].status, "done")
-        self.assertEqual(srv.tables[tid].events[-1][1], "END abandoned")
+        self.assertEqual([e[1] for e in srv.tables[tid].events[-2:]], ["END\tabandoned", "BOARD"])
         self.assertTrue((await self.req("end_table", id=open_tid))["ok"])
         self.assertNotIn(open_tid, srv.tables)
         self.assertFalse((await self.req("end_table", id="999"))["ok"])
@@ -294,44 +304,48 @@ class Requests(Base):
         self.assertIn("uptime", s)
 
     async def test_terms_page_notice(self):
-        """The Server and Status screens' data say whether the site lacks a terms and privacy page, until a
-        server extension declares one (TRM)."""
+        """The Server and Status screens' data say whether the site lacks a terms and privacy page, until the
+        core has one (--terms)."""
         await self.admin()
         self.assertTrue(self.srv.terms_page_missing())
         self.assertTrue((await self.req("get"))["terms_missing"])
         self.assertTrue((await self.req("status"))["terms_missing"])
-        ext = Session(FakeWriter(("127.0.0.1", 1)))
-        ext.frontend = "web"
-        self.assertEqual(await self.srv.dispatch(ext, "TRM"), ["OK"])
+        self.srv.default_terms = "<title>Terms and privacy</title>\n<p>The terms.</p>\n"
         self.assertFalse(self.srv.terms_page_missing())
         self.assertFalse((await self.req("get"))["terms_missing"])
         self.assertFalse((await self.req("status"))["terms_missing"])
 
     async def test_with_invitations_and_games_table(self):
-        """The admin work together with invitations, private tables and GAM before sign-in."""
+        """The admin work together with invitations, private tables and GAMES before sign-in."""
         await self.admin()
         srv = self.srv
         ann = await self.player("ann")
         await self.player("bob")
-        # GAM before sign-in follows games.off too
+        # GAMES before sign-in follows games.off too
         anon = Session(FakeWriter(("127.0.0.1", 2)))
         self.assertTrue((await self.req("set", key="games.off", value="backgammon/1"))["ok"])
-        gam = await srv.dispatch(anon, "GAM")          # not signed in
-        self.assertFalse(any(l.startswith("GAM backgammon") for l in gam))
-        self.assertTrue(any(l.startswith("GAM reversi/1 standard") for l in gam))
+        gam = await self.send(srv, anon, "GAMES")          # not signed in
+        self.assertFalse(any(l.startswith("GAME\tbackgammon") for l in gam))
+        self.assertTrue(any(l.startswith("GAME\treversi/1\tstandard") for l in gam))
         self.assertTrue((await self.req("set", key="games.off", value=""))["ok"])
         # a private table with an invitation and a held seat; the admin list shows both
-        tid = (await srv.cmd_new(ann, ["reversi", "standard", "vis=private"], ""))[0].split()[1]
-        await srv.cmd_jon(ann, [tid, "0"], "")
-        self.assertEqual(await srv.cmd_inv(ann, [tid, "bob", "1"], ""), ["OK"])
+        tid = (await self.send(srv, ann, "NEW", "reversi", "standard", "vis=private"))[0].split("\t")[1]
+        await self.send(srv, ann, "JOIN", tid, "0")
+        self.assertEqual(await self.send(srv, ann, "INVITE", tid, "bob", "1"), ["OK"])
         t = next(x for x in (await self.req("tables"))["tables"] if x["id"] == tid)
         self.assertEqual((t["vis"], t["owner"], t["invited"]), ("private", "ann", ["bob"]))
         # deleting the invited player withdraws the invitation and frees the seat
         self.assertTrue((await self.req("delete", name="bob"))["ok"])
         self.assertEqual(srv.tables[tid].invites, {})
-        self.assertEqual(srv.tables[tid].events[-1][1], "UNINVITE 1 bob withdrawn")
+        self.assertEqual(srv.tables[tid].events[-1][1], "UNINVITE\t1\tbob\twithdrawn")
         self.assertEqual(srv.store.load_invites(tid), {})
-        # the telnet and web text for the operator's end and for invitations
+
+
+class TelnetText(unittest.TestCase):
+    """The telnet text for the operator's end and for invitations. It waits for the telnet extension to move to
+    the new protocol (stage 3)."""
+
+    def test_the_operator_end_and_invitations(self):
         from adapters.telnet import describe_event
         self.assertEqual(describe_event("END abandoned", ["ann", "bob"]), "The operator ended this game")
         self.assertEqual(describe_event("INVITE 1 bob", ["ann", "-"]), "bob is invited")
@@ -350,10 +364,10 @@ class Requests(Base):
         self.assertTrue((await self.req("set", key="auth.signup", value="email"))["ok"])
         self.assertEqual(srv.auth.name, "password+email")
         s = Session(None)
-        self.assertEqual((await srv.dispatch(s, "HELO cat"))[-1][:11], "ASK confirm")
-        self.assertEqual((await srv.dispatch(s, "AUT confirm y"))[-1][:9], "ASK email")
-        r = await srv.dispatch(s, "AUT email cat@example.org")
-        self.assertEqual(r[0][:10], "ERR PAUSED")
+        self.assertEqual((await self.send(srv, s, "SIGNIN", "cat"))[-1][:12], "ERROR\tNOPLAY")
+        self.assertEqual((await self.send(srv, s, "REGISTER", "cat"))[-1][:9], "ASK\temail")
+        r = await self.send(srv, s, "ANSWER", "email", "cat@example.org")
+        self.assertEqual(r[0][:12], "ERROR\tPAUSED")
         self.assertTrue((await self.req("resume_email"))["ok"])
         self.assertFalse((await self.req("email"))["email"]["paused"])
         # bounces hold new addresses; resuming lets them through again
@@ -367,34 +381,33 @@ class Requests(Base):
         self.assertFalse(srv.new_signups_held())
         # a sign-up: a pending account the accounts list shows with the time it has left
         s = Session(None)
-        await srv.dispatch(s, "HELO dan")
-        await srv.dispatch(s, "AUT confirm y")
-        r = await srv.dispatch(s, "AUT email dan@example.org")
-        self.assertEqual(r[-1], "ASK password Password_from_the_email secret")
+        await self.send(srv, s, "REGISTER", "dan")
+        r = await self.send(srv, s, "ANSWER", "email", "dan@example.org")
+        self.assertEqual(r[-1], wire.join("ASK", "password", "Password from the email", "secret"))
         a = (await self.req("accounts", q="dan"))["accounts"][0]
         self.assertTrue(86000 < a["pending"] <= 86400, a["pending"])
         self.assertEqual((a["email"], a["verified"]), ("dan@example.org", False))
         temp = re.search(r"Password:\s+(\S+)", srv.auth.mailer.last["body"]).group(1)
-        await srv.dispatch(s, "AUT password " + temp)
-        await srv.dispatch(s, "AUT password Dan-own-word")
-        r = await srv.dispatch(s, "AUT confirm Dan-own-word")
+        await self.send(srv, s, "ANSWER", "password", temp)
+        await self.send(srv, s, "ANSWER", "password", "Dan-own-word")
+        r = await self.send(srv, s, "ANSWER", "confirm", "Dan-own-word")
         self.assertTrue(r[-1].startswith("OK"), r)
         a = (await self.req("accounts", q="dan"))["accounts"][0]
         self.assertEqual((a["pending"], a["verified"]), (0, True))
         f = Session(None, frontend="web")                                  # a session elsewhere
         f.pending = None
-        await srv.dispatch(f, "HELO dan")
-        r = await srv.dispatch(f, "AUT password Dan-own-word")
+        await self.send(srv, f, "SIGNIN", "dan")
+        r = await self.send(srv, f, "ANSWER", "password", "Dan-own-word")
         self.assertTrue(r[-1].startswith("OK"), r)
         # reset: a temporary password for the operator to give; the old one stops working
         r = await self.req("reset", name="dan")
         self.assertTrue(r["ok"], r)
         self.assertTrue(r["code"] in r["text"], "the text gives the temporary password")
-        self.assertEqual(await srv.dispatch(f, "LST"), ["ERR SIGNEDOUT your session has ended; sign in again"])
+        self.assertEqual(await self.send(srv, f, "LIST"), ["ERROR\tSIGNEDOUT\tyour session has ended; sign in again"])
         self.assertEqual(srv.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
         g = Session(None)
-        await srv.dispatch(g, "HELO dan")
-        self.assertTrue((await srv.dispatch(g, "AUT password Dan-own-word"))[-1].startswith("ERR WRONG"))
+        await self.send(srv, g, "SIGNIN", "dan")
+        self.assertTrue((await self.send(srv, g, "ANSWER", "password", "Dan-own-word"))[-1].startswith("ERROR\tWRONG"))
 
 
 class DeleteNotice(Base):
@@ -454,9 +467,7 @@ class DeleteNotice(Base):
     async def test_the_mail_gives_the_terms_page_when_there_is_one(self):
         await self.with_address()
         self.srv.settings["web.public_url"] = "https://games.example.org"
-        ext = Session(FakeWriter(("127.0.0.1", 1)))
-        ext.frontend = "web"
-        self.assertEqual(await self.srv.dispatch(ext, "TRM"), ["OK"])
+        self.srv.default_terms = "<title>Terms and privacy</title>\n<p>The terms.</p>\n"
         await self.delete(notify=True)
         body = self.sent[0][2]
         self.assertIn("The terms and privacy page of the server is at https://games.example.org/terms.htm.", body)
@@ -611,7 +622,7 @@ class LiveTUI(unittest.TestCase):
         async def get():
             c = await CoreClient.connect(self.core)
             c.w.close()
-            return c.greeting
+            return c.greeting.split("\t")
         return asyncio.run(get())
 
     def test_admin_socket_needs_an_admin_key(self):
@@ -740,7 +751,7 @@ class LiveTUI(unittest.TestCase):
             c.until("Server name", screen=True)
             c.send("\x7f" * 12 + "festival.lan\r")
             c.until("festival.lan", screen=True)
-            self.assertTrue(self.greeting().startswith("PARLORNET/1 festival.lan AUTH=password SIGNUP=password"))
+            self.assertEqual(self.greeting()[:4], ["PARLORNET/1", "festival.lan", "AUTH=password", "SIGNUP=password"])
             c.send("\x1b[B\r")                              # Message
             c.until("Message of the day", screen=True)
             c.send("Welcome to the festival.\rTables by the stage.\t\r")
@@ -776,10 +787,10 @@ class LiveTUI(unittest.TestCase):
 
         async def motd():
             cl = await CoreClient.connect(self.core)
-            r = await cl.req("MOTD")
+            r = await cl.req("GET", "motd")
             cl.w.close()
             return r
-        self.assertEqual(asyncio.run(motd()), ["MOTD Welcome to the festival.", "MOTD Tables by the stage.", "OK"])
+        self.assertEqual(asyncio.run(motd()), ["TEXT\tWelcome to the festival.", "TEXT\tTables by the stage.", "OK"])
         # the permanent password from now on, in the ASCII character set
         c = Client(self.tui, "ascii")
         try:

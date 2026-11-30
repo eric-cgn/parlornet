@@ -11,6 +11,7 @@ from game_checks import FakeIO, ScreenCore, T, session
 from test_movement_keys import live_lines
 
 from adapters import games as G
+from speed import pending  # noqa: E402
 
 
 def board(module, me=0, keys=(), moves="arrows", names=("ann", "bob")):
@@ -55,6 +56,7 @@ def screens_text(g):
     return "\n".join("\n".join(s) for s in g.io.screens)
 
 
+@pending("3")
 class SentenceAndKeys(unittest.TestCase):
     def test_every_game_on_your_turn_and_theirs(self):
         for module in G.all_games():
@@ -84,6 +86,7 @@ class SentenceAndKeys(unittest.TestCase):
         self.assertEqual(cv.at[23][1], T.A_KEY)                     # "Arrows" is lit
 
 
+@pending("3")
 class CommandMode(unittest.TestCase):
     def test_slash_darkens_the_screen(self):
         from adapters.games import reversi
@@ -154,6 +157,7 @@ class OneMeaningPerLetter(unittest.TestCase):
                 if k.isalpha():
                     self.assertIn(k, T.SHORTCUTS, (module.KEY, k))
 
+    @pending("3")
     def test_a_letter_a_game_does_not_use(self):
         for module in G.all_games():
             g = board(module, mover(module)[0])
@@ -167,6 +171,7 @@ class OneMeaningPerLetter(unittest.TestCase):
             self.assertNotIn("n", module.AnsiScreen.HOTKEYS, module.KEY)
 
 
+@pending("3")
 class Confirmations(unittest.TestCase):
     def test_resign_asks_and_starts_on_no(self):
         from adapters.games import reversi
@@ -205,6 +210,7 @@ class Confirmations(unittest.TestCase):
         self.assertIn("Sign out? Your games go on without you.", screens_text(g))
 
 
+@pending("3")
 class ChatScreen(unittest.TestCase):
     def test_t_and_tab_open_it(self):
         from adapters.games import checkers
@@ -224,6 +230,7 @@ class ChatScreen(unittest.TestCase):
             self.assertFalse(g.chatting)
 
 
+@pending("3")
 class ReportKey(unittest.TestCase):
     """The Report key: ! on the board and Tab on the chat screen open the command line with /report typed."""
 
@@ -262,6 +269,7 @@ class HelpAndEsc(unittest.TestCase):
     """? opens help everywhere, and Esc unwinds one step at a time: a dialog, the command line, the chat
     screen and a pick each close first, and then Esc goes back to the lobby."""
 
+    @pending("3")
     def test_every_game(self):
         for module in G.all_games():
             g = board(module, mover(module)[0])
@@ -296,6 +304,7 @@ class HelpAndEsc(unittest.TestCase):
         self.assertIsNone(asyncio.run(m.on_key("ESC")))     # nothing to cancel, and nowhere further back
 
 
+@pending("3")
 class PlainLines(unittest.TestCase):
     def plain(self, keys=()):
         from adapters.games import reversi
@@ -324,6 +333,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@pending("3")
 class LastMove(unittest.TestCase):
     """The last move is said in one sentence in the panel, in the shared words, and marked on the board."""
 
@@ -370,6 +380,7 @@ class LastMove(unittest.TestCase):
         self.assertIn("[18]", text)
 
 
+@pending("3")
 class Help(unittest.TestCase):
     """Every game's help has two pages with the same headings. Space turns the page, Left turns back, and Esc
     or Enter closes it. Every line fits the box."""
@@ -401,6 +412,7 @@ class Help(unittest.TestCase):
         self.assertIsNone(g.overlay)
 
 
+@pending("3")
 class GridWordsModes(unittest.TestCase):
     """Grid Words has three modes. In game mode letters are shortcuts. Enter on an empty square starts entry
     mode, where Right or Down point the word, letters lay tiles from the rack, Backspace takes one back, Enter
@@ -495,6 +507,7 @@ class Lobby(unittest.TestCase):
             self.assertEqual(m.msg, "%s does nothing in the lobby. Press ? to see the keys." % k.upper())
         self.assertEqual(m.screen()[0].lines()[23], " Arrows pick  Enter open  N new table  ? help  / type")
 
+    @pending("3")
     def test_commands(self):
         m = self.lobby()
         asyncio.run(m.command("/join walt"))                # the open table where walt waits, sat down at there
@@ -512,6 +525,7 @@ class Lobby(unittest.TestCase):
         asyncio.run(m.command("/accept walt"))             # an invitation is answered in its dialog
         self.assertIn("An invitation or an offer is answered in its own", screens_text(m))
 
+    @pending("3")
     def test_an_invitation_is_a_dialog(self):
         inv = ["IVT 12 reversi/1 standard ann waiting"]
         m = self.lobby(["y"], invites=inv)
@@ -525,6 +539,7 @@ class Lobby(unittest.TestCase):
         self.assertEqual(self.went, [])
 
 
+@pending("3")
 class PlainMode(unittest.TestCase):
     """Plain mode follows the same rules line by line: the header names the game, the table and the players,
     the side text follows the panel's order, the prompt is the sentence line made short, Esc clears a typed

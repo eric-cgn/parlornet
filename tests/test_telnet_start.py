@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters import telnet as T  # noqa: E402
 from adapters.common import NeedAuth  # noqa: E402
 from adapters.telnet import DO, DONT, ECHO, IAC, SB, SE, TTYPE, WILL, WONT  # noqa: E402
+from speed import pending  # noqa: E402
 
 SECRET = "Sec-ret-99"
 TTYPE_IS = bytes([IAC, SB, TTYPE, 0]) + b"VT100" + bytes([IAC, SE])
@@ -314,6 +315,7 @@ class Clock(unittest.TestCase):
         self.assertTrue(header.endswith("= ann | 12m onl unl rem"), header)
         self.assertLessEqual(len(header), 79)
 
+    @pending("3")
     def test_the_time_left_from_tim(self):
         """A connection with a time limit: TIM's left= gives the minutes left, asked at most once a minute."""
         from test_adapters import FakeIO

@@ -178,7 +178,7 @@ def op_new(req):
           "turn": 0, "last": None, "seed": int(req.get("seed") or 0), "draws": [0, 0], "winner": -1}
     if rules in SALVO:
         st["fired"] = 0
-    return {"state": st, "events": ["TURN 0"]}
+    return {"state": st, "events": [["NEXT", "0"]]}
 
 
 def salvo_size(st):
@@ -253,35 +253,35 @@ def op_view(req):
     st, seat = req["state"], req.get("seat", -1)
     seat = seat if seat in (0, 1) else -1
     turn = view_turn(st, seat)
-    wire = ["Q %s" % st["phase"], "W %s" % ("-" if turn < 0 else turn),
-            "RD %d %d" % (int(st["ready"][0]), int(st["ready"][1]))]
+    wire = [["Q", st["phase"]], ["W", "-" if turn < 0 else str(turn)],
+            ["RD", str(int(st["ready"][0])), str(int(st["ready"][1]))]]
     boards = {}
     for s in (0, 1):
         boards[s] = board_rows(st, s, seat)
-        wire += ["B %d %d %s" % (s, y + 1, r) for y, r in enumerate(boards[s]) if r != "." * st["n"]]
+        wire += [["B", str(s), str(y + 1), r] for y, r in enumerate(boards[s]) if r != "." * st["n"]]
     if seat >= 0:
-        wire += ["Y %d %s" % (s[3], ship_token(s)) for s in st["ships"][seat]]
+        wire += [["Y", str(s[3]), ship_token(s)] for s in st["ships"][seat]]
         k = len(st["ships"][seat])
         if st["phase"] == "place" and not st["ready"][seat] and k < len(st["fleet"]):
-            wire.append("N %d" % st["fleet"][k])
+            wire.append(["N", str(st["fleet"][k])])
         if st["rules"] in SALVO and all(st["ready"]):     # salvo: the other fleet, for the player's program
-            wire += ["OF %d %s" % (s[3], ship_token(s)) for s in st["ships"][1 - seat]]
+            wire += [["OF", str(s[3]), ship_token(s)] for s in st["ships"][1 - seat]]
     sunk = {}
     for s in (0, 1):
         sunk[s] = [ship_token(sh) for sh in st["ships"][s] if is_sunk(st, s, sh)]
-        wire += ["K %d %d %s" % (s, sh[3], ship_token(sh)) for sh in st["ships"][s] if is_sunk(st, s, sh)]
+        wire += [["K", str(s), str(sh[3]), ship_token(sh)] for sh in st["ships"][s] if is_sunk(st, s, sh)]
     left = [len(afloat(st, s)) if st["ready"][s] else len(st["fleet"]) for s in (0, 1)]
-    wire.append("L %d %d" % tuple(left))
+    wire.append(["L", str(left[0]), str(left[1])])
     if st["last"]:
-        wire.append("LS %d %s" % tuple(st["last"]))
+        wire.append(["LS", str(st["last"][0]), str(st["last"][1])])
     if st["rules"] in SALVO and st["phase"] == "shoot":
-        wire.append("SL %d" % shots_left(st))
+        wire.append(["SL", str(shots_left(st))])
     # data: the same filtered view as JSON; never the state itself (nor the other fleet)
     data = {"phase": st["phase"], "turn": turn, "ready": list(st["ready"]), "boards": [boards[0], boards[1]],
             "sunk": [sunk[0], sunk[1]], "afloat": left, "fleet": list(st["fleet"]), "rules": st["rules"]}
     if seat >= 0:
         data["mine"] = [ship_token(s) for s in st["ships"][seat]]
-    return {"wire": wire, "geometry": ["BRD %d %d" % (st["n"], st["n"]), "FL " + " ".join(map(str, st["fleet"]))],
+    return {"wire": wire, "geometry": [["BRD", str(st["n"]), str(st["n"])], ["FL"] + [str(k) for k in st["fleet"]]],
             "status": status_text(st, seat), "data": data}
 
 
@@ -305,7 +305,7 @@ def legal_moves(st, seat):
 
 
 def op_moves(req):
-    return {"moves": legal_moves(req["state"], req.get("seat", -1))}
+    return {"moves": [[tok] for tok in legal_moves(req["state"], req.get("seat", -1))]}
 
 
 def place(st, seat, tok, check):
@@ -353,12 +353,12 @@ def place(st, seat, tok, check):
 
 def ready(st, seat):
     st["ready"][seat] = True
-    events = ["READY %d" % seat]
+    events = [["READY", str(seat)]]
     if all(st["ready"]):
         st["phase"], st["turn"] = "shoot", 0
-        events.append("TURN 0")
+        events.append(["NEXT", "0"])
     elif seat == 0:
-        events.append("TURN 1")         # seat 1 is still placing: its clock runs
+        events.append(["NEXT", "1"])         # seat 1 is still placing: its clock runs
     return {"state": st, "events": events}
 
 
@@ -380,12 +380,12 @@ def shoot(st, seat, tok, check):
     st["shots"][other] = st["shots"][other][:i] + ("o" if ship is None else "x") + st["shots"][other][i + 1:]
     st["last"] = [seat, sq_name(*pos)]
     if ship is None:
-        ev = "SHOT %d %s miss" % (seat, sq_name(*pos))
+        ev = ["SHOT", str(seat), sq_name(*pos), "miss"]
     elif is_sunk(st, other, st["ships"][other][ship]):
         sh = st["ships"][other][ship]
-        ev = "SHOT %d %s sunk %d %s" % (seat, sq_name(*pos), sh[3], ship_token(sh))
+        ev = ["SHOT", str(seat), sq_name(*pos), "sunk", str(sh[3]), ship_token(sh)]
     else:
-        ev = "SHOT %d %s hit" % (seat, sq_name(*pos))
+        ev = ["SHOT", str(seat), sq_name(*pos), "hit"]
     out = {"state": st, "events": [ev]}
     if not afloat(st, other):
         st["phase"], st["winner"] = "over", seat
@@ -394,16 +394,16 @@ def shoot(st, seat, tok, check):
     if "fired" in st:                   # salvo: the same seat shoots again until its salvo is fired
         st["fired"] += 1
         if st["fired"] < salvo_size(st) and "." in st["shots"][other]:
-            out["events"].append("TURN %d" % seat)
+            out["events"].append(["NEXT", str(seat)])
             return out
         st["fired"] = 0
     st["turn"] = other
-    out["events"].append("TURN %d" % other)
+    out["events"].append(["NEXT", str(other)])
     return out
 
 
 def result_text(st):
-    return "win %d %d-%d" % (st["winner"], hits(st, 0), hits(st, 1))
+    return ["win", str(st["winner"]), "%d-%d" % (hits(st, 0), hits(st, 1))]
 
 
 def op_apply(req):
@@ -432,8 +432,7 @@ INFO["say"] = True
 
 def op_say(req):
     """A turn in a few words, from its events: "fired at b4: a hit", "readied the fleet"."""
-    for e in req.get("events") or []:
-        p = e.split()
+    for p in req.get("events") or []:
         if len(p) < 2 or p[1] != str(req.get("seat")):
             continue
         if p[0] == "READY":

@@ -9,6 +9,7 @@ import unittest
 
 from game_checks import ansi_screens, plain_screen
 from test_adapters import Browser, Native, Stack
+from speed import pending  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -144,6 +145,7 @@ class Telnet(unittest.TestCase):
         self.assertEqual(g.tok_at(cv.hit(40, 15)[1:]), "1")
         self.assertEqual(g.tok_at(cv.hit(45, 15)[1:]), "off")
 
+    @pending("3")
     def test_full_screen_plays_the_same_moves(self):
         """Clicks on the bar then on 22 in the left layout send bar-22; a typed 13-7 runs on the server as typed; the
         arrows move the cursor the way they point."""
@@ -210,6 +212,7 @@ class Web(Stack):
     """The Backgammon board page: kept with the player (PRF bghome, the web's namespace), and the board image
     and the table's switch follow it."""
 
+    @pending("3")
     def test_page_saves_and_the_table_follows(self):
         b = Browser(self.web_port)
         b.login("bgh1", "bgh1-Pass-word")

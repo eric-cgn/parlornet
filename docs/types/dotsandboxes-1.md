@@ -13,7 +13,7 @@ Colors are not part of the contract: seats 0 to 3, which a frontend shows as A, 
 
 Two, three or four seats, chosen with `players=n` on `NEW` (default 2); turns go round in seat order.
 
-With three or more seats still playing, a player who resigns (`RES`) or runs out of time leaves the game and the others play on (flag `drop`, protocol.md): the event `GONE seat resign|timeout`, then `TURN` for the next seat still playing if it was that seat's turn. From then on its turn is skipped; the boxes it took stay its own and count in `C` and in the final scores, but it cannot win. If only one seat is left, that seat wins (`END win seat ...`). With two seats left, a resignation or a timeout ends the game for everyone as in any game (`END resign seat`, `END timeout seat`).
+With three or more seats still playing, a player who resigns (`RES`) or runs out of time leaves the game and the others play on (flag `drop`, protocol.md): the event `GONE seat resign|timeout`, then `NEXT` for the next seat still playing if it was that seat's turn. From then on its turn is skipped; the boxes it took stay its own and count in `C` and in the final scores, but it cannot win. If only one seat is left, that seat wins (`END win seat ...`). With two seats left, a resignation or a timeout ends the game for everyone as in any game (`END resign seat`, `END timeout seat`).
 
 ## Static geometry (flag `G`)
 
@@ -24,6 +24,8 @@ With three or more seats still playing, a player who resigns (`RES`) or runs out
 Dots are a column letter and a row number, `a1` at the top left, rows counted from the top: on the default 5 by 5 board, columns `a`-`f` and rows `1`-`6`; on 9 by 9, `a`-`j` and `1`-`10`; on the majority board, `a`-`n` and `1`-`12`. A box is named by its upper left dot: box `a1` lies between `a1`, `b1`, `a2` and `b2`.
 
 ## View lines
+
+The plugin gives each line as a list of strings. The words of a line shown below are the fields of that list, and on the wire the fields are separated by TAB. For example, the view line `HL 1 --.` is the list `["HL", "1", "--."]` and goes out as `HL^I1^I--.`, where `^I` is the TAB. The same goes for events and for moves, where a move of one token is a list of one string.
 
 | Line | Meaning |
 |---|---|
@@ -46,9 +48,9 @@ A line is its two dots joined by `-`, the left or upper dot first: `a1-b1` (acro
 ## Events
 
 - `LINE seat line [BOX box ...]`: the line drawn and the boxes it closed (none, one or two), for example `LINE 0 b2-c2 BOX b1 b2`. Under 30 bytes.
-- `TURN seat` after every move that does not end the game, also when the same player moves again after closing a box: each `TURN` starts that player's turn clock afresh.
+- `NEXT seat` after every move that does not end the game, also when the same player moves again after closing a box: each `NEXT` starts that player's turn clock afresh.
 - `GONE seat resign|timeout`: with three or more seats playing, that seat left the game (see Players).
-- `END result`, with `result` of the form `win seat n0-n1` or `draw n0-n1` (more seats: `win 2 5-3-6-2`, `draw 6-6-2-2`; a draw is a tie for the most boxes). Only seats still playing can win or draw: a seat that left is not counted for the top score, though its boxes are in the list.
+- `END result`, with `result` of the form `win seat n0-n1` or `draw n0-n1` (the plugin's `end` is the list of its words, such as `["win", "0", "5-4"]`) (more seats: `win 2 5-3-6-2`, `draw 6-6-2-2`; a draw is a tie for the most boxes). Only seats still playing can win or draw: a seat that left is not counted for the top score, though its boxes are in the list.
 
 ## Size
 

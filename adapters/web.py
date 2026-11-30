@@ -47,7 +47,6 @@ from .common import (BG_HOME_PREF, agreement_of, BG_HOMES, CoreClient, CoreError
                      group_games, more_tables, parse_games, parse_invites, parse_players, parse_tables, pending_invites)
 from .common import forwarded_client, parse_client, parse_clients
 from .common import SCORES_NOTE, parse_top, score_text
-from .chatcmd import note_lines
 from .board import BoardCache, hit, view_digest
 from .telnet import clock_text, describe_event
 from . import games
@@ -88,7 +87,7 @@ AUTO_PATHS = ("/seq.htm", "/board.gif")    # what a page asks for on its own: no
 # requests that change something: they need x= (the session's HMAC), so another site cannot make them
 ACTIONS = ("/new.htm", "/join.htm", "/invite.htm", "/uninvite.htm", "/leave.htm", "/resign.htm", "/und.htm",
            "/end.htm", "/move.htm", "/check.htm", "/password.htm", "/out.htm", "/click.htm", "/colours.htm",
-           "/note.htm", "/bghome.htm", "/profile.htm", "/forget.htm")
+           "/bghome.htm", "/profile.htm", "/forget.htm")
 MAX_FIELDS = 16             # query or form fields in one request (the colors form has the most)
 # Keep-alive: a connection may carry this many requests, waiting this long between them; offered only while
 # the adapter and the client's address are well under their limits (MAX_REQUESTS, REQUESTS_PER_ADDR).
@@ -1672,23 +1671,8 @@ def invite_html(tid, link, private, invited, bot=None):
                            % (S.label("who", "Invite a player"), ident("who", "Name of the player to invite")), 2))
 
 
-def notes_html(tid, link, notes, seat):
-    """The table's notes (the latest last) and a form to add one for a seated player."""
-    out = ""
-    if notes:
-        out += p("<b>Notes</b><br>\n" + "<br>\n".join(esc(n) for n in notes), 2)
-    if seat >= 0:
-        out += """<form action="/note.htm" method="get">
-%s
-%s
-</form>""" % (hidden_fields(link("/note.htm", t=tid)),
-              font('%s: <input name="text" size="30" maxlength="48"%s> <input type="submit" value="Note">'
-                   % (S.label("note", "Add a note"), ident("note", "A note for the table")), 2))
-    return out
-
-
 def table_page(me, tid, names, v, seat, log, watching, rate, js, link, key="reversi/1", sel="", invite="",
-               still=False, notes="", uses=None):
+               still=False, uses=None):
     """The board. Without JavaScript the page refreshes itself at the player's
     chosen rate (meta refresh). Browsers with JavaScript and XMLHttpRequest
     switch to js=1: no meta refresh; a script asks /seq.htm every 2 s and
@@ -1739,7 +1723,7 @@ def table_page(me, tid, names, v, seat, log, watching, rate, js, link, key="reve
        p("%s | %s%s" % (a(me_url, "Refresh"), exit_link, "".join(
            " | " + player_link(link, n) + (" " + small(esc((uses or {})[i])) if (uses or {}).get(i) else "")
            for i, n in enumerate(names) if n and n != "-" and names.index(n) == i))),
-       p(rate_line, 2), invite + notes,
+       p(rate_line, 2), invite,
        JS_POLL % (v["seq"], link("/seq.htm", t=tid, w=w), link("/table.htm", t=tid, w=w, js=1, a=1), 1 if js else 0)
        if not over and rate else "")
     # the page's own reloads (meta refresh, the script) carry a=1: they are not the player's activity
@@ -2519,13 +2503,6 @@ class Web:
         if path == "/leave.htm":
             await core.req("LVE %s" % tid)
             return redirect(req, lobby)
-        if path == "/note.htm":
-            text = arg("text").strip()
-            if text:
-                _, final = await core.req("NOTE %s %s" % (tid, text))
-                if not final.startswith("OK"):
-                    return error_page(err_text(final).capitalize(), link("/table.htm", t=tid))
-            return redirect(req, link("/table.htm", t=tid))
         if path == "/resign.htm":
             if arg("sure") != "1":
                 body = (h1("Resign table %s?" % esc(tid)) + p("Resigning ends the game and your opponent wins.") +
@@ -2628,10 +2605,8 @@ class Web:
             free = tab["seats"] - tab["filled"] > len(pending)       # a seat nobody is invited to: offer a bot
             invite = invite_html(tid, link, tab["vis"] == "private", pending,
                                  botflag.next_name(tab["names"] + pending) if free else None)
-        ndata, nfinal = await core.req("NOTE %s" % tid)
-        notes = notes_html(tid, link, note_lines(ndata) if nfinal.startswith("OK") else [], seat)
         return table_page(me, tid, names, v, seat, log, watching, rate, js, link, key, sel, invite,
-                          still=bool(check), notes=notes, uses=uses)
+                          still=bool(check), uses=uses)
 
     @staticmethod
     def table_sel(key, want):

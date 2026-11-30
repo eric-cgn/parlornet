@@ -65,7 +65,7 @@ The color-blind-safe preset takes its blue and black from the palette Masataka O
 
 A player can choose a preset, or a color of their own for each of the seven elements, in Play's Settings under Rummy Tile colors, with a preview of four tiles and a joker on the table. A player's own colors are not checked; only the default and the presets keep to the rules above.
 
-The choice is kept with the player on the server with `PRF` (docs/protocol.md), key `rtcolors`, in the namespace Play shares with the web pages. The value is a preset's name (`slate`, `cvd`, `contrast`) or `custom:` and the seven colors in hex, in the order table, tiles, joker star, red, blue, black, yellow:
+The choice is kept with the player on the server with `PREFS` (docs/protocol.md), key `rtcolors`, in the namespace Play shares with the web pages. The value is a preset's name (`slate`, `cvd`, `contrast`) or `custom:` and the seven colors in hex, in the order table, tiles, joker star, red, blue, black, yellow:
 
 ```
 custom:24313c,e0e8f5,15181c,a8241c,2563c9,1b1e23,a07c00

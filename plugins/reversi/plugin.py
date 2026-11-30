@@ -60,11 +60,11 @@ def counts(st):
     return st["cells"].count("0"), st["cells"].count("1")
 
 
-def result_text(st):
+def result_end(st):
     c0, c1 = counts(st)
     if c0 == c1:
-        return "draw %d-%d" % (c0, c1)
-    return "win %d %d-%d" % (0 if c0 > c1 else 1, c0, c1)
+        return ["draw", "%d-%d" % (c0, c1)]
+    return ["win", str(0 if c0 > c1 else 1), "%d-%d" % (c0, c1)]
 
 
 def op_info(req):
@@ -90,25 +90,25 @@ def op_new(req):
     cells[(m - 1) * n + m] = "0"
     cells[m * n + (m - 1)] = "0"
     st = {"n": n, "cells": "".join(cells), "turn": 0, "over": False}
-    return {"state": st, "events": ["TURN 0"]}
+    return {"state": st, "events": [["NEXT", "0"]]}
 
 
 def op_view(req):
     st, seat = req["state"], req.get("seat", -1)
     n = st["n"]
     c0, c1 = counts(st)
-    wire = ["R %d %s" % (y + 1, st["cells"][y * n:(y + 1) * n]) for y in range(n)]
-    wire.append("C %d %d" % (c0, c1))
-    wire.append("W %d" % (-1 if st["over"] else st["turn"]))
+    wire = [["R", str(y + 1), st["cells"][y * n:(y + 1) * n]] for y in range(n)]
+    wire.append(["C", str(c0), str(c1)])
+    wire.append(["W", str(-1 if st["over"] else st["turn"])])
     if st["over"]:
-        status = "Game over: " + result_text(st)
+        status = "Game over: " + " ".join(result_end(st))
     elif seat == st["turn"]:
         status = "Your move"
     elif seat < 0:
         status = "Seat %d to move" % st["turn"]
     else:
         status = "Waiting for the other player"
-    return {"wire": wire, "geometry": ["BRD %d %d" % (n, n)], "status": status,
+    return {"wire": wire, "geometry": [["BRD", str(n), str(n)]], "status": status,
             "data": {"n": n, "cells": st["cells"], "counts": [c0, c1], "turn": st["turn"]}}
 
 
@@ -116,7 +116,7 @@ def op_moves(req):
     st, seat = req["state"], req.get("seat", -1)
     if st["over"] or seat != st["turn"]:
         return {"moves": []}
-    return {"moves": [sq_name(x, y) for x, y in legal(st, seat)]}
+    return {"moves": [[sq_name(x, y)] for x, y in legal(st, seat)]}
 
 
 def op_apply(req):
@@ -141,18 +141,18 @@ def op_apply(req):
     for fx, fy in fl:
         cells[fy * n + fx] = str(seat)
     st = {"n": n, "cells": "".join(cells), "turn": 1 - seat, "over": False}
-    events = ["PUT %d %s FLP %s" % (seat, sq_name(*pos), " ".join(sq_name(x, y) for x, y in fl))]
+    events = [["PUT", str(seat), sq_name(*pos), "FLP"] + [sq_name(x, y) for x, y in fl]]
     if legal(st, 1 - seat):
-        events.append("TURN %d" % (1 - seat))
+        events.append(["NEXT", str(1 - seat)])
     elif legal(st, seat):
-        events.append("PASS %d" % (1 - seat))
+        events.append(["PASS", str(1 - seat)])
         st["turn"] = seat
-        events.append("TURN %d" % seat)
+        events.append(["NEXT", str(seat)])
     else:
         st["over"] = True
     out = {"state": st, "events": events}
     if st["over"]:
-        out["end"] = result_text(st)
+        out["end"] = result_end(st)
     return out
 
 # ---- a turn in words (the core's say request; docs/plugins.md) ----------------------------------------
@@ -164,7 +164,7 @@ def op_say(req):
     """A turn in a few words, from its events: "played d3, turning 4", "passed"."""
     seat = req.get("seat")
     for e in req.get("events") or []:
-        p = e.split()
+        p = e
         if p[0] == "PUT" and len(p) >= 3 and p[1] == str(seat):
             n = len(p) - 4 if len(p) > 3 and p[3] == "FLP" else 0
             return {"say": "played %s, turning %d" % (p[2], n) if n else "played %s" % p[2]}

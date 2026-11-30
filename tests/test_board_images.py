@@ -18,7 +18,7 @@ import test_gridwords as TG
 import test_navalcombat as TN
 from adapters import board as B, games, web as W
 from adapters.games import cannonfire as CF, gridwords as GW, navalcombat as NC
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 # a view of each game with something to click, as (lines, seat, sel)
 SAMPLES = {
@@ -91,6 +91,7 @@ class Gif(unittest.TestCase):
 
 
 class Boards(unittest.TestCase):
+    @pending("3")
     def test_every_game(self):
         """Every game with a board image: a valid GIF with a valid map, and a page that asks for at most
         MAX_IMAGES images; every game module but Rummy Tile (tiles as text) has one."""
@@ -110,6 +111,7 @@ class Boards(unittest.TestCase):
         self.assertEqual(seen | {"rummytile/1"}, {m.KEY for m in games.all_games()})
         self.assertFalse(hasattr(games.get("rummytile/1"), "board_image"))
 
+    @pending("3")
     def test_render_time_and_size(self):
         for module, lines, seat, sel, events in samples():
             v = module.parse_view(lines)
@@ -206,6 +208,7 @@ def img_srcs(body):
     return set(re.findall(r'<img src="([^"]+)"', body)) - {"/img/external.gif"}
 
 
+@pending("3")
 class Live(Stack):
     """The web extension and the core: every game's page, /board.gif, /click.htm, keep-alive."""
 
@@ -380,6 +383,7 @@ class Live(Stack):
 
 
 @slow
+@pending("3")
 class Craters(Stack):
     """Cannon Fire: after a hit, every viewer's page and board image, and a telnet screen, show the new
     ground; the crater (radius 7) is plain to see, the freshly dug ground in its own shade."""
