@@ -35,19 +35,19 @@ Gateway hang up.
 
 The lobby lists the Outland players, everyone at a Backgammon table in the
 core and the players the core lists as online, the bot among them (one shared
-poll of LST and WHO). A challenge to another Outland player is relayed; when
+poll of LIST and WHO). A challenge to another Outland player is relayed; when
 it is accepted the challenger's connection opens a table with the cube off and
 both sit down (seat = Outland color: team 0 is Red and seat 0, team 1 White
 and seat 1). A challenge to a web or telnet player who waits at an open
 Backgammon table joins that table. A challenge to anyone else (a web or
 telnet player, the bot) opens a private table with the cube off, sits the
-challenger at seat 0 (Red) and invites the other player to seat 1 (INV); the
+challenger at seat 0 (Red) and invites the other player to seat 1 (INVITE); the
 challenger's client waits for its answer, which comes when the game starts
 (accepted) or when the invitation is declined or expires (declined).
-Invitations made to an Outland player anywhere else (IVL, looked at every few
+Invitations made to an Outland player anywhere else (INVITATIONS, looked at every few
 seconds in the lobby) come as that player's challenge; accepting it sits down
-at the seat held (JON), in the color picked (the board is mirrored if the
-color is not the seat), and declining it declines the invitation (UNV).
+at the seat held (JOIN), in the color picked (the board is mirrored if the
+color is not the seat), and declining it declines the invitation (UNINVITE).
 "/open" in the lobby chat opens a table that web and telnet players can join;
 when someone sits down (and when an Outland player comes back to a running
 game) the Outland player gets a challenge from that opponent, and the color
@@ -77,9 +77,9 @@ from collections import deque
 
 from . import botflag, chatcmd, declare
 from .chatcmd import game_lines, open_lines
-from .common import (CoreClient, CoreError, Gate, Where, keepalive, err_text, framed_motd, parse_backgammon_view,
-                     parse_invites, parse_players, parse_reversi_view, parse_tables, peer_addr, sign_in_lines,
-                     uninvite_of)
+from .common import (BoardReader, CoreClient, CoreError, Gate, LostLine, Where, keepalive, err_text, framed_motd,
+                     parse_backgammon_view, parse_invites, parse_players, parse_reversi_view, parse_tables, peer_addr,
+                     sign_in_lines, split_line, uninvite_of)
 from .common import check_say, say_at_table
 
 # ---- link layer ----------------------------------------------------------------
@@ -95,7 +95,7 @@ ACK_DELAY = 0.2
 RESEND_SECS = 4.0
 KEEPALIVE_SECS = 30.0
 
-# What the core records with each turn an Outland player makes (CLI): the Gateway, a Mac program.
+# What the core records with each turn an Outland player makes (IDENTIFY): the Gateway, a Mac program.
 CLIENT = "Outland Gateway"
 
 
@@ -599,7 +599,7 @@ def no_wait(text):
 
 
 def chat_text(text):
-    """Outland chat (Mac Roman, up to 253 characters) -> printable ASCII for CHT."""
+    """Outland chat (Mac Roman, up to 253 characters) -> printable ASCII for CHAT."""
     return "".join(c if " " <= c <= "~" else "?" for c in text).strip()
 
 
@@ -615,7 +615,7 @@ class Hub:
         self.sessions = {}      # lower name -> member in the lobby
         self.ids = {}           # lower name -> id
         self.names = {}         # id -> display name
-        self.tables = []        # backgammon tables from the last LST
+        self.tables = []        # backgammon tables from the last LIST
         self.present = {}       # lower name -> (name, available) as announced
         self.offers = set()     # (challenger lower, target lower)
         self.online = []        # the last WHO: players connected anywhere, and one bot (botflag.listed)
@@ -702,7 +702,7 @@ class Hub:
         self.tables = [t for t in parse_tables(data) if t["key"] == self.key and t["status"] in ("open", "playing")]
 
     async def poll(self, via):
-        data, final = await via.core_req("LST all")
+        data, final = await via.core_req("LIST", "all")
         if final.startswith("OK"):
             self.keep_tables(data)
             await self.who(via)
@@ -741,7 +741,7 @@ class Hub:
         the others hear of them."""
         if not self.sessions:
             try:
-                data, final = await s.core_req("LST all")
+                data, final = await s.core_req("LIST", "all")
                 if final.startswith("OK"):
                     self.keep_tables(data)
             except (CoreError, OSError, asyncio.TimeoutError):
@@ -779,6 +779,22 @@ def response(pid, accepted, team=0):
     return r
 
 
+async def snapshot(req, tid, flags="M"):
+    """The table's static data and its newest board, read in one request (BoardReader.snapshot), or None when the
+    game has not begun or the table cannot be read."""
+    try:
+        r = await BoardReader.snapshot(req, tid, flags)
+    except CoreError:
+        return None
+    return r if r.started else None
+
+
+async def read_view(req, tid, parse, flags="M"):
+    """A game's view as its parser (parse_backgammon_view, parse_reversi_view) reads the table now, or None."""
+    r = await snapshot(req, tid, flags)
+    return parse(r.lines) if r else None
+
+
 class Game:
     """One Outland player's game: a backgammon/1 table in the core."""
 
@@ -789,6 +805,7 @@ class Game:
         self.state = state          # waiting, challenged (my invitation out), invite, playing, over
         self.resume = False
         self.cursor = 0
+        self.reader = BoardReader(tid, kinds="*", flags="")      # the table's events, from the cursor
         self.early = set()          # event numbers handled ahead of the cursor
         self.says = {}              # seat -> what its player plays with, from a CLIENT right after its JOIN
         self.board = Board()
@@ -854,9 +871,9 @@ class Session:
     def pvt(self, text):
         self.send_rec(notice(S_PVTNOTICE, text))
 
-    async def core_req(self, text):
+    async def core_req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     async def locked(self, fn, *args):
         async with self.lock:
@@ -1010,7 +1027,7 @@ class Session:
         secret steps (common.sign_in_lines without prompt): the password
         answers the server's credential question; a mailed temporary password
         ends with the core's NEWPASS refusal, a pointer to the web and
-        telnet, where the new password is chosen. It signs in only (USER): a name with no account
+        telnet, where the new password is chosen. It signs in only (SIGNIN): a name with no account
         is V 1 with a pointer to where accounts are made (under sign-in none
         the name is simply taken). If the core asks nothing, the password is
         dropped. The connection to the core is opened only now, with a login
@@ -1019,7 +1036,7 @@ class Session:
             try:
                 self.core = await CoreClient.connect(*self.core_addr)
                 await self.core.source(peer_addr(self.w))
-                await self.core.claim(CLIENT, "Macintosh")      # what the turns say they were played with (CLI)
+                await self.core.claim(CLIENT, "Macintosh")      # what the turns say they were played with (IDENTIFY)
                 await WHERE.update(self.core)
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
@@ -1085,7 +1102,7 @@ class Session:
         """My Backgammon games running in the core: [(table, seat, opponent, whose turn)], oldest first; and
         my open table, if any."""
         me = self.name.lower()
-        data, final = await self.core_req("LST")
+        data, final = await self.core_req("LIST")
         mine = sorted((t for t in parse_tables(data) if t["key"] == BACKGAMMON and t["status"] in ("open", "playing")
                        and me in [n.lower() for n in t["seated"]]), key=lambda t: int(t["id"]))
         games, open_t = [], None
@@ -1094,8 +1111,7 @@ class Session:
             if t["status"] == "open":
                 open_t = open_t or (t["id"], seat)
                 continue
-            data, final = await self.core_req("VUE %s M" % t["id"])
-            v = parse_backgammon_view(data) if final.startswith("OK") else {"turn": -1, "clock": None}
+            v = await read_view(self.core_req, t["id"], parse_backgammon_view) or {"turn": -1, "clock": None}
             games.append((t["id"], seat, t["seated"][1 - seat], v["turn"], v["clock"] and v["clock"][1]))
         return games, open_t
 
@@ -1157,8 +1173,7 @@ class Session:
         if self.game or self.invited or not self.released:
             return
         for tid, (seat, opp, last) in list(self.released.items()):
-            data, final = await self.core_req("VUE %s M" % tid)
-            v = parse_backgammon_view(data) if final.startswith("OK") else None
+            v = await read_view(self.core_req, tid, parse_backgammon_view)
             if v is None or v["turn"] < 0:
                 del self.released[tid]
                 continue
@@ -1194,12 +1209,12 @@ class Session:
             await self.invite(target, pid)
             return
         await self.leave_open()
-        _, final = await self.core_req("JON %s" % tab["id"])
+        _, final = await self.core_req("JOIN", tab["id"])
         if not final.startswith("OK"):
             self.send_rec(response(pid, False))
             self.pub("Can't join %s's table: %s" % (target, err_text(final)))
             return
-        seat = int(final.split()[1])
+        seat = int(split_line(final)[1])
         self.game = Game(tab["id"], seat, target, pid, "playing")
         self.send_rec(response(pid, True, seat))
         self.hub.sync()
@@ -1207,23 +1222,23 @@ class Session:
     async def invite(self, target, pid):
         """A challenge to a player who is not on Outland here and not waiting at an open table (a web or
         telnet player, the bot): a private table with the cube off, me at seat 0 (Red), the other seat held
-        for them (INV). The client waits for the answer: check_challenge sends it."""
+        for them (INVITE). The client waits for the answer: check_challenge sends it."""
         await self.leave_open()
-        _, final = await self.core_req("NEW %s standard cube=0 vis=private" % BACKGAMMON)
+        _, final = await self.core_req("NEW", BACKGAMMON, "standard", "cube=0", "vis=private")
         if final.startswith("OK"):
-            tid = final.split()[1]
-            _, final = await self.core_req("JON %s 0" % tid)
+            tid = split_line(final)[1]
+            _, final = await self.core_req("JOIN", tid, "0")
             if final.startswith("OK"):
-                _, final = await self.core_req("INV %s %s 1" % (tid, target))
+                _, final = await self.core_req("INVITE", tid, target, "1")
                 if not final.startswith("OK"):
-                    await self.core_req("LVE %s" % tid)
+                    await self.core_req("LEAVE", tid)
         if not final.startswith("OK"):
             self.send_rec(response(pid, False))
-            self.pub("There is no player called %s here." % target if final.startswith("ERR NOPLAYER")
+            self.pub("There is no player called %s here." % target if split_line(final)[:2] == ["ERROR", "NOPLAYER"]
                      else "Can't challenge %s: %s" % (target, err_text(final)))
             return
         self.game = Game(tid, 0, target, pid, "challenged")
-        if final == "OK offline":       # not online now (WHO): the invitation waits for them
+        if split_line(final) == ["OK", "offline"]:       # not online now (WHO): the invitation waits for them
             self.pub("%s is not online now. Your challenge will wait at table %s for an hour." % (target, tid))
         elif target.lower() in self.hub.bots:
             self.pub("%s is the server's bot. It will accept in a few seconds." % target)
@@ -1238,24 +1253,24 @@ class Session:
         g = self.game
         if not g or g.state != "challenged":
             return
-        data, final = await self.core_req("SIN %s 0" % g.tid)
-        if final.startswith("ERR"):
+        try:
+            got = await BoardReader(g.tid, kinds="START,UNINVITE", flags="").read(self.core_req)
+        except LostLine:
+            return
+        except CoreError:
             self.game = None
             self.send_rec(response(g.opp_id, False))
             self.hub.sync()
             return
-        for l in data:
-            p = l.split(" ", 3)
-            if len(p) < 4 or p[0] != "EVT":
-                continue
-            if p[3] == "START":
+        for e in got:
+            if e.kind == "START":
                 g.state = "playing"
                 self.send_rec(response(g.opp_id, True, g.team))
                 self.hub.sync()
                 return
-            u = uninvite_of(p[3])
+            u = uninvite_of(e.words) if e.kind == "UNINVITE" else None
             if u and u[0].lower() == (g.opp or "").lower():
-                await self.core_req("LVE %s" % g.tid)
+                await self.core_req("LEAVE", g.tid)
                 self.game = None
                 self.send_rec(response(g.opp_id, False))
                 self.pub({"declined": "%s declined your challenge.",
@@ -1265,9 +1280,9 @@ class Session:
                 return
 
     async def check_invites(self):
-        """Invitations to me made anywhere else (IVL): a Backgammon one comes as the inviter's challenge
+        """Invitations to me made anywhere else (INVITATIONS): a Backgammon one comes as the inviter's challenge
         (the client's dialog), one at a time and only while I am free; another game's, a notice once."""
-        data, final = await self.core_req("IVL")
+        data, final = await self.core_req("INVITATIONS")
         if not final.startswith("OK"):
             return
         invs = parse_invites(data)
@@ -1323,17 +1338,17 @@ class Session:
 
     async def invitation_answer(self, tid, challenger, pid, accepted, team):
         """The answer to an invitation shown as a challenge: accepted, sit down at the seat held for me
-        (JON), the board in the color picked; declined, UNV."""
+        (JOIN), the board in the color picked; declined, UNINVITE."""
         if not accepted:
-            await self.core_req("UNV %s %s" % (tid, self.name))
+            await self.core_req("UNINVITE", tid, self.name)
             return
         await self.leave_open()
-        _, final = await self.core_req("JON %s" % tid)
+        _, final = await self.core_req("JOIN", tid)
         if not final.startswith("OK"):
             self.pvt("Can't sit down at table %s: %s" % (tid, err_text(final)))
             self.send_rec(record(S_LEFT))
             return
-        self.game = Game(tid, int(final.split()[1]), challenger, pid, "playing", team)
+        self.game = Game(tid, int(split_line(final)[1]), challenger, pid, "playing", team)
         self.pvt(FIXED_SIDE % ("White" if team else "Red", WEB_BG_COLOURS[self.game.seat]))
         self.hub.sync()
 
@@ -1341,11 +1356,11 @@ class Session:
         """The challenger's side: open the table (cube off), sit at the other
         color's seat, tell the client, then the target sits down."""
         await self.leave_open()
-        _, final = await self.core_req("NEW %s standard cube=0" % BACKGAMMON)
+        _, final = await self.core_req("NEW", BACKGAMMON, "standard", "cube=0")
         seat = 1 - team
         if final.startswith("OK"):
-            tid = final.split()[1]
-            _, final = await self.core_req("JON %s %d" % (tid, seat))
+            tid = split_line(final)[1]
+            _, final = await self.core_req("JOIN", tid, str(seat))
         if not final.startswith("OK"):
             self.send_rec(response(target.pid, False))
             self.pub("Can't open a table: %s" % err_text(final))
@@ -1356,7 +1371,7 @@ class Session:
         asyncio.ensure_future(target.locked(target.join_challenge, tid, team, self))
 
     async def join_challenge(self, tid, seat, ch):
-        _, final = await self.core_req("JON %s %d" % (tid, seat))
+        _, final = await self.core_req("JOIN", tid, str(seat))
         if not final.startswith("OK"):
             self.pvt("Can't sit down at table %s: %s" % (tid, err_text(final)))
             self.send_rec(record(S_LEFT))
@@ -1371,7 +1386,7 @@ class Session:
 
     async def abandon(self, tid):
         if self.game and self.game.tid == tid:
-            await self.core_req("LVE %s" % tid)
+            await self.core_req("LEAVE", tid)
             self.game = None
             self.pvt("The game could not start.")
             self.send_rec(record(S_LEFT))
@@ -1385,7 +1400,7 @@ class Session:
                 self.pub("Your game with %s at table %s goes on, and its turn clock runs. Type /resume in the "
                          "lobby chat to bring it back." % (g.opp, g.tid))
             else:
-                await self.core_req("RES %s" % g.tid)
+                await self.core_req("RESIGN", g.tid)
                 self.pub("You declined, so the game at table %s was resigned." % g.tid)
             self.game = None
             self.hub.sync()
@@ -1399,7 +1414,7 @@ class Session:
     async def leave_open(self):
         g = self.game
         if g and g.state == "waiting":
-            await self.core_req("LVE %s" % g.tid)
+            await self.core_req("LEAVE", g.tid)
             self.game = None
 
     async def check_waiting(self):
@@ -1409,7 +1424,7 @@ class Session:
             return
         t = self.hub.table(g.tid)
         if t is None:
-            data, final = await self.core_req("LST table=%s" % g.tid)
+            data, final = await self.core_req("LIST", "table=" + g.tid)
             t = next((x for x in parse_tables(data) if x["id"] == g.tid), None)
             if t is None:
                 self.game = None
@@ -1420,31 +1435,28 @@ class Session:
         opp = t["seated"][1 - g.seat]
         g.opp, g.opp_id, g.state = opp, self.hub.id_of(opp), "invite"
         self.hub.sync()
-        data, final = await self.core_req("VUE %s C" % g.tid)       # what they play with
-        say = chatcmd.parse_clients(data).get(1 - g.seat, "") if final.startswith("OK") else ""
+        r = await snapshot(self.core_req, g.tid, "C")               # what they play with
+        say = chatcmd.parse_clients(["\t".join(f) for f in r.board]).get(1 - g.seat, "") if r else ""
         self.pub(chatcmd.joined(opp, say, "sat down at your table %s" % g.tid, NOTICE_LEN))
         self.send_rec(challenge_record(g.opp_id))
 
     # ---- the game -----------------------------------------------------------------------
     async def view(self, g):
-        data, final = await self.core_req("VUE %s M" % g.tid)
-        return parse_backgammon_view(data) if final.startswith("OK") else None
+        return await read_view(self.core_req, g.tid, parse_backgammon_view)
 
     async def catch_up(self, g):
         """After the client accepted a game that started without it: read the
         events so far, then bring the client to the present."""
-        data, final = await self.core_req("SIN %s 0" % g.tid)
+        g.reader.reset()
+        got = await g.reader.read(self.core_req)
+        g.cursor = g.reader.n
         steps = 0
-        for l in data:
-            p = l.split()
-            if len(p) < 4 or p[0] != "EVT":
-                continue
-            g.cursor = max(g.cursor, int(p[2]))
-            if p[3] == "ROLL" and g.opening is None:
-                g.opening = (int(p[4]), int(p[5]), int(p[6]))
-            elif p[3] == "STEP":
+        for e in got:
+            if e.kind == "ROLL" and g.opening is None:
+                g.opening = (int(e.fields[0]), int(e.fields[1]), int(e.fields[2]))
+            elif e.kind == "STEP":
                 steps += 1
-            elif p[3] == "END":
+            elif e.kind == "END":
                 g.state = "over"
         if g.state == "over":
             self.pvt("That game is over.")
@@ -1465,7 +1477,7 @@ class Session:
             g.doubled = True
             self.send_rec(record(S_DOUBLE))
         elif v["turn"] == g.seat:
-            while v["phase"] == "move" and (await self.core_req("UND %s" % g.tid))[1].startswith("OK"):
+            while v["phase"] == "move" and (await self.core_req("UNDO", g.tid))[1].startswith("OK"):
                 pass
             g.my_turn = True
             await self.poll_game()
@@ -1507,16 +1519,18 @@ class Session:
         for _ in range(4):          # an automatic roll is followed by its events at once
             if not g or g.state != "playing" or self.game is not g:
                 return
-            data, final = await self.core_req("SIN %s %d" % (g.tid, g.cursor))
-            if final.startswith("ERR"):
+            g.reader.n = g.cursor
+            try:
+                got = await g.reader.read(self.core_req)
+            except LostLine:
+                return
+            except CoreError:
                 self.game = None
                 return
-            g.says = chatcmd.join_says(data)    # a CLIENT right after its JOIN is no change of program
-            for l in data:
-                p = l.split()
-                if len(p) < 4 or p[0] != "EVT" or p[1] != g.tid:
-                    continue
-                seq, kind, args = int(p[2]), p[3], p[4:]
+            evs = [e for e in got if not e.placeholder and e.kind not in ("RULES", "BOARD", "TURN")]
+            g.says = chatcmd.join_says(evs)     # a CLIENT right after its JOIN is no change of program
+            for e in evs:
+                seq, kind, args = e.seq, e.kind, e.fields
                 if seq <= g.cursor:
                     continue
                 if seq in g.early:
@@ -1524,16 +1538,18 @@ class Session:
                         g.cursor = seq
                     continue
                 if g.client_turn:
-                    if kind in ("CHT", "END"):
+                    if kind in ("CHAT", "END"):
                         g.early.add(seq)
                         await self.event(g, kind, args)
                     continue
                 await self.event(g, kind, args)
                 g.cursor = seq
+            if not g.client_turn:
+                g.cursor = max(g.cursor, g.reader.n)
             if g.state == "playing" and g.my_turn and not g.client_turn and not g.doubled:
                 v = await self.view(g)
                 if v and v["turn"] == g.seat and v["phase"] == "roll":
-                    await self.core_req("MOV %s roll" % g.tid)
+                    await self.core_req("MOVE", g.tid, "roll")
                     continue
                 if v and v["turn"] == g.seat and v["phase"] == "move":
                     g.my_dice = tuple((v["dice"] + v["dice"])[:2]) if v["dice"] else g.my_dice
@@ -1548,7 +1564,7 @@ class Session:
             self.pvt(chatcmd.client_change(g.opp, change[1], NOTICE_LEN))
         elif kind == "START":
             g.board = Board()
-        elif kind == "TURN":
+        elif kind == "NEXT":
             s = int(a[0])
             g.board.hits = []
             if s == opp:
@@ -1588,7 +1604,7 @@ class Session:
             g.cube, g.doubled = int(a[1]), False
         elif kind == "DROP":
             g.doubled = False
-        elif kind == "CHT" and len(a) >= 2:
+        elif kind == "CHAT" and len(a) >= 2:
             # the client shows its own lines itself (0x53ea): only the opponent's are sent
             who = g.opp_id if a[0] == str(opp) else 0
             if who:
@@ -1686,15 +1702,20 @@ class Session:
             return
         applied, last, ended = 0, "", False
         for st in steps:
-            data, final = await self.core_req("MOV %s %s" % (g.tid, st))
-            if not final.startswith("OK"):
+            try:
+                word, evs = await BoardReader(g.tid, g.cursor, "END", "").move(self.core_req, st)
+            except LostLine:        # the move was played, and a poll will show what it made
+                applied += 1
+                last = ""
+                continue
+            except CoreError as e:
                 for _ in range(applied):
-                    await self.core_req("UND %s" % g.tid)
-                await self.resync(g, "%s is not legal here (%s)." % (st, err_text(final)))
+                    await self.core_req("UNDO", g.tid)
+                await self.resync(g, "%s is not legal here (%s)." % (st, e))
                 return
             applied += 1
-            last = final
-            if any(" END " in l for l in data):
+            last = word
+            if any(e.kind == "END" for e in evs):
                 ended = True
                 break
         if ended:
@@ -1703,20 +1724,20 @@ class Session:
             return
         v = await self.view(g)
         mine = v is not None and v["turn"] == g.seat and v["phase"] == "move"
-        if mine and (last.split()[1:] == ["more"] or (applied == 0 and v["moves"])):
+        if mine and (last == "more" or (applied == 0 and v["moves"])):
             g.incomplete += 1
             if g.incomplete >= 3:
                 await self.finish_turn(g, v)
                 return
             for _ in range(applied):
-                await self.core_req("UND %s" % g.tid)
+                await self.core_req("UNDO", g.tid)
             await self.resync(g, "Your turn is not complete: %s can still be played." % " or ".join(v["moves"][:4]))
             return
         if mine:
-            _, final = await self.core_req("END %s" % g.tid)
+            _, final = await self.core_req("END", g.tid)
             if not final.startswith("OK"):
                 for _ in range(applied):
-                    await self.core_req("UND %s" % g.tid)
+                    await self.core_req("UNDO", g.tid)
                 await self.resync(g, "The turn could not end (%s)." % err_text(final))
                 return
         g.client_turn, g.incomplete = False, 0
@@ -1731,12 +1752,12 @@ class Session:
             if not v or not v["moves"]:
                 break
             m = v["moves"][0]
-            _, final = await self.core_req("MOV %s %s" % (g.tid, m))
+            _, final = await self.core_req("MOVE", g.tid, m)
             if not final.startswith("OK"):
                 break
             played.append(m)
             v = await self.view(g)
-        await self.core_req("END %s" % g.tid)
+        await self.core_req("END", g.tid)
         self.pvt("The server finished your turn with %s." % (" ".join(played) or "no move"))
         g.client_turn, g.incomplete = False, 0
         self.last_moves = None
@@ -1759,7 +1780,7 @@ class Session:
         if not g or g.state != "playing" or not g.doubled:
             return
         word = "take" if r[0] == C_TAKE else "drop"
-        _, final = await self.core_req("MOV %s %s" % (g.tid, word))
+        _, final = await self.core_req("MOVE", g.tid, word)
         if not final.startswith("OK"):
             self.pvt("Can't %s: %s" % (word, err_text(final)))
         g.doubled = False
@@ -1770,7 +1791,7 @@ class Session:
         if not g or g.state != "playing":
             return
         level = max(1, min(3, struct.unpack_from(">H", r, 2)[0]))
-        _, final = await self.core_req("RES %s" % g.tid)
+        _, final = await self.core_req("RESIGN", g.tid)
         if not final.startswith("OK"):
             ans = record(S_RESIGNRET)
             self.send_rec(ans)
@@ -1799,7 +1820,7 @@ class Session:
     async def on_away(self, r):
         g = self.game
         if g and g.state == "playing":
-            await self.core_req("RES %s" % g.tid)
+            await self.core_req("RESIGN", g.tid)
             g.resigned_here = True
         if g and g.state != "waiting":
             self.game = None
@@ -1880,10 +1901,10 @@ class Session:
         if self.game and self.game.state in ("waiting", "invite", "playing", "challenged"):
             self.pub("You have a table already (%s)." % self.game.tid)
             return
-        _, final = await self.core_req("NEW %s standard cube=0" % BACKGAMMON)
+        _, final = await self.core_req("NEW", BACKGAMMON, "standard", "cube=0")
         if final.startswith("OK"):
-            tid = final.split()[1]
-            _, final = await self.core_req("JON %s 0" % tid)
+            tid = split_line(final)[1]
+            _, final = await self.core_req("JOIN", tid, "0")
         if not final.startswith("OK"):
             self.pub("Can't open a table: %s" % err_text(final))
             return
@@ -1936,7 +1957,7 @@ class Session:
                 for g in (self.game, rv.game if rv else None):
                     if g and g.state == "challenged":     # nobody to play: the table goes
                         try:
-                            await asyncio.wait_for(self.core_req("LVE %s" % g.tid), 5)
+                            await asyncio.wait_for(self.core_req("LEAVE", g.tid), 5)
                         except (CoreError, OSError, asyncio.TimeoutError):
                             pass
                 await self.core.finish()        # the session ends with the connection
@@ -2142,6 +2163,7 @@ class RvGame:
         # the web or by telnet: this client cannot show it)
         self.resume = resume        # the game ran before the client saw it: its own moves are sent too
         self.cursor = 0
+        self.reader = BoardReader(tid, kinds="*", flags="")      # the table's events, from the cursor
         self.names = [None, None]
         self.started = False        # GameInfo and GameStart sent
         self.turn = -1
@@ -2169,7 +2191,7 @@ class ReversiService:
         self.asked = None           # an invitation the client is answering: (lower name, kind, table or flags)
         self.outgoing = None        # my invitation to an Outland player: (lower name, flags)
         self.request_open = False   # the client's "Inviting your party!" window is up, waiting for an answer
-        self.invited = {}           # lower name -> table id: invitations shown from IVL
+        self.invited = {}           # lower name -> table id: invitations shown from INVITATIONS
         self.told = set()
         self.released = {}          # table id -> (seat, opponent, turn last seen): running games left in the core
         self._chat = None
@@ -2187,8 +2209,8 @@ class ReversiService:
     def closing(self, value):
         self.s.closing = value
 
-    def core_req(self, text):
-        return self.s.core_req(text)
+    def core_req(self, *fields):
+        return self.s.core_req(*fields)
 
     def locked(self, fn, *args):
         return self.s.locked(fn, *args)
@@ -2421,7 +2443,7 @@ class ReversiService:
         if not g or g.state not in ("playing", "over") or not g.started:
             self.notice("You are not at a table.")
             return
-        for i in range(0, min(len(text), 280), 56):      # the line comes back as the table's CHT
+        for i in range(0, min(len(text), 280), 56):      # the line comes back as the table's CHAT
             _, why = await say_at_table(self.core_req, g.tid, text[i:i + 56])
             if why:
                 self.notice(why)
@@ -2457,12 +2479,12 @@ class ReversiService:
             await self.invite(target, first)
             return
         await self.leave_open()
-        _, final = await self.core_req("JON %s" % tab["id"])
+        _, final = await self.core_req("JOIN", tab["id"])
         if not final.startswith("OK"):
             self.send(rv_message(RV_M_DECLINED))
             self.notice("Can't join %s's table: %s" % (target, err_text(final)))
             return
-        self.game = RvGame(tab["id"], int(final.split()[1]), target, "playing")
+        self.game = RvGame(tab["id"], int(split_line(final)[1]), target, "playing")
         self.hub.sync()
         await self.poll_game()
 
@@ -2475,25 +2497,25 @@ class ReversiService:
     async def invite(self, target, first):
         """An invitation to a player who is not on Outland Reversi here and not waiting at an open table (a
         web or telnet player, the bot): a private table, me in the seat I chose, the other held for them
-        (INV). The client keeps its "Inviting your party!" window up until the game starts (GameStart closes
+        (INVITE). The client keeps its "Inviting your party!" window up until the game starts (GameStart closes
         it) or the invitation ends (message 1)."""
         await self.leave_open()
         seat = 0 if first else 1
-        _, final = await self.core_req("NEW %s standard vis=private" % REVERSI)
+        _, final = await self.core_req("NEW", REVERSI, "standard", "vis=private")
         if final.startswith("OK"):
-            tid = final.split()[1]
-            _, final = await self.core_req("JON %s %d" % (tid, seat))
+            tid = split_line(final)[1]
+            _, final = await self.core_req("JOIN", tid, str(seat))
             if final.startswith("OK"):
-                _, final = await self.core_req("INV %s %s %d" % (tid, target, 1 - seat))
+                _, final = await self.core_req("INVITE", tid, target, str(1 - seat))
                 if not final.startswith("OK"):
-                    await self.core_req("LVE %s" % tid)
+                    await self.core_req("LEAVE", tid)
         if not final.startswith("OK"):
             self.send(rv_message(RV_M_DECLINED))
-            self.notice("There is no player called %s here." % target if final.startswith("ERR NOPLAYER")
+            self.notice("There is no player called %s here." % target if split_line(final)[:2] == ["ERROR", "NOPLAYER"]
                         else "Can't invite %s: %s" % (target, err_text(final)))
             return
         self.game = RvGame(tid, seat, target, "challenged")
-        if final == "OK offline":
+        if split_line(final) == ["OK", "offline"]:
             self.notice("%s is not online now. Your invitation will wait at table %s for an hour." % (target, tid))
         elif target.lower() in self.hub.bots:
             self.notice("%s is the server's bot. It will accept in a few seconds." % target)
@@ -2508,24 +2530,24 @@ class ReversiService:
         g = self.game
         if not g or g.state != "challenged":
             return
-        data, final = await self.core_req("SIN %s 0" % g.tid)
-        if final.startswith("ERR"):
+        try:
+            got = await BoardReader(g.tid, kinds="START,UNINVITE", flags="").read(self.core_req)
+        except LostLine:
+            return
+        except CoreError:
             self.game = None
             self.send(rv_message(RV_M_DECLINED))
             self.hub.sync()
             return
-        for l in data:
-            p = l.split(" ", 3)
-            if len(p) < 4 or p[0] != "EVT":
-                continue
-            if p[3] == "START":
+        for e in got:
+            if e.kind == "START":
                 g.state = "playing"
                 self.hub.sync()
                 await self.poll_game()
                 return
-            u = uninvite_of(p[3])
+            u = uninvite_of(e.words) if e.kind == "UNINVITE" else None
             if u and u[0].lower() == (g.opp or "").lower():
-                await self.core_req("LVE %s" % g.tid)
+                await self.core_req("LEAVE", g.tid)
                 self.game = None
                 self.notice({"declined": "%s declined your invitation.",
                              "expired": "Your invitation to %s expired."}.get(u[1], "Your invitation to %s ended.")
@@ -2535,9 +2557,9 @@ class ReversiService:
                 return
 
     async def check_invites(self):
-        """Invitations to me made anywhere else (IVL): a Reversi one comes as the inviter's invitation (the
+        """Invitations to me made anywhere else (INVITATIONS): a Reversi one comes as the inviter's invitation (the
         client's dialog), one at a time and only while I am free; another game's, a notice once."""
-        data, final = await self.core_req("IVL")
+        data, final = await self.core_req("INVITATIONS")
         if not final.startswith("OK"):
             return
         invs = parse_invites(data)
@@ -2582,7 +2604,7 @@ class ReversiService:
             return
         g = self.game
         if not yes and g and g.state == "challenged" and (g.opp or "").lower() == who:
-            await self.core_req("LVE %s" % g.tid)          # the invitation goes with the table
+            await self.core_req("LEAVE", g.tid)          # the invitation goes with the table
             self.game, self.request_open = None, False
             self.hub.sync()
             return
@@ -2592,15 +2614,15 @@ class ReversiService:
 
     async def table_answer(self, tid, yes):
         if not yes:
-            await self.core_req("UNV %s %s" % (tid, self.name))
+            await self.core_req("UNINVITE", tid, self.name)
             return
         await self.leave_open()
-        _, final = await self.core_req("JON %s" % tid)
+        _, final = await self.core_req("JOIN", tid)
         if not final.startswith("OK"):
             self.notice("Can't sit down at table %s: %s" % (tid, err_text(final)))
             return
-        t = next((x for x in parse_tables((await self.core_req("LST table=%s" % tid))[0]) if x["id"] == tid), None)
-        seat = int(final.split()[1])
+        t = next((x for x in parse_tables((await self.core_req("LIST", "table=" + tid))[0]) if x["id"] == tid), None)
+        seat = int(split_line(final)[1])
         opp = t["seated"][1 - seat] if t and len(t["seated"]) == 2 else None
         self.game = RvGame(tid, seat, opp if opp != "-" else None, "playing")
         self.hub.sync()
@@ -2628,10 +2650,10 @@ class ReversiService:
         first), then the other sits down."""
         await self.leave_open()
         seat = 0 if first else 1
-        _, final = await self.core_req("NEW %s standard" % REVERSI)
+        _, final = await self.core_req("NEW", REVERSI, "standard")
         if final.startswith("OK"):
-            tid = final.split()[1]
-            _, final = await self.core_req("JON %s %d" % (tid, seat))
+            tid = split_line(final)[1]
+            _, final = await self.core_req("JOIN", tid, str(seat))
         if not final.startswith("OK"):
             self.send(rv_message(RV_M_DECLINED))
             self.notice("Can't open a table: %s" % err_text(final))
@@ -2640,7 +2662,7 @@ class ReversiService:
         asyncio.ensure_future(target.locked(target.join_offer, tid, 1 - seat, self))
 
     async def join_offer(self, tid, seat, ch):
-        _, final = await self.core_req("JON %s %d" % (tid, seat))
+        _, final = await self.core_req("JOIN", tid, str(seat))
         if not final.startswith("OK"):
             self.notice("Can't sit down at table %s: %s" % (tid, err_text(final)))
             asyncio.ensure_future(ch.locked(ch.abandon, tid))
@@ -2651,7 +2673,7 @@ class ReversiService:
 
     async def abandon(self, tid):
         if self.game and self.game.tid == tid:
-            await self.core_req("LVE %s" % tid)
+            await self.core_req("LEAVE", tid)
             self.game = None
             self.send(rv_message(RV_M_DECLINED))
             self.hub.sync()
@@ -2660,17 +2682,17 @@ class ReversiService:
     async def leave_open(self):
         g = self.game
         if g and g.state == "waiting":
-            await self.core_req("LVE %s" % g.tid)
+            await self.core_req("LEAVE", g.tid)
             self.game = None
 
     async def open_table(self):
         if self.game:
             self.notice("You have a table already (%s)." % self.game.tid)
             return
-        _, final = await self.core_req("NEW %s standard" % REVERSI)
+        _, final = await self.core_req("NEW", REVERSI, "standard")
         if final.startswith("OK"):
-            tid = final.split()[1]
-            _, final = await self.core_req("JON %s 0" % tid)
+            tid = split_line(final)[1]
+            _, final = await self.core_req("JOIN", tid, "0")
         if not final.startswith("OK"):
             self.notice("Can't open a table: %s" % err_text(final))
             return
@@ -2686,7 +2708,7 @@ class ReversiService:
             return
         t = self.hub.table(g.tid)
         if t is None:
-            data, final = await self.core_req("LST table=%s" % g.tid)
+            data, final = await self.core_req("LIST", "table=" + g.tid)
             t = next((x for x in parse_tables(data) if x["id"] == g.tid), None)
             if t is None:
                 self.game = None
@@ -2702,7 +2724,7 @@ class ReversiService:
         """My Reversi games running in the core: [(table, seat, opponent, whose turn)], oldest first; and my
         open table, if any."""
         me = self.name.lower()
-        data, final = await self.core_req("LST")
+        data, final = await self.core_req("LIST")
         mine = sorted((t for t in parse_tables(data) if t["key"] == REVERSI and t["status"] in ("open", "playing")
                        and me in [n.lower() for n in t["seated"]]), key=lambda t: int(t["id"]))
         games, open_t = [], None
@@ -2711,8 +2733,7 @@ class ReversiService:
             if t["status"] == "open":
                 open_t = open_t or (t["id"], seat)
                 continue
-            data, final = await self.core_req("VUE %s" % t["id"])
-            v = parse_reversi_view(data) if final.startswith("OK") else {"turn": -1, "clock": None}
+            v = await read_view(self.core_req, t["id"], parse_reversi_view, "") or {"turn": -1, "clock": None}
             games.append((t["id"], seat, t["seated"][1 - seat], v["turn"], v["clock"] and v["clock"][1]))
         return games, open_t
 
@@ -2768,8 +2789,7 @@ class ReversiService:
         if self.game or self.asked or self.outgoing or not self.released:
             return
         for tid, (seat, opp, last) in list(self.released.items()):
-            data, final = await self.core_req("VUE %s" % tid)
-            v = parse_reversi_view(data) if final.startswith("OK") else None
+            v = await read_view(self.core_req, tid, parse_reversi_view, "")
             if v is None or v["turn"] < 0:
                 del self.released[tid]
                 continue
@@ -2783,19 +2803,19 @@ class ReversiService:
         g = self.game
         if not g or g.state != "playing" or self.chan is None:
             return
-        data, final = await self.core_req("SIN %s %d" % (g.tid, g.cursor))
-        if final.startswith("ERR"):
+        g.reader.n = g.cursor
+        try:
+            got = await g.reader.read(self.core_req)
+        except LostLine:
+            return
+        except CoreError:
             self.game = None
             return
-        for l in data:
-            p = l.split()
-            if len(p) < 4 or p[0] != "EVT" or p[1] != g.tid:
+        for e in got:
+            if e.placeholder or e.kind in ("RULES", "BOARD", "TURN") or e.seq <= g.cursor:
                 continue
-            seq = int(p[2])
-            if seq <= g.cursor:
-                continue
-            g.cursor = seq
-            await self.event(g, p[3], p[4:])
+            g.cursor = e.seq
+            await self.event(g, e.kind, e.fields)
             if self.game is not g or g.state != "playing":
                 break
         if self.game is g and g.state == "playing" and g.started:
@@ -2818,7 +2838,7 @@ class ReversiService:
                 g.opp = a[1]
         elif kind == "START":
             await self.begin(g)
-        elif kind == "TURN" and a:
+        elif kind == "NEXT" and a:
             g.turn = int(a[0])
             if g.turn != me:
                 g.told_turn = False
@@ -2840,7 +2860,7 @@ class ReversiService:
         elif kind == "PASS" and a:
             if int(a[0]) == opp:
                 self.send(bytes([RV_S_MOVE, 0, RV_PASS]))     # the client passes for itself; the opponent's
-        elif kind == "CHT" and len(a) >= 2:
+        elif kind == "CHAT" and len(a) >= 2:
             who = g.names[int(a[0])] if a[0].isdigit() and int(a[0]) < 2 else None
             pid = self.ids.get(who.lower()) if who else None
             text = " ".join(a[1:])
@@ -2854,15 +2874,18 @@ class ReversiService:
     async def begin(self, g):
         """START: GameInfo (the two players' status: playing), then GameStart with the player who moves
         first; the client opens its board."""
-        v = await self.core_req("VUE %s GC" % g.tid)
-        brd = next((l.split() for l in v[0] if l.startswith("BRD ")), None)
+        r = await snapshot(self.core_req, g.tid, "C")
+        if r is None:
+            await self.elsewhere(g, "Your game at table %s can't be shown here. Play it %s." % (g.tid, WHERE.text))
+            return
+        brd = next((f for f in r.rules or () if f[0] == "BRD"), None)
         if brd and brd[1:3] != ["8", "8"]:
             await self.elsewhere(g, "Table %s's board is %sx%s; Outland Reversi plays on 8x8 only. Play it %s."
                                     % (g.tid, brd[1], brd[2], WHERE.text))
             return
         names = list(g.names)
         if None in names:
-            data = (await self.core_req("LST table=%s" % g.tid))[0]
+            data = (await self.core_req("LIST", "table=" + g.tid))[0]
             t = next((x for x in parse_tables(data) if x["id"] == g.tid), None)
             if t:
                 names = [n if n != "-" else None for n in t["seated"][:2]]
@@ -2881,7 +2904,7 @@ class ReversiService:
             self.notice("Table %s: you move %s. This board is the web's board mirrored left to right, and other "
                         "clients draw your discs %s." % (g.tid, "first" if g.seat == 0 else "second",
                                                          WEB_RV_COLOURS[g.seat]))
-            say = chatcmd.parse_clients(v[0]).get(1 - g.seat, "")
+            say = chatcmd.parse_clients(["\t".join(f) for f in r.board]).get(1 - g.seat, "")
             if say:                     # the client shows the opponent by name; the parlor adds with what
                 self.notice("%s plays %s." % (g.opp, say))
 
@@ -2926,7 +2949,7 @@ class ReversiService:
         if sq is None:
             self.log("a square off the board ignored")
             return
-        data, final = await self.core_req("MOV %s %s" % (g.tid, sq))
+        data, final = await self.core_req("MOVE", g.tid, sq)
         if not final.startswith("OK"):
             await self.elsewhere(g, "%s is not legal here (%s), so this board no longer matches the game. "
                                     "Your game at table %s goes on; play it %s." % (sq, err_text(final), g.tid,
@@ -2939,7 +2962,7 @@ class ReversiService:
         """0x18: the board put away. During a game that is leaving it: a resignation."""
         g = self.game
         if g and g.state == "playing" and g.started:
-            await self.core_req("RES %s" % g.tid)
+            await self.core_req("RESIGN", g.tid)
             g.resigned_here = True
         if g and g.state != "waiting":
             self.game = None

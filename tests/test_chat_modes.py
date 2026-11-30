@@ -579,7 +579,6 @@ class Channels(Base):
         s.say = lambda lines: asyncio.sleep(0, mine.extend([lines] if isinstance(lines, str) else lines))
         await self.check("worthy", lambda t: s.chat(t), lambda: self.table_said(bob, tid, 0), lambda: mine)
 
-    @pending("4")
     async def test_outland_backgammon_lobby_chat_and_game_chat(self):
         from adapters import outland as O
         ann, bob, tid = await self.pair()
@@ -604,7 +603,6 @@ class Channels(Base):
         await self.check("outland game chat", lambda t: s.on_chat(chat_record(t)),
                          lambda: self.table_said(bob, tid, 0), lambda: told)
 
-    @pending("4")
     async def test_outland_reversi_public_talk_and_game_talk(self):
         from adapters import outland as O
         ann, bob, tid = await self.pair()
