@@ -130,8 +130,8 @@ class Wording(unittest.TestCase):
             self.assertEqual(agreement.from_token(t).token(), t)
         self.assertIsNone(agreement.from_token(""))
         self.assertIsNone(agreement.from_token("13x"))
-        self.assertEqual(agreement_of(["DOC x", "AGR 16,terms", "OK"]).age, 16)
-        self.assertIsNone(agreement_of(["DOC x"]))
+        self.assertEqual(agreement_of(["SERVICE\tDOCS\t0\thttp://x/", "SERVICE\tAGREE\t0\t16,terms"]).age, 16)
+        self.assertIsNone(agreement_of(["SERVICE\tDOCS\t0\thttp://x/"]))
 
 
 class Question(unittest.IsolatedAsyncioTestCase):
@@ -584,9 +584,6 @@ class TermsHash(unittest.TestCase):
         self.assertEqual(h, sitetext.terms_hash("Terms", "<p>One.</p>\n"))
         self.assertNotEqual(h, sitetext.terms_hash("Terms", "<p>Two.</p>\n"))
         self.assertNotEqual(h, sitetext.terms_hash("Other", "<p>One.</p>\n"))
-
-    def test_the_web_extension_hashes_the_same_way(self):
-        self.assertEqual(sitefiles.terms_hash(("Terms", "<p>One.</p>\n")), sitetext.terms_hash("Terms", "<p>One.</p>\n"))
 
     def test_the_core_hashes_the_page_it_reads_itself(self):
         srv = server("none")

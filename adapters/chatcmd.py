@@ -31,12 +31,13 @@ def client_of(args):
 
 
 def join_says(lines):
-    """EVENT lines (or the events' own fields joined by TAB, "JOIN<TAB>1<TAB>ann") in order -> {seat: text} for
-    each CLIENT that comes right after its seat's JOIN: what the one who sat down plays with, for the line that
-    tells of the JOIN. The core sends the two together, so they are in one reply."""
+    """The events of a reply in order -> {seat: text} for each CLIENT that comes right after its seat's JOIN: what
+    the one who sat down plays with, for the line that tells of the JOIN. The core sends the two together, so
+    they are in one reply. An event is an Event (adapters/common.py), or an EVENT line, or the event's own fields
+    joined by TAB ("JOIN<TAB>1<TAB>ann")."""
     out, last = {}, None
     for l in lines:
-        f = l.split(TAB)
+        f = l.words if hasattr(l, "words") else l.split(TAB)
         if f[0] == "EVENT":
             f = f[3:]
         if not f:
