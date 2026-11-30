@@ -246,7 +246,6 @@ class TimeCommand(unittest.TestCase):
 
 
 @slow
-@pending("3")
 class TelnetTime(TelnetBase):
     """The telnet lobby's /time, in plain text and on the full screen."""
     auth = "none"

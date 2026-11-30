@@ -58,7 +58,8 @@ def letter(seat):
 # ---- the view and the events (docs/types/cannonfire-1.md) ------------------------------
 
 def parse_view(lines):
-    """VUE lines for cannonfire/1 -> dict. rows (the terrain heights) is empty until the game starts."""
+    """The lines of a table (the static data, then the board, each a list of fields) for cannonfire/1 -> dict.
+    rows (the terrain heights) is empty until the game starts."""
     v = {"seq": 0, "rows": [], "turn": -1, "moves": [], "status": "", "clock": None, "w": 0,
          "tanks": [], "aim": [], "scores": [], "wind": 0, "hit": None, "gone": [], "left": [], "budget": 0,
          "moved": False}
@@ -68,15 +69,10 @@ def parse_view(lines):
         while len(lst) <= i:
             lst.append(None)
         lst[i] = val
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
         try:
-            if tag == "V":
-                v["seq"] = int(f[2])
-            elif tag == "ARN":
+            if tag == "ARN":
                 v["w"] = int(f[1])
             elif tag == "Z" and len(f) == 3:
                 z[int(f[1])] = [max(0, min(HMAX, ord(c) - 0x30)) for c in f[2]]
@@ -101,7 +97,7 @@ def parse_view(lines):
             elif tag == "CLK":
                 v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
             elif tag == "S":
-                v["status"] = l[2:]
+                v["status"] = f[1] if len(f) > 1 else ""
         except (ValueError, IndexError):
             continue
     for x in sorted(z):
@@ -175,10 +171,10 @@ def _who(names, i):
     return n
 
 
-def describe_event(text, names):
-    """Cannon Fire's own events -> a line for the log ("" for those the log does not need, None for the
-    shared ones)."""
-    p = text.split()
+def describe_event(words, names):
+    """Cannon Fire's own events (kind and fields) -> a line for the log ("" for those the log does not need,
+    None for the shared ones)."""
+    p = words
     try:
         k = p[0]
         if k == "FIRE" and len(p) == 4:
@@ -249,13 +245,11 @@ def images():
 
 
 def web_events(v, events):
-    """The last shot, from the table's events (the view has only its burst point): v["trail"] its path
-    (TRJ points), v["burst"] (x, y, r) from HIT, v["dug"] the columns its crater changed (ZCH)."""
+    """The last shot, from the table's events (each a list of words, oldest first; the view has only its
+    burst point): v["trail"] its path (TRJ points), v["burst"] (x, y, r) from HIT, v["dug"] the columns its
+    crater changed (ZCH)."""
     trail, burst, dug = [], None, []
-    for e in events:
-        f = e.split()
-        if not f:
-            continue
+    for f in events:
         try:
             if f[0] == "FIRE":
                 trail, burst, dug = [], None, []
@@ -653,16 +647,13 @@ class CannonBase(GameBase):
         self.trail = []
         self.aim = [45, 50]
 
-    def describe(self, text):
-        d = describe_event(text, self.names)
-        return d if d is not None else describe_common(text, self.names)
+    def describe(self, words):
+        d = describe_event(words, self.names)
+        return d if d is not None else describe_common(words, self.names)
 
     shot = None             # [who fired, angle, power, who was hit, whether it flew out]
 
-    def last_move(self, text):
-        p = text.split()
-        if not p:
-            return None
+    def last_move(self, p):
         if p[0] == "FIRE" and len(p) == 4:
             self.shot = [int(p[1]), p[2], p[3], [], False]
         elif p[0] == "DMG" and len(p) == 3 and self.shot and p[1].isdigit():
@@ -677,11 +668,10 @@ class CannonBase(GameBase):
         tail = " and hit %s" % names if hit else " and missed" if out else ""
         return "%s fired at angle %s with power %s%s." % (self.actor(seat), ang, pw, tail)
 
-    def on_event(self, text):
-        p = text.split()
-        if p and p[0] == "FIRE":
+    def on_event(self, p):
+        if p[0] == "FIRE":
             self.trail = []
-        elif p and p[0] == "TRJ":
+        elif p[0] == "TRJ":
             nums = [int(n) for n in p[1:] if n.lstrip("-").isdigit()]
             self.trail += list(zip(nums[0::2], nums[1::2]))
 
@@ -993,7 +983,6 @@ class AnsiCannon(CannonBase, AnsiGame):
 class PlainCannon(CannonBase, PlainGame):
     """Cannon Fire for plain terminals: the landscape in ASCII, typed shots."""
 
-    BOARD_KINDS = ("HIT", "OUT", "MOVE", "TURN", "JOIN", "LEAVE", "START", "END")
     SW = 76
 
     def lines(self):

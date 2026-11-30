@@ -20,13 +20,13 @@ from collections.abc import Mapping
 
 # What every game module must define (docs/games-howto.md has the details).
 REQUIRED = {
-    "KEY": "the game type and version, as in GAM: 'reversi/1'",
+    "KEY": "the game type and version, as in GAMES: 'reversi/1'",
     "NAME": "the display name: 'Reversi'",
     "ORDER": "its place in the build order (README.md): menus and tables list games by it",
     "PLAYERS": "players as text: '2' or '2-4'",
     "ABOUT": "(about, [rules]) for the Games page, plain text",
-    "parse_view": "VUE lines -> dict, with rows truthy once the game has started",
-    "describe_event": "(event text, seat names) -> a line for the log, or None if not this game's event",
+    "parse_view": "the table's lines (each a list of fields) -> dict, with rows truthy once the game has started",
+    "describe_event": "(the event's words, seat names) -> a line for the log, or None if not this game's event",
     "web_parts": "(v, tid, link, seat, names, sel) -> (board, side, hint, actions) HTML 3.2",
     "images": "() -> {'/img/<game>/name.gif': GIF bytes} (the tiles board_image draws with; may be empty)",
     "MOVE_RE": "compiled regex: the move words the web page may send (/move.htm mv=)",
@@ -38,10 +38,10 @@ REQUIRED = {
 # Optional: board_image(v, seat, sel) -> adapters.board.Canvas, the board as one image with its clickable
 # areas (web_parts shows it with web.board_html); board_click(v, seat, sel, x, y) -> (path, {params}) or
 # None, for a board clickable anywhere (Canvas.anywhere); web_events(v, events), what the board shows from
-# the table's events; MOVE_FIELDS with move_from_fields (MOVE_FIELDS_VIEW: it is given the table's parsed view
-# too, and may raise common.Refused with a reason for the player); refusal(move, reason) -> the text a player
-# reads when the core refuses a move; WEB_CHECK; RULE_NAMES. (Period game clients for a game are listed in
-# adapters/clients.py, not here.)
+# the table's events (a list of words lists, oldest first); MOVE_FIELDS with move_from_fields
+# (MOVE_FIELDS_VIEW: it is given the table's parsed view too, and may raise common.Refused with a reason for
+# the player); refusal(move, reason) -> the text a player reads when the core refuses a move; WEB_CHECK;
+# RULE_NAMES. (Period game clients for a game are listed in adapters/clients.py, not here.)
 
 # Query names the web site uses itself, which a game's MOVE_FIELDS may not take.
 # the web's own query and form fields: the session (s), the action check (x), the one-time handle after

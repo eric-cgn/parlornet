@@ -19,9 +19,9 @@ class NoCore:
     def __init__(self):
         self.reqs = []
 
-    async def req(self, text):
-        self.reqs.append(text)
-        raise AssertionError("the tutorial sent %r" % text)
+    async def req(self, *fields):
+        self.reqs.append(" ".join(fields))
+        raise AssertionError("the tutorial sent %r" % (fields,))
 
 
 WALK = [
@@ -54,7 +54,6 @@ def tutorial(keys, moves="arrows"):
 
 
 class WalkThrough(unittest.TestCase):
-    @pending("3")
     def test_the_whole_lesson_sends_nothing(self):
         keys = [k for step in WALK for k in step] + ["ESC"]       # 18 Esc goes back to the lobby
         g, io, core = tutorial(keys)
@@ -129,7 +128,6 @@ class WhereItStarts(unittest.TestCase):
         asyncio.run(m.command("/tutorial"))
         self.assertEqual(opened, [True, True])
 
-    @pending("3")
     def test_help_page_2_names_it(self):
         from adapters import games as G
         from test_telnet_modes import board
@@ -151,7 +149,7 @@ class WhereItStarts(unittest.TestCase):
                 self.saved.append((key, value))
                 return True
 
-            async def req(self, text):
+            async def req(self, *fields):
                 return [], "OK"
         for kept, keys, saved, opened in (("new", ["y"], "yes", True), ("new", ["n"], "no", False),
                                           ("new", ["ESC"], "no", False), ("yes", [], None, False),
@@ -172,7 +170,7 @@ class WhereItStarts(unittest.TestCase):
 
 
 class Kept:
-    """A core that keeps PRF values the way the server does, and records every request."""
+    """A core that keeps PREFS values the way the server does, and records every request."""
     auth = "password"
 
     def __init__(self):
@@ -187,10 +185,10 @@ class Kept:
         self.prefs[key] = value
         return True
 
-    async def req(self, text):
+    async def req(self, *fields):
         from test_adapters import FakeCore
-        self.reqs.append(text)
-        return await FakeCore(self.tabs).req(text)
+        self.reqs.append(" ".join(str(f) for f in fields))
+        return await FakeCore(self.tabs).req(*fields)
 
 
 def sign_in(core, keys):
@@ -239,7 +237,6 @@ class NeverSent(unittest.TestCase):
         self.assertIn(P.ONLY_HERE, shown)
         self.assertNotSent(core)
 
-    @pending("3")
     def test_from_a_table(self):
         from adapters import games as G
         from test_telnet_modes import board
@@ -247,9 +244,9 @@ class NeverSent(unittest.TestCase):
             g = board(module, 0)
             sent, ask = [], g.s.core.req
 
-            async def req(text, ask=ask):
-                sent.append(text)
-                return await ask(text)
+            async def req(*fields, ask=ask):
+                sent.append(fields)
+                return await ask(*fields)
             g.s.core.req = g.core.req = req
             self.assertEqual(asyncio.run(g.run_command("tutorial")), "menu", module.KEY)
             self.assertTrue(g.s.tutorial_next, module.KEY)

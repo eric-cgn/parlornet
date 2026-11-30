@@ -13,7 +13,6 @@ from test_core import ROOT
 from adapters.games import rummytile as G  # noqa: E402
 from parlord import wire as wire_lines  # noqa: E402
 from rig import Rig, board_body  # noqa: E402
-from speed import pending  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("rt_plugin", os.path.join(ROOT, "plugins", "rummytile", "plugin.py"))
 P = importlib.util.module_from_spec(_spec)
@@ -715,9 +714,9 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(v["over"])
         self.assertEqual(sorted(v["scores"]), [0, 1, 2])
         self.assertEqual((await cs[0].req("MOVE", tid, "reset"))[0].split("\t")[:2], ["ERROR", "NOGAME"])
-        # the log texts of the whole game (the adapter takes an event's fields joined by spaces)
+        # the log texts of the whole game (the adapter takes an event's words)
         log = await watcher.ok("EVENTS", tid, "0", "kinds=*")
-        texts = [G.describe_event(" ".join(e), names) for e in events_of(log)]
+        texts = [G.describe_event(e, names) for e in events_of(log)]
         self.assertTrue(any(t and t.startswith("Game over: ") for t in texts), texts[-3:])
         for l in log:
             self.assertLessEqual(len(l) + 2, 80, l)
@@ -728,12 +727,13 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
 NAMES4 = (LONG, LONG.upper(), "c" + LONG[1:], "d" + LONG[1:])
 
 
-def view_lines(st, seat, seq=40, clock=True):
+def view_lines(st, seat, clock=True):
+    """The lines of the table for seat (each a list of fields), as the core builds them from the plugin."""
     v = P.op_view({"state": st, "seat": seat})
-    out = ["V rummytile/1 %d" % seq] + [" ".join(l) for l in v["geometry"] + v["wire"]]
+    out = v["geometry"] + v["wire"]
     if clock and not st["over"]:
-        out.append("CLK %d 100 300" % st["turn"])
-    return out + ["S " + v["status"]]
+        out.append(["CLK", str(st["turn"]), "100", "300"])
+    return out + [["S", v["status"]]]
 
 
 def midgame():
@@ -779,28 +779,29 @@ class Frontends(unittest.TestCase):
         self.assertEqual(v["moves"], [])
         self.assertEqual(v["clock"], (0, 100, 300))
         self.assertIn("set 4 is not valid", v["status"])
-        self.assertFalse(G.parse_view(["V rummytile/1 1"])["rows"])
+        self.assertFalse(G.parse_view([])["rows"])
         self.assertEqual(G.parse_view(view_lines(midgame(), 1))["rack"], ["B1", "B2"])
         self.assertEqual(G.parse_view(view_lines(over(), -1))["scores"], {0: 35, 1: -35})
 
     def test_describe(self):
         names = ["ann", "bob", "cy"]
         d = G.describe_event
-        self.assertEqual(d("PUT 0 R7B7K7 n", names), "ann puts R7 B7 K7 into a new set")
-        self.assertEqual(d("PUT 1 J 3", names), "bob puts J into set 3")
-        self.assertEqual(d("MOVE 2 3 R7 5", names), "cy moves R7 from set 3 to set 5")
-        self.assertEqual(d("MERGE 0 4 1", names), "ann joins set 4 onto set 1")
-        self.assertEqual(d("SPLIT 0 1 4", names), "ann splits set 1 before its tile 4")
-        self.assertEqual(d("BACK 0 1 R6", names), "ann takes R6 from set 1 back to the rack")
-        self.assertEqual(d("UNDONE 1 sets", names), "bob's turn is undone: a set was not valid")
-        self.assertEqual(d("DRAW 2 40", names), "cy draws a tile (40 left in the pool)")
-        self.assertEqual(d("MELD 0 32", names), "ann makes the first meld (32 points)")
-        self.assertEqual(d("SET 1 r R1 R2 R3", names), "")
-        self.assertEqual(d("END win 1 -35 60 -25", names), "Game over: bob wins (ann -35, bob +60, cy -25)")
-        self.assertEqual(d("END draw 2 2 -4", names), "Game over: a draw (ann +2, bob +2, cy -4)")
-        self.assertIsNone(d("END resign 1", names))
-        self.assertEqual(d("GONE 2 timeout", names), "cy ran out of time and leaves the game; the others play on")
-        self.assertIsNone(d("JOIN 0 ann", names))
+        self.assertEqual(d("PUT 0 R7B7K7 n".split(), names), "ann puts R7 B7 K7 into a new set")
+        self.assertEqual(d("PUT 1 J 3".split(), names), "bob puts J into set 3")
+        self.assertEqual(d("MOVE 2 3 R7 5".split(), names), "cy moves R7 from set 3 to set 5")
+        self.assertEqual(d("MERGE 0 4 1".split(), names), "ann joins set 4 onto set 1")
+        self.assertEqual(d("SPLIT 0 1 4".split(), names), "ann splits set 1 before its tile 4")
+        self.assertEqual(d("BACK 0 1 R6".split(), names), "ann takes R6 from set 1 back to the rack")
+        self.assertEqual(d("UNDONE 1 sets".split(), names), "bob's turn is undone: a set was not valid")
+        self.assertEqual(d("DRAW 2 40".split(), names), "cy draws a tile (40 left in the pool)")
+        self.assertEqual(d("MELD 0 32".split(), names), "ann makes the first meld (32 points)")
+        self.assertEqual(d("SET 1 r R1 R2 R3".split(), names), "")
+        self.assertEqual(d("END win 1 -35 60 -25".split(), names), "Game over: bob wins (ann -35, bob +60, cy -25)")
+        self.assertEqual(d("END draw 2 2 -4".split(), names), "Game over: a draw (ann +2, bob +2, cy -4)")
+        self.assertIsNone(d("END resign 1".split(), names))
+        self.assertEqual(d("GONE 2 timeout".split(), names),
+                         "cy ran out of time and leaves the game; the others play on")
+        self.assertIsNone(d("JOIN 0 ann".split(), names))
 
     def test_a_seat_that_left(self):
         st = state([["R1", "B4"], ["K13", "K1"], ["J", "Y2"]], melded=[True] * 3)
@@ -860,7 +861,7 @@ class Frontends(unittest.TestCase):
                 for mode, (shown, reqs) in ansi_screens(self, G, view_lines(st, me), me, keys=["RIGHT", "DOWN", "UP"],
                                                         names=names).items():
                     self.assertIn("Rummy Tile Classic", shown)
-                    self.assertFalse([r for r in reqs if r.startswith(("MOV", "END", "UND"))], (mode, me))
+                    self.assertFalse([r for r in reqs if r.startswith(("MOVE", "END", "UNDO"))], (mode, me))
         shown = ansi_screens(self, G, view_lines(crowded(), 0), 0, names=NAMES4)["pc"][0]
         self.assertIn("more below", shown)
         self.assertIn("R13", shown)
@@ -877,22 +878,21 @@ class Frontends(unittest.TestCase):
         st = st or midgame()
         return ansi_screens(self, G, view_lines(st, me), me, keys=keys, prepare=reads_typed(P, st, me))
 
-    @pending("3")
     def test_keys_send_steps(self):
         st = midgame()
         rack = G.parse_view(view_lines(st, 0))["rack"]          # R1 R7 B7 B13 Y8 J: shown by color
         self.assertEqual(rack, ["R1", "R7", "B7", "B13", "Y8", "J"])
         # pick R7 and B7 on the rack, M: a new set
         for mode, (_, reqs) in self.keys(["RIGHT", "ENTER", "RIGHT", "ENTER", "m"]).items():
-            self.assertIn("MOV 3 R7B7-n", reqs, mode)
+            self.assertIn("MOVE 3 R7B7-n", reqs, mode)
         # pick Y8, go up to the table (the [new] slot, then set 3's tiles), Enter puts it there
         _, reqs = self.keys(["RIGHT"] * 4 + ["ENTER", "UP", "LEFT", "ENTER"])["pc"]
-        self.assertTrue([r for r in reqs if r.startswith("MOV 3 Y8-")], reqs)
+        self.assertTrue([r for r in reqs if r.startswith("MOVE 3 Y8-")], reqs)
         # a table tile picked up and put on another set; split; back to the rack; undo, reset, end, check
         _, reqs = self.keys(["UP", "ENTER"])["utf8"]
-        self.assertFalse([r for r in reqs if r.startswith("MOV")], reqs)
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")], reqs)
         _, reqs = self.keys(["b"], st=st)["ansi"]
-        for k, want in (("u", "UND 3"), ("z", "MOV 3 reset"), ("c", "CHK 3 !end")):
+        for k, want in (("u", "UNDO 3"), ("z", "MOVE 3 reset"), ("c", "CHECK 3 !end")):
             _, reqs = self.keys([k])["ansi"]
             self.assertIn(want, reqs, k)
         shown, reqs = self.keys(["e", "y"])["ansi"]               # the table is not ready: asks first
@@ -904,16 +904,15 @@ class Frontends(unittest.TestCase):
         self.assertNotIn("END 3", reqs)
         # typed steps, several on a line
         _, reqs = self.keys(["/"] + list("r7-1 b7-n") + ["ENTER"])["ansi"]
-        self.assertIn("MOV 3 R7-1 B7-N", reqs)
+        self.assertIn("MOVE 3 R7-1 B7-N", reqs)
         _, reqs = self.keys(["/"] + list("undo") + ["ENTER"])["ansi"]
-        self.assertIn("UND 3", reqs)
+        self.assertIn("UNDO 3", reqs)
         _, reqs = self.keys(["/"] + list("end") + ["ENTER", "y"])["pc"]
         self.assertIn("END 3", reqs)
         # watchers and players waiting for their turn send nothing
         _, reqs = self.keys(["ENTER", "m", "u"], me=-1)["pc"]
-        self.assertFalse([r for r in reqs if r.split()[0] in ("MOV", "UND", "END", "CHK")], reqs)
+        self.assertFalse([r for r in reqs if r.split()[0] in ("MOVE", "UNDO", "END", "CHECK")], reqs)
 
-    @pending("3")
     def test_pass_and_draw(self):
         """draw always means a drawn game, never ending the turn; pass ends it only when nothing is played."""
         _, reqs = self.keys(["/"] + list("draw") + ["ENTER"])["ansi"]
@@ -937,14 +936,14 @@ class Frontends(unittest.TestCase):
         xx = shown[x3].index("Y9")
         _, reqs = ansi_screens(self, G, view_lines(midgame(), 0), 0,
                                keys=[("CLICK", x1, y), ("CLICK", xx, x3)])["pc"]
-        self.assertIn("MOV 3 1.2-3", reqs)
+        self.assertIn("MOVE 3 1.2-3", reqs)
         _, reqs = ansi_screens(self, G, view_lines(midgame(), 0), 0,
                                keys=[("CLICK", x1, y), "b"])["pc"]
-        self.assertIn("MOV 3 1/2", reqs)
+        self.assertIn("MOVE 3 1/2", reqs)
         rack = next(i for i, l in enumerate(shown) if " R1 " in l and i > y)      # Enter on the rack: back to it
         _, reqs = ansi_screens(self, G, view_lines(midgame(), 0), 0,
                                keys=[("CLICK", x1, y), ("CLICK", shown[rack].index("R1"), rack)])["pc"]
-        self.assertIn("MOV 3 1.2-r", reqs)
+        self.assertIn("MOVE 3 1.2-r", reqs)
 
     def test_plain_screen(self):
         for st, me in ((midgame(), 0), (midgame(), 1), (midgame(), -1), (crowded(), 0), (over(), 0),
@@ -958,7 +957,7 @@ class Frontends(unittest.TestCase):
         self.assertIn(" 1: R3 R4 R5 R6", text)
         self.assertIn("Your turn. Type a step such as /R1-n, or /end.", text)
         self.assertIn("Set 4 is not valid yet.", text)
-        self.assertIn("Waiting for a second player", plain_screen(self, G, ["V rummytile/1 1"], 0))
+        self.assertIn("Waiting for a second player", plain_screen(self, G, [], 0))
 
 
 class TelnetTileColors(unittest.TestCase):

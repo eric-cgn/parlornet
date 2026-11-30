@@ -55,18 +55,14 @@ def rules_line(v):
 # ---- the view and the events (docs/types/mancala-1.md) ------------------------------
 
 def parse_view(lines):
-    """VUE lines for mancala/1 -> dict. rows is True once there is a board (the game has started);
-    b is the 14 counts in sowing order (seat 0's pits 1-6, its store, seat 1's pits 1-6, its store)."""
+    """The lines of a table (the static data, then the board, each a list of fields) for mancala/1 -> dict.
+    rows is True once there is a board (the game has started); b is the 14 counts in sowing order (seat 0's
+    pits 1-6, its store, seat 1's pits 1-6, its store)."""
     v = {"rows": False, "b": [0] * (2 * PITS + 2), "turn": -1, "moves": [], "status": "", "seq": 0,
          "clock": None, "rules": "kalah", "seeds": 4, "last": None}
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
-        if tag == "V" and len(f) >= 3:
-            v["seq"] = int(f[2])
-        elif tag == "B" and len(f) == 2 * PITS + 3:
+        if tag == "B" and len(f) == 2 * PITS + 3:
             v["b"] = [int(x) for x in f[1:]]
             v["rows"] = True
         elif tag == "RU" and len(f) >= 3:
@@ -80,7 +76,7 @@ def parse_view(lines):
         elif tag == "CLK" and len(f) == 4:
             v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     return v
 
 
@@ -102,9 +98,9 @@ def _plural(n, word="seed"):
     return "%d %s%s" % (n, word, "" if n == 1 else "s")
 
 
-def describe_event(text, names):
-    """Mancala's own events -> a line for the log (None for the shared ones: TURN, END ...)."""
-    p = text.split()
+def describe_event(words, names):
+    """Mancala's own events (kind and fields) -> a line for the log (None for the shared ones: NEXT, END ...)."""
+    p = words
 
     def nm(i):
         i = int(i)
@@ -289,8 +285,8 @@ class MancalaBase(GameBase):
     GAME = NAME
     MOVE_EXAMPLE = "/3"
 
-    def describe(self, text):
-        return describe_event(text, self.names) or describe_common(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names) or describe_common(words, self.names)
 
     def move_word(self, cmd, words=()):
         return cmd if MOVE_RE.match(cmd) else None
@@ -299,8 +295,7 @@ class MancalaBase(GameBase):
         last = self.v.get("last") if self.v else None
         return "%s sowed pit %d." % (self.actor(last[0]), last[1]) if last else ""
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, p):
         if p[0] == "SOW" and len(p) >= 3:
             return "%s sowed pit %s." % (self.actor(p[1]), p[2])
         return None
@@ -491,8 +486,6 @@ class AnsiMancala(MancalaBase, AnsiGame):
 
 class PlainMancala(MancalaBase, PlainGame):
     """Mancala for plain terminals: the board printed line by line, typed pit numbers at a prompt."""
-
-    BOARD_KINDS = ("SOW", "SWEEP", "JOIN", "LEAVE", "START", "END")
 
     def lines(self):
         v, me = self.v, self.me

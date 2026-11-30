@@ -648,7 +648,6 @@ class Commands(Base):
                 self.assertIn(w, text, "%s: %s" % (name, w))
 
 
-@pending("3")
 class WebSettings(Stack):
     """The web's profile settings page, on a server that mails invitations."""
 

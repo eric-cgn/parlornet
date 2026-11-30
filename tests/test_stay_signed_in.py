@@ -532,7 +532,6 @@ def key_rows(body):
     return out
 
 
-@pending("3")
 class Web(Stack):
     ua = "Mozilla/3.0 (Macintosh; I; PPC)"
 

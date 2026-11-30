@@ -561,7 +561,6 @@ class Commands(Base):
         self.assertIn("| `/privacy", text)
 
 
-@pending("3")
 class WebSettings(Stack):
     """The web's profile settings page, the profile page of a player who hides their statistics, and an
     invitation to a player who accepts only known players."""

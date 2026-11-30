@@ -40,10 +40,17 @@ CLAIM_LEN = 40      # IDENTIFY PROGRAM and IDENTIFY MACHINE (docs/protocol.md, C
 
 
 def claim_text(text, most=CLAIM_LEN):
-    """A client program's or a machine's name as CLI sends it: printable ASCII only, runs of spaces made
+    """A client program's or a machine's name as IDENTIFY sends it: printable ASCII only, runs of spaces made
     one, trimmed, at most most characters (the core cleans it the same way)."""
     text = " ".join("".join(c if " " <= c <= "~" else " " for c in str(text or "")).split())
     return text[:most].rstrip()
+
+
+def typed_text(text):
+    """What a person typed or filled in, ready to be a field of a request: each TAB turned into four spaces. A TAB
+    in a field would be another field (docs/protocol.md, Writing a line), so whoever takes text from a person
+    does this before it builds a request."""
+    return text.replace("\t", "    ")
 
 
 def clean(value):
@@ -962,7 +969,7 @@ class BoardReader:
     @property
     def lines(self):
         """The lines a game's parse_view reads: the static data, then the board, each a list of fields. They
-        are the lines that the request VUE gave with its flag G before the table events were numbered."""
+        are the static data of the table followed by its newest board."""
         return list(self.rules or []) + list(self.board or [])
 
     @property
@@ -1062,12 +1069,12 @@ class BoardReader:
         return r
 
 
-def parse_turns(lines):
-    """The reply to FEED, or to EVENTS with kinds=TURN (the lines before its final line) -> [{"table", "seq", "at"
-    (the time as sent, 2026-11-23T14:05:09Z), "seat", "name", "move", "prog", "mach"}], in the core's order.
-    A body line of a word this code does not know is skipped, and so is a placeholder."""
+def turns_of(events):
+    """The TURN events among events (Event objects) -> [{"table", "seq", "at" (the time as sent,
+    2026-11-23T14:05:09Z), "seat", "name", "move", "prog", "mach"}], in the order given. A body line of a word
+    this code does not know is skipped."""
     out = []
-    for e in parse_events(lines):
+    for e in events:
         if e.kind != "TURN" or len(e.fields) < 3 or not e.fields[0].isdigit():
             continue
         turn = {"table": e.table, "seq": e.seq, "at": e.fields[2], "seat": int(e.fields[0]), "name": e.fields[1],
@@ -1077,6 +1084,12 @@ def parse_turns(lines):
                 turn[f[0].lower()] = f[1].strip()
         out.append(turn)
     return out
+
+
+def parse_turns(lines):
+    """The reply to FEED, or to EVENTS with kinds=TURN (the lines before its final line) -> turns_of's list, in
+    the core's order. Placeholders are not turns."""
+    return turns_of(parse_events(lines))
 
 
 # ---- the program and the machine in words (TRX, CLIENT; docs/protocol.md, Clients and machines) ------------
@@ -1104,11 +1117,12 @@ def on_machine(mach):
     return "on %s %s" % ("an" if mach[:1].lower() in "aeiou" else "a", mach)
 
 
-def turn_sentence(turn, game_name):
+def turn_sentence(turn, game_name=""):
     """A turn from parse_turns as a sentence, without markup: 'eric played FRAULEIN for 65 in Grid Words with
-    BobGrid 2.3 on a Sun SPARCstation.' A turn the game says nothing about is 'played a turn'."""
-    words = [turn["name"], turn["move"] or "played a turn", "in", game_name, with_program(turn["prog"]),
-             on_machine(turn["mach"])]
+    BobGrid 2.3 on a Sun SPARCstation.' A turn the game says nothing about is 'played a turn'. Without a game
+    name the sentence has no 'in Grid Words', since the turn records do not name the game."""
+    words = [turn["name"], turn["move"] or "played a turn", "in" if game_name else "", game_name,
+             with_program(turn["prog"]), on_machine(turn["mach"])]
     return " ".join(w for w in words if w) + "."
 
 
@@ -1116,7 +1130,7 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 
 
 def turn_time(at):
-    """A turn's time as TRN sends it (2026-11-23T14:05:09Z) -> 'Nov 23, 14:05 UTC'; as it came if it is not
+    """A turn's time as a TURN event sends it (2026-11-23T14:05:09Z) -> 'Nov 23, 14:05 UTC'; as it came if it is not
     in that form."""
     m = re.match(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)", at or "")
     if not m or not 1 <= int(m.group(2)) <= 12:
@@ -1163,13 +1177,13 @@ def client_change_sentence(name, say, width=0):
 # FIBS, Outland); they import the game's module only when first called.
 
 def parse_reversi_view(lines):
-    """VUE lines for reversi/1 -> dict (adapters/games/reversi.py)."""
+    """The lines of a reversi/1 table (BoardReader.lines) -> dict (adapters/games/reversi.py)."""
     from .games.reversi import parse_view
     return parse_view(lines)
 
 
 def parse_backgammon_view(lines):
-    """VUE lines for backgammon/1 -> dict (adapters/games/backgammon.py)."""
+    """The lines of a backgammon/1 table (BoardReader.lines) -> dict (adapters/games/backgammon.py)."""
     from .games.backgammon import parse_view
     return parse_view(lines)
 

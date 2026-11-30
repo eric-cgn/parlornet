@@ -15,39 +15,69 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODES = ("pc", "utf8", "ansi")
 
 
+def as_fields(lines):
+    """View lines written as text, such as "R 1 ....", -> lists of fields. A line is cut at its spaces, except
+    that the text of an S line is one field ("S Your move" is ["S", "Your move"]). Lines that are lists
+    already stay as they are."""
+    out = []
+    for l in lines:
+        if not isinstance(l, str):
+            out.append(list(l))
+        elif l.startswith("S "):
+            out.append(["S", l[2:]])
+        else:
+            out.append(l.split())
+    return out
+
+
 class ScreenCore:
-    """Stands in for the core behind a game screen: GAM lists every game module, LST the one table,
-    VUE answers with the view lines given; every request is kept in reqs. CMD runs the shared commands
-    (parlord/commands.py, as the core does) with these requests, as the player me; a typed move is no
-    command here unless a test gives typed(words), the game's reading of it."""
+    """Stands in for the core behind a game screen. It answers like the real core, to a request given as
+    its fields: GAMES gives a GAME line for every game module, LIST the one table, EVENTS the board the
+    test gave (the lines, each a list of fields) as the body of a BOARD event, and COMMAND runs the shared
+    commands (parlord/commands.py, as the core does) with these requests, as the player me. A typed move
+    is no command here unless a test gives typed(words), the game's reading of it. Every other request
+    answers OK. reqs keeps every request, its fields joined with a space ("MOVE 3 d3")."""
 
     def __init__(self, key, lines, names=("ann", "bob"), tid="3"):
         from adapters import games
-        self.lines, self.reqs = lines, []
+        self.lines, self.reqs = as_fields(lines), []
+        self.tid = tid
         self.me = names[0] if names else "ann"
         self.auth, self.label = "password", "Password"    # as CoreClient has them, from the server's greeting
-        self.gam = ["GAM %s standard %s 2 2" % (m.KEY, m.NAME.replace(" ", "_")) for m in games.all_games()]
-        self.tabs = ["TAB %s %s standard %d/2 playing %s turn=300" % (tid, key, len(names), ",".join(names))]
+        self.gam = ["GAME\t%s\tstandard\t%s\t2\t2" % (m.KEY, m.NAME) for m in games.all_games()]
+        self.tabs = ["TABLE\t%s\t%s\tstandard\t%d/2\tplaying\t%s\tturn=300" % (tid, key, len(names), ",".join(names))]
 
-    async def req(self, text):
-        self.reqs.append(text)
-        verb = text.split()[0]
-        if verb == "GAM":
+    async def req(self, *fields):
+        fields = [str(f) for f in fields]
+        self.reqs.append(" ".join(f for f in fields if not f.startswith("@")))     # the read word is not kept
+        verb = fields[0]
+        if verb == "GAMES":
             return self.gam, "OK"
-        if verb == "LST":
+        if verb == "LIST":
             return self.tabs, "OK"
-        if verb == "VUE":
-            return self.lines, "OK"
-        if verb == "SIN":
-            return [], "OK 0"
-        if verb == "CMD":
-            return await self.cmd(text)
+        if verb == "EVENTS":
+            return self.events(fields)
+        if verb == "COMMAND":
+            return await self.command(fields[1:])
+        if verb in ("MOVE", "UNDO", "END", "RESIGN") and len(fields) > 2 and fields[2].startswith("@"):
+            return [], "OK\t%d" % int(fields[2][1:].split("/")[0])      # a move with a read word that made no event
         return [], "OK"
 
-    async def cmd(self, text):
-        """CMD [table] [YES] /line, as the core answers it (fake_cmd)."""
+    def events(self, fields):
+        """EVENTS table n [kinds=...]: the whole board as a BOARD event from n = 0, nothing after it, and
+        one range with kinds=-."""
+        tid, n = fields[1], int(fields[2])
+        if "kinds=-" in fields[3:]:
+            return ["EVENT\t%s\t1\t-" % tid], "OK\t1"
+        if n >= 1:
+            return [], "OK\t%d" % n
+        return (["EVENT\t%s\t1\tBOARD\t%d" % (tid, len(self.lines))] + ["\t".join(l) for l in self.lines],
+                "OK\t1")
+
+    async def command(self, fields):
+        """COMMAND [table] [YES] /line, as the core answers it (fake_cmd): fields are those after the verb."""
         from test_adapters import fake_cmd
-        return await fake_cmd(self.req, text, self.me, self.tabs, self.gam, getattr(self, "typed", None))
+        return await fake_cmd(self.req, fields, self.me, self.tabs, self.gam, getattr(self, "typed", None))
 
 
 def reads_typed(plugin, state, seat, rules="standard"):
@@ -253,7 +283,8 @@ def web_page(tc, module, lines, seat=0, names=(LONG, "bob"), sel="", check=None,
     script, div or span; named or decimal entities; ASCII), every image one of the module's own (or a
     shared one) or its board image (/board.gif, with the session) with width, height and alt, at most
     MAX_IMAGES of them, every link to a page of this site, every map area's link with s= and x=. check:
-    /check.htm's (move, reply), put in the view as web.py does; events for the module's web_events.
+    /check.htm's (move, reply: the fields of the core's final line), put in the view as web.py does; events
+    for the module's web_events.
     Returns the parts joined."""
     v = module.parse_view(lines)
     if check:

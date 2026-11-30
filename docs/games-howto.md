@@ -50,20 +50,20 @@ The module imports what it needs from `adapters.telnet` (the screen framework), 
 
 ### The view and the events
 
-`parse_view(lines)` turns the body of a `BOARD` event (the lines after its `EVENT` line) into a dict. Both frontends read these keys, so every game's dict has them:
+`parse_view(lines)` turns the lines of a table into a dict. `lines` is a list of lines, and each line is a list of the strings that were its fields on the wire (`["R", "1", "........"]`). The lines are the body of the `RULES` event followed by the body of the newest `BOARD` event, which is what `BoardReader.lines` gives (docs/adapters.md, Reading a table). A line has no spaces to cut at. A text such as the status in an `S` line is one field, so the status is `f[1]` and a game reads it whole. Both frontends read these keys, so every game's dict has them:
 
 | Key | Meaning |
 |---|---|
-| `seq` | The number of the `BOARD` event, from its `EVENT` line. |
+| `seq` | The number of the `BOARD` event. `parse_view` leaves it 0, and the adapter sets it from the reader. |
 | `rows` | Truthy once the game has started. Before that both frontends show "Waiting for an opponent". Reversi keeps its board rows here (empty before the first view with a board); Backgammon sets True once there are checkers. A body with no game lines must give a falsy `rows`. |
 | `turn` | The seat to move (`W`), -1 when none. |
 | `moves` | The legal move tokens (`M` lines); empty for a `nomoves` or `CHECK` game. |
-| `status` | The `S` line. The web page shows it, and treats "Game over" in it as the end. |
+| `status` | The text of the `S` line, one field (`""` when the line has none). The web page shows it, and treats "Game over" in it as the end. |
 | `clock` | `(seat, seconds left, seconds per turn)` from `CLK`, or None. |
 
 Add whatever else the game needs (Reversi: `n`, `counts`; Backgammon: `pts`, `bar`, `dice`, `phase` ...).
 
-`describe_event(text, names)` turns one of the game's own events (the `EVENT` payload after the sequence number) into a line for the log: `"ann plays d3 (flips 2)"`. `names` are the seated players' names by seat. Return None for any event that is not the game's; return `""` to show nothing for an event the log does not need. The shared events (`JOIN`, `LEAVE`, `START`, `PASS`, `CHAT`, `END resign|timeout|win|draw|abandoned`, `INVITE`, `UNINVITE`) are described by the adapters; describe `END` yourself only when the game's result has another form (Backgammon's `END win seat points kind`).
+`describe_event(words, names)` turns one of the game's own events into a line for the log. `words` is the event's kind followed by its fields, as a list of strings (`Event.words`, such as `["PUT", "0", "d3", "FLP", "d4"]`). An example of the result is `"ann plays d3 (flips 2)"`. `names` are the seated players' names by seat. Return None for any event that is not the game's; return `""` to show nothing for an event the log does not need. The shared events (`JOIN`, `LEAVE`, `START`, `PASS`, `CHAT`, `END resign|timeout|win|draw|abandoned`, `INVITE`, `UNINVITE`) are described by the adapters; describe `END` yourself only when the game's result has another form (Backgammon's `END win seat points kind`).
 
 ### The web page (HTML 3.2)
 
@@ -77,11 +77,11 @@ Add whatever else the game needs (Reversi: `n`, `counts`; Backgammon: `pts`, `ba
 | `SEL_RE` | A compiled regex for `sel=` values, or None when the game picks nothing first. |
 | `MOVE_FIELDS`, `move_from_fields` | Optional. A move typed into several form fields: `MOVE_FIELDS` is the fields' names in order (1 to 6 names of 1 to 8 letters a-z, none of the site's own: `s`, `x`, `t`, `mv`, `sel` ... as `RESERVED_FIELDS` in `adapters/games/__init__.py` lists), and `move_from_fields(values)` takes their values in that order and returns the move, or None when they do not make one. A `/move.htm` (or `/check.htm`) request without `mv=` looks up the table's game, checks every field (printable ASCII, at most 32 characters, given at most once; spaces round it are trimmed; a field left out is `""`), builds the move and sends it only if the game's `MOVE_RE` matches it. Cannon Fire: `["angle", "power", "dir", "dist"]` makes `FIRE 45 60` from its shot form (angle and power) or `MOVE L 3` from its move form (dir and dist), and nothing from a mix of the two; Grid Words: `["sq", "dir", "letters"]` (a start square, a select of `H` or `V`, the letters) makes `PLAY 8 8 H HELLO`. The plugin still checks the move itself. |
 | `WEB_CHECK` | Optional, `True` for a game whose page can preview a move with `CHECK` (Grid Words). A form or link to `/check.htm` (the same `t=`, `mv=` or `MOVE_FIELDS`, the same checks as `/move.htm`) sends `CHECK` for that table and shows the table page again, with `v["check"] = (move, reply)` in the parsed view: `reply` is the core's answer about the move (`OK ...` or `ERROR ILLEGAL reason`), or None when the core said something else (not seated, no game running). `web_parts` shows it; with None it may fall back on what the page can work out itself. That page also gets the move as `sel` when `SEL_RE` takes it, so the forms keep it, and it does not refresh itself. A game without `WEB_CHECK` gets an error page from `/check.htm`. |
-| `rules_html(name, lines, board)` | Optional, for a game whose rulesets differ in their static geometry, as Grid Words' do. The game's own page (`/games/<type>.htm`) shows each ruleset the server has with it: `name` is the ruleset's display name, `lines` its geometry from the core's `RULES`, and `board` an `<img>` of the empty board, which the web site draws with `board_image` and serves at `/games/<type>/<rules>.gif`. It returns HTML 3.2. Give the plugin the `geometry` op as well ([plugins.md](plugins.md)). |
+| `rules_html(name, lines, board)` | Optional, for a game whose rulesets differ in their static geometry, as Grid Words' do. The game's own page (`/games/<type>.htm`) shows each ruleset the server has with it: `name` is the ruleset's display name, `lines` its geometry from the core's `RULES` (each line a list of fields), and `board` an `<img>` of the empty board, which the web site draws with `board_image` and serves at `/games/<type>/<rules>.gif`. It returns HTML 3.2. Give the plugin the `geometry` op as well ([plugins.md](plugins.md)). |
 | `images()` | `{path: GIF bytes}`: the game's tiles (squares, pieces, dice), which `board_image` draws with. They are also served at those paths, made once on the first request, with a day's `Cache-Control`. New games put them under `/img/<game>/` (Reversi's are at `/img/*.gif` and Backgammon's at `/img/bg/`, where they were before the registry). `web.make_gif(w, h, palette, pixels)` writes a GIF of up to 8 colors. A game that draws everything itself returns `{}` (Cannon Fire), as does one with no images (Rummy Tile). |
 | `board_image(v, seat, sel)` | Optional, and expected of every game with a board: the whole board as one image, an `adapters.board.Canvas` (below). |
 | `board_click(v, seat, sel, x, y)` | Optional: for a board that is clickable anywhere (`canvas.anywhere = True`), the link a click at the pixel `x, y` stands for, as `(path, {query})`, or None. Cannon Fire drives the tank to a point on the ground within a move's reach, `("/move.htm", {"mv": "MOVE R 3"})`, and aims the barrel at any other point: `("/table.htm", {"sel": "60-50"})`. |
-| `web_events(v, events)` | Optional: adds to the parsed view what the board shows from the table's events (every `EVENT` payload so far, in order). Cannon Fire keeps the last shot's path (`TRJ`), burst (`HIT`) and dug columns (`ZCH`) in `v["trail"]`, `v["burst"]`, `v["dug"]`. The web calls it for the page and for the board image alike. |
+| `web_events(v, events)` | Optional: adds to the parsed view what the board shows from the table's events (a list with the words of every event so far, oldest first, in the same shape as `Event.words`). Cannon Fire keeps the last shot's path (`TRJ`), burst (`HIT`) and dug columns (`ZCH`) in `v["trail"]`, `v["burst"]`, `v["dug"]`. The web calls it for the page and for the board image alike. |
 
 #### One image per board
 
@@ -139,16 +139,16 @@ Reversi puts what both share in a base class (`ReversiBase(telnet.GameBase)`: `p
 |---|---|
 | `parse` | `staticmethod(parse_view)` |
 | `GAME` | the game's name, for the title bar and help: `NAME` |
-| `describe(text)` | its `describe_event`, then `telnet.describe_event` for the shared events |
+| `describe(words)` | its `describe_event`, then `telnet.describe_event` for the shared events |
 | `move_word(cmd, words)` | Whether a typed line is a move here, as the move it stands for, or None: `cmd if SQUARE_RE.match(cmd) else None`. `cmd` is the first word in lower case, `words` the whole line's words as typed. Telnet uses it only for its hints: the sentence line while a move is typed, and plain mode's answer to a move typed without its slash. A typed move such as `/d3` runs on the server with every other command line (`COMMAND`), where the plugin's `typed` reads it (docs/plugins.md). |
 | `COMMANDS`, `MOVE_EXAMPLE` | The game's own commands, `{name: what the sentence line says while it is typed}`, with the shared names (docs/design.md, The actions), and a typed move to show, as `/d3`. One name for each action, with no other words for it. |
 | `game_command(cmd, args)` | A command that is more than a move, such as Grid Words' `/colors`: True when done. |
 | `play_word(word)` | A move the board's keys make (the default: `self.move(word)`). Backgammon's sends `undo` and `end` as `UNDO` and `END`, and its drop asks first. |
 | `offer()` | An offer waiting for this player's answer, such as a double or a draw offer, or None. The full screen opens it as a dialog with Accept and Decline, and plain mode asks at the prompt. |
-| `last_move(text)`, `view_last()` | An event as the last-move sentence ("ann placed a disc on d3 and flipped 2."; `self.actor(seat)` says "You" for the player), and the same from the view alone where it carries the last move. |
+| `last_move(words)`, `view_last()` | An event as the last-move sentence ("ann placed a disc on d3 and flipped 2."; `self.actor(seat)` says "You" for the player), and the same from the view alone where it carries the last move. |
 | `HELP_MOVING`, `HELP_KEYS`, `HELP_COMMANDS`, `HELP_REFERENCE`, `reference()` | Help's two pages. Page 1 has Moving, Keys for the game, Commands and Every game, and page 2 is the reference, ending with the commands every table takes and the tutorial. At most 17 lines a page and 70 columns a line. |
 | `playing()`, `my_turn()` | (the defaults.) Override when "my turn" needs more than `turn` and `moves`, as Backgammon's phases do. |
-| `on_event(text)` | Called for every new event; Backgammon keeps the last roll. |
+| `on_event(words)` | Called for every new event, with its words; Backgammon keeps the last roll. |
 
 `AnsiScreen` draws the whole screen in `compose()`, which returns a `telnet.Canvas`; the framework sends only the cells that changed. The hooks:
 
@@ -167,7 +167,7 @@ Reversi puts what both share in a base class (`ReversiBase(telnet.GameBase)`: `p
 | `typed_reset()` | Before a command line runs on the server: put down a pick in progress, since the board may change. Backgammon drops a picked-up checker, and Grid Words leaves entry mode. A key whose action the server asks about first, such as P to pass in Grid Words, sends its command with `shared("pass")`, so the dialog has the server's words. |
 | `LOG_TOP`, `LOG_ROWS` | Where `draw_log` writes the log (`draw_panel_parts` sets them). |
 
-The `PlainScreen` hooks are `lines()` (the screen as a list of lines: `plain_header()`, the board with `side_text(players, facts)` beside it by `beside`, and `plain_log()`), `turn_prompt()` (Reversi's: `Your turn. Type a square such as /d3.`) and `BOARD_KINDS` (the events that reprint the board; others are printed as a sentence).
+The `PlainScreen` hooks are `lines()` (the screen as a list of lines: `plain_header()`, the board with `side_text(players, facts)` beside it by `beside`, and `plain_log()`), and `turn_prompt()` (Reversi's: `Your turn. Type a square such as /d3.`). The plain screen redraws on every `BOARD` event and prints the other events as a sentence.
 
 ### Telnet: fitting 80x24 in every glyph mode
 
@@ -200,6 +200,7 @@ class Screens(unittest.TestCase):
                 ...                            # what should be on the screen, and the MOVE requests sent
 ```
 
+- A test writes the table's lines as lists of fields, or as text that `as_fields(lines)` cuts at spaces ("R 1 ...."), where an `S` line keeps its text as one field. The requests a screen sends are kept as the fields joined with a space (`"MOVE 3 d3"`).
 - `ansi_screens(tc, module, view_lines, me, keys)` draws the full screen in `pc`, `utf8` and `ansi` with the keys pressed (as the telnet reader reports them: `"UP"`, `"ENTER"`, `"ESC"`, single characters, `("CLICK", x, y)`) and checks every screen: 24 rows of at most 80 columns, nothing clipped or scrolled, every character in the mode's character set. It returns each mode's screens as text and the requests sent to the core.
 - `plain_screen(tc, module, view_lines, me)` checks the plain screen (80 columns, ASCII) and returns its text.
 - `web_page(tc, module, view_lines, seat)` checks the web parts against the HTML 3.2 rules above (every image is the module's or its board image, at most four, every map area well formed) and returns the HTML.
@@ -223,5 +224,5 @@ CI runs only the fast tests (`PARLOR_TESTS=fast`). Mark a game's whole games thr
   - `KEY`, `NAME`, `ORDER`, `PLAYERS`, `ABOUT`.
   - `parse_view` (rows, counts, turn, moves, clock, status) and `describe_event` (`PUT` only; `PASS` and `END` are shared).
   - `MOVE_RE`, `SEL_RE = None`, `images()` (four 32x32 squares), `board_image` (the squares drawn on one canvas with the letters and numbers, an outline round each disc, an area per legal square linked to `/move.htm`) and `web_parts` (the board by `board_html`, the two players with their disc counts, the hint "click a yellow dot").
-  - `ReversiBase` (the help text, `move_word`, `last_move`), `AnsiReversi` (geometry, `snap`, `compose`, `draw_board`, `draw_panel`, `hint`, `cursor_at`, then the key hooks), `PlainReversi` (`lines`, `turn_prompt`, `BOARD_KINDS`) and `AnsiScreen, PlainScreen`.
+  - `ReversiBase` (the help text, `move_word`, `last_move`), `AnsiReversi` (geometry, `snap`, `compose`, `draw_board`, `draw_panel`, `hint`, `cursor_at`, then the key hooks), `PlainReversi` (`lines`, `turn_prompt`) and `AnsiScreen, PlainScreen`.
 - Tests: the plugin and the protocol in `tests/test_core.py`; the screens in `tests/test_adapters.py` (`TelnetScreens`: every board size in every mode and seat, `test_plain_board`); a whole game by web and by telnet there too.

@@ -12,7 +12,6 @@ from rig import ROOT, Rig, last, tabs, texts
 from adapters import games  # noqa: E402
 from adapters import web as W  # noqa: E402
 from adapters.games import dotsandboxes as D  # noqa: E402
-from speed import pending  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("dots_plugin", os.path.join(ROOT, "plugins", "dotsandboxes", "plugin.py"))
 P = importlib.util.module_from_spec(_spec)
@@ -47,15 +46,15 @@ def random_state(w, h, plies, seed=0, players=2):
     return st
 
 
-def view_lines(st, seat, seq=40, clock=True):
-    """The VUE GMT reply for seat, as the core builds it from the plugin."""
+def view_lines(st, seat, clock=True):
+    """The lines of a table for seat, as the core builds them from the plugin (each a list of fields)."""
     r = P.op_view({"state": st, "seat": seat})
-    out = ["V dotsandboxes/1 %d" % seq] + [" ".join(f) for f in r["geometry"] + r["wire"]]
+    out = r["geometry"] + r["wire"]
     if clock and not st["over"]:
-        out.append("CLK %d 3599 86400" % st["turn"])
-    out.append("S " + r["status"])
+        out.append(["CLK", str(st["turn"]), "3599", "86400"])
+    out.append(["S", r["status"]])
     if seat >= 0:
-        out += ["M " + " ".join(m) for m in P.op_moves({"state": st, "seat": seat})["moves"]]
+        out += [["M"] + m for m in P.op_moves({"state": st, "seat": seat})["moves"]]
     return out
 
 
@@ -406,7 +405,7 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
         names = ["dora", "eli"]
         for e in events:
             if e.startswith("LINE"):
-                self.assertTrue(W.describe(e, names, D.KEY).startswith(("dora draws", "eli draws")))
+                self.assertTrue(W.describe(e.split(), names, D.KEY).startswith(("dora draws", "eli draws")))
 
     async def test_three_players_and_one_leaves(self):
         """NEW ... players=3: turns go round three seats; one resigns and the others play on to the end."""
@@ -437,7 +436,7 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertIn(["G", "0", "1", "0"], await cs[0].board(tid))
         self.assertIn("STATE", (await cs[1].req("RESIGN", tid))[0])
         self.assertIn("STATE", (await cs[1].req("MOVE", tid, "a2-b2"))[0])
-        self.assertEqual(W.describe("GONE 1 resign", names, D.KEY),
+        self.assertEqual(W.describe("GONE 1 resign".split(), names, D.KEY),
                          "gus resigned and leaves the game; the others play on")
         who, ends, turns = {0: cs[0], 2: cs[2]}, [], []
         for _ in range(40):
@@ -461,12 +460,13 @@ class Frontend(unittest.TestCase):
         self.assertIn(D, games.all_games())
         self.assertIs(games.by_type()["dotsandboxes"], D)
         names = ["ann", "bob"]
-        self.assertEqual(D.describe_event("LINE 0 a1-b1", names), "ann draws a1-b1")
-        self.assertEqual(D.describe_event("LINE 1 b1-b2 BOX a1 b1", names), "bob draws b1-b2 and takes boxes a1 and b1")
-        self.assertEqual(D.describe_event("LINE 1 a2-b2 BOX a1", names), "bob draws a2-b2 and takes box a1")
-        for other in ("TURN 0", "END win 0 5-4", "PUT 0 d3 FLP d4"):
-            self.assertIsNone(D.describe_event(other, names))
-        self.assertEqual(W.describe("END win 1 4-5", names, D.KEY), "Game over: bob wins 4-5")
+        self.assertEqual(D.describe_event("LINE 0 a1-b1".split(), names), "ann draws a1-b1")
+        self.assertEqual(D.describe_event("LINE 1 b1-b2 BOX a1 b1".split(), names),
+                         "bob draws b1-b2 and takes boxes a1 and b1")
+        self.assertEqual(D.describe_event("LINE 1 a2-b2 BOX a1".split(), names), "bob draws a2-b2 and takes box a1")
+        for other in ("NEXT 0", "END win 0 5-4", "PUT 0 d3 FLP d4"):
+            self.assertIsNone(D.describe_event(other.split(), names))
+        self.assertEqual(W.describe("END win 1 4-5".split(), names, D.KEY), "Game over: bob wins 4-5")
         base = D.DotsBase.__new__(D.DotsBase)
         for typed, words, tok in (("a1-b1", ["a1-b1"], "a1-b1"), ("b1-a1", ["B1-A1"], "a1-b1"),
                                   ("a2a1", ["a2a1"], "a1-a2"), ("j10", ["j10", "J9"], "j9-j10"),
@@ -487,7 +487,7 @@ class Frontend(unittest.TestCase):
                 self.assertEqual(tok is None, r % 2 == c % 2)
                 if tok:
                     self.assertEqual(D.pos_of(tok), (r, c))
-        v = D.parse_view(["V dotsandboxes/1 1", "S Waiting for players"])
+        v = D.parse_view([["S", "Waiting for players"]])
         self.assertFalse(v["rows"])
         self.assertEqual((v["turn"], v["moves"]), (-1, []))
 
@@ -510,7 +510,7 @@ def screen(me=0, lines=None, mode="pc"):
     """An AnsiDots screen with a view, to work out where things are drawn."""
     s = session(FakeIO(mode), ScreenCore(D.KEY, lines or []), mode)
     g = D.AnsiScreen(s, "3", D.KEY, me)
-    g.v = g.parse(lines or ["V dotsandboxes/1 1"])
+    g.v = g.parse(lines or [])
     return g
 
 
@@ -533,7 +533,7 @@ class Screens(unittest.TestCase):
                     shown = ansi_screens(self, D, lines, me, keys=["RIGHT", "DOWN", "DOWN", "LEFT", "UP"])
                     for mode, (text, reqs) in shown.items():
                         self.assertIn(LONG, text, (w, h, mode))
-                        self.assertFalse([q for q in reqs if q.startswith("MOV")])
+                        self.assertFalse([q for q in reqs if q.startswith("MOVE")])
                     text = plain_screen(self, D, lines, me)
                     self.assertLessEqual(len(text.split("\n")), 2 * h + 16, (w, h))    # with the log and prompt
                     web_page(self, D, lines, me)
@@ -554,10 +554,10 @@ class Screens(unittest.TestCase):
         self.assertTrue(g.shown(2 * h) and not g.shown(3))
         self.assertLessEqual(g.xy(2 * h, 0)[1], 20)
         for mode, (text, reqs) in ansi_screens(self, D, lines, 0, keys=["UP", "ENTER"]).items():
-            self.assertIn("MOV 3 a12-b12", reqs, mode)
+            self.assertIn("MOVE 3 a12-b12", reqs, mode)
             self.assertIn("12", text)
         down = ["DOWN"] * 20 + ["RIGHT"] * 12 + ["ENTER"]
-        self.assertIn("MOV 3 m11-n11", ansi_screens(self, D, lines, 0, keys=down)["pc"][1])
+        self.assertIn("MOVE 3 m11-n11", ansi_screens(self, D, lines, 0, keys=down)["pc"][1])
         for plies, seed in ((40, 1), (200, 2)):
             st2 = P.op_new({"players": 2, "options": {}, "seed": 0, "rules": "majority"})["state"]
             rnd = random.Random(seed)
@@ -592,26 +592,25 @@ class Screens(unittest.TestCase):
         self.assertIn("watching", text)
         self.assertIn("You are watching", text)
 
-    @pending("3")
     def test_keys_draw_lines(self):
         lines = view_lines(new("3"), 0)
         for mode, (text, reqs) in ansi_screens(self, D, lines, 0, keys=["ENTER"]).items():
-            self.assertIn("MOV 3 a1-b1", reqs, mode)
+            self.assertIn("MOVE 3 a1-b1", reqs, mode)
         cases = [(["RIGHT", "ENTER"], "b1-c1"), (["LEFT", "ENTER"], "c1-d1"), (["DOWN", "ENTER"], "a1-a2"),
                  (["DOWN", "RIGHT", "RIGHT", "ENTER"], "c1-c2"), (["UP", "ENTER"], "a4-b4"),
                  (["DOWN", "DOWN", "ENTER"], "a2-b2"), (["RIGHT", "DOWN", "DOWN", "ENTER"], "b2-c2"),
                  ([" "], "a1-b1")]
         for keys, tok in cases:
             reqs = ansi_screens(self, D, lines, 0, keys=keys)["pc"][1]
-            self.assertEqual([q for q in reqs if q.startswith("MOV")], ["MOV 3 " + tok], keys)
+            self.assertEqual([q for q in reqs if q.startswith("MOVE")], ["MOVE 3 " + tok], keys)
         # typed, a line runs on the server (CMD), as typed
         for typed in ("c2-c1", "a1b1", "d4 d3"):
             reqs = ansi_screens(self, D, lines, 0, keys=["/"] + list(typed) + ["ENTER"])["ansi"][1]
-            self.assertIn("CMD 3 /" + typed, reqs, typed)
+            self.assertIn("COMMAND 3 /" + typed, reqs, typed)
         # the other seat and a watcher send nothing
         for me in (1, -1):
             reqs = ansi_screens(self, D, view_lines(new("3"), me), me, keys=["ENTER", "RIGHT", "ENTER"])["pc"][1]
-            self.assertFalse([q for q in reqs if q.startswith("MOV")])
+            self.assertFalse([q for q in reqs if q.startswith("MOVE")])
 
     def test_cursor_skips_drawn_lines_and_clicks(self):
         st = play(new("3"), "a1-b1", "b1-c1", "c1-d1", "a1-a2")["state"]
@@ -619,17 +618,17 @@ class Screens(unittest.TestCase):
         self.assertEqual(me, 0)
         lines = view_lines(st, me)
         reqs = ansi_screens(self, D, lines, me, keys=["ENTER"])["pc"][1]
-        self.assertEqual([q for q in reqs if q.startswith("MOV")], ["MOV 3 b1-b2"])     # nearest open line
+        self.assertEqual([q for q in reqs if q.startswith("MOVE")], ["MOVE 3 b1-b2"])     # nearest open line
         g = screen(me, lines)
         x, y = g.xy(*D.pos_of("c3-d3"))
         reqs = ansi_screens(self, D, lines, me, keys=[("CLICK", x + 1, y)])["utf8"][1]
-        self.assertEqual([q for q in reqs if q.startswith("MOV")], ["MOV 3 c3-d3"])
+        self.assertEqual([q for q in reqs if q.startswith("MOVE")], ["MOVE 3 c3-d3"])
         x, y = g.xy(*D.pos_of("b2-b3"))
         reqs = ansi_screens(self, D, lines, me, keys=[("CLICK", x, y)])["ansi"][1]
-        self.assertEqual([q for q in reqs if q.startswith("MOV")], ["MOV 3 b2-b3"])
+        self.assertEqual([q for q in reqs if q.startswith("MOVE")], ["MOVE 3 b2-b3"])
         x, y = g.xy(*D.pos_of("a1-b1"))                     # a drawn line: the cursor goes there, nothing sent
         shown, reqs = ansi_screens(self, D, lines, me, keys=[("CLICK", x, y), "ENTER"])["pc"]
-        self.assertFalse([q for q in reqs if q.startswith("MOV")])
+        self.assertFalse([q for q in reqs if q.startswith("MOVE")])
         self.assertIn("a1-b1 is drawn", shown)
 
     def test_arrows(self):
@@ -681,16 +680,16 @@ class Screens(unittest.TestCase):
                 if me == 1:
                     self.assertIn("You have left this game", text)
                     self.assertNotIn("Enter draw", text)
-                    self.assertFalse([q for q in reqs if q.startswith("MOV")])
+                    self.assertFalse([q for q in reqs if q.startswith("MOVE")])
                 elif me == turn:
-                    self.assertEqual(len([q for q in reqs if q.startswith("MOV")]), 1)
+                    self.assertEqual(len([q for q in reqs if q.startswith("MOVE")]), 1)
             text = plain_screen(self, D, lines, me, names=names4)
             self.assertRegex(text, r"B %s( \(you\))? +left" % LONG.upper())
             html = web_page(self, D, lines, me, names=names4)
             self.assertRegex(html, r"%s( \(you\))?, left the game" % LONG.upper())
             self.assertEqual("/move.htm" in html, me == turn)
-        self.assertEqual(D.describe_event("GONE 1 timeout", list(names4)), None)          # a shared event
-        self.assertEqual(W.describe("GONE 1 timeout", list(names4), D.KEY),
+        self.assertEqual(D.describe_event("GONE 1 timeout".split(), list(names4)), None)          # a shared event
+        self.assertEqual(W.describe("GONE 1 timeout".split(), list(names4), D.KEY),
                          "%s ran out of time and leaves the game; the others play on" % LONG.upper())
 
     def test_game_over(self):
@@ -703,7 +702,7 @@ class Screens(unittest.TestCase):
             for mode, (text, reqs) in ansi_screens(self, D, lines, me, keys=["ENTER"]).items():
                 self.assertIn("Game over", text)
                 self.assertIn("0 of 25 boxes are left.", text)
-                self.assertFalse([q for q in reqs if q.startswith("MOV")])
+                self.assertFalse([q for q in reqs if q.startswith("MOVE")])
             over = "Game over: %s wins 13-12" % LONG
 
             def ended(g, over=over):
@@ -728,7 +727,7 @@ class Screens(unittest.TestCase):
         self.assertTrue(text.endswith("You closed a box, so it's your turn again. Type a line such as /a2-a3. > "))
         text = plain_screen(self, D, view_lines(st, 0), 0)
         self.assertTrue(text.endswith("\nWaiting for %s. > " % LONG.upper()), text[-60:])
-        self.assertIn("Waiting for a second player", plain_screen(self, D, ["V dotsandboxes/1 1"], 0))
+        self.assertIn("Waiting for a second player", plain_screen(self, D, [], 0))
 
     def test_web_board(self):
         st = play(new("4"), "a1-b1", "a1-a2", "b1-b2", "a2-b2")["state"]
@@ -763,12 +762,11 @@ class Screens(unittest.TestCase):
 
 class Pickers(unittest.TestCase):
     """2 to 4 players: the web lobby's form has a players select and the telnet menu a players picker,
-    both from the core's GAM line, with nothing in the adapters for this game."""
+    both from the core's GAME line, with nothing in the adapters for this game."""
 
-    GAM = ["GAM dotsandboxes/1 standard Dots_and_Boxes %d %d %s" % (P.INFO["min"], P.INFO["max"],
-                                                                   ",".join(P.INFO["flags"]))]
+    GAM = ["GAME\tdotsandboxes/1\tstandard\tDots and Boxes\t%d\t%d\t%s" % (P.INFO["min"], P.INFO["max"],
+                                                                          ",".join(P.INFO["flags"]))]
 
-    @pending("3")
     def test_web_lobby(self):
         from adapters.common import parse_games
         from game_checks import page_link
@@ -778,7 +776,6 @@ class Pickers(unittest.TestCase):
                          r'<option value="4">4</select>')
         self.assertNotIn('<select name="ru"', form)
 
-    @pending("3")
     def test_telnet_menu(self):
         from test_adapters import LineIO, T
         test = self
@@ -787,11 +784,11 @@ class Pickers(unittest.TestCase):
             reqs = []
             auth = "password"
 
-            async def req(self, text):
-                self.reqs.append(text)
-                if text == "GAM":
+            async def req(self, *fields):
+                self.reqs.append(" ".join(str(f) for f in fields))
+                if fields[0] == "GAMES":
                     return test.GAM, "OK"
-                return [], "OK 7" if text.startswith("NEW ") else "OK"
+                return [], "OK\t7" if fields[0] == "NEW" else "OK"
 
         def run(mode, args, keys):
             io = (LineIO if mode == "plain" else FakeIO)(mode, keys)

@@ -130,12 +130,13 @@ def play_out(st, limit=200):
     return st, None, events
 
 
-def view_lines(st, seat=0, seq=40, clock=True, status="x"):
-    wire = cf.op_view({"state": st, "seat": seat})["wire"]     # the adapters still read space-separated lines
-    lines = ["V cannonfire/1 %d" % seq, "ARN %d 63" % st["w"]] + [" ".join(l) for l in wire]
+def view_lines(st, seat=0, clock=True, status="x"):
+    """The lines of a table for seat as the adapters read them: the geometry, the plugin's view, the clock and
+    the status, each a list of fields."""
+    lines = [["ARN", str(st["w"]), "63"]] + cf.op_view({"state": st, "seat": seat})["wire"]
     if clock and not st["over"]:
-        lines.append("CLK %d 200 300" % st["turn"])
-    return lines + ["S " + status]
+        lines.append(["CLK", str(st["turn"]), "200", "300"])
+    return lines + [["S", status]]
 
 
 class Terrain(unittest.TestCase):
@@ -853,9 +854,9 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(l[0] == "K" and l[1] == "1" and l[3] == "0" for l in v), v)
         self.assertIn("STATE", (await cs[1].req("MOVE", tid, "FIRE", "45", "50"))[-1])
         self.assertIn("STATE", (await cs[1].req("RESIGN", tid))[-1])
-        self.assertEqual(G.describe_event("GONE 1 resign", names), None)
+        self.assertEqual(G.describe_event("GONE 1 resign".split(), names), None)
         from adapters import web as W
-        self.assertEqual(W.describe("GONE 1 resign", names, G.KEY),
+        self.assertEqual(W.describe("GONE 1 resign".split(), names, G.KEY),
                          "jon resigned and leaves the game; the others play on")
         end = None
         for _ in range(100):
@@ -899,7 +900,6 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertIn("END timeout 2", got)
 
 
-@pending("3")
 class WebShots(Stack):
     """Cannon Fire on the web, signed in with sessions (a password, then the cookie): /move.htm builds FIRE
     angle power from the shot form's two fields (MOVE_FIELDS), each checked strictly; mv= still works;
@@ -915,14 +915,14 @@ class WebShots(Stack):
     def table(self, seed):
         """A table made over the protocol (the seed makes the game the recorded one); ola sits down there,
         pia from her browser."""
-        tid = self.a.req("NEW cannonfire classic seed=%d" % seed)[-1].split()[1]
-        self.assertEqual(self.a.req("JON %s" % tid)[-1], "OK 0")
+        tid = self.a.req("NEW", "cannonfire", "classic", "seed=%d" % seed)[-1].split("\t")[1]
+        self.assertEqual(self.a.req("JOIN", tid)[-1], "OK\t0")
         self.assertEqual(self.pia.act("/join.htm?t=%s" % tid)[0], 302)
         return tid
 
     def test_shot_from_two_fields(self):
         tid = self.table(2026)
-        seq = self.a.req("SIN %s 999" % tid)
+        seq = self.a.events(tid)
         page = self.ola.get("/table.htm?t=%s" % tid)[3]
         self.assertIn('<input name="angle"', page)
         form = page[page.index('<form action="/move.htm"'):]
@@ -936,17 +936,16 @@ class WebShots(Stack):
             st, _, _, body = self.ola.get("/move.htm?t=%s&%s&%s" % (tid, bad, keep))
             self.assertEqual(st, 200, bad)
             self.assertIn("That isn&#39;t a move this page can send.", body, bad)
-        self.assertEqual(self.a.req("SIN %s 999" % tid), seq)          # nothing was sent
+        self.assertEqual(self.a.events(tid), seq)          # nothing was sent
         body = self.ola.get("/move.htm?t=%s&angle=45&power=181&%s" % (tid, keep))[3]   # the plugin's own limits
         self.assertIn("the power is 0 to 100", body)
         body = self.ola.get("/move.htm?t=%s&angle=45&power=60" % tid)[3]                # no x=: refused
         self.assertIn("That link is out of date.", body)
-        self.assertEqual(self.a.req("SIN %s 999" % tid), seq)
+        self.assertEqual(self.a.events(tid), seq)
         st, _, _, _ = self.ola.get("/move.htm?t=%s&angle=%%2045&power=60&%s" % (tid, keep))  # spaces are trimmed
         self.assertEqual(st, 302)
-        evs = [l.split(" ", 3)[3] for l in self.a.req("SIN %s %s" % (tid, seq[-1].split()[1]))
-               if l.startswith("EVT ")]
-        self.assertEqual(evs[:len(FIRST_SHOT)], FIRST_SHOT)                         # FIRE 0 45 60, as recorded
+        evs = self.a.events(tid)[len(seq):]
+        self.assertEqual(evs[:len(FIRST_SHOT)], fields(FIRST_SHOT))                 # FIRE 0 45 60, as recorded
         body = self.ola.get("/check.htm?t=%s&angle=45&power=60&%s" % (tid, keep))[3]
         self.assertIn("This game has no check on the web.", body)
         body = self.browser().get("/move.htm?t=%s&angle=45&power=60&%s" % (tid, keep))[3]  # x= without the session
@@ -956,22 +955,21 @@ class WebShots(Stack):
         self.assertIn("Moves left: 4 of 4", page)
         self.assertIn('<select name="dir"', page)
         self.assertEqual(self.pia.act("/move.htm?t=%s&dir=right&dist=3" % tid)[0], 302)
-        evs = [l.split(" ", 3)[3] for l in self.a.req("SIN %s 0" % tid) if l.startswith("EVT ")]
-        self.assertTrue(evs[-1].startswith("MOVE 1 61 "), evs[-1])
+        evs = self.a.events(tid)
+        self.assertEqual(evs[-1][:3], ["MOVE", "1", "61"], evs[-1])
         page = self.pia.get("/table.htm?t=%s" % tid)[3]                  # still her shot, no more moves this turn
         self.assertIn("you have moved this turn: now fire", page)
         self.assertNotIn('<select name="dir">', page)
         self.assertIn('<input name="angle"', page)
         self.assertEqual(self.pia.act("/move.htm?t=%s&mv=FIRE%%20120%%2055" % tid)[0], 302)     # mv= still works
-        evs = [l.split(" ", 3)[3] for l in self.a.req("SIN %s 0" % tid) if l.startswith("EVT ")]
-        self.assertIn("FIRE 1 120 55", evs)
+        self.assertIn(["FIRE", "1", "120", "55"], self.a.events(tid))
 
     def test_a_whole_game_on_the_web(self):
         tid = self.table(2027)
         browsers = {0: self.ola, 1: self.pia}
         end = None
         for _ in range(100):
-            st = OverProtocol.state_from(self.a.req("VUE %s G" % tid))
+            st = OverProtocol.state_from(self.a.board(tid))
             if st["turn"] < 0:
                 break
             seat = st["turn"]
@@ -981,8 +979,7 @@ class WebShots(Stack):
             self.assertIn('<input name="angle"', body)
             st_, loc, _, _ = b.act("/move.htm?t=%s&angle=%d&power=%d" % (tid, ang, pw))
             self.assertEqual(st_, 302)
-            end = next((e for e in (l.split(" ", 3)[3] for l in self.a.req("SIN %s 0" % tid)
-                                    if l.startswith("EVT ")) if e.startswith("END ")), None)
+            end = next((" ".join(e) for e in self.a.events(tid) if e[0] == "END"), None)
             if end:
                 break
         self.assertRegex(end or "", r"^END (win [01] \d+-\d+|draw \d+-\d+)$")
@@ -1195,26 +1192,28 @@ class Web(unittest.TestCase):
     def test_images(self):
         self.assertEqual(G.images(), {})                       # the landscape is drawn whole (board_image)
         st, events = midgame()
-        c = board_image(self, G, view_lines(st, 1), 1, events=[" ".join(e) for e in events])
+        c = board_image(self, G, view_lines(st, 1), 1, events=events)
         self.assertLess(len(c.gif()), 6000)
 
 
 class Events(unittest.TestCase):
     def test_describe(self):
         names = ["ann", "bob", "-"]
-        self.assertEqual(G.describe_event("FIRE 1 45 60", names), "bob (B) fires: angle 45, power 60")
-        self.assertEqual(G.describe_event("DMG 0 25", names), "ann is hit: 25 hp left")
-        self.assertEqual(G.describe_event("FALL 1 40 7", names), "bob falls with the ground: 7 hp")
-        self.assertEqual(G.describe_event("MOVE 0 11 7 52 3", names), "ann (A) moves left 4 columns (3 moves left)")
-        self.assertEqual(G.describe_event("MOVE 1 11 12 10 1", names), "bob (B) moves right 1 column (1 move left)")
-        self.assertEqual(G.describe_event("DIE 2", names), "tank C (C) is destroyed")
-        self.assertEqual(G.describe_event("OUT 71", names), "The shell flies out of the arena")
+        self.assertEqual(G.describe_event("FIRE 1 45 60".split(), names), "bob (B) fires: angle 45, power 60")
+        self.assertEqual(G.describe_event("DMG 0 25".split(), names), "ann is hit: 25 hp left")
+        self.assertEqual(G.describe_event("FALL 1 40 7".split(), names), "bob falls with the ground: 7 hp")
+        self.assertEqual(G.describe_event("MOVE 0 11 7 52 3".split(), names),
+                         "ann (A) moves left 4 columns (3 moves left)")
+        self.assertEqual(G.describe_event("MOVE 1 11 12 10 1".split(), names),
+                         "bob (B) moves right 1 column (1 move left)")
+        self.assertEqual(G.describe_event("DIE 2".split(), names), "tank C (C) is destroyed")
+        self.assertEqual(G.describe_event("OUT 71".split(), names), "The shell flies out of the arena")
         for quiet in ("TRJ 1 2 3 4", "HIT 4 5 4", "ZCH 3 AB", "N 4"):
-            self.assertEqual(G.describe_event(quiet, names), "")
-        for other in ("PASS 0", "END win 0 55-0", "CHT 0 hi", "TURN 1"):
-            self.assertIsNone(G.describe_event(other, names))
+            self.assertEqual(G.describe_event(quiet.split(), names), "")
+        for other in ("PASS 0", "END win 0 55-0", "CHAT 0 hi", "NEXT 1"):
+            self.assertIsNone(G.describe_event(other.split(), names))
         from adapters import web as W
-        self.assertEqual(W.describe("END win 0 55-0", names, G.KEY), "Game over: ann wins 55-0")
+        self.assertEqual(W.describe("END win 0 55-0".split(), names, G.KEY), "Game over: ann wins 55-0")
 
 
 class Screens(unittest.TestCase):
@@ -1224,7 +1223,7 @@ class Screens(unittest.TestCase):
 
         def prep(g):
             for e in events:
-                g.on_event(" ".join(e))
+                g.on_event(e)
         for me in (0, 1, -1):
             for mode, (shown, reqs) in ansi_screens(self, G, lines, me, prepare=prep).items():
                 self.assertIn("Cannon Fire", shown)
@@ -1237,9 +1236,8 @@ class Screens(unittest.TestCase):
                     self.assertIn("Waiting for", shown)
                 else:
                     self.assertIn("You are watching", shown)
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
 
-    @pending("3")
     def test_keys_aim_and_fire(self):
         st, _ = midgame()
         seat = st["turn"]
@@ -1260,10 +1258,10 @@ class Screens(unittest.TestCase):
             typed = "".join(k for k in keys[1:-1]) if keys[0] == "/" else None
             for mode, (shown, reqs) in ansi_screens(self, G, lines, seat, keys=keys).items():
                 if typed:                               # a typed shot runs on the server (CMD)
-                    self.assertIn("CMD 3 /" + typed, reqs, (keys, mode))
+                    self.assertIn("COMMAND 3 /" + typed, reqs, (keys, mode))
                     continue
-                movs = [r for r in reqs if r.startswith("MOV")]
-                want = [] if shot is None else ["MOV 3 FIRE %d %d" % (min(180, max(0, shot[0])),
+                movs = [r for r in reqs if r.startswith("MOVE")]
+                want = [] if shot is None else ["MOVE 3 FIRE %d %d" % (min(180, max(0, shot[0])),
                                                                       min(100, max(0, shot[1])))]
                 self.assertEqual(movs, want, (keys, mode))
 
@@ -1274,13 +1272,12 @@ class Screens(unittest.TestCase):
         for target, lo, hi in (((14, 4), 90, 90), ((15, 3), 80, 89), ((40, 9), 0, 10), ((4, 9), 160, 180)):
             keys = [("CLICK", target[0], target[1]), "ENTER"]
             for mode, (_, reqs) in ansi_screens(self, G, lines, 0, keys=keys).items():
-                movs = [r for r in reqs if r.startswith("MOV")]
+                movs = [r for r in reqs if r.startswith("MOVE")]
                 self.assertEqual(len(movs), 1)
                 ang, pw = int(movs[0].split()[3]), int(movs[0].split()[4])
                 self.assertTrue(lo <= ang <= hi, (target, movs))
                 self.assertEqual(pw, 50)                     # a click aims; the power stays
 
-    @pending("3")
     def test_keys_move(self):
         """[ and ] drive as far as the tank can; a typed /drive left 5 or /drive right; the [<] and [>] buttons; a click
         on the ground within reach (or the cell above it) drives there. Only before the shot, on your turn."""
@@ -1302,23 +1299,23 @@ class Screens(unittest.TestCase):
             typed = "".join(k for k in keys[1:-1]) if keys[0] == "/" else None
             for mode, (shown, reqs) in ansi_screens(self, G, lines, 0, keys=keys).items():
                 if typed:                               # a typed drive runs on the server (CMD)
-                    self.assertIn("CMD 3 /" + typed, reqs, (keys, mode))
+                    self.assertIn("COMMAND 3 /" + typed, reqs, (keys, mode))
                 else:
-                    self.assertEqual([r for r in reqs if r.startswith("MOV")], ["MOV 3 " + mv], (keys, mode))
+                    self.assertEqual([r for r in reqs if r.startswith("MOVE")], ["MOVE 3 " + mv], (keys, mode))
                 self.assertIn("[ and ] drive first.", shown)
                 self.assertIn("[<] 4 [>]", shown)
         # out of reach on the ground, or in the sky: a click aims (and Enter fires)
         for target in ((4 + 30, 10), (4 + 15, 4)):
             for mode, (_, reqs) in ansi_screens(self, G, lines, 0, keys=[("CLICK",) + target, "ENTER"]).items():
-                movs = [r for r in reqs if r.startswith("MOV")]
+                movs = [r for r in reqs if r.startswith("MOVE")]
                 self.assertEqual(len(movs), 1)
-                self.assertTrue(movs[0].startswith("MOV 3 FIRE "), movs)
+                self.assertTrue(movs[0].startswith("MOVE 3 FIRE "), movs)
         # after a move this turn, and on another seat's turn: no move is sent
         moved = view_lines(play(st, 0, "MOVE R 2")["state"], 0)
         for lines_, me in ((moved, 0), (view_lines(st, 1), 1), (view_lines(st, -1), -1)):
             for mode, (shown, reqs) in ansi_screens(self, G, lines_, me, keys=["[", "WAIT", "]", "WAIT",
                                                                                 ("CLICK", 4 + 15, 10)]).items():
-                self.assertFalse([r for r in reqs if r.startswith("MOV") and "MOVE" in r], (me, mode))
+                self.assertFalse([r for r in reqs if r.startswith("MOVE 3 MOVE ")], (me, mode))
                 self.assertNotIn("[<]", shown)
         for mode, (shown, _) in ansi_screens(self, G, moved, 0, keys=["[", "WAIT"]).items():
             self.assertIn("You have driven this turn, so now you fire.", shown)
@@ -1356,13 +1353,13 @@ class Screens(unittest.TestCase):
 
         def prep(g):
             for e in r["events"]:
-                g.on_event(" ".join(e))
+                g.on_event(e)
         for mode, (shown, _) in ansi_screens(self, G, lines, 1, prepare=prep).items():
             land = shown.split("\n")[2:14]
             self.assertEqual(land[11 - G.level(st["hit"][1]) // 2][4 + 35], "*", mode)
             self.assertGreater(sum(l.count(G.cf_glyphs(mode)["dot"]) for l in land), 6)
-        web_page(self, G, lines, 1, events=[" ".join(e) for e in r["events"]])
-        c = board_image(self, G, lines, 1, events=[" ".join(e) for e in r["events"]])
+        web_page(self, G, lines, 1, events=r["events"])
+        c = board_image(self, G, lines, 1, events=r["events"])
         self.assertIn(G.BURST, c.palette)                      # the ring at the burst
         self.assertIn(G.TRAIL, c.palette)                      # the dotted path
         self.assertIn(G.FRESH, c.palette)                      # the ground the crater dug
@@ -1376,7 +1373,7 @@ class Screens(unittest.TestCase):
         for me in (other, -1):
             for mode, (shown, reqs) in ansi_screens(self, G, view_lines(st, me), me,
                                                      keys=["LEFT", "ENTER", ("CLICK", 43, 1)]).items():
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
 
     def test_crowded_screen(self):
         st = crowded()
@@ -1402,13 +1399,13 @@ class Screens(unittest.TestCase):
 
         def prep(g):
             for e in events[-12:]:
-                g.on_event(" ".join(e))
+                g.on_event(e)
             g.over = "Game over: %s wins" % LONG
         for me in (0, 1, -1):
             for mode, (shown, reqs) in ansi_screens(self, G, lines, me, keys=["ENTER"], prepare=prep).items():
                 self.assertIn("Game over", shown)
                 self.assertNotIn("[ Fire ]", shown)
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
             text = plain_screen(self, G, lines, me, prepare=prep)
             self.assertIn("Game over", text)
 
@@ -1430,7 +1427,7 @@ class Screens(unittest.TestCase):
         self.assertIsNone(G.CannonBase.move_word(g, "45", ["45", "x"]))
 
     def test_waiting(self):
-        lines = ["V cannonfire/1 1", "S Waiting for players"]
+        lines = [["S", "Waiting for players"]]
         self.assertFalse(G.parse_view(lines)["rows"])
         for mode, (shown, _) in ansi_screens(self, G, lines, 0).items():
             self.assertIn("Waiting for a second player", shown)

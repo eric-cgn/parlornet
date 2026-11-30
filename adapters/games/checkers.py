@@ -1,7 +1,7 @@
 """Checkers (checkers/1, docs/types/checkers-1.md): the web board and the telnet screens.
 
 A staged game: a turn is one step (11-15) or a line of jumps (15x22, then
-22x31), each sent with MOV; UND takes a step back and END finishes the turn.
+22x31), each sent with MOVE; UNDO takes a step back and END finishes the turn.
 draw offers a draw, and accept or reject answers one. The 32 dark squares
 are numbered 1-32 in the standard way; each player sees the board from
 their own side (Black, seat 0, has it turned round), the numbers stay.
@@ -71,18 +71,13 @@ def steps_of(moves):
 # ---- the view and the events ---------------------------------------------------------
 
 def parse_view(lines):
-    """VUE lines for checkers/1 -> dict. rows (the board as n strings, a space on light squares) is empty
-    until the game starts."""
+    """The lines of a table (the static data, then the board, each a list of fields) for checkers/1 -> dict.
+    rows (the board as n strings, a space on light squares) is empty until the game starts."""
     v = {"seq": 0, "n": 8, "cells": "", "rows": [], "turn": -1, "moves": [], "status": "", "clock": None,
          "phase": "", "path": [], "offer": None, "counts": (0, 0, 0, 0), "quiet": 0, "limit": 0}
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
-        if tag == "V" and len(f) > 2:
-            v["seq"] = int(f[2])
-        elif tag == "BRD" and len(f) > 1:
+        if tag == "BRD" and len(f) > 1:
             v["n"] = int(f[1])
         elif tag == "B" and len(f) == 2:
             v["cells"] = f[1]
@@ -103,7 +98,7 @@ def parse_view(lines):
         elif tag == "CLK" and len(f) == 4:
             v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     cells = v["cells"]
     if cells:
         n = v["n"] if v["n"] * v["n"] // 2 == len(cells) else int(round((2 * len(cells)) ** 0.5))
@@ -112,9 +107,9 @@ def parse_view(lines):
     return v
 
 
-def describe_event(text, names):
-    """Checkers events -> a line for the log (None for the shared ones)."""
-    p = text.split()
+def describe_event(words, names):
+    """Checkers events (kind and fields) -> a line for the log (None for the shared ones)."""
+    p = words
 
     def nm(i):
         i = int(i)
@@ -380,8 +375,8 @@ class CkBase(GameBase):
 
     parse = staticmethod(parse_view)
 
-    def describe(self, text):
-        return describe_event(text, self.names) or describe_common(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names) or describe_common(words, self.names)
 
     # ---- state ------------------------------------------------------------
     def playing(self):
@@ -419,8 +414,7 @@ class CkBase(GameBase):
 
     last_to, jumped = 0, ()     # the square the last piece moved to, and the squares it jumped
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, p):
         k = p[0]
         if k == "STEP" and len(p) == 4:
             self.last_to, self.jumped, self.jump_path = int(p[3]), (), None
@@ -521,7 +515,7 @@ class CkBase(GameBase):
         if not self.my_turn():
             return self.not_yours()
         if word == "undo":
-            return await self.staged("UND", "take that back")
+            return await self.staged("UNDO", "take that back")
         if word == "end":
             return await self.staged("END", "end the turn")
         return await self.move(word)
@@ -750,9 +744,6 @@ class AnsiCheckers(CkBase, AnsiGame):
 
 class PlainCheckers(CkBase, PlainGame):
     """Checkers for plain terminals: the board in ASCII, typed moves."""
-
-    BOARD_KINDS = ("STEP", "JUMP", "CROWN", "UNDO", "DRAW", "ACCEPT", "REJECT", "TURN", "JOIN", "LEAVE", "START",
-                   "END")
 
     def __init__(self, sess, tid, key, me):
         super().__init__(sess, tid, key, me)

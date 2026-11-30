@@ -154,11 +154,12 @@ class Files(unittest.TestCase):
 class Wording(unittest.TestCase):
     def test_game_over_in_words(self):
         """A finished table's status says how the game ended in words, not as the game's result code."""
-        events = ["JOIN 0 ann", "JOIN 1 bob", "START", "PUT 0 d3 4 4", "END win 1 25-39"]
+        events = [["JOIN", "0", "ann"], ["JOIN", "1", "bob"], ["START"], ["PUT", "0", "d3", "4", "4"],
+                  ["END", "win", "1", "25-39"]]
         self.assertEqual(W.end_words(events, ["ann", "bob"], "reversi/1"), "Game over: bob wins 25-39")
-        self.assertEqual(W.end_words(["START", "END draw 32-32"], ["ann", "bob"], "reversi/1"),
+        self.assertEqual(W.end_words([["START"], ["END", "draw", "32-32"]], ["ann", "bob"], "reversi/1"),
                          "Game over: a draw, 32-32")
-        self.assertEqual(W.end_words(["START", "END resign 0"], ["ann", "bob"], "reversi/1"),
+        self.assertEqual(W.end_words([["START"], ["END", "resign", "0"]], ["ann", "bob"], "reversi/1"),
                          "Game over: ann resigned")
         self.assertIsNone(W.end_words(["START"], ["ann", "bob"], "reversi/1"))
 
@@ -295,7 +296,6 @@ SITE_TERMS = ("<title>Terms and privacy</title>\n<p>{name} keeps sign-up emails 
 SITE_PAGE = "<title>Dial-in access</title>\n<p>{name} answers modem calls. Telnet port {port:TELNET}.</p>\n"
 
 
-@pending("3")
 class Live(Stack):
     """A server with a site directory: its message of the day, the welcome page's fragment and an extra page."""
 
@@ -332,11 +332,11 @@ class Live(Stack):
             s.sendall(b"PARLORNET/1\r\n")
             f = s.makefile("rb")
             f.readline()
-            s.sendall(b"MOTD\r\n")
+            s.sendall(b"GET\tmotd\r\n")
             out = []
             while True:
                 l = f.readline().decode().rstrip("\r\n")
-                if l.startswith(("OK", "ERR")):
+                if l.split("\t")[0] in ("OK", "ERROR"):
                     return out
                 out.append(l[5:])
         finally:
@@ -378,11 +378,11 @@ class Live(Stack):
 
     def terms_url(self):
         want = "http://parlornet:%d/terms.htm" % self.web_port
-        return want, self.until(lambda: "\n".join(prl_lines(self.core)), "TRM ")
+        return want, self.until(lambda: "\n".join(prl_lines(self.core)), "SERVICE\tTERMS")
 
     def test_terms_page(self):
         """/terms.htm is served in the site's frame with its title, the footer of every page links it, the
-        new-account pages say an account means agreeing to it, and the core lists its address (PRL's TRM)."""
+        new-account pages say an account means agreeing to it, and the core lists its address (SERVICES' TERMS line)."""
         st, _, ct, page = self.get("/terms.htm")
         self.assertEqual((st, ct), (200, "text/html"))
         self.assertEqual(check(page).problems, [])
@@ -398,13 +398,13 @@ class Live(Stack):
             self.assertIn(line, self.get(path)[3], path)
         self.assertNotIn("agree to the", self.get("/login.htm")[3])
         want, got = self.terms_url()
-        self.assertIn("TRM " + want, got)
+        self.assertIn("SERVICE\tTERMS\t0\t" + want, got)
 
     def test_web_sign_up_needs_the_box(self):
         """The new-account form has the box with the question's words, and an account is made only with it
         checked: without it the page says so, and nothing is made. A checked box answers the question."""
         want, got = self.terms_url()
-        self.assertIn("AGR terms", got)
+        self.assertIn("SERVICE\tAGREE\t0\tterms", got)
         b = Browser(self.web_port)
         form = b.get("/signup.htm")[3]
         self.assertIn('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
@@ -438,8 +438,8 @@ class Live(Stack):
         """Telnet's sign-up shows the explanation with the page's address, then asks Type yes to agree, after the
         password steps and before the account is made. no makes nothing, y is not yes, and yes makes the account."""
         want, got = self.terms_url()
-        self.assertIn("TRM " + want, got)       # the core knows it before the first telnet visitor asks
-        self.assertIn("AGR terms", got)
+        self.assertIn("SERVICE\tTERMS\t0\t" + want, got)       # the core knows it before the first telnet visitor asks
+        self.assertIn("SERVICE\tAGREE\t0\tterms", got)
         c = Client(self.tel_port, display="4")
         try:
             c.until("Login")
@@ -623,16 +623,16 @@ class MorePrompt(unittest.TestCase):
 
 
 def prl_lines(core_port):
-    """PRL on the core's public port, before signing in."""
+    """SERVICES on the core's public port, before signing in."""
     s = socket.create_connection(("127.0.0.1", core_port), timeout=5)
     try:
-        s.sendall(b"PARLORNET/1\r\nPRL\r\n")
+        s.sendall(b"PARLORNET/1\r\nSERVICES\r\n")
         f = s.makefile("rb")
         f.readline()
         out = []
         while True:
             l = f.readline().decode().rstrip("\r\n")
-            if l.startswith(("OK", "ERR")) or not l:
+            if l.split("\t")[0] in ("OK", "ERROR") or not l:
                 return out
             out.append(l)
     finally:

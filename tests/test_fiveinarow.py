@@ -5,11 +5,10 @@ import os
 import re
 import unittest
 
-from game_checks import FakeIO, ScreenCore, ansi_screens, board_image, plain_screen, session, web_page
+from game_checks import FakeIO, ScreenCore, ansi_screens, as_fields, board_image, plain_screen, session, web_page
 from rig import ROOT, Rig, last, tabs, texts
 
 from adapters.games import fiveinarow as F  # noqa: E402
-from speed import pending  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("five_plugin", os.path.join(ROOT, "plugins", "fiveinarow", "plugin.py"))
 fp = importlib.util.module_from_spec(_spec)
@@ -116,7 +115,7 @@ class Rules(unittest.TestCase):
                                                                                   "c11", "e11", "g11"]
         self.assertEqual(play_all(new("freestyle"), black, white)["end"], ["win", "0", "a5-i5"])
         self.assertNotIn("end", play_all(new("standard"), black, white))
-        describe = F.describe_event("END win 0 a5-i5", ["ann", "bob"])
+        describe = F.describe_event("END win 0 a5-i5".split(), ["ann", "bob"])
         self.assertEqual(describe, "Game over: ann wins with nine in a row, a5 to i5")
         # standard: an overline across and exactly five down at once still wins
         black = ["b2", "c2", "d2", "f2", "g2", "e3", "e4", "e5", "e6", "e2"]
@@ -146,11 +145,12 @@ class Rules(unittest.TestCase):
             self.assertEqual(r["end"], ["draw", "%d-%d" % (c0, c1)], n)
             self.assertEqual(r["events"], [["PUT", str(mover), fp.sq_name(n, spot)]])
             self.assertEqual(fp.op_result({"state": r["state"]}), {"over": True, "scores": [0, 0]})
-            self.assertEqual(F.describe_event("END " + " ".join(r["end"]), ["a", "b"]), "Game over: a draw, the board is full")
+            self.assertEqual(F.describe_event(["END"] + r["end"], ["a", "b"]),
+                             "Game over: a draw, the board is full")
             # the full board, in P lines of at most 78 characters, comes back whole through the frontend
             w = wire(r["state"])
             self.assertTrue(all(len(" ".join(l)) <= 78 for l in w))
-            v = F.parse_view(["V fiveinarow/1 99", "BRD %d %d" % (n, n)] + [" ".join(l) for l in w])
+            v = F.parse_view([["BRD", str(n), str(n)]] + w)
             self.assertEqual(len(v["stones"]), n * n)
             self.assertEqual(v["counts"], (c0, c1))
             self.assertEqual(v["turn"], -1)
@@ -232,25 +232,27 @@ class Frontend(unittest.TestCase):
     """The parser, the event texts and the move words."""
 
     def test_parse_view(self):
-        self.assertFalse(F.parse_view(["V fiveinarow/1 1", "S Waiting for players"])["rows"])
-        v = F.parse_view(["V fiveinarow/1 7", "BRD 19 19", "RUL standard", "P 0 h8 s19", "P 0 a1", "P 1 j10",
-                          "C 3 1", "L 0 a1", "W 1", "CLK 1 50 300", "S Waiting for the other player"])
+        self.assertFalse(F.parse_view([["S", "Waiting for players"]])["rows"])
+        v = F.parse_view(as_fields(["BRD 19 19", "RUL standard", "P 0 h8 s19", "P 0 a1", "P 1 j10",
+                                    "C 3 1", "L 0 a1", "W 1", "CLK 1 50 300", "S Waiting for the other player"]))
         self.assertTrue(v["rows"])
-        self.assertEqual((v["seq"], v["n"], v["rules"], v["turn"], v["counts"]), (7, 19, "standard", 1, (3, 1)))
+        self.assertEqual((v["n"], v["rules"], v["turn"], v["counts"]), (19, "standard", 1, (3, 1)))
         self.assertEqual(v["order"], ([(7, 7), (18, 18), (0, 0)], [(9, 9)]))
         self.assertEqual(v["stones"][(9, 9)], 1)
         self.assertEqual((v["last"], v["clock"], v["moves"]), ((0, 0), (1, 50, 300), []))
 
     def test_describe(self):
         names = ["ann", "bob"]
-        self.assertEqual(F.describe_event("PUT 1 j10", names), "bob plays j10")
-        self.assertEqual(F.describe_event("END win 0 h4-h8", names), "Game over: ann wins with five in a row, h4 to h8")
-        self.assertEqual(F.describe_event("END win 1 o1-k5", names), "Game over: bob wins with five in a row, o1 to k5")
-        self.assertIsNone(F.describe_event("END resign 0", names))
-        self.assertIsNone(F.describe_event("TURN 1", names))
+        self.assertEqual(F.describe_event("PUT 1 j10".split(), names), "bob plays j10")
+        self.assertEqual(F.describe_event("END win 0 h4-h8".split(), names),
+                         "Game over: ann wins with five in a row, h4 to h8")
+        self.assertEqual(F.describe_event("END win 1 o1-k5".split(), names),
+                         "Game over: bob wins with five in a row, o1 to k5")
+        self.assertIsNone(F.describe_event("END resign 0".split(), names))
+        self.assertIsNone(F.describe_event("NEXT 1".split(), names))
         from adapters import web as W
-        self.assertEqual(W.describe("END resign 0", names, F.KEY), "ann resigned")
-        self.assertEqual(W.describe("PUT 0 h8", names, F.KEY), "ann plays h8")
+        self.assertEqual(W.describe("END resign 0".split(), names, F.KEY), "ann resigned")
+        self.assertEqual(W.describe("PUT 0 h8".split(), names, F.KEY), "ann plays h8")
 
     def test_move_re(self):
         for ok in ("a1", "s19", "j10", "h8", "o15", "t20", "a20"):
@@ -269,17 +271,17 @@ class Frontend(unittest.TestCase):
 
 
 def view(n=15, black=(), white=(), last=None, turn=0, five=(), rules="freestyle", status=None):
-    lines = ["V fiveinarow/1 40", "BRD %d %d" % (n, n), "RUL %s" % rules]
-    lines += [" ".join(l) for l in fp.wrapped(["P", "0"], list(black)) + fp.wrapped(["P", "1"], list(white))]
-    lines.append("C %d %d" % (len(black), len(white)))
+    lines = [["BRD", str(n), str(n)], ["RUL", rules]]
+    lines += fp.wrapped(["P", "0"], list(black)) + fp.wrapped(["P", "1"], list(white))
+    lines.append(["C", str(len(black)), str(len(white))])
     if last:
-        lines.append("L %d %s" % (0 if last in black else 1, last))
+        lines.append(["L", "0" if last in black else "1", last])
     if five:
-        lines.append("F " + " ".join(five))
-    lines.append("W %d" % turn)
+        lines.append(["F"] + list(five))
+    lines.append(["W", str(turn)])
     if turn >= 0:
-        lines.append("CLK %d 250 300" % turn)
-    lines.append("S " + (status or ("Game over: win 0 %s-%s" % (five[0], five[-1]) if five else "Your move")))
+        lines.append(["CLK", str(turn), "250", "300"])
+    lines.append(["S", status or ("Game over: win 0 %s-%s" % (five[0], five[-1]) if five else "Your move")])
     return lines
 
 
@@ -312,10 +314,10 @@ class Screens(unittest.TestCase):
                 self.assertIn("Five in a Row", text)
                 self.assertIn(" 15 ", text)
                 if me == 0:
-                    self.assertIn("MOV 3 h8", reqs, mode)               # the cursor starts on the center
+                    self.assertIn("MOVE 3 h8", reqs, mode)               # the cursor starts on the center
                     self.assertIn("Your turn", text)
                 else:
-                    self.assertFalse([r for r in reqs if r.startswith("MOV")], (mode, me))
+                    self.assertFalse([r for r in reqs if r.startswith("MOVE")], (mode, me))
             text = plain_screen(self, F, empty, me)
             self.assertIn("  8  . . . . . . . . . . . . . . .", text)
             self.assertIn(("Your turn. Type a point such as /h8. > " if me == 0 else "You are watching. > " if me < 0
@@ -330,7 +332,7 @@ class Screens(unittest.TestCase):
             rows = text.split("\n")[:24]
             self.assertTrue(rows[21].startswith(" 20 "), (mode, rows[21]))
             self.assertIn("Your turn", rows[22], mode)
-            self.assertIn("MOV 3 t20", reqs, mode)
+            self.assertIn("MOVE 3 t20", reqs, mode)
         self.assertEqual(F.pt("t20"), (19, 19))
         self.assertEqual(fp.parse_sq("t20", 20), 399)
 
@@ -362,45 +364,44 @@ class Screens(unittest.TestCase):
             "".join([g[k] for k in F.POSITIONS + ("h", "v")] + list(g["stone"])).encode(
                 "ascii" if mode in ("ansi", "plain") else "cp437")
 
-    @pending("3")
     def test_arrows_enter_click_and_typing(self):
         # MIDGAME: black to move, the cursor on h8 (taken) moves to the nearest empty point first
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertEqual([r for r in reqs if r.startswith("MOV")], ["MOV 3 g7"], mode)
+            self.assertEqual([r for r in reqs if r.startswith("MOVE")], ["MOVE 3 g7"], mode)
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["RIGHT", "RIGHT", "DOWN", "ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertEqual([r for r in reqs if r.startswith("MOV")], ["MOV 3 i8"], mode)
+            self.assertEqual([r for r in reqs if r.startswith("MOVE")], ["MOVE 3 i8"], mode)
         # Enter on a stone says so and sends nothing
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["RIGHT", "DOWN", "ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertFalse([r for r in reqs if r.startswith("MOV")], mode)
+            self.assertFalse([r for r in reqs if r.startswith("MOVE")], mode)
             self.assertIn("A stone is on h8 already", text)
         # a click on c2: 15 by 15 points sit 3 columns apart from column 5, rows from row 4
         shown = ansi_screens(self, F, MIDGAME, 0, keys=[("CLICK", 5 + 3 * 2, 4 + 1)])
         for mode, (text, reqs) in shown.items():
-            self.assertIn("MOV 3 c2", reqs, mode)
+            self.assertIn("MOVE 3 c2", reqs, mode)
         # a click on the narrow 19 by 19 board: 2 columns apart, from row 2
         shown = ansi_screens(self, F, view(19, ["j10"], [], last="j10"), 0, keys=[("CLICK", 5 + 2 * 18, 2 + 18)])
         for mode, (text, reqs) in shown.items():
-            self.assertIn("MOV 3 s19", reqs, mode)
+            self.assertIn("MOVE 3 s19", reqs, mode)
         # a typed point runs on the server (CMD), as typed
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["/"] + list("K11") + ["ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertIn("CMD 3 /K11", reqs, mode)
+            self.assertIn("COMMAND 3 /K11", reqs, mode)
         # not your turn, or watching: nothing is sent
         for me in (1, -1):
             for mode, (text, reqs) in ansi_screens(self, F, MIDGAME, me, keys=["ENTER", ("CLICK", 11, 5)]).items():
-                self.assertFalse([r for r in reqs if r.startswith("MOV")], (mode, me))
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")], (mode, me))
 
     def test_last_move_and_the_end(self):
         def over(g):
-            g.over = F.describe_event("END win 0 h4-h8", g.names)
+            g.over = F.describe_event("END win 0 h4-h8".split(), g.names)
         for me in (0, 1, -1):
             for mode, (text, reqs) in ansi_screens(self, F, FINISHED, me, keys=["ENTER"], prepare=over).items():
                 self.assertIn("h4 h5 h6 h7", text)
                 self.assertIn("wins with five in a row", text)
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
                 self.assertIn("[X]" if mode == "ansi" else "[█]", text)
             self.assertIn("Game over.", ansi_screens(self, F, FINISHED, me, prepare=over)["ansi"][0])  # fits row 21
             text = plain_screen(self, F, FINISHED, me, prepare=over)
@@ -408,7 +409,6 @@ class Screens(unittest.TestCase):
             self.assertIn("The line is h4 h5 h6 h7 h8.", text)
             self.assertTrue(text.endswith("> "))
 
-    @pending("3")
     def test_plain_typed_move(self):
         io = FakeIO("plain")
         core = ScreenCore(F.KEY, MIDGAME)
@@ -417,12 +417,12 @@ class Screens(unittest.TestCase):
         g.names, g.v = ["ann", "bob"], g.parse(MIDGAME)
         self.assertIn("Your turn. Type a point such as /f7. > ", plain_screen(self, F, MIDGAME, 0))  # by the last stone
         asyncio.run(g.command("J9"))
-        self.assertIn("CMD 3 /J9", core.reqs)
+        self.assertIn("COMMAND 3 /J9", core.reqs)
         g2 = F.PlainScreen(s, "3", F.KEY, -1)
         g2.names, g2.v = ["ann", "bob"], g2.parse(MIDGAME)
         core.reqs.clear()
         asyncio.run(g2.command("j9"))                  # a watcher cannot play
-        self.assertNotIn("MOV 3 j9", core.reqs)
+        self.assertNotIn("MOVE 3 j9", core.reqs)
 
 
 class WebPage(unittest.TestCase):

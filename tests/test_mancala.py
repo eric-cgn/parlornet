@@ -6,11 +6,10 @@ import random
 import re
 import unittest
 
-from game_checks import LONG, ansi_screens, board_image, plain_screen, web_page
+from game_checks import LONG, ansi_screens, as_fields, board_image, plain_screen, web_page
 from rig import ROOT, Rig, last, tabs, texts
 
 from adapters.games import mancala as M  # noqa: E402
-from speed import pending  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("mancala_plugin", os.path.join(ROOT, "plugins", "mancala", "plugin.py"))
 mc = importlib.util.module_from_spec(_spec)
@@ -356,7 +355,7 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
         for e in events:                # every event of the game is one a frontend can describe
             kind = e.split()[0]
             if kind not in ("NEXT", "END", "START", "JOIN"):
-                self.assertTrue(M.describe_event(e, ["gus", "hal"]), e)
+                self.assertTrue(M.describe_event(e.split(), ["gus", "hal"]), e)
         for l in await a.ok("EVENTS", tid, "0"):
             self.assertLessEqual(len(l), 78, l)
         return events
@@ -376,17 +375,17 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
 
 # ---- the frontends -----------------------------------------------------------------------
 
-OPEN = ["V mancala/1 4", "RU kalah 4", "B 4 4 4 4 4 4 0 4 4 4 4 4 4 0", "W 0", "CLK 0 290 300",
-        "M 1", "M 2", "M 3", "M 4", "M 5", "M 6", "S Your move"]
-SEAT1 = ["V mancala/1 7", "RU kalah 4", "B 0 5 5 5 5 5 1 4 4 4 4 4 4 0", "LM 0 1", "W 1", "CLK 1 100 300",
-         "M 1", "M 2", "M 3", "M 4", "M 5", "M 6", "S Your move"]
-CROWDED = ["V mancala/1 99", "RU kalah 6", "B 0 12 0 0 1 2 30 1 0 0 0 0 26 0", "LM 1 2", "W 0", "CLK 0 5 300",
-           "M 2", "M 5", "M 6", "S Your move"]
-OWARE_FEED = ["V mancala/1 50", "RU oware 4", "B 2 0 0 1 0 1 20 0 0 0 0 0 0 24", "LM 1 6", "W 0", "M 6",
-              "S Your move"]
-OVER = ["V mancala/1 80", "RU oware 4", "B 0 0 0 0 0 0 25 0 0 0 3 0 0 20", "LM 0 6", "W -1",
-        "S Game over: win 0 25-20"]
-WAITING = ["V mancala/1 1", "S Waiting for players"]
+OPEN = as_fields(["RU kalah 4", "B 4 4 4 4 4 4 0 4 4 4 4 4 4 0", "W 0", "CLK 0 290 300",
+        "M 1", "M 2", "M 3", "M 4", "M 5", "M 6", "S Your move"])
+SEAT1 = as_fields(["RU kalah 4", "B 0 5 5 5 5 5 1 4 4 4 4 4 4 0", "LM 0 1", "W 1", "CLK 1 100 300",
+         "M 1", "M 2", "M 3", "M 4", "M 5", "M 6", "S Your move"])
+CROWDED = as_fields(["RU kalah 6", "B 0 12 0 0 1 2 30 1 0 0 0 0 26 0", "LM 1 2", "W 0", "CLK 0 5 300",
+           "M 2", "M 5", "M 6", "S Your move"])
+OWARE_FEED = as_fields(["RU oware 4", "B 2 0 0 1 0 1 20 0 0 0 0 0 0 24", "LM 1 6", "W 0", "M 6",
+              "S Your move"])
+OVER = as_fields(["RU oware 4", "B 0 0 0 0 0 0 25 0 0 0 3 0 0 20", "LM 0 6", "W -1",
+        "S Game over: win 0 25-20"])
+WAITING = as_fields(["S Waiting for players"])
 
 
 def legal_links(html):
@@ -401,7 +400,7 @@ class Views(unittest.TestCase):
     def test_parse(self):
         v = M.parse_view(CROWDED)
         self.assertTrue(v["rows"])
-        self.assertEqual((v["rules"], v["seeds"], v["turn"], v["last"], v["seq"]), ("kalah", 6, 0, (1, 2), 99))
+        self.assertEqual((v["rules"], v["seeds"], v["turn"], v["last"]), ("kalah", 6, 0, (1, 2)))
         self.assertEqual((M.pit(v, 0, 2), M.store(v, 0), M.pit(v, 1, 6), M.store(v, 1)), (12, 30, 26, 0))
         self.assertEqual(v["moves"], ["2", "5", "6"])
         self.assertEqual(v["clock"], (0, 5, 300))
@@ -409,18 +408,19 @@ class Views(unittest.TestCase):
 
     def test_events(self):
         names = [LONG, "bob"]
-        self.assertEqual(M.describe_event("SOW 1 4 5 1 1 1 1 1 1 0 0 0 0 0 0 0 1", names), "bob sows pit 4 (5 seeds)")
-        self.assertEqual(M.describe_event("SOW 0 1 1 " + "0 " * 13 + "1", names),
+        self.assertEqual(M.describe_event("SOW 1 4 5 1 1 1 1 1 1 0 0 0 0 0 0 0 1".split(), names),
+                         "bob sows pit 4 (5 seeds)")
+        self.assertEqual(M.describe_event(("SOW 0 1 1 " + "0 " * 13 + "1").split(), names),
                          "%s sows pit 1 (1 seed)" % LONG)
-        self.assertEqual(M.describe_event("CAP 0 7", names), "%s captures 7 seeds" % LONG)
-        self.assertEqual(M.describe_event("AGAIN 1", names), "bob ends in the store and moves again")
-        self.assertEqual(M.describe_event("GRAND 1", names), "Grand slam: bob captures nothing")
-        self.assertEqual(M.describe_event("SWEEP 1 5 nofeed", names),
+        self.assertEqual(M.describe_event("CAP 0 7".split(), names), "%s captures 7 seeds" % LONG)
+        self.assertEqual(M.describe_event("AGAIN 1".split(), names), "bob ends in the store and moves again")
+        self.assertEqual(M.describe_event("GRAND 1".split(), names), "Grand slam: bob captures nothing")
+        self.assertEqual(M.describe_event("SWEEP 1 5 nofeed".split(), names),
                          "bob takes the 5 seeds left on their row (no move can feed the other side)")
-        self.assertIsNone(M.describe_event("TURN 1", names))
-        self.assertIsNone(M.describe_event("END win 0 25-20", names))
+        self.assertIsNone(M.describe_event("NEXT 1".split(), names))
+        self.assertIsNone(M.describe_event("END win 0 25-20".split(), names))
         from adapters import web as W
-        self.assertEqual(W.describe("CAP 1 3", ["ann", "bob"], "mancala/1"), "bob captures 3 seeds")
+        self.assertEqual(W.describe("CAP 1 3".split(), ["ann", "bob"], "mancala/1"), "bob captures 3 seeds")
 
 
 def tiles(tc, lines, seat):
@@ -482,10 +482,10 @@ class Screens(unittest.TestCase):
                 self.assertIn(LONG.upper(), shown)
                 if me < 0:
                     self.assertIn("You are watching", shown)
-                    self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                    self.assertFalse([r for r in reqs if r.startswith("MOVE")])
                 else:
                     self.assertIn("bottom row, store right", shown)
-                    self.assertIn("MOV 3 2", reqs, mode)            # cursor on pit 1, right to 2, Enter
+                    self.assertIn("MOVE 3 2", reqs, mode)            # cursor on pit 1, right to 2, Enter
         shown = ansi_screens(self, M, OPEN, 0)["pc"][0]
         self.assertIn("╔═════╦════╤", shown)
         self.assertIn("» 4«", shown)
@@ -493,33 +493,32 @@ class Screens(unittest.TestCase):
         self.assertIn("> 4<", shown)
         self.assertIn(". 4.", shown)
 
-    @pending("3")
     def test_left_wraps_and_typed_and_clicked_moves(self):
         _, reqs = ansi_screens(self, M, OPEN, 0, keys=["LEFT", "ENTER"])["utf8"]
-        self.assertIn("MOV 3 6", reqs)
+        self.assertIn("MOVE 3 6", reqs)
         _, reqs = ansi_screens(self, M, OPEN, 0, keys=["4", "ENTER"])["pc"]
-        self.assertIn("MOV 3 4", reqs)
+        self.assertIn("MOVE 3 4", reqs)
         _, reqs = ansi_screens(self, M, OPEN, 0, keys=["/", "5", "ENTER"])["ansi"]
-        self.assertIn("CMD 3 /5", reqs)
+        self.assertIn("COMMAND 3 /5", reqs)
         # seat 0's pit 4 is drawn at x 24-27, rows 9-11
         _, reqs = ansi_screens(self, M, OPEN, 0, keys=[("CLICK", 25, 10)])["pc"]
-        self.assertIn("MOV 3 4", reqs)
+        self.assertIn("MOVE 3 4", reqs)
         _, reqs = ansi_screens(self, M, OPEN, 1, keys=[("CLICK", 25, 10), "ENTER"])["pc"]
-        self.assertFalse([r for r in reqs if r.startswith("MOV")])  # not seat 1's move
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")])  # not seat 1's move
 
     def test_crowded_must_feed_and_over(self):
         for mode, (shown, reqs) in ansi_screens(self, M, CROWDED, 0, keys=["ENTER"]).items():
             self.assertIn("30", shown)
             self.assertIn("26", shown)
             self.assertIn("Store rules, 6 seeds a pit", shown)
-            self.assertIn("MOV 3 2", reqs)                        # the cursor starts on the first legal pit
+            self.assertIn("MOVE 3 2", reqs)                        # the cursor starts on the first legal pit
         for mode, (shown, reqs) in ansi_screens(self, M, OWARE_FEED, 0, keys=["LEFT", "LEFT", "?", " ", "ESC"]).items():
             self.assertIn("Oware rules", shown)
             self.assertIn("feed", shown)
             self.assertIn("More than 24 seeds wins.", shown)
         for me in (0, 1, -1):
             for mode, (shown, reqs) in ansi_screens(self, M, OVER, me, keys=["ENTER"]).items():
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
 
     def test_plain(self):
         text = plain_screen(self, M, OPEN, 0)

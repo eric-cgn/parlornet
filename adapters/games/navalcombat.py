@@ -73,19 +73,15 @@ def token_at(x, y, across, length, n=N):
 # ---- the view and the events (docs/types/navalcombat-1.md) ----------------------------
 
 def parse_view(lines):
-    """VUE lines for navalcombat/1 -> dict. rows is True once there is a game (a Q line)."""
+    """The lines of a table (the static data, then the board, each a list of fields) for navalcombat/1 -> dict.
+    rows is True once there is a game (a Q line)."""
     v = {"seq": 0, "rows": False, "turn": -1, "moves": [], "status": "", "clock": None, "n": N,
          "fleet": [], "phase": "", "ready": [False, False], "mine": [], "next": 0,
          "sunk": [[], []], "afloat": [0, 0], "last": None, "salvo": 0}
     rows = {0: {}, 1: {}}
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
-        if tag == "V" and len(f) >= 3:
-            v["seq"] = int(f[2])
-        elif tag == "BRD" and len(f) >= 2:
+        if tag == "BRD" and len(f) >= 2:
             v["n"] = int(f[1])
         elif tag == "FL":
             v["fleet"] = [int(x) for x in f[1:]]
@@ -114,7 +110,7 @@ def parse_view(lines):
         elif tag == "CLK" and len(f) == 4:
             v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     n = v["n"]
     v["boards"] = [[(rows[s].get(y, "") + "." * n)[:n] for y in range(n)] for s in (0, 1)]
     return v
@@ -143,9 +139,9 @@ def shot_result(v, last):
     return {"o": "miss", "x": "hit", "#": "sunk"}.get(c, "")
 
 
-def describe_event(text, names):
-    """Naval Combat's own events -> a line for the log (None for the shared ones)."""
-    p = text.split()
+def describe_event(words, names):
+    """Naval Combat's own events (kind and fields) -> a line for the log (None for the shared ones)."""
+    p = words
 
     def nm(i):
         i = int(i)
@@ -437,8 +433,8 @@ class NavalBase(GameBase):
                 "ready": "/ready starts the battle once your fleet is placed."}
     across = True       # the direction of the ship being placed
 
-    def describe(self, text):
-        return describe_event(text, self.names) or describe_common(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names) or describe_common(words, self.names)
 
     def placing(self):
         return self.playing() and placing(self.v, self.me)
@@ -451,8 +447,7 @@ class NavalBase(GameBase):
         return "%s fired at %s and %s." % (self.actor(last[0]), last[1], "missed" if what == "miss" else
                                           "sank a ship" if what == "sunk" else "hit")
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, p):
         if p[0] == "SHOT" and len(p) >= 4 and p[1].isdigit():
             seat, where, what = int(p[1]), p[2], p[3]
             other = "your" if 1 - seat == self.me else "%s's" % self.who(self.name(1 - seat))
@@ -763,8 +758,6 @@ class AnsiNaval(NavalBase, AnsiGame):
 
 class PlainNaval(NavalBase, PlainGame):
     """Naval Combat for plain terminals: the two grids printed side by side, typed moves at a prompt."""
-
-    BOARD_KINDS = ("SHOT", "READY", "JOIN", "LEAVE", "START", "END")
 
     def lines(self):
         v, me = self.v, self.me

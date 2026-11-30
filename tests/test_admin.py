@@ -342,15 +342,14 @@ class Requests(Base):
 
 
 class TelnetText(unittest.TestCase):
-    """The telnet text for the operator's end and for invitations. It waits for the telnet extension to move to
-    the new protocol (stage 3)."""
+    """The telnet text for the operator's end and for invitations."""
 
     def test_the_operator_end_and_invitations(self):
         from adapters.telnet import describe_event
-        self.assertEqual(describe_event("END abandoned", ["ann", "bob"]), "The operator ended this game")
-        self.assertEqual(describe_event("INVITE 1 bob", ["ann", "-"]), "bob is invited")
-        self.assertEqual(describe_event("UNINVITE - bob", ["ann", "-"]), "bob is no longer invited")
-        self.assertEqual(describe_event("UNINVITE - bob declined", ["ann", "-"]), "bob declined the invitation")
+        self.assertEqual(describe_event(["END", "abandoned"], ["ann", "bob"]), "The operator ended this game")
+        self.assertEqual(describe_event(["INVITE", "1", "bob"], ["ann", "-"]), "bob is invited")
+        self.assertEqual(describe_event(["UNINVITE", "-", "bob"], ["ann", "-"]), "bob is no longer invited")
+        self.assertEqual(describe_event(["UNINVITE", "-", "bob", "declined"], ["ann", "-"]), "bob declined the invitation")
 
     async def test_email_controls(self):
         await self.admin()

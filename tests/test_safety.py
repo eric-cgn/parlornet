@@ -680,7 +680,6 @@ class AdminReports(Base):
         self.assertEqual((await self.op("get"))["effective"]["reports.keep_days"], "30")
 
 
-@pending("3")
 class ReportForm(Base):
     """/report.htm (adapters/web.py): the page's words, and a form sent signed in and not."""
 
@@ -690,8 +689,8 @@ class ReportForm(Base):
         def __init__(self, srv, sess):
             self.srv, self.sess = srv, sess
 
-        async def req(self, line):
-            out = await self.srv.dispatch(self.sess, line)
+        async def req(self, *fields):
+            out = await self.srv.dispatch(self.sess, "\t".join(str(f) for f in fields))
             return out[:-1], out[-1]
 
         async def resume(self, sid):
