@@ -23,7 +23,7 @@ from adapters import declare  # noqa: E402
 from adapters.common import CoreClient  # noqa: E402
 from parlord import DOCS_URL, frontends, sitetext  # noqa: E402
 from parlord.core import Server  # noqa: E402
-from speed import slow, pending  # noqa: E402
+from speed import slow  # noqa: E402
 
 TERMS_PAGE = "<title>Terms and privacy</title>\n<h1>Terms</h1><p>Be kind to the other players.</p>\n"
 
@@ -346,7 +346,6 @@ class LiveList(Stack):
         for key, (port, _, _) in rows.items():
             self.assertNotIn(str(port), welcome, key)
 
-    @pending("4")
     def test_an_extension_that_stops_leaves_the_list(self):
         port = free_port()
         keys = make_keys("ios")
