@@ -16,30 +16,43 @@ from test_core import adapter_args, free_port, make_keys, stack_args
 from test_matrix import Conn, table, until
 
 from adapters import outland as O  # noqa: E402
+from adapters.common import parse_events  # noqa: E402
 from adapters.games import backgammon as BG  # noqa: E402
 from adapters.games import reversi as RV  # noqa: E402
-from speed import pending, slow  # noqa: E402
+from speed import slow  # noqa: E402
 
 
 def view(conn, module, tid):
-    lines = conn.req("VUE %s GMT" % tid)[:-1]
+    """The table's static data and newest board as the games' parsers read them (with the legal moves for this
+    player): -> (the lines, each a list of fields, and what the parser made of them)."""
+    out = conn.req("EVENTS", tid, 0, "kinds=RULES,BOARD", "flags=M")
+    lines = []
+    for e in parse_events(out[:-1]):
+        if e.kind in ("RULES", "BOARD") and e.body is not None:
+            lines += e.body
     return lines, module.parse_view(lines)
+
+
+def newest(conn, tid):
+    """The number of the table's newest event."""
+    return int(conn.req("EVENTS", tid, 0, "kinds=-")[-1].split("\t")[1])
 
 
 def watch_and_leave(tc, watcher, tid):
     t = table(watcher, tid)
     tc.assertEqual(t["status"], "playing")
-    tc.assertTrue(watcher.req("SEE %s" % tid)[-1].startswith("OK"))
-    tc.assertTrue(watcher.req("VUE %s" % tid)[-1].startswith("OK"))
-    return lambda: tc.assertTrue(watcher.req("LVE %s" % tid)[-1].startswith("OK"))
+    tc.assertTrue(watcher.req("WATCH", tid)[-1].startswith("OK"))
+    tc.assertTrue(watcher.req("EVENTS", tid, 0, "kinds=BOARD")[-1].startswith("OK"))
+    return lambda: tc.assertTrue(watcher.req("LEAVE", tid)[-1].startswith("OK"))
 
 
 def ended(conn, tid):
-    return [l.split(" ", 3)[3] for l in conn.req("SIN %s 0" % tid) if l.startswith("EVT ")][-1]
+    """The words of the table's newest event of the game's own, such as END resign 1."""
+    out = conn.req("EVENTS", tid, 0)
+    return " ".join([e for e in parse_events(out[:-1]) if not e.placeholder and e.kind not in ("RULES", "BOARD", "TURN")][-1].words)
 
 
 @slow
-@pending("4")
 class Ios(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -89,12 +102,13 @@ class Ios(unittest.TestCase):
         for c in clients.values():
             c.game(True)
         self.assertTrue(ended(oracles["mxquin"], tid).startswith("END resign"))
-        self.assertIn("S Game over", "\n".join(oracles["mxpia"].req("VUE %s T" % tid)))
+        status = [f for f in view(oracles["mxpia"], RV, tid)[0] if f[0] == "S"]
+        self.assertTrue(status and status[0][1].startswith("Game over"), status)
 
 
 def TI_tables(conn):
     from adapters.common import parse_tables
-    return parse_tables(conn.req("LST"))
+    return parse_tables(conn.req("LIST"))
 
 
 def full_move(v, seat):
@@ -116,7 +130,6 @@ def full_move(v, seat):
 
 
 @slow
-@pending("4")
 class Fibs(TF.Stack):
     def test_backgammon(self):
         x, w = self.client(TF.FibsW), self.client(TF.FibsW)
@@ -147,6 +160,7 @@ class Fibs(TF.Stack):
                 continue
             seat = seat_of[mover]
             _, v = view(oracles[mover], BG, tid)
+            before = newest(oracles[mover], tid)
             if v["phase"] == "roll":
                 clients[mover].send("roll")
             elif v["phase"] == "move":
@@ -156,7 +170,7 @@ class Fibs(TF.Stack):
                 clients[mover].send("move " + " ".join("%s-%s" % s for s in plan))
             else:
                 self.fail("unexpected phase %r" % v["phase"])
-            until(lambda: view(oracles[mover], BG, tid)[1]["seq"] != v["seq"], "%s's %s" % (mover, v["phase"]))
+            until(lambda: newest(oracles[mover], tid) != before, "%s's %s" % (mover, v["phase"]))
             if view(oracles[mover], BG, tid)[1]["turn"] != seat:
                 turns[seat] += 1
         x.send("resign n")
@@ -167,12 +181,11 @@ class Fibs(TF.Stack):
 
 
 @slow
-@pending("4")
 class Outland(TO.LiveBase):
     def test_backgammon(self):
         req = self.native("mxwes")
-        tid = req("NEW backgammon standard turn=1h")[-1].split()[1]
-        self.assertEqual(req("JON %s" % tid)[-1], "OK 0")
+        tid = req("NEW", "backgammon", "standard", "turn=1h")[-1].split("\t")[1]
+        self.assertEqual(req("JOIN", tid)[-1], "OK\t0")
         g = self.gateway("mxgus", "anything")
         g.open_backgammon()
         players = g.lobby()
@@ -219,10 +232,10 @@ class Outland(TO.LiveBase):
             if v["turn"] != seat:
                 return
             if v["phase"] == "roll":
-                r = req("MOV %s roll" % tid)
+                r = req("MOVE", tid, "roll")
             elif v["moves"]:
-                r = req("MOV %s %s" % (tid, v["moves"][0]))
+                r = req("MOVE", tid, v["moves"][0])
             else:
-                r = req("END %s" % tid)
+                r = req("END", tid)
             self.assertTrue(r[-1].startswith("OK"), r)
         raise AssertionError("the native player's turn did not end")
