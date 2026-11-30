@@ -12,12 +12,13 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
 sys.path.insert(0, ROOT)
 from adapters import batnav as A  # noqa: E402
-from speed import pending, slow  # noqa: E402
+from speed import slow  # noqa: E402
 
 WAIT = 25
 LOG = []                # the extension's log, for a failing test's message
@@ -162,11 +163,9 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
@@ -262,7 +261,6 @@ class Wire(unittest.TestCase):
 
 @slow
 class Service(Stack):
-    @pending("4")
     def test_signin(self):
         self.signup("ada")
         c = self.client("ada")
@@ -281,7 +279,6 @@ class Service(Stack):
         c.message("/signin nobody x-Pass-word1")
         c.wait_said("There is no account nobody here", n)
 
-    @pending("4")
     def test_board_checks_and_start(self):
         c, _ = self.signed_in("bea")
         bad = list(FLEET)
@@ -302,7 +299,6 @@ class Service(Stack):
         c.message("/who")
         c.wait_said("Online:", n)
 
-    @pending("4")
     def test_game_against_the_bot(self):
         c, _ = self.signed_in("cid")
         c.send_board()
@@ -326,7 +322,6 @@ class Service(Stack):
         # The server's own view of the client's waters agrees with the board the client kept from BNHIT.
         c.read(lambda: c.said("Send a board for another game."))
 
-    @pending("4")
     def test_who_sits_down_says_with_what(self):
         """The line that says a player sat down says what they play with (the CLIENT event after JOIN)."""
         a, _ = self.signed_in("ike")
@@ -337,12 +332,11 @@ class Service(Stack):
         tid = re.search(r"table (\w+) is open", a.said("is open", n)[0]).group(1)
         pw = self.signup("jon")
         nat = self.native("jon", pw)
-        nat.req("CLI PROG Xbn 2")
+        nat.req("IDENTIFY", "PROGRAM", "Xbn 2")
         n = len(a.msgs)
-        self.assertTrue(nat.req("JON %s" % tid)[-1].startswith("OK 1"))
+        self.assertTrue(nat.req("JOIN", tid)[-1].startswith("OK\t1"))
         a.wait_said("jon sits down at table %s with Xbn 2." % tid, n)
 
-    @pending("4")
     def test_two_clients_chat_and_resign(self):
         a, _ = self.signed_in("dan")
         b, _ = self.signed_in("eve")
@@ -382,7 +376,6 @@ class Service(Stack):
         self.assertEqual(a.result, "win")
         self.assertTrue(a.said("Player 2 quits the game."))
 
-    @pending("4")
     def test_ncurses_client_types_a_backslash(self):
         """nbtclient's message field takes / for a backspace: its player is shown \\commands and may type them."""
         pw = self.signup("ivy")
@@ -396,7 +389,6 @@ class Service(Stack):
         c.wait_said("Online:", n)
         self.assertTrue(any("bnclient" in l or "nbtclient 0.50" in l for l in LOG))
 
-    @pending("4")
     def test_windows_client_gets_whole_lines(self):
         """btwin shows one message at a time in its status line: the last line of each answer is a whole one."""
         pw = self.signup("joy")
@@ -406,21 +398,20 @@ class Service(Stack):
         c.wait_said("Send your board, then /invite bot to play the bot, /open for anyone, or /help.")
         self.assertFalse(c.said("joy-Pass-word"), "a command is never echoed")
 
-    @pending("4")
     def test_invitation_to_another_ruleset(self):
         c, _ = self.signed_in("fay")
         pw = self.signup("gus")
         n = self.native("gus", pw)
-        tid = n.req("NEW navalcombat/1 classic vis=private")[-1].split()[1]
-        n.req("JON %s 0" % tid)
-        n.req("INV %s fay 1" % tid)
+        tid = n.req("NEW", "navalcombat/1", "classic", "vis=private")[-1].split("\t")[1]
+        n.req("JOIN", tid, "0")
+        n.req("INVITE", tid, "fay", "1")
         c.wait_said("with classic rules")
         k = len(c.msgs)
         c.message("/accept gus")
         c.wait_said("batnav cannot play table %s" % tid, k)
-        tid = n.req("NEW navalcombat/1 batnav vis=private")[-1].split()[1]
-        n.req("JON %s 0" % tid)
-        n.req("INV %s fay 1" % tid)
+        tid = n.req("NEW", "navalcombat/1", "batnav", "vis=private")[-1].split("\t")[1]
+        n.req("JOIN", tid, "0")
+        n.req("INVITE", tid, "fay", "1")
         c.wait_said("gus invites you to Naval Combat (table %s)." % tid)
         k = len(c.msgs)
         c.message("/accept gus")
@@ -431,7 +422,6 @@ class Service(Stack):
 class NameOnly(Stack):
     auth = "none"
 
-    @pending("4")
     def test_the_name_signs_in(self):
         c = self.client("hal")
         c.read(lambda: c.said("Signed in as hal."))
