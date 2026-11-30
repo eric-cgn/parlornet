@@ -22,6 +22,7 @@ class Conn(CoreClient):
         self.sess.reader = None
         self.sess.read = never
         self.auth = rig.srv.auth.signin.name
+        self.signup = rig.srv.auth.signup.name
 
     async def req(self, *fields):
         out = await self.rig.srv.dispatch(self.sess, wire.join(*fields))
@@ -87,18 +88,28 @@ class SignInPassword(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(secret for _, secret in t.asked))
         self.assertEqual(c.name, "ann")
 
-    async def test_the_password_field_signs_in_with_password_option_and_asks_nothing(self):
+    async def test_the_password_field_answers_the_credential_question_and_asks_nothing(self):
         pw = await self.make("bo")
         t = Typed()
-        self.assertIsNone(await sign_in_lines(Conn(self.rig), "bo", pw, t.prompt, t.show, "signin"))
+        c = Conn(self.rig)
+        sent = []
+        req = c.req
+
+        async def recording(*fields):
+            sent.append(fields)
+            return await req(*fields)
+        c.req = recording
+        self.assertIsNone(await sign_in_lines(c, "bo", pw, t.prompt, t.show, "signin"))
         self.assertEqual(t.asked, [])
+        self.assertEqual([f[0] for f in sent], ["SIGNIN", "ANSWER"])
+        self.assertFalse(any(pw in f for f in sent[0]), "the password was in SIGNIN")
 
     async def test_a_wrong_password_is_the_cores_reason_without_the_wait(self):
         await self.make("cy")
         why = await sign_in_lines(Conn(self.rig), "cy", "Wrong Horse 42", None, None, "signin")
         self.assertTrue(why and not why.startswith("wait="), why)
 
-    async def test_a_password_longer_than_the_most_goes_as_an_answer_and_is_refused(self):
+    async def test_a_password_longer_than_the_most_is_refused(self):
         await self.make("di")
         why = await sign_in_lines(Conn(self.rig), "di", "x" * 40, None, None, "signin")
         self.assertTrue(why, why)
@@ -125,6 +136,40 @@ class SignInPassword(unittest.IsolatedAsyncioTestCase):
         c = Conn(self.rig)
         self.assertIsNone(await sign_in_lines(c, "gus", pw, t.prompt, t.show, "any"))
         self.assertEqual((t.asked, c.name), ([], "gus"))
+
+
+class SignUpByEmail(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.rig = Rig(auth="password")
+        self.rig.srv = core.Server(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins"),
+                                   db=":memory:", auth="password", signup="email")
+        self.rig.srv.settings["email.transport"] = "log"
+        await self.rig.start()
+
+    async def asyncTearDown(self):
+        await self.rig.stop()
+
+    async def test_a_free_name_is_confirmed_before_the_address_is_asked(self):
+        t = Typed("y", "")
+        why = await sign_in_lines(Conn(self.rig), "eve", None, t.prompt, t.show, "any")
+        self.assertEqual([label for label, _ in t.asked], ["Sign up as eve? (y/n)", "Email address"])
+        self.assertEqual(t.shown[0], "eve is not signed up on this server.")
+        self.assertTrue(why.startswith("No answer came to: Email address"), why)
+
+    async def test_no_makes_no_account_and_asks_nothing_more(self):
+        t = Typed("n")
+        why = await sign_in_lines(Conn(self.rig), "eve", None, t.prompt, t.show, "any")
+        self.assertEqual((why, len(t.asked)), ("Not signed up", 1))
+        self.assertNotIn("eve", self.rig.srv.players)
+
+    async def test_another_answer_is_asked_again(self):
+        t = Typed("maybe", "no")
+        why = await sign_in_lines(Conn(self.rig), "eve", None, t.prompt, t.show, "any")
+        self.assertEqual((why, len(t.asked)), ("Not signed up", 2))
+
+    async def test_a_client_that_cannot_prompt_goes_straight_to_the_sign_up(self):
+        why = await sign_in_lines(Conn(self.rig), "eve", None, None, None, "any")
+        self.assertTrue(why and not why.startswith("Sign up"), why)
 
 
 class Chat(unittest.IsolatedAsyncioTestCase):

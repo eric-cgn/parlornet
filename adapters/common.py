@@ -11,7 +11,7 @@ import time
 
 from parlord.accounts import as_ip, trusted_proxy
 from parlord.agreement import from_token, text as agreement_text
-from parlord.auth import NEWPASS_TEXT, PW_MAX
+from parlord.auth import NEWPASS_TEXT
 from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, score_text  # noqa: F401
 from parlord.frontends import client_context, read_key
 from parlord.wire import text_in
@@ -615,6 +615,22 @@ class CoreClient:
             pass
 
 
+async def confirm_signup(name, prompt, show=None):
+    """The question an email sign-up asks of a name with no account, because the name may be a typing mistake and
+    the answer to the next question is an address that gets a mail: "Sign up as tia? (y/n)". Asked again for any
+    other answer. -> None for yes, else the reason to show."""
+    if show is not None:
+        await show(["%s is not signed up on this server." % name])
+    while True:
+        said = (await prompt("Sign up as %s? (y/n)" % name, False)).strip().lower()
+        if said in ("y", "yes"):
+            return None
+        if said in ("n", "no"):
+            return "Not signed up"
+        if not said:
+            return "No answer came to: Sign up as %s? (y/n). Log in again and type it at the prompt." % name
+
+
 async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any", unknown=None):
     """Sign-in, sign-up and reset for line-based game-network adapters (IOS,
     FIBS, Outland), in the client's own window before the player joins the
@@ -624,9 +640,8 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
       yn    -> prompt("label", False)  y or n
     The name alone goes to the core, with the step kinds this client can show (caps=). What the client already
     supplied (its password field) answers only the first question flagged cred (the account's password, or a
-    password chosen at sign-up): SIGNIN carries it as password= when it fits the longest password, and it
-    answers the question with ANSWER otherwise. If no such question comes (method none, an email sign-up) it
-    is dropped, never sent, logged or kept.
+    password chosen at sign-up), with ANSWER. If no such question comes (method none, an email sign-up) it is
+    dropped, never sent, logged or kept: this helper never puts it in SIGNIN as password=.
     Without prompt (a client that cannot be asked anything after its login
     packet) the frontend declares only "secret", the core refuses any other
     step cleanly, and the password answers every credential question (so it
@@ -634,7 +649,8 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
     temporary one (ASK ... new, not cred) needs a prompt: without one the
     reason is NEWPASS_TEXT, to sign in on the web or by telnet first. Returns
     None when signed in, else the reason to show (without the wait= prefix).
-    mode: "any" (SIGNIN, and REGISTER when the name has no account: the convention of IOS clients), "signin"
+    mode: "any" (SIGNIN, and REGISTER when the name has no account: the convention of IOS clients, which under
+    an email sign-up asks "Sign up as tia? (y/n)" first), "signin"
     (SIGNIN only: such a name is refused with the text unknown, or the server's; under sign-in none, where a
     name is the whole sign-in and nothing can be lost to a typing mistake, it is "any"), "signup" (REGISTER)."""
     kinds = {"secret"}
@@ -644,28 +660,28 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
         kinds.add("info")
     if mode == "signin" and core.auth == "none":
         mode = "any"
-    spent = bool(password) and len(password) <= PW_MAX      # the password goes with SIGNIN as password=
     try:
         try:
             if mode == "signup":
                 await core.register(name, kinds)
             else:
                 try:
-                    await core.signin(name, kinds, password=password if spent else None)
+                    await core.signin(name, kinds)
                 except NeedAuth:
                     raise
                 except CoreError as e:
                     if e.code != "NOPLAYER" or mode != "any":
                         raise
-                    spent = False
+                    if prompt is not None and core.signup == "email":
+                        refused = await confirm_signup(name, prompt, show)
+                        if refused:
+                            return refused
                     await core.register(name, kinds)
         except NeedAuth:
             raise
         return None
     except NeedAuth as first:
         ask = first
-        if spent and prompt is not None:
-            password = None     # with prompts, the field answers the first credential question only
     except CoreError as e:
         if e.code == "NOPLAYER" and unknown:
             return unknown
