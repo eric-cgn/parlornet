@@ -780,12 +780,11 @@ def group_games(games):
     return list(out.values())
 
 
-def describe_integrity_event(text):
-    """INT false why, the event of a table marked integrity=false (docs/protocol.md) -> "Integrity: why." (None
-    for other events)."""
-    p = text.split(" ", 2)
-    if len(p) == 3 and p[0] == "INT" and p[1] == "false":
-        return "Integrity: %s." % p[2].rstrip(".")
+def describe_integrity_event(words):
+    """INTEGRITY false why, the event of a table marked integrity=false (docs/protocol.md), as the list of words
+    Event.words gives -> "Integrity: why." (None for other events)."""
+    if len(words) == 3 and words[0] == "INTEGRITY" and words[1] == "false":
+        return "Integrity: %s." % words[2].rstrip(".")
     return None
 
 
@@ -794,39 +793,273 @@ UNINVITE_TEXT = {"declined": "%s declined the invitation", "withdrawn": "%s's in
                  "left": "%s's invitation ended because the player who sent it left"}
 
 
-def describe_invite_event(text):
-    """INVITE and UNINVITE events -> human text (None for other events). UNINVITE's last word says why
-    the invitation ended (declined, withdrawn, expired, started, left); a core before that sends none."""
-    p = text.split()
-    if len(p) >= 3 and p[0] == "INVITE":
-        return "%s is invited" % p[2]
-    if len(p) >= 3 and p[0] == "UNINVITE":
-        return UNINVITE_TEXT.get(p[3] if len(p) > 3 else "", "%s is no longer invited") % p[2]
+def describe_invite_event(words):
+    """INVITE seat name and UNINVITE seat name why, as the list of words Event.words gives -> human text (None
+    for other events). The last word of UNINVITE says why the invitation ended (declined, withdrawn, expired,
+    started, left)."""
+    if len(words) >= 3 and words[0] == "INVITE":
+        return "%s is invited" % words[2]
+    if len(words) >= 3 and words[0] == "UNINVITE":
+        return UNINVITE_TEXT.get(words[3] if len(words) > 3 else "", "%s is no longer invited") % words[2]
     return None
 
 
-def uninvite_of(text):
-    """An UNINVITE event's payload -> (name, why), why "" when the core sent none; None for other events."""
-    p = text.split()
-    if len(p) >= 3 and p[0] == "UNINVITE":
-        return p[2], p[3] if len(p) > 3 else ""
+def uninvite_of(words):
+    """An UNINVITE event's words -> (name, why), why "" when none came; None for other events."""
+    if len(words) >= 3 and words[0] == "UNINVITE":
+        return words[2], words[3] if len(words) > 3 else ""
     return None
 
 
-# ---- turns, the activity feed and profiles (TRN, FEED, PFL; docs/protocol.md) ----------------------------
+# ---- the events of a table and the board (EVENTS, MOVE; docs/protocol.md, Events) ---------------------------------
+
+class LostLine(CoreError):
+    """A reply to EVENTS or MOVE that has a break in its numbers, or a body with fewer lines than its event
+    announced. A line was lost. BoardReader.read() asks again from the same n, so the caller sees this only when
+    the reply broke again on every try."""
+
+    def __init__(self, text="a line of the reply was lost"):
+        super().__init__(text, "LOST")
+
+
+class Event:
+    """One event of a table, or a placeholder for events the reader does not get.
+
+    seq: the event's number, or the first number of a placeholder. last: the last number of a placeholder (the
+    same as seq for an event). kind: the first field of the event's text (JOIN, CHAT, BOARD, PUT ...), or "-"
+    for a placeholder. fields: the fields after the kind, as strings. For a BOARD and a RULES they are none
+    (the count of body lines is not kept) and for a TURN they are seat, name and time stamp.
+    body: the body lines as lists of fields, or None when the event has no body (a BOARD that is only a marker
+    is one of these).
+    table: the table's id, as the EVENT line gave it (the lines of FEED come from many tables)."""
+    __slots__ = ("seq", "last", "kind", "fields", "body", "table")
+
+    def __init__(self, seq, kind, fields=(), body=None, last=None, table=""):
+        self.seq, self.kind, self.fields, self.body, self.table = seq, kind, list(fields), body, table
+        self.last = seq if last is None else last
+
+    @property
+    def words(self):
+        """The kind and the fields in one list, the shape that a game's describe_event reads: ["PUT", "0", "d3"]."""
+        return [self.kind] + self.fields
+
+    @property
+    def placeholder(self):
+        return self.kind == "-"
+
+    def __repr__(self):
+        if self.placeholder:
+            return "Event(%d..%d -)" % (self.seq, self.last)
+        return "Event(%d %s%s)" % (self.seq, "\t".join(self.words), "" if self.body is None else " +%d" % len(self.body))
+
+
+BODY_KINDS = ("BOARD", "RULES", "TURN")     # the event kinds whose last field counts the body lines that follow
+
+
+def parse_events(lines):
+    """The EVENT lines of a reply, with the body lines after them (the final line is not among them) -> [Event].
+    A line that is not an EVENT line, a placeholder that is not a number or a range, and a body that is cut
+    short raise LostLine. A body is as many lines as the event line names, taken as lists of fields."""
+    out, i = [], 0
+    while i < len(lines):
+        f = split_line(lines[i])
+        i += 1
+        if f[0] != "EVENT" or len(f) < 4:
+            raise LostLine("a reply to EVENTS holds a line that is not an event: %r" % lines[i - 1][:40])
+        first, _, last = f[2].partition("..")
+        if not first.isdigit() or (last and not last.isdigit()):
+            raise LostLine("an event has no number: %r" % lines[i - 1][:40])
+        seq = int(first)
+        if f[3] == "-":
+            out.append(Event(seq, "-", last=int(last or first), table=f[1]))
+            continue
+        kind, rest = f[3], f[4:]
+        count = None
+        if kind in BODY_KINDS and rest and rest[-1].isdigit():
+            count, rest = int(rest[-1]), rest[:-1]
+        if count is None and kind == "TURN":
+            raise LostLine("a TURN event has no count of lines")
+        body = None
+        if count is not None:
+            body = [split_line(l) for l in lines[i:i + count]]
+            if len(body) < count:
+                raise LostLine("an event has fewer body lines than it announced")
+            i += count
+        out.append(Event(seq, kind, rest, body, table=f[1]))
+    return out
+
+
+def events_final(final):
+    """The final line of a reply to EVENTS, or to MOVE, UNDO, END and RESIGN with a read word -> (the word
+    "more" or "done" when there is one else "", the number to ask from next, or None when the line has none).
+    An ERROR or any line that is not OK is a CoreError."""
+    f = split_line(final)
+    if f[0] != "OK":
+        raise core_error(final)
+    rest = f[1:]
+    seq = int(rest.pop()) if rest and rest[-1].isdigit() else None
+    return (rest[0] if rest else ""), seq
+
+
+def check_covers(events, n, seq):
+    """The events cover the numbers n + 1 to seq once each, in order (a reply to EVENTS and to a move with a
+    read word). A break raises LostLine."""
+    at = n + 1
+    for e in events:
+        if e.seq != at or e.last < e.seq:
+            raise LostLine("the numbers of the reply break at %d" % at)
+        at = e.last + 1
+    if at != seq + 1:
+        raise LostLine("the reply ends at %d and not at %d" % (at - 1, seq))
+
+
+class BoardReader:
+    """Reads one table for one player over one connection, and keeps what the player has read: its own
+    number n, the table's static data (the body of the RULES event) and the newest board (the body of the
+    newest BOARD event). The server keeps no place for a connection. A reader asks from its own n and so
+    gets the same events again when a reply was lost.
+
+        r = BoardReader(tid)                         # n = 0, every kind, the flag M
+        events = await r.read(core.req)              # the events after n; the newest BOARD fills r.board
+        events = await r.read(core.req, wait=20)     # the same, held until an event comes or 20 seconds pass
+        word, events = await r.move(core.req, "d3")  # MOVE with a read word; word is "", "more" or "done"
+        r.lines                                      # RULES and BOARD lines, as the games' parse_view reads them
+
+    req is a coroutine function req(*fields) -> (data lines, final line), such as CoreClient.req. The reader sends
+    TAB separated fields, so a table id and a move are passed as they are. read() and move() return the Events
+    of the reply, in order, placeholders included (an Event with kind "-"), and update n, rules and board
+    only when the reply is whole.
+
+    kinds: the event kinds to ask for ("*" for all, "-" for none), a string as the core takes it
+    ("BOARD,CHAT"). flags: the letters of the core's flags (M, C, O and L), such as "MC". Both can be given to
+    one call and are kept as the reader's own for the next. A board read with other flags has to be read
+    again, so call reload() when the flags change. board_flags is what the newest board was read with."""
+    TRIES = 3       # a reply with a lost line is asked for again this many times in all
+
+    def __init__(self, tid, n=0, kinds="*", flags="M"):
+        self.tid, self.n, self.kinds, self.flags = str(tid), n, kinds, flags
+        self.rules = None           # the lines of the RULES event, each a list of fields (None until read)
+        self.board = None           # the lines of the newest BOARD read (None: no board yet, the game has not begun)
+        self.rules_seq = self.board_seq = 0
+        self.board_flags = ""
+
+    @property
+    def lines(self):
+        """The lines a game's parse_view reads: the static data, then the board, each a list of fields. They
+        are the lines that the request VUE gave with its flag G before the table events were numbered."""
+        return list(self.rules or []) + list(self.board or [])
+
+    @property
+    def started(self):
+        return self.board is not None
+
+    def reset(self):
+        """Forget everything read: the next read starts from event 0."""
+        self.n, self.rules, self.board, self.rules_seq, self.board_seq, self.board_flags = 0, None, None, 0, 0, ""
+
+    def take(self, events, seq, flags=None):
+        """Take in the events of a whole reply and the number to ask from next. The newest BOARD with a body
+        becomes the board, and a RULES with a body the static data."""
+        for e in events:
+            if e.body is None:
+                continue
+            if e.kind == "BOARD":
+                self.board, self.board_seq = e.body, e.seq
+                self.board_flags = self.flags if flags is None else flags
+            elif e.kind == "RULES":
+                self.rules, self.rules_seq = e.body, e.seq
+        self.n = seq
+
+    def _ask(self, kinds, flags):
+        if kinds is not None:
+            self.kinds = kinds
+        if flags is not None:
+            self.flags = flags
+        return self.kinds, self.flags
+
+    async def read(self, req, wait=0, kinds=None, flags=None):
+        """EVENTS from the reader's n -> [Event]. wait: seconds (1 to 30) to hold the request until an event
+        comes. A reply with a lost line is asked for again from the same n. An ERROR RANGE (the table has fewer
+        events than the reader thought) starts the reader over from event 0, once. Other errors are a
+        CoreError, with the core's code."""
+        kinds, flags = self._ask(kinds, flags)
+        last = None
+        for _ in range(self.TRIES):
+            fields = ["EVENTS", self.tid, self.n, "kinds=" + kinds]
+            if flags:
+                fields.append("flags=" + flags)
+            if wait:
+                fields.append("wait=%d" % wait)
+            data, final = await req(*fields)
+            try:
+                _, seq = events_final(final)
+            except CoreError as e:
+                if e.code == "RANGE" and self.n:
+                    self.reset()
+                    continue
+                raise
+            try:
+                if seq is None:
+                    raise LostLine("the reply has no number to ask from next")
+                got = parse_events(data)
+                check_covers(got, self.n, seq)
+            except LostLine as e:
+                last = e
+                continue
+            self.take(got, seq, flags)
+            return got
+        raise last or LostLine()
+
+    async def reload(self, req, kinds="RULES,BOARD", flags=None):
+        """Read the table again from event 0, for a board read with other flags. The kinds are what that read
+        asks for, and the reader's own kinds stay as they were. -> the Events of the read."""
+        keep = self.kinds
+        self.reset()
+        try:
+            return await self.read(req, kinds=kinds, flags=flags)
+        finally:
+            self.kinds = keep
+
+    async def move(self, req, *tokens, verb="MOVE", kinds=None, flags=None):
+        """MOVE table @n/kinds/flags token ... (verb "UNDO", "END" or "RESIGN" for the others, which take no
+        tokens) -> (word, [Event]). word is what the core said after OK: "" for a move that is a whole turn,
+        "more" when the turn goes on, "done" when it is complete and END is next. A refusal is a CoreError, with
+        its code (ILLEGAL and the others), and the reader has not moved. A reply that lost a line is a LostLine,
+        and the move is not sent again: call read() to see what happened."""
+        kinds, flags = self._ask(kinds, flags)
+        fields = [verb, self.tid, "@%d/%s/%s" % (self.n, kinds, flags)] + [str(t) for t in tokens]
+        data, final = await req(*fields)
+        word, seq = events_final(final)
+        if seq is None:
+            raise LostLine("the reply has no number to ask from next")
+        got = parse_events(data)
+        check_covers(got, self.n, seq)
+        self.take(got, seq, flags)
+        return word, got
+
+    @classmethod
+    async def snapshot(cls, req, tid, flags="M"):
+        """A reader that has just read the table's static data and its newest board, in one request
+        (EVENTS table 0 kinds=RULES,BOARD): for a screen that needs the board once and keeps no place."""
+        r = cls(tid, kinds="RULES,BOARD", flags=flags)
+        await r.read(req)
+        return r
+
 
 def parse_turns(lines):
-    """TRN lines with their TRX lines (the reply to TRN or FEED) -> [{"table", "seq", "at" (the time as sent,
-    2026-11-23T14:05:09Z), "seat", "name", "key" (type/ver), "move", "prog", "mach"}], in the core's order.
-    A TRX word this code does not know is skipped."""
+    """The reply to FEED, or to EVENTS with kinds=TURN (the lines before its final line) -> [{"table", "seq", "at"
+    (the time as sent, 2026-11-23T14:05:09Z), "seat", "name", "move", "prog", "mach"}], in the core's order.
+    A body line of a word this code does not know is skipped, and so is a placeholder."""
     out = []
-    for l in lines:
-        p = l.split(" ", 6)
-        if p[0] == "TRN" and len(p) == 7 and p[2].isdigit() and p[4].isdigit():
-            out.append({"table": p[1], "seq": int(p[2]), "at": p[3], "seat": int(p[4]), "name": p[5],
-                        "key": p[6].strip(), "move": "", "prog": "", "mach": ""})
-        elif p[0] == "TRX" and out and len(p) >= 3 and p[1] in ("MOVE", "PROG", "MACH"):
-            out[-1][p[1].lower()] = l.split(" ", 2)[2].strip()
+    for e in parse_events(lines):
+        if e.kind != "TURN" or len(e.fields) < 3 or not e.fields[0].isdigit():
+            continue
+        turn = {"table": e.table, "seq": e.seq, "at": e.fields[2], "seat": int(e.fields[0]), "name": e.fields[1],
+                "move": "", "prog": "", "mach": ""}
+        for f in e.body or ():
+            if len(f) >= 2 and f[0] in ("MOVE", "PROG", "MACH"):
+                turn[f[0].lower()] = f[1].strip()
+        out.append(turn)
     return out
 
 

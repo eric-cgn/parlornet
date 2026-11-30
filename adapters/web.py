@@ -1615,7 +1615,7 @@ GAME_PAGES = games.Lookup(lambda m: (m.NAME, m.parse_view, m.web_parts))
 def describe(text, names, key=None):
     """An event -> a line for the log: the game's own events first (its module's describe_event)."""
     g = games.get(key)
-    return (g and g.describe_event(text, names)) or describe_invite_event(text) or describe_event(text, names)
+    return (g and g.describe_event(text, names)) or describe_invite_event(text.split()) or describe_event(text, names)
 
 
 def event_log(events, seqs, names, key):

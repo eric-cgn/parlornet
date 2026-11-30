@@ -648,7 +648,7 @@ def describe_event(text, names):
             return "Game over: a draw, %s" % p[2]
         if p[1] == "abandoned":
             return "The operator ended this game"
-    return describe_invite_event(text) or describe_integrity_event(text)
+    return describe_invite_event(p) or describe_integrity_event(p)
 
 
 def say_cut(say, width):
