@@ -323,6 +323,12 @@ class Clients(unittest.TestCase):
         self.assertEqual(CC.client_of(["1", "with X"]), (1, "with X"))
         self.assertIsNone(CC.client_of(["1"]), "a bare CLIENT says nothing")
 
+    def test_join_says_reads_the_events_of_the_board_reader(self):
+        from adapters.common import parse_events
+        events = parse_events([T("EVENT", "5", "1", "JOIN", "0", "ann"), T("EVENT", "5", "2", "CLIENT", "0", GM),
+                               T("EVENT", "5", "3", "JOIN", "1", "bob"), T("EVENT", "5", "4", "START")])
+        self.assertEqual(CC.join_says(events), {0: GM})
+
     def test_list_and_tables(self):
         core = Core({("LIST",): (CLIENT_TABLES, OK), ("GAMES",): GAMES})
         c, said = console(core, kinds=["reversi/1"], label="Reversi")

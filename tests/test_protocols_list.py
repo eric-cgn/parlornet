@@ -212,10 +212,8 @@ class Declarations(unittest.IsolatedAsyncioTestCase):
 
 
 
-@pending("4")
 class ExtensionSide(unittest.IsolatedAsyncioTestCase):
-    """The extensions' side of the declarations (adapters/declare.py and the extension library, which still
-    speak the old protocol). They wait for the stage that moves the extensions."""
+    """The extensions' side of the declarations (adapters/declare.py)."""
 
     async def asyncSetUp(self):
         self.keys = make_keys("ios", "web")
@@ -238,8 +236,8 @@ class ExtensionSide(unittest.IsolatedAsyncioTestCase):
         self.held.append(c)
         return c
 
-    async def prl(self):
-        data, final = await (await self.ext("web")).req("PRL")
+    async def services(self):
+        data, final = await (await self.ext("web")).req("SERVICES")
         self.assertEqual(final, "OK")
         return data
 
@@ -250,75 +248,76 @@ class ExtensionSide(unittest.IsolatedAsyncioTestCase):
             os.path.join(self.keys, "ios.key"), every=0.2, retry=0.1))
         try:
             for _ in range(100):
-                if "PRD FIBS Backgammon" in await self.prl():
+                if T("SERVICE", "FIBS", 6505, "FIBS", "Backgammon") in await self.services():
                     break
                 await asyncio.sleep(0.05)
-            self.assertIn("PRO FIBS 6505 FIBS", await self.prl())
-            self.assertIn("PRD FIBS Backgammon", await self.prl())
+            self.assertIn(T("SERVICE", "FIBS", 6505, "FIBS", "Backgammon"), await self.services())
             await asyncio.sleep(0.5)                                   # declared again: still one
-            self.assertEqual(len([l for l in await self.prl() if l.startswith("PRO FIBS")]), 1)
+            self.assertEqual(len([l for l in await self.services() if l.startswith("SERVICE\tFIBS\t")]), 1)
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         for _ in range(50):
-            if not any("FIBS" in l for l in await self.prl()):
+            if not any("FIBS" in l for l in await self.services()):
                 break
             await asyncio.sleep(0.05)
-        self.assertFalse([l for l in await self.prl() if "FIBS" in l])
-        self.assertEqual(declare.requests([("IOS", 6503, "N", "")]), ["PRO IOS 6503 N"])
+        self.assertFalse([l for l in await self.services() if "FIBS" in l])
 
-    async def test_an_older_core_ends_the_declaring(self):
-        """A core that answers PRO with ERR UNKNOWN (older than the declarations) is left alone."""
-        async def old_core(reader, writer):
-            writer.write(b"PARLORNET/1 old AUTH=none SIGNUP=none\r\n")
-            while True:
-                line = await reader.readline()
-                if not line:
-                    break
-                writer.write(b"ERR UNKNOWN no such request\r\n")
+    def test_the_requests(self):
+        self.assertEqual(declare.requests([("IOS", 6503, "N", "")]), [["SERVICE", "IOS", "6503", "N"]])
+        self.assertEqual(declare.requests([("IOS", 6503, "N", "What it does")]),
+                         [["SERVICE", "IOS", "6503", "N", "What it does"]])
 
-        class Plain(CoreClient):
-            @classmethod
-            async def connect(cls, host, port, key_file=None):
-                r, w = await asyncio.open_connection(host, port)
-                c = cls(r, w)
-                c.greeting = await c.readline()
-                return c
-        srv = await asyncio.start_server(old_core, "127.0.0.1", 0)
-        real = declare.CoreClient
-        declare.CoreClient = Plain
+    def test_a_description_that_does_not_fit_goes_in_a_request_of_its_own(self):
+        name, desc = "n" * 48, "d" * 56
+        self.assertEqual(declare.requests([("IOS", 6503, name, desc)]),
+                         [["SERVICE", "IOS", "6503", name], ["SERVICE", "IOS", "", "", desc]])
+        for fields in declare.requests([("IOS", 6503, "n" * 20, "d" * 40)]):
+            self.assertLessEqual(len("\t".join(fields)), 78)
+
+    async def test_a_long_declaration_reaches_the_core_whole(self):
+        name, desc = "n" * 48, "d" * 56
+        task = asyncio.ensure_future(declare.keep_declared(
+            "127.0.0.1", self.fe.sockets[0].getsockname()[1], [("OUTLAND", 6506, name, desc)],
+            os.path.join(self.keys, "ios.key"), every=5, retry=0.1))
         try:
-            await asyncio.wait_for(declare.keep_declared("127.0.0.1", srv.sockets[0].getsockname()[1],
-                                                         [("X", 1, "x", "")], retry=0.05), 5)
+            for _ in range(100):
+                if any(l.startswith("SERVICE\tOUTLAND\t") for l in await self.services()):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.2)
+            data = await self.services()
+            self.assertIn(T("SERVICE", "OUTLAND", 6506, name), data)          # too long for the description to follow
+            self.assertEqual({k: d for k, _, _, d in self.srv.protocol_list()}["OUTLAND"], desc)    # kept by the core
         finally:
-            declare.CoreClient = real
-            srv.close()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 @slow
 class LiveList(Stack):
-    """The running stack: the web and telnet extensions declare themselves and the core lists them (PRL) on its
+    """The running stack: the web and telnet extensions declare themselves and the core lists them (SERVICES) on its
     public port; a stopped extension leaves the list. The web pages show none of it."""
 
     def prl(self):
-        """PRL on the core's public port, before signing in: (docs url, {key: (port, name, what)})."""
+        """SERVICES on the core's public port, before signing in: (docs url, {key: (port, name, what)})."""
         import socket
-        from adapters import web
+        from adapters.common import parse_services
         s = socket.create_connection(("127.0.0.1", self.core), timeout=5)
         try:
-            s.sendall(b"PARLORNET/1\r\nPRL\r\n")
+            s.sendall(b"PARLORNET/1\r\nSERVICES\r\n")
             f = s.makefile("rb")
             f.readline()                    # the greeting
             lines = []
             while True:
                 l = f.readline().decode("ascii").rstrip("\r\n")
-                if l.startswith(("OK", "ERR")) or not l:
+                if l.split("\t")[0] in ("OK", "ERROR") or not l:
                     break
                 lines.append(l)
         finally:
             s.close()
-        url, rows = web.parse_protocols(lines)
-        return url, {k: (port, name, what) for k, port, name, what in rows}
+        got = parse_services(lines)
+        return got["docs"], {k: (port, name, what) for k, port, name, what in got["list"]}
 
     def protocols_page(self, want, absent=()):
         """The core's list once every key in want shows (and none in absent): (docs url, rows)."""
@@ -368,9 +367,46 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ReadingServices(unittest.TestCase):
+    """adapters/common.py reads the reply to SERVICES."""
+
+    LINES = [T("SERVICE", "DOCS", 0, "http://docs.example.org/"), T("SERVICE", "TERMS", 0, "http://games.example.org/terms.htm"),
+             T("SERVICE", "AGREE", 0, "13,terms"), T("SERVICE", "HTTP", 6500, "HTTP and HTML 3.2", "HTML 3.2 pages"),
+             T("SERVICE", "IOS", 6503, "Internet Othello Server (IOS)")]
+
+    def test_the_reserved_lines_and_the_services(self):
+        from adapters.common import parse_services
+        got = parse_services(self.LINES)
+        self.assertEqual((got["docs"], got["terms"], got["agree"]),
+                         ("http://docs.example.org/", "http://games.example.org/terms.htm", "13,terms"))
+        self.assertEqual(got["list"], [("HTTP", 6500, "HTTP and HTML 3.2", "HTML 3.2 pages"),
+                                       ("IOS", 6503, "Internet Othello Server (IOS)", "")])
+
+    def test_what_is_missing_is_empty(self):
+        from adapters.common import agreement_of, parse_services, terms_of
+        got = parse_services([T("SERVICE", "IOS", 6503, "N")])
+        self.assertEqual((got["docs"], got["terms"], got["agree"]), ("", "", ""))
+        self.assertEqual(terms_of([]), "")
+        self.assertIsNone(agreement_of([]))
+        self.assertEqual(terms_of(self.LINES), "http://games.example.org/terms.htm")
+        self.assertEqual(agreement_of(self.LINES).age, 13)
+
+    def test_where_words_from_the_ports(self):
+        from adapters.common import Where
+        self.assertEqual(Where.words("games.example.org", {"HTTP": 6500, "TELNET": 6502}),
+                         "on the web (http://games.example.org:6500/) or by telnet (games.example.org port 6502)")
+        self.assertEqual(Where.words("games.example.org", {}), Where.PLAIN)
+
+    def test_more_tables_reads_the_final_line(self):
+        from adapters.common import more_tables
+        self.assertEqual(more_tables("MORE\t7"), 7)
+        self.assertEqual(more_tables("OK"), 0)
+        self.assertEqual(more_tables("MORE"), 0)
+
+
 class DeclaredLengths(unittest.TestCase):
     def test_every_extension_declaration_fits_the_core(self):
-        """Each server extension's PROTOCOL (key, name, description) fits the core's PRO/PRD limits, so the
+        """Each server extension's PROTOCOL (key, name, description) fits the core's SERVICE limits, so the
         core never refuses a declaration."""
         import importlib
         from adapters import catalog

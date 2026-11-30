@@ -687,19 +687,36 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
 AGREE_TEXT = agreement_text("cannot")      # ERR AGREE's text: the client cannot answer the agreement question
 
 
-def agreement_of(prl_lines):
-    """PRL's lines -> the agreement question (its AGR line, such as AGR 13,terms) as an Agreement, or None."""
-    return from_token(next((l[4:].strip() for l in prl_lines if l.startswith("AGR ")), ""))
+def parse_services(lines):
+    """The reply to SERVICES -> {"docs": the docs site's address, "terms": the terms page's address, "agree": the
+    agreement question's token (13,terms), "list": [(key, port, name, description)]}. Each of the first three is
+    "" when the core has not said it. The core lists the reserved keys DOCS, TERMS and AGREE with the port 0,
+    and every other service in its own order."""
+    out = {"docs": "", "terms": "", "agree": "", "list": []}
+    for l in lines:
+        f = split_line(l)
+        if f[0] != "SERVICE" or len(f) < 4:
+            continue
+        if f[1] in ("DOCS", "TERMS", "AGREE"):
+            out[f[1].lower()] = f[3]
+        elif f[2].isdigit():
+            out["list"].append((f[1], int(f[2]), f[3], f[4] if len(f) > 4 else ""))
+    return out
 
 
-def terms_of(prl_lines):
-    """PRL's lines -> the address of the site's terms and privacy page (its TRM line), or ""."""
-    return next((l[4:].strip() for l in prl_lines if l.startswith("TRM ")), "")
+def agreement_of(service_lines):
+    """SERVICES' lines -> the agreement question (its AGREE line, such as 13,terms) as an Agreement, or None."""
+    return from_token(parse_services(service_lines)["agree"])
+
+
+def terms_of(service_lines):
+    """SERVICES' lines -> the address of the site's terms and privacy page (its TERMS line), or ""."""
+    return parse_services(service_lines)["terms"]
 
 
 class Where:
     """Where else a player can sign up, sign in or play, in words, for an extension's messages: the web site and
-    telnet, at the server's name and at the ports their extensions declared to the core (PRL), such as "on the
+    telnet, at the server's name and at the ports their extensions declared to the core (SERVICES), such as "on the
     web (http://games.example.org:6500/) or by telnet (games.example.org port 6502)". update() reads them on a
     connection the extension has open, at most once a minute. A way the core does not list is left out, and
     with neither the text is "on the web or by telnet"."""
@@ -725,16 +742,15 @@ class Where:
             return
         self.at = time.monotonic()
         try:
-            data, final = await core.req("PRL")
+            data, final = await core.req("SERVICES")
         except (OSError, asyncio.TimeoutError, CoreError):
             return
-        if not final.startswith("OK"):
+        if split_line(final)[0] != "OK":
             return
         ports = {}
-        for f in (l.split(" ", 3) for l in data):
-            if f[0] == "PRO" and len(f) >= 3 and f[2].isdigit():
-                ports.setdefault(f[1], int(f[2]))
-        name = (core.greeting.split() + ["", ""])[1] or "localhost"
+        for key, port, _, _ in parse_services(data)["list"]:
+            ports.setdefault(key, port)
+        name = (split_line(core.greeting) + ["", ""])[1] or "localhost"
         self.text, self.new_text = self.words(name, ports), self.words(name, ports, True)
 
 
@@ -762,10 +778,10 @@ def no_wait(text):
     return text[:1].upper() + text[1:]
 
 
-def more_tables(lines):
-    """The n of LST's MORE n line (the tables the list left out), or 0."""
-    return next((int(p[1]) for p in (l.split() for l in lines) if len(p) == 2 and p[0] == "MORE"
-                 and p[1].isdigit()), 0)
+def more_tables(final):
+    """The n of the final line MORE n of LIST (the tables the list left out), or 0 for any other final line."""
+    f = split_line(final)
+    return int(f[1]) if f[0] == "MORE" and len(f) == 2 and f[1].isdigit() else 0
 
 
 def group_games(games):

@@ -2859,7 +2859,7 @@ async def serve(args):
     S.TERMS[0] = bool(SITE[0].terms)
     w = Web(args.core_host, args.core_port, args.key)
     server = await asyncio.start_server(w.handle, args.host, args.port, limit=8192)
-    declare.start(args, PROTOCOL, w.key_file, terms=sitefiles.terms_hash(SITE[0].terms) if SITE[0].terms else False)
+    declare.start(args, PROTOCOL, w.key_file)
     print("web adapter on %s:%d -> core %s:%d" % (args.host, args.port, args.core_host, args.core_port),
           flush=True)
     async with server:
