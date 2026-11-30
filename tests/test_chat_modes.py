@@ -474,7 +474,6 @@ class Channels(Base):
             await ann.ok("SIGNOUT")
             await bob.ok("SIGNOUT")
 
-    @pending("4")
     async def test_doom_say_at_a_table_say_in_the_room_page_and_emote(self):
         from adapters import doom
         ann, bob, tid = await self.pair()
@@ -493,7 +492,6 @@ class Channels(Base):
         await self.check("doom emote", lambda t: room.emote(t),
                          lambda: asyncio.sleep(0, [l[len("ann "):] for l in near]), lambda: mine)
 
-    @pending("4")
     async def test_doom_a_to_tag_is_only_for_free_chat(self):
         from adapters import doom
         ann, bob, tid = await self.pair()
@@ -519,7 +517,6 @@ class Channels(Base):
                          lambda: mine)
         await self.check("ios say", lambda t: s.say(t), lambda: self.table_said(bob, tid, 0), lambda: mine)
 
-    @pending("4")
     async def test_icds_tell_to_a_connected_player_and_say_at_the_game(self):
         from adapters import icds
         ann, bob, tid = await self.pair()
