@@ -44,9 +44,9 @@ not commands go to the table's chat once there is a table, and the opponent's ch
 The game. NetLuff's board is 20 by 20, and a line of five or more wins (an overline wins: NetLuff checks for
 five in a row through the stone just played and reports the first five). So its tables are fiveinarow/1 with
 the freestyle ruleset and size=20, made here. An open table's options are not in its view, so the extension
-keeps a mark with each table it makes (TDS netluff), and a Mac sits down only at a table with the mark. The core decides
+keeps a mark with each table it makes (TABLEDATA SET netluff), and a Mac sits down only at a table with the mark. The core decides
 who moves first (seat 0): when the game starts, the Mac gets sa 1 if it is seat 0, and its window title becomes
-"you vs. opponent" (nm). Each move from the Mac is played on the core (MOV); the opponent's moves go to the Mac.
+"you vs. opponent" (nm). Each move from the Mac is played on the core (MOVE); the opponent's moves go to the Mac.
 NetLuff checks only its own player's lines, so when the opponent makes five the extension sends their move, a
 line in the chat and wn with the first five points of the core's winning line: the Mac draws the line, shows
 "Loser!" and hangs up. When the Mac's player makes five, NetLuff sends the move and wn and hangs up; the core
@@ -76,13 +76,17 @@ import sys
 import time
 import unicodedata
 
+from parlord.replies import is_ok
+from parlord.wire import text_in
+
 from . import chatcmd, declare
 from .clients import BY_ID
-from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, CoreClient, CoreError, Gate, describe_invite_event, err_text,
-                     keepalive, no_wait, parse_invites, peer_addr, sign_in_lines)
+from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, BoardReader, CoreClient, CoreError, Gate,
+                     describe_invite_event, err_text, keepalive, no_wait, parse_invites, parse_tables, peer_addr,
+                     sign_in_lines, split_line)
 from .games import fiveinarow as F
 
-# What the core records with every turn the Mac plays (CLI): the program's name in the clients catalog, with
+# What the core records with every turn the Mac plays (IDENTIFY): the program's name in the clients catalog, with
 # the version its ip message claims.
 CLIENT_NAME = BY_ID["netluff"].name         # "NetLuff"
 
@@ -91,19 +95,21 @@ FIVE = "fiveinarow/1"
 SIZE = 20
 RULES = "freestyle"
 NEW_OPTS = "freestyle size=%d" % SIZE       # what follows NEW fiveinarow/1 for a table made here
-TABLE_MARK = ("netluff", "20 freestyle")     # kept with each table made here (TDS): NetLuff can play it
+TABLE_MARK = ("netluff", "20 freestyle")     # kept with each table made here (TABLEDATA SET): NetLuff can play it
 NETLUFF_PORT = 1744                         # the port NetLuff always connects to
 MAX_SESSIONS = 40
 HELLO_SECS = 30.0           # NetLuff's ip, sa and nm after connecting
 POLL_SECS = 1.0             # the table's events
-INVITE_SECS = 3.0           # IVL, while signed in and not playing
+INVITE_SECS = 3.0           # INVITATIONS, while signed in and not playing
 LOBBY_SECS = 1800.0         # signed in, no game and no typing: the connection closes
 AFTER_SECS = 600.0          # after a game that ends in the chat, the connection stays this long
 IDLE_PING_SECS = 45.0       # nothing either way this long: pn (--idle-ping; 0: never)
 HOST_NAME = "ParlorNet"
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "terms", "time", "signin", "quit", "help"]
+            "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "signin", "quit",
+            "help"]
+EVENT_KINDS = "JOIN,CLIENT,LEAVE,UNINVITE,START,CHAT,PUT,NEXT,END"     # what a table's reader asks for (the line fits 78)
 BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["NetLuff plays 20 by 20 freestyle tables: five or more in a row wins.", "/invite bot plays the bot."]
 AGAIN = "To play again, click Disconnect, then Connect."
@@ -253,7 +259,7 @@ class Session:
         self.tid = None
         self.seat = None
         self.opp = None
-        self.cursor = 0
+        self.reader = None          # the table's BoardReader
         self.started = False
         self.over = False
         self.over_at = 0.0
@@ -288,9 +294,9 @@ class Session:
         await self.send(*self.lines(lines))
 
     # ---- the core ---------------------------------------------------------------------------------------
-    async def req(self, text):
+    async def req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     # ---- the session ------------------------------------------------------------------------------------
     async def next_message(self, timeout=None):
@@ -374,10 +380,10 @@ class Session:
             if self.name and self.tid and self.started and not self.over:
                 v = await self.view()
                 if v["turn"] >= 0:
-                    await self.req("RES %s" % self.tid)
+                    await self.req("RESIGN", self.tid)
                     log(self.sid, "resigned table %s: the Mac went away" % self.tid)
             elif self.name and self.tid and not self.started:
-                await self.req("LVE %s" % self.tid)
+                await self.req("LEAVE", self.tid)
             if self.name:
                 await self.core.out()
         except (CoreError, OSError, asyncio.TimeoutError):
@@ -423,6 +429,7 @@ class Session:
 
     async def chat(self, line):
         self.last_typed = time.monotonic()
+        line = text_in(line)
         text, emote = self.typed(line)
         text = text.strip()
         if not text:
@@ -452,8 +459,8 @@ class Session:
                 return
             if self.tid:
                 said = core_text(("* " + text) if emote else text)
-                _, final = await self.req("CHT %s %s" % (self.tid, said[:56]))
-                if not final.startswith("OK"):
+                _, final = await self.req("CHAT", self.tid, said[:56])
+                if not is_ok(final):
                     await self.say("Your chat did not go: %s" % err_text(final))
             else:
                 await self.say("Chat reaches your opponent once you have a table. /help for the commands.")
@@ -511,8 +518,8 @@ class Session:
         self.closing = True
 
     async def check_invitations(self):
-        data, final = await self.req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.req("INVITATIONS")
+        if not is_ok(final):
             return
         invs = parse_invites(data)
         live = {i["id"] for i in invs}
@@ -533,19 +540,17 @@ class Session:
 
     # ---- the table ----------------------------------------------------------------------------------------
     async def seated(self, tid, seat, opp, how):
-        self.tid, self.seat, self.opp, self.cursor = tid, seat, opp, 0
+        self.tid, self.seat, self.opp = tid, seat, opp
+        self.reader = BoardReader(tid, kinds=EVENT_KINDS, flags="")
         log(self.sid, "seated at table %s, seat %d (%s)" % (tid, seat, how))
 
     @property
     def oseat(self):
         return 1 - self.seat
 
-    async def view(self, flags="", tid=None):
-        tid = tid or self.tid
-        data, final = await self.req("VUE %s %s" % (tid, flags) if flags else "VUE %s" % tid)
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final))
-        return F.parse_view(data)
+    async def view(self, tid=None):
+        """The table's static data and newest board, read now."""
+        return F.parse_view((await BoardReader.snapshot(self.req, tid or self.tid, flags="")).lines)
 
     async def poll(self):
         last_ivl = 0.0
@@ -590,24 +595,20 @@ class Session:
             pass
 
     async def table_events(self):
-        data, final = await self.req("SIN %s %d" % (self.tid, self.cursor))
-        if final.startswith("ERR"):
+        try:
+            got = await self.reader.read(self.req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
             if not self.started:
                 self.tid = None
                 await self.say("Your table is gone. /open or /invite to start another.")
             return
-        evs = []
-        for l in data:
-            p = l.split(" ", 4)
-            if len(p) < 4 or p[0] != "EVT" or not p[2].isdigit() or int(p[2]) <= self.cursor:
-                continue
-            evs.append((int(p[2]), p[3], p[4] if len(p) > 4 else ""))
-        says = chatcmd.join_says(["%s %s" % (kind, rest) for _, kind, rest in evs])
+        evs = [e for e in got if not e.placeholder]
+        says = chatcmd.join_says(evs)
         i = 0
         while i < len(evs):
-            seq, kind, rest = evs[i]
-            self.cursor = seq
-            a = rest.split()
+            kind, a = evs[i].kind, evs[i].fields
             change = chatcmd.change_of(kind, a, says, 1 - self.oseat)
             if kind == "JOIN" and len(a) >= 2 and a[0] == str(self.oseat):
                 self.opp = a[1]
@@ -617,22 +618,21 @@ class Session:
                 await self.say(chatcmd.client_change(self.opp or "Your opponent", change[1]))
             elif kind == "LEAVE" and a[:1] == [str(self.oseat)] and not self.started:
                 await self.say("%s stood up." % (self.opp or "Your opponent"))
-            elif kind in ("INVITE", "UNINVITE") and not self.started:
-                text = describe_invite_event(" ".join([kind] + a))
-                if text and kind == "UNINVITE":
+            elif kind == "UNINVITE" and not self.started:
+                text = describe_invite_event(evs[i].words)
+                if text:
                     await self.say(text[0].upper() + text[1:] + ".")
             elif kind == "START" and not self.started:
                 await self.start()
-            elif kind == "CHT" and len(a) >= 2 and a[0] == str(self.oseat):
-                said = rest.split(" ", 1)[1][:200]
+            elif kind == "CHAT" and len(a) >= 2 and a[0] == str(self.oseat):
+                said = a[1][:200]
                 who = self.opp or "Opponent"        # "* waves" (another Mac's /me) as NetLuff shows /me
                 await self.send(ms("%s %s" % (who, said[2:]) if said.startswith("* ") else "%s: %s" % (who, said)))
             elif kind == "PUT" and len(a) >= 2 and a[0] == str(self.oseat) and self.started:
                 group = []
-                while i + 1 < len(evs) and evs[i + 1][1] in ("TURN", "END"):
+                while i + 1 < len(evs) and evs[i + 1].kind in ("NEXT", "END"):
                     i += 1
-                    self.cursor = evs[i][0]
-                    group.append((evs[i][1], evs[i][2].split()))
+                    group.append((evs[i].kind, evs[i].fields))
                 await self.opp_move(a[1], dict(group).get("END"))
             elif kind == "END":
                 await self.ended(a)
@@ -641,7 +641,7 @@ class Session:
     async def start(self):
         """The game starts: the window takes the opponent's name, and the Mac gets the move when it is seat
         0."""
-        v = await self.view("G")
+        v = await self.view()
         if not fits(v):         # a table that changed under us: never seated here (Console.sit checks)
             await self.say("NetLuff cannot play table %s: it is not 20 by 20 freestyle." % self.tid)
             return
@@ -661,12 +661,8 @@ class Session:
              "Five or more in a row wins."]), sa(first), PE)
 
     async def names(self):
-        data, final = await self.req("LST table=%s" % self.tid)
-        for l in data:
-            p = l.split()
-            if len(p) >= 7 and p[0] == "TAB" and p[1] == self.tid:
-                return p[6].split(",")
-        return []
+        data, final = await self.req("LIST", "table=" + self.tid)
+        return next((t["seated"] for t in parse_tables(data) if t["id"] == self.tid), [])
 
     # ---- moves --------------------------------------------------------------------------------------------
     async def opp_move(self, pt, end):
@@ -706,9 +702,9 @@ class Session:
             await self.say(["That stone is not on the server: there is no game yet.",
                             "Click Disconnect, then Connect, to clear the board."])
             return
-        _, final = await self.req("MOV %s %s" % (self.tid, point(x, y)))
-        log(self.sid, "from the Mac: %s (%s)" % (point(x, y), final))
-        if not final.startswith("OK"):
+        _, final = await self.req("MOVE", self.tid, point(x, y))
+        log(self.sid, "from the Mac: %s (%s)" % (point(x, y), final.replace("\t", " ")))
+        if not is_ok(final):
             self.broken = True
             await self.send(*self.lines(["The server did not take %s: %s." % (point(x, y), err_text(final)),
                                          "NetLuff cannot take a stone back, so finish this game on the web "
@@ -760,9 +756,9 @@ class Console(chatcmd.Console):
 
     async def sit(self, tid, seat, opp, how):
         """Only at a table made from NetLuff: an open table's options are not in its view, so this extension marks
-        its own (TDS, TABLE_MARK) and reads the mark here (TDL)."""
-        data, final = await self.req("TDL %s" % tid)
-        if not final.startswith("OK") or "TDL %s %s" % TABLE_MARK not in data:
+        its own (TABLEDATA SET, TABLE_MARK) and reads the mark here (TABLEDATA LIST)."""
+        data, final = await self.req("TABLEDATA", "LIST", tid)
+        if not is_ok(final) or "\t".join(("TABLEDATA",) + TABLE_MARK) not in data:
             await self.say(["NetLuff plays the 20 by 20 freestyle tables made from NetLuff, and table %s was made "
                             "elsewhere." % tid, "/invite %s to play them here." % (opp.split()[0] if opp else "NAME")])
             return None
@@ -770,16 +766,16 @@ class Console(chatcmd.Console):
 
     async def new_table(self, vis):
         """As the default, with this extension's time per turn, 20 by 20 and freestyle."""
-        _, final = await self.req("NEW %s %s turn=%s%s" % (FIVE, NEW_OPTS, self.s.svc.turn,
-                                                            " vis=private" if vis == "private" else ""))
-        if not final.startswith("OK"):
+        _, final = await self.req("NEW", FIVE, *NEW_OPTS.split(), "turn=%s" % self.s.svc.turn,
+                                  *(["vis=private"] if vis == "private" else []))
+        if not is_ok(final):
             await self.say("Can't open a table: %s" % err_text(final))
             return None
-        tid = final.split()[1]
-        await self.req("TDS %s %s %s" % ((tid,) + TABLE_MARK))
-        _, final = await self.req("JON %s 0" % tid)
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
+        tid = split_line(final)[1]
+        await self.req("TABLEDATA", "SET", tid, *TABLE_MARK)
+        _, final = await self.req("JOIN", tid, "0")
+        if not is_ok(final):
+            await self.req("LEAVE", tid)
             await self.say("Can't open a table: %s" % err_text(final))
             return None
         return tid

@@ -534,7 +534,6 @@ class Channels(Base):
         await self.check("icds say", lambda t: s.say(t), lambda: self.table_said(bob, tid, 0), lambda: mine)
 
     # ---- the extensions that send chat to the table with CHT -----------------------------------------------
-    @pending("4")
     async def test_awale_group_chat(self):
         from adapters import awale
         ann, bob, tid = await self.pair()
@@ -544,7 +543,6 @@ class Channels(Base):
         s.say = lambda lines: asyncio.sleep(0, mine.extend([lines] if isinstance(lines, str) else lines))
         await self.check("awale", lambda t: s.typed([0, t]), lambda: self.table_said(bob, tid, 0), lambda: mine)
 
-    @pending("4")
     async def test_batnav_message_window(self):
         from adapters import batnav
         ann, bob, tid = await self.pair()
@@ -565,7 +563,6 @@ class Channels(Base):
         s.say = lambda lines: asyncio.sleep(0, mine.extend([lines] if isinstance(lines, str) else lines))
         await self.check("networdz", lambda t: s.chat(t), lambda: self.table_said(bob, tid, 0), lambda: mine)
 
-    @pending("4")
     async def test_netluff_chat_box_and_an_emote_is_free_text_too(self):
         from adapters import netluff
         ann, bob, tid = await self.pair()
