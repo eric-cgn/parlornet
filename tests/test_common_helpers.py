@@ -9,7 +9,7 @@ from rig import Rig, RigConn, Writer, never
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from parlord import core, wire  # noqa: E402
-from adapters.common import CoreClient, check_say, chat_field, say_at_table, sign_in_lines  # noqa: E402
+from adapters.common import CoreClient, CoreError, check_say, chat_field, say_at_table, sign_in_lines  # noqa: E402
 
 
 class Conn(CoreClient):
@@ -170,6 +170,28 @@ class SignUpByEmail(unittest.IsolatedAsyncioTestCase):
     async def test_a_client_that_cannot_prompt_goes_straight_to_the_sign_up(self):
         why = await sign_in_lines(Conn(self.rig), "eve", None, None, None, "any")
         self.assertTrue(why and not why.startswith("Sign up"), why)
+
+
+class LineLength(unittest.IsolatedAsyncioTestCase):
+    async def test_a_request_of_more_than_78_characters_is_not_sent(self):
+        w = Writer()
+        c = CoreClient(None, w)
+        with self.assertRaises(CoreError) as e:
+            await c._req("EVENTS", "12", "34", "kinds=" + "A" * 70)
+        self.assertEqual(e.exception.code, "TOOLONG")
+        self.assertEqual(w.data, b"")
+
+    async def test_a_request_of_exactly_78_characters_is_sent(self):
+        w = Writer()
+        c = CoreClient(None, w)
+        fields = ["EVENTS", "12", "kinds=" + "A" * 62]
+        self.assertEqual(len("\t".join(fields)), 78)
+
+        async def line():
+            return "OK"
+        c.readline = line
+        await c._req(*fields)
+        self.assertEqual(w.data, ("\t".join(fields) + "\r\n").encode())
 
 
 class Chat(unittest.IsolatedAsyncioTestCase):
