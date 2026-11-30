@@ -547,7 +547,6 @@ class Channels(Base):
         await self.check("batnav", lambda t: s.typed(NS(text=lambda: t, tip2=0)), lambda: self.table_said(bob, tid, 0),
                          lambda: mine)
 
-    @pending("4")
     async def test_networdz_chat_window(self):
         from adapters import networdz
         ann, bob, tid = await self.pair()
