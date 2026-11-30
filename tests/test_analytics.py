@@ -32,7 +32,6 @@ from adapters import analytics as EXT, common, providers as P, report, web  # no
 from adapters.common import CoreClient  # noqa: E402
 from parlord import alerts as AL, allowance, analytics as A, frontends, wire  # noqa: E402
 from parlord.core import Server, Session  # noqa: E402
-from speed import pending  # noqa: E402
 
 KEYS = make_keys("analytics", "web", "telnet")
 
@@ -1247,7 +1246,6 @@ class WebPages(unittest.IsolatedAsyncioTestCase):
 
 # ---- an extension reporting to the core, and the stack taking it back ------------------------------------------------
 
-@pending("4")
 class Channel(unittest.IsolatedAsyncioTestCase):
     """A real core and extension channel (TLS 1.3 with the extension's key), the reporter of an extension, and the
     analytics extension's link with a built-in provider in a temporary directory."""
@@ -1366,7 +1364,7 @@ class Channel(unittest.IsolatedAsyncioTestCase):
     async def test_a_core_from_before_analytics_turns_the_reporter_off(self):
         r = self.reporter("web")
         r.event("web.page", path="/")
-        with mock.patch.object(CoreClient, "batch", mock.AsyncMock(return_value=([], "ERR UNKNOWN no such request"))):
+        with mock.patch.object(CoreClient, "batch", mock.AsyncMock(return_value=([], "ERROR\tUNKNOWN\tno such request"))):
             await r.flush()
         self.assertTrue(r.off)
         r.event("web.page", path="/")
