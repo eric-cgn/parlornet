@@ -31,6 +31,6 @@ jobs:
       - name: Test (fast)
         env:
           PARLOR_TESTS: fast
-        run: python3 -m unittest discover -s tests
+        run: python3 tests/run_tests.py
       - name: Docker image
         run: docker build -t parlornet .
