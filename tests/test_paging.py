@@ -368,8 +368,13 @@ class Requests(Base):
             self.assertGreater(len(parts), 3)
             if most >= SMALL:
                 self.check_parts(parts, sizes, most)
-            self.assertEqual(self.joined(parts), whole)
+            self.assertEqual(self.steady(self.joined(parts)), self.steady(whole))
             await ann.req("PAGE", "0")
+
+    @staticmethod
+    def steady(lines):
+        """The lines without the seconds on the clock, which count down while the replies are read."""
+        return ["CLK" if l.startswith("CLK\t") else l for l in lines]
 
     async def test_the_extension_channel_refuses_page(self):
         ext = await self.player("ann", frontend="web")
