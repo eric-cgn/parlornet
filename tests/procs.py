@@ -8,7 +8,8 @@ test_zz_leftovers.py, which sorts last, fails the run when a test left anything 
 
 free_port() hands out ports below the kernel's range of ephemeral ports, so no outgoing connection and no
 bind to port 0 can take one between the choice and the server's start, and it never hands out the same port
-twice in a run. spawn() reads a server's opening line and checks that it names the port the server was
+twice in a run. When run_tests.py runs the tests on several cores, each worker draws from its own slice of
+those ports. spawn() reads a server's opening line and checks that it names the port the server was
 given: a server that could not listen fails the test at once, saying so, instead of letting a client reach
 whatever else holds the port.
 """
@@ -48,7 +49,20 @@ def _port_range():
     return range(max(eph_high + 1, 1025), 65536)       # a machine with a wider ephemeral range
 
 
-PORTS = _port_range()
+def _slice(ports):
+    """The part of ports that is this worker's. tests/run_tests.py starts each worker with PARLOR_TEST_SHARD=i/n
+    and the workers' slices do not overlap, so two workers cannot choose the same port between a bind check
+    and the server's start. Without the variable a run owns all of ports."""
+    try:
+        i, n = (int(x) for x in os.environ.get("PARLOR_TEST_SHARD", "").split("/"))
+    except ValueError:
+        return ports
+    if not 0 <= i < n:
+        return ports
+    return ports[i * len(ports) // n:(i + 1) * len(ports) // n]
+
+
+PORTS = _slice(_port_range())
 
 
 def bindable(port):
