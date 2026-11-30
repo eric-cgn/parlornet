@@ -60,6 +60,7 @@ def clean(value):
     return not BAD_CHARS.search(value)
 
 
+MAX_LINE = 78       # a line is at most 78 printable characters (docs/protocol.md, Framing)
 FINALS = ("OK", "ERROR", "ASK", "MORE")     # a reply ends at the first line that starts with one of these fields
 
 
@@ -410,7 +411,10 @@ class CoreClient:
         fields = [str(f) for f in fields]
         if not all(clean(f) for f in fields):
             raise CoreError("that has characters that cannot be used")
-        self.w.write(("\t".join(fields) + "\r\n").encode("ascii", "replace") + body)
+        line = "\t".join(fields)
+        if len(line) > MAX_LINE:     # the core would answer ERROR TOOLONG and close the connection
+            raise CoreError("a request is at most %d characters" % MAX_LINE, "TOOLONG")
+        self.w.write((line + "\r\n").encode("ascii", "replace") + body)
         await self.w.drain()
         out = []
         while True:
