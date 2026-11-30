@@ -33,7 +33,7 @@ The key is the protocol's name across ParlorNet: the docs site's protocols refer
 - `PRO key port name` and `PRD key text`, on the extension channel only. Two requests rather than one because of the 80-byte line: a key of up to 12 characters, a port and a name of up to 48 fit one line, and a description of up to 56 fits another.
 - `PRL` lists them, on either listener and before signing in, as the same `PRO` and `PRD` lines after a `DOC url` line: the docs site's address (`site.docs_url`), so that a frontend that links a key needs nothing else. The core's own `PARLORNET/1` is in the list with its public port.
 - `TRM`, on the extension channel only, says that the connection serves the site's terms and privacy page. `PRL` then has a `TRM url` line after `DOC`, with the page's address in the web site's. The core reports it missing to the admin menus while no connection has said so (docs/protocol.md, Terms page). `TRM` may carry a short hash of the page's text, which the core records with each account that agrees to the page (docs/protocol.md, The agreement step).
-- The extension channel's verbs are only for enrolled extensions (`ERR NOTFRONTEND` on the public port), so a player cannot add a protocol to the list.
+- The extension channel's requests are only for enrolled extensions (`ERR NOTFRONTEND` on the public port), so a player cannot add a protocol to the list.
 
 ## Lifetime
 
