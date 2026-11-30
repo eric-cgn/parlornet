@@ -23,7 +23,7 @@ from test_site import check
 sys.path.insert(0, ROOT)
 from parlord import store as store_module, wire  # noqa: E402
 from parlord.commands import wrap  # noqa: E402
-from parlord.core import MAXLINE, PRIVACY_OPTIONS, Limits, Session  # noqa: E402
+from parlord.core import PRIVACY_OPTIONS, TEXTLINE, Limits, Session  # noqa: E402
 from parlord.store import Store  # noqa: E402
 from speed import pending  # noqa: E402
 
@@ -40,7 +40,7 @@ def on_off(invites, stats):
 
 OFF = on_off("off", "off")
 USAGE = wrap(["Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."],
-             MAXLINE - 6)      # COMMAND wraps its lines
+             TEXTLINE - 6)      # COMMAND wraps its lines
 
 
 def inf(out):

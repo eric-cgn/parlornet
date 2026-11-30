@@ -28,7 +28,7 @@ class Samples(unittest.TestCase):
             for l in lines:
                 if not l.startswith("#"):
                     self.assertRegex(l, r"^[A-Z][<>] ", name)
-                    self.assertLessEqual(P.line_length(l[3:]), P.MAXLINE, l)     # 80 bytes with CR LF, a TAB is one
+                    self.assertLessEqual(P.line_length(l[3:]), P.MAXLINE, l)     # a TAB is one
                     self.assertNotIn("\t", l, "a block writes a TAB as ^I")
                     self.assertFalse(l.endswith(P.NOTATION), "a trailing empty field is no field: " + l)
 

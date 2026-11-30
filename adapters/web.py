@@ -817,8 +817,8 @@ async def agreeing(agreed, core, call, *args):
 
 
 def wrap_report(text, width=67):
-    """The words of a report as lines for REPORTTEXT (a line is at most 78 characters, and the core takes 67 of
-    the text), cut at spaces."""
+    """The words of a report as lines for REPORTTEXT cut at spaces to width characters
+    (the core allows a line of 127 characters)."""
     out = []
     for word in text.split():
         while len(word) > width:

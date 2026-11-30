@@ -244,13 +244,18 @@ class Play(PlayStack):
 
     def test_oversized_frame_closes(self):
         w = self.opened()
-        w.send_frame(1, b"x" * 200)
+        w.send_frame(1, b"x" * 300)
         self.assertEqual(w.recv(), ("CLOSE", 1009))
 
-    def test_long_line(self):
+    def test_a_line_of_127_characters_is_taken(self):
         w = self.opened()
-        w.send("CHAT", "1", "x" * 90)
-        self.assertEqual(w.recv(), "ERROR\tTOOLONG\tlines are 78 characters at most")
+        w.send("CHAT", "1", "x" * 120)           # 127 characters with the TABs
+        self.assertEqual(w.recv(), "ERROR\tNOHELO\tsign in first")
+
+    def test_a_line_of_128_characters_is_too_long(self):
+        w = self.opened()
+        w.send("CHAT", "1", "x" * 121)           # 128 characters with the TABs
+        self.assertEqual(w.recv(), "ERROR\tTOOLONG\tlines are 127 characters at most")
         self.assertEqual(w.recv(), ("CLOSE", 1009))
 
     def test_not_ascii(self):

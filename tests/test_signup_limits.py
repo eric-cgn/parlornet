@@ -415,7 +415,7 @@ class NativeWhenFull(unittest.IsolatedAsyncioTestCase):
         out = await req(srv, public(), "REGISTER", "bob")
         self.assertEqual(len(out), 1)
         self.assertRegex(out[0], PendingSignUps.WAIT)
-        self.assertLessEqual(len(out[0]), 78)
+        self.assertLessEqual(len(out[0]), 127)
         self.assertEqual(await say(srv, public(), "SIGNIN", "bob"), T("ERROR", "NOPLAYER", "no account named bob here"))
 
 

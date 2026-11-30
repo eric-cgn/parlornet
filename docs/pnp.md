@@ -25,7 +25,7 @@ Several letters in one sample are several connections, usually two players at on
 
 **TABs.** The fields of every line are separated by one TAB character, in both directions. This guide is plain ASCII, so a sample writes each TAB as the two characters `^I`. The line `MOVE^I1^Id3` is the three fields `MOVE`, `1` and `d3`, with a TAB between them. The `^I` is only for reading. The wire has the one byte 0x09. Everywhere else in this guide, in tables and in running text, the fields of a line are written with a space between them, and each such space is a TAB on the wire. A field may hold spaces, such as a chat line or a password. A TAB never appears inside a field, so a program cuts any line at its TABs and nothing else.
 
-A sample line is at most 78 characters long, and each `^I` counts as one character.
+A sample line is at most 127 characters long, and each `^I` counts as one character.
 
 Values that differ from run to run are written as placeholders in angle brackets. A placeholder stands for one word. The placeholders are `<secs>` (the seconds left on a turn clock), `<sid>` (a session id), `<key>` (a sign-in key), `<mailed>` (the temporary password from the latest mail), `<n>` (a wait in seconds), `<when>` (the time a turn was played), `<date>` (a day) and `<port>` (a port number). The protocol itself never uses `<` or `>`.
 
@@ -58,7 +58,7 @@ After that, every line the frontend sends must end with exactly that ending. A l
 
 These are the other rules for lines.
 
-- A line is at most **78 printable characters**, which is 80 bytes with its ending. A TAB counts as one character. The server never sends a longer line, so a frontend can read into an 80-byte buffer. A frontend that sends a longer line gets `ERROR TOOLONG` and the connection is closed.
+- A line is at most **127 characters**, and the line ending does not count. A TAB counts as one character. The server never sends a longer line, so a frontend can read into a 128-byte buffer, which holds a line and its terminating zero. A frontend that sends a longer line gets `ERROR TOOLONG` and the connection is closed.
 - A request holds printable ASCII (0x20 to 0x7E) and TABs, and nothing else. Any other byte is `ERROR SYNTAX`.
 - Fields are separated by a TAB and by nothing else. There is no quoting and no escape. A field may hold spaces, commas and `=`.
 - Request names are words in upper case. The server takes them in any case and sends them in upper case.
@@ -642,7 +642,7 @@ A< ERROR^INORULES^Iunknown ruleset
 # The services this server offers. The key DOCS has the port 0.
 A> SERVICES
 A< SERVICE^IDOCS^I0^Ihttp://docs.parlornet.org/
-A< SERVICE^IPARLORNET/1^I<port>^IParlorNet protocol (PARLORNET/1)
+A< SERVICE^IPARLORNET/1^I<port>^IParlorNet protocol (PARLORNET/1)^IParlorNet's own protocol, for programs written for it
 A< OK
 # The server's clock for a client with none.
 A> TIME
@@ -1208,11 +1208,11 @@ A frontend's command line, where the player types `/who`, `/invite bot` or a mov
 
 A command that ends a turn, a game or the session asks first. The reply is then `DIALOG kind [table]` and the dialog's words as `INFO` lines. Show them in your confirmation dialog, with Yes and No and No highlighted. Yes sends `COMMAND table YES /kind`, and No sends nothing. The kinds are `resign`, `pass`, `end` and `quit`. Nothing a player types can confirm, because the command line always sends its slash first. No command answers an offer either. Your dialogs for a double, a draw offer or an invitation send `MOVE`, `JOIN` or `UNINVITE` themselves.
 
-The commands are those of [chat-commands.md](chat-commands.md), and [protocol.md](protocol.md) (Commands) lists what they do at a table. Keep your command line to 60 characters, so the request fits its 78 with any table number.
+The commands are those of [chat-commands.md](chat-commands.md), and [protocol.md](protocol.md) (Commands) lists what they do at a table. A command line of up to 100 characters fits the 127-character line with any table number.
 
 ### Keeping a little data
 
-A frontend may keep a little data for the signed-in player on the server, such as a display choice, so it is there the next time they sign in from any machine. `PREFS SET key value` keeps a value. `PREFS GET key` reads it as `PREF key value` and then `OK`, or `OK` alone if it is not set. `PREFS DELETE key` removes it, and `PREFS LIST` lists them all. A key is 1 to 12 of `A`-`Z`, `a`-`z`, `0`-`9`, `_` and `-`, in any case, and the server keeps it in lower case. A value is 1 to 55 printable ASCII characters, and spaces are allowed inside. A player has at most 16 keys and 1024 bytes of keys and values. Every frontend on the public port shares the player's one set, so choose keys your program will not share by accident, such as a short prefix of its own. It is never for secrets. Keep no password, code or anything private in it. Deleting the account deletes it.
+A frontend may keep a little data for the signed-in player on the server, such as a display choice, so it is there the next time they sign in from any machine. `PREFS SET key value` keeps a value. `PREFS GET key` reads it as `PREF key value` and then `OK`, or `OK` alone if it is not set. `PREFS DELETE key` removes it, and `PREFS LIST` lists them all. A key is 1 to 12 of `A`-`Z`, `a`-`z`, `0`-`9`, `_` and `-`, in any case, and the server keeps it in lower case. A value is 1 to 56 printable ASCII characters, and spaces are allowed inside. A player has at most 16 keys and 1024 bytes of keys and values. Every frontend on the public port shares the player's one set, so choose keys your program will not share by accident, such as a short prefix of its own. It is never for secrets. Keep no password, code or anything private in it. Deleting the account deletes it.
 
 ```pnp prefs
 A> PARLORNET/1
@@ -1239,9 +1239,9 @@ A< OK
 # Keys are letters, digits, - and _.
 A> PREFS^ISET^Ia.b^Ix
 A< ERROR^IBADKEY^Ia key is 1 to 12 of A-Z a-z 0-9 _ -
-# Values are at most 55 characters.
-A> PREFS^ISET^Inote^Ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-A< ERROR^IBADVALUE^Ia value is 1 to 55 printable ASCII characters
+# Values are at most 56 characters.
+A> PREFS^ISET^Inote^Ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+A< ERROR^IBADVALUE^Ia value is 1 to 56 printable ASCII characters
 B> PARLORNET/1
 B< PARLORNET/1^Iparlornet^IAUTH=none^ISIGNUP=none^ICHAT=open
 # Each player has their own.
@@ -1571,7 +1571,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `AGREE` | The agreement question at sign-up cannot be answered. Either the frontend declared with `caps=` that it cannot show a text step or lines of information (sign up on the web or by telnet first), or it did not answer yes, show or no after three tries. |
 | `BADKEY` | `PREFS` with a key that is not 1 to 12 of letters, digits, `_` and `-`, or `PROFILE SET` with a field that is not known. |
 | `BADOPT` | An option the request does not know, or an option on `NEW` that the server or the game refuses. The text says why and never repeats the value. |
-| `BADVALUE` | `PREFS SET` with a value that is not 1 to 55 printable ASCII characters, or `PROFILE SET` with a value that is not `on` or `off`. |
+| `BADVALUE` | `PREFS SET` with a value that is not 1 to 56 printable ASCII characters, or `PROFILE SET` with a value that is not `on` or `off`. |
 | `BUSY` | A limit was reached. Too many sign-ups, wrong answers, password checks or mails came from an address or on the server (with `wait=`), or as many players are signed in as the server allows (`ERROR BUSY wait=60 the server is full (200 players), try again later`, at `SIGNIN` or `REGISTER`), or there are too many connections (`ERROR BUSY server is full`, before the greeting, and the connection is closed). |
 | `CANCELLED` | The player answered no to the agreement question. |
 | `CANNOT` | The next sign-in step is of a kind the frontend did not declare with `caps=`. |
@@ -1621,7 +1621,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `SUSPENDED` | The operator suspended this name. |
 | `SYNTAX` | The request is malformed, or has too few or too many fields, or has bytes that a request may not hold. The text shows the right form. |
 | `TAKEN` | The seat is taken or held for an invited player. |
-| `TOOLONG` | A line over 78 characters. The connection is closed. |
+| `TOOLONG` | A line over 127 characters. The connection is closed. |
 | `UNKNOWN` | No such request. |
 | `VERSION` | The connection started with another version of the protocol, such as `PARLORNET/2`. The connection is closed. |
 | `WRONG` | A wrong password or code, refused without a wait. It is one of a name's first two wrong answers in a row, and the third is `LOCKED`. |
@@ -1702,7 +1702,7 @@ A< ERROR^INOAUTH^Ithis server's sign-in has no password to change
 - **Requests**: 10 a second on one connection, with bursts of up to 30. Over that, the answer is `ERROR RATE slow down` and the request is not done.
 - **Connections**: 120 on the public port (`ERROR BUSY server is full` when full).
 - **Players**: 200 signed in at once, bots not counted (`players.online_max`). Past that, signing in is `ERROR BUSY wait=60 the server is full (200 players), try again later`, though a player already signed in may sign in again elsewhere. `WHO` lists as many, and the bots.
-- **Lines**: 78 printable characters, which is 80 bytes with CR LF, both ways. A TAB counts as one character.
+- **Lines**: 127 characters, without the line ending, both ways. A TAB counts as one character.
 - **Tables**: 400 on the server. Per player, 20 games being played and 2 open tables of each game waited at, and a time per turn of at most 5 days. `LIST` lists at most 20 tables besides the player's own, and the operator can change all of these. A table has 20 watchers, and invitations out at a table go up to twice its free seats. A table nobody joined is removed after 24 hours with nothing happening at it, and a finished table after a day.
 - **Events**: a table holds its last 500 events. The turn records are kept longer.
 - **Chat**: 56 characters a line.

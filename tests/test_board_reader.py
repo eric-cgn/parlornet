@@ -119,9 +119,10 @@ class Parse(unittest.TestCase):
 
 
 class LongLines(unittest.IsolatedAsyncioTestCase):
-    async def test_a_request_over_78_characters_is_not_sent(self):
+    async def test_a_request_over_127_characters_is_not_sent(self):
         req = FakeReq()
-        r = BoardReader("5", kinds="JOIN,CLIENT,START,STEP,JUMP,UNDO,NEXT,DRAW,REJECT,CHAT,UNINVITE,END")
+        r = BoardReader("5", kinds="JOIN,CLIENT,START,STEP,JUMP,UNDO,NEXT,DRAW,REJECT,CHAT,UNINVITE,END,MOVE,TURN,"
+                                   "UNDONE,PASS,RESIGN,ABORT,TIMEOUT,SETUP")
         with self.assertRaises(CoreError) as c:
             await r.read(req)
         self.assertEqual(c.exception.code, "TOOLONG")

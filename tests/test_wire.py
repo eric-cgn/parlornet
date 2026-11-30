@@ -357,18 +357,18 @@ class Listeners(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(said, ["EVENT\t%s\t%s\tCHAT\t0\tHello    friend" % (tid, fields(said[0])[2])])
         self.assertEqual(len(fields(said[0])), 6)
 
-    async def test_a_line_of_78_characters_is_read(self):
+    async def test_a_line_of_127_characters_is_read(self):
         pub, ext = await self.connections()
         for c in (pub, ext):
-            self.assertEqual(await c.req("A" * 78), ["ERROR\tUNKNOWN\tno such request"])
+            self.assertEqual(await c.req("A" * 127), ["ERROR\tUNKNOWN\tno such request"])
             self.assertEqual(code(await c.req("GAMES")), "OK")        # the connection goes on
 
-    async def test_a_line_longer_than_78_characters_is_too_long_and_closes_the_connection(self):
-        for length in (79, 80, 200, 5000, 100000):
+    async def test_a_line_longer_than_127_characters_is_too_long_and_closes_the_connection(self):
+        for length in (128, 129, 200, 5000, 100000):
             for c in await self.connections():
                 c.send("X" * length)
                 try:
-                    self.assertEqual(await c.line(), "ERROR\tTOOLONG\tlines are 78 characters at most", length)
+                    self.assertEqual(await c.line(), "ERROR\tTOOLONG\tlines are 127 characters at most", length)
                     self.assertEqual(await asyncio.wait_for(c.r.read(), 5), b"", length)
                 except ConnectionResetError:
                     # The core closed with most of the line unread, and some systems then reset the connection
@@ -377,8 +377,8 @@ class Listeners(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_long_request_with_fields_is_too_long(self):
         for c in await self.connections():
-            out = await c.req("CHAT", "1", "x" * 80)
-            self.assertEqual(out, ["ERROR\tTOOLONG\tlines are 78 characters at most"])
+            out = await c.req("CHAT", "1", "x" * 121)       # 128 characters with the TABs
+            self.assertEqual(out, ["ERROR\tTOOLONG\tlines are 127 characters at most"])
 
     async def test_verbs_are_case_insensitive_on_both_listeners(self):
         for c in await self.connections():
@@ -502,7 +502,7 @@ class TextIn(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(wire.ok("a\tb", ""), "OK\ta    b")
         self.assertEqual(wire.err("X", "a\tb"), "ERROR\tX\ta    b")
         self.assertEqual(len(wire.err("X", "y" * 200)), wire.MAXLINE)
-        self.assertEqual(wire.fit_last(["EVENT", "1", "2", "CHAT", "0", "z" * 100]), "EVENT\t1\t2\tCHAT\t0\t" + "z" * 61)
+        self.assertEqual(wire.fit_last(["EVENT", "1", "2", "CHAT", "0", "z" * 200]), "EVENT\t1\t2\tCHAT\t0\t" + "z" * 110)
         self.assertEqual(wire.fit_last(["a\tb"]), "a    b")
 
 

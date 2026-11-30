@@ -549,7 +549,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(core.seen, [("CHAT", "12", "good luck")])
         run(c.handle("/say " + "word " * 30))
         sent = "\t".join(core.seen[-1])
-        self.assertLessEqual(len(sent), 78)
+        self.assertLessEqual(len(sent), 127)
         self.assertTrue(sent.startswith("CHAT\t12\tword word"))
         c, said = console(Core({("CHAT",): ([], T("ERROR", "CHATOFF", "chat is off here"))}), current=lambda: "12")
         run(c.handle("/say hi"))
@@ -589,7 +589,7 @@ class Commands(unittest.TestCase):
         kinds = [r[0] for r in core.seen if r[0] != "PROFILE"]
         self.assertEqual(kinds[-1], "REPORT")
         self.assertEqual(set(kinds[:-1]), {"REPORTTEXT"})
-        self.assertTrue(all(len("\t".join(r)) <= 78 for r in core.seen), core.seen)
+        self.assertTrue(all(len("\t".join(r)) <= 127 for r in core.seen), core.seen)
         sent = " ".join([core.seen[-1][-1]] + [r[1] for r in core.seen if r[0] == "REPORTTEXT"])
         self.assertEqual(len(sent.split()), 30)
 

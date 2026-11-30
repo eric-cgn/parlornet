@@ -8,7 +8,7 @@ calls start(args, PROTOCOL): one connection to the core is kept open for the dec
     SERVICE key port name description
 
 and sends it again every EVERY seconds, which also keeps the connection from going idle. When the name and the
-description do not fit one line of 78 characters, the declaration is two requests: SERVICE key port name, and
+description do not fit one line of 127 characters, the declaration is two requests: SERVICE key port name, and
 then SERVICE key with an empty port and an empty name and the description. The core lists the service
 (SERVICES) while that connection is open, so a stopped extension drops off the list.
 
@@ -24,7 +24,7 @@ import asyncio
 import ssl
 
 from . import report
-from .common import CoreClient, CoreError
+from .common import MAX_LINE, CoreClient, CoreError
 
 EVERY = 300         # seconds between declarations: well under the core's idle limit (Limits.idle_secs, 900)
 RETRY = 10          # seconds before connecting again after the core went away
@@ -37,17 +37,14 @@ def add_args(ap):
                          "declared to the core")
 
 
-LINE_MAX = 78       # the longest request line, without its line ending
-
-
 def requests(protocols):
     """The requests that declare services: [(key, port, name, description)] -> a list of requests, each a list of
-    fields. A service whose line does not fit 78 characters with its description is declared without it, and
+    fields. A service whose line does not fit 127 characters with its description is declared without it, and
     the description follows in a request of its own."""
     out = []
     for key, port, name, desc in protocols:
         whole = ["SERVICE", key, str(port), name] + ([desc] if desc else [])
-        if len("\t".join(whole)) <= LINE_MAX:
+        if len("\t".join(whole)) <= MAX_LINE:
             out.append(whole)
         else:
             out += [whole[:4], ["SERVICE", key, "", "", desc]]

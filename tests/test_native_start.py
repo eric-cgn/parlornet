@@ -13,8 +13,8 @@ from parlord import core as C  # noqa: E402
 
 GREETING = b"PARLORNET/1\ttest\tAUTH=none\tSIGNUP=none\tCHAT=open"
 OPEN = b"PARLORNET/1"
-# The docs address goes after the text only when the line stays within 78 characters. The default address of the
-# docs site is too long for that, so these tests give the server a short one.
+# The docs address goes after the text only when the line stays within 127 characters. These tests give the
+# server a short address.
 DOCS = "http://docs.example.org/"
 WRONG = b"ERROR\tPROTOCOL\twrong protocol; see http://docs.example.org/docs/protocol.html\r\n"
 WRONG_VERSION = b"ERROR\tVERSION\twrong version; see http://docs.example.org/docs/protocol.html\r\n"
@@ -185,7 +185,7 @@ class Start(unittest.IsolatedAsyncioTestCase):
         out = await self.closed(r)
         self.assertEqual(out, expect, first)
         self.assertLess(time.monotonic() - t0, 0.5, first)     # at once
-        self.assertLessEqual(len(out), 80)
+        self.assertLessEqual(len(out), 129)
         return out
 
     async def test_http_is_refused(self):
@@ -228,17 +228,19 @@ class Start(unittest.IsolatedAsyncioTestCase):
         await self.refused(b"GET / HTTP/1.0\r\n\r\n", b"ERROR\tPROTOCOL\twrong protocol\r\n")
         await self.refused(b"PARLORNET/2\r\n", b"ERROR\tVERSION\twrong version\r\n")
 
-    async def test_the_default_docs_address_does_not_fit(self):
+    async def test_the_default_docs_address_fits(self):
         del self.srv.settings["site.docs_url"]
-        await self.refused(b"GET / HTTP/1.0\r\n\r\n", b"ERROR\tPROTOCOL\twrong protocol\r\n")
+        await self.refused(b"GET / HTTP/1.0\r\n\r\n",
+                           b"ERROR\tPROTOCOL\twrong protocol; see http://docs.parlornet.org/docs/protocol.html\r\n")
 
     async def test_no_docs_address_when_it_does_not_fit(self):
-        self.srv.settings["site.docs_url"] = "http://docs.example.org/a-long-path-for-the-parlor-docs/"
-        await self.refused(b"GET / HTTP/1.0\r\n\r\n", b"ERROR\tPROTOCOL\twrong protocol\r\n")
-        self.srv.settings["site.docs_url"] = "http://docs.example.org/xx/"     # ERROR VERSION: 80 bytes, just fits
+        url = "http://docs.example.org/" + "x" * 51 + "/"                   # 76 characters: ERROR VERSION just fits
+        self.srv.settings["site.docs_url"] = url
         line = await self.refused(b"PARLORNET/9\r\n", b"ERROR\tVERSION\twrong version; see "
-                                  b"http://docs.example.org/xx/docs/protocol.html\r\n")
-        self.assertEqual(len(line), 80)
+                                  + url.encode() + b"docs/protocol.html\r\n")
+        self.assertEqual(len(line.rstrip(b"\r\n")), 127)
+        self.srv.settings["site.docs_url"] = "http://docs.example.org/" + "x" * 52 + "/"      # one more: left out
+        await self.refused(b"PARLORNET/9\r\n", b"ERROR\tVERSION\twrong version\r\n")
 
     async def test_a_client_that_closes_first_gets_nothing(self):
         r, w = await self.connect()
@@ -289,8 +291,8 @@ class Start(unittest.IsolatedAsyncioTestCase):
 
     async def test_too_long_still_closes(self):
         r, w, _, _ = await self.start(OPEN + b"\r\n")
-        w.write(b"X" * 200 + b"\r\n")
-        self.assertEqual(await self.closed(r), b"\r\nERROR\tTOOLONG\tlines are 78 characters at most\r\n")
+        w.write(b"X" * 300 + b"\r\n")
+        self.assertEqual(await self.closed(r), b"\r\nERROR\tTOOLONG\tlines are 127 characters at most\r\n")
 
 
 if __name__ == "__main__":

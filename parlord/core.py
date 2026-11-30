@@ -24,7 +24,8 @@ from .accounts import CAN_KINDS, KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as
 from .store import MET_MAX, Store
 
 VERSION = 1
-MAXLINE = wire.MAXLINE            # 78 printable characters: 80 bytes with the line ending
+MAXLINE = wire.MAXLINE            # 127 characters in a line, the line ending not counted
+TEXTLINE = wire.TEXTLINE          # the width the core wraps text to, so that a line of it shows on an 80-column screen
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 WORD_RE = re.compile(r"^[A-Za-z0-9_-]{1,22}\Z")      # a session id, and a sign-in key
 SRC_RE = re.compile(r"^[0-9A-Fa-f:.]{2,45}\Z")       # an IPv4 or IPv6 address (SOURCE)
@@ -113,15 +114,15 @@ class Limits:
     first_line_secs = native.OPENING_SECS     # from connecting to the client's opening; then ERROR PROTOCOL
     ending_secs = native.ENDING_SECS          # after the first CR (LF), for the LF (CR) of a two-byte ending
     # What each server extension (and the public port) may keep for a player (PREFS; docs/protocol.md).
-    # Sized so the longest request, PREFS SET key value, fits the line.
+    # The longest request, PREFS SET key value, is 79 characters and fits the line.
     pref_keys = 16           # keys per extension per player
     pref_key_len = 12        # a key: 1 to 12 of A-Z a-z 0-9 _ -
-    pref_value_len = 55      # a value: 1 to 55 printable ASCII characters, so PREFS SET with the longest key fits the line
+    pref_value_len = 56      # a value: 1 to 56 printable ASCII characters
     pref_bytes = 1024        # keys and values together, per extension per player
     # A table's data (TABLEDATA; docs/protocol.md).
     tdata_keys = 16          # keys a table's data holds, besides the core's own (INTEGRITY_KEY)
     tdata_key_len = 8        # a key: 1 to 8 of a-z 0-9 _ -
-    tdata_value_len = 48     # a value: 1 to 48 printable ASCII characters, so TABLEDATA SET with a long table number fits the line
+    tdata_value_len = 56     # a value: 1 to 56 printable ASCII characters
     integrity_why_len = 49   # why a table is marked integrity=false
     notices_keep = 1000      # notices kept for NOTICES (in memory only)
     notice_wait = 30         # the longest NOTICES waits for one
@@ -250,7 +251,7 @@ def parse_duration(text):
     return int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
 
 
-MOTD_WIDTH = MAXLINE - len("TEXT\t")           # 73: "TEXT text" fits the line limit
+MOTD_WIDTH = wire.TEXTLINE - len("TEXT\t")      # 73: "TEXT text" shows on an 80-column screen
 TEXT_NAMES = ("motd", "terms")               # the named texts (GET): lines of at most MOTD_WIDTH characters
 TEXT_FILE_BYTES = 32 * 1024                  # a site text file is read as the web site reads its files: no more
 
@@ -1530,7 +1531,7 @@ class Server:
                 try:
                     got = task.result()
                 except (ValueError, asyncio.LimitOverrunError, native.TooLong):
-                    await self.send(sess, [err("TOOLONG", "lines are 78 characters at most")])
+                    await self.send(sess, [err("TOOLONG", "lines are %d characters at most" % MAXLINE)])
                     break
                 if lines is not None:
                     raw, good = got if got is not None else (b"", True)     # b"": the end of input
@@ -1543,8 +1544,8 @@ class Server:
                     if end:
                         await self.send(sess, [end])
                         break
-                if len(raw) > MAXLINE + 2:
-                    await self.send(sess, [err("TOOLONG", "lines are 78 characters at most")])
+                if len(raw.rstrip(b"\r\n")) > MAXLINE:
+                    await self.send(sess, [err("TOOLONG", "lines are %d characters at most" % MAXLINE)])
                     break
                 line = raw.decode("ascii", "replace").rstrip("\r\n")
                 if not line.strip(" ") and good:
@@ -2183,7 +2184,7 @@ class Server:
             extra = r[4] if len(r) > 4 else {}
             out = [wire.join("TEXT", l) if l else "TEXT" for l in extra.get("text", [])]    # a long text: a paging client's
             out += [wire.join("INFO", l) if l else "INFO"
-                    for l in wrap(extra.get("info", []) + extra.get("note", []), MAXLINE - len("INFO\t"))]
+                    for l in wrap(extra.get("info", []) + extra.get("note", []), wire.TEXTLINE - len("INFO\t"))]
             flags = [f for f, on in (("secret", secret), ("yn", extra.get("yn")), ("cred", extra.get("cred")),
                                      ("new", extra.get("new"))) if on]
             return out + [wire.join("ASK", field, label, *flags)[:MAXLINE]]
@@ -3403,7 +3404,7 @@ class Server:
         offered = self.offered()
         games = [(key, p.info["name"], r) for key, p in self.plugins.items()     # in GAMES' order, first ruleset
                  for r in [next((r for r in p.info["rules"] if "%s:%s" % (key, r) in offered), None)] if r]
-        con = commands.CoreConsole(req, sess.player.name, games, at, sure, typed, width=MAXLINE - len("INFO\t"))
+        con = commands.CoreConsole(req, sess.player.name, games, at, sure, typed, width=wire.TEXTLINE - len("INFO\t"))
         pag = sess.pag
         sess.pag = 0            # the command reads whole replies: only its own reply is cut
         try:
@@ -3416,7 +3417,7 @@ class Server:
         if con.dialog:
             kind, tid = con.dialog
             out.append(wire.join("DIALOG", kind, *([tid] if tid else [])))
-        return out + [wire.join("INFO", l) if l else "INFO" for l in wrap(con.lines, MAXLINE - len("INFO\t"))] + [ok()]
+        return out + [wire.join("INFO", l) if l else "INFO" for l in wrap(con.lines, wire.TEXTLINE - len("INFO\t"))] + [ok()]
 
     # ---- identity: IDENTIFY, PROFILE, TOP -----------------------------------------------------------------------
     async def cmd_identify(self, sess, pos, opts):

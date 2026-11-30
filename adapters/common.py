@@ -60,7 +60,15 @@ def clean(value):
     return not BAD_CHARS.search(value)
 
 
-MAX_LINE = 78       # a line is at most 78 printable characters (docs/protocol.md, Framing)
+MAX_LINE = 127      # the longest request line in characters, TABs included and the ending not (docs/protocol.md, Framing)
+
+
+def check_line(fields):
+    """The fields of a request, if they make a line of at most MAX_LINE characters; else a CoreError with the code
+    TOOLONG, before anything is sent (the core would answer ERROR TOOLONG and close the connection)."""
+    if len("\t".join(str(f) for f in fields)) > MAX_LINE:
+        raise CoreError("a request is at most %d characters" % MAX_LINE, "TOOLONG")
+    return fields
 FINALS = ("OK", "ERROR", "ASK", "MORE")     # a reply ends at the first line that starts with one of these fields
 
 
@@ -411,9 +419,7 @@ class CoreClient:
         fields = [str(f) for f in fields]
         if not all(clean(f) for f in fields):
             raise CoreError("that has characters that cannot be used")
-        line = "\t".join(fields)
-        if len(line) > MAX_LINE:     # the core would answer ERROR TOOLONG and close the connection
-            raise CoreError("a request is at most %d characters" % MAX_LINE, "TOOLONG")
+        line = "\t".join(check_line(fields))
         self.w.write((line + "\r\n").encode("ascii", "replace") + body)
         await self.w.drain()
         out = []
@@ -974,17 +980,6 @@ def check_covers(events, n, seq):
         raise LostLine("the reply ends at %d and not at %d" % (at - 1, seq))
 
 
-LINE_MAX = 78       # the longest request line; the core answers a longer one with ERROR TOOLONG and closes the connection
-
-
-def short_enough(fields):
-    """The fields of a request, if they make a line of at most 78 characters; else a CoreError with the code
-    TOOLONG, before anything is sent (the core would close the connection)."""
-    if len("\t".join(str(f) for f in fields)) > LINE_MAX:
-        raise CoreError("the request is longer than %d characters" % LINE_MAX, "TOOLONG")
-    return fields
-
-
 class BoardReader:
     """Reads one table for one player over one connection, and keeps what the player has read: its own
     number n, the table's static data (the body of the RULES event) and the newest board (the body of the
@@ -1062,7 +1057,7 @@ class BoardReader:
                 fields.append("flags=" + flags)
             if wait:
                 fields.append("wait=%d" % wait)
-            data, final = await req(*short_enough(fields))
+            data, final = await req(*check_line(fields))
             try:
                 _, seq = events_final(final)
             except CoreError as e:
@@ -1100,7 +1095,7 @@ class BoardReader:
         and the move is not sent again: call read() to see what happened."""
         kinds, flags = self._ask(kinds, flags)
         fields = [verb, self.tid, "@%d/%s/%s" % (self.n, kinds, flags)] + [str(t) for t in tokens]
-        data, final = await req(*short_enough(fields))
+        data, final = await req(*check_line(fields))
         word, seq = events_final(final)
         if seq is None:
             raise LostLine("the reply has no number to ask from next")

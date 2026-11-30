@@ -130,7 +130,7 @@ A password sign-up and sign-in:
 
 `PASSWORD` (signed in, sign-in `password`) runs the change flow: current password, new password, the new one again; the player's other sessions end.
 
-`SIGNIN name password=x` answers the password question at once, and a key does with `key=` (Staying signed in, below). Under sign-in `none` both are ignored. A line is at most 78 characters, so the longest password of 28 characters fits with the name and `caps=`. Server extensions never send a password this way.
+`SIGNIN name password=x` answers the password question at once, and a key does with `key=` (Staying signed in, below). Under sign-in `none` both are ignored. A line is at most 127 characters, so the longest password of 28 characters fits with the name, `caps=` and a key. Server extensions never send a password this way.
 
 **Server extensions never volunteer a credential.** A server extension signs in with the name alone. If its client supplied a password with the login (the IOS or FIBS password, the Outland Gateway's password, the web form's field), that value answers only a question flagged `cred`, and only the first one; every other question is asked with the server's own label. If the server asks nothing (sign-in `none`) or nothing flagged `cred` (the confirm, the address and the mailed password of an email sign-up), the supplied value is dropped: never sent to the core, logged or kept.
 

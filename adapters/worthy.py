@@ -693,7 +693,7 @@ GAME_TEXT = {CORNERSTONE: "CornerStone is Reversi here",
              QUINTE: "Quinte is Five in a Row here, 19 by 19: five or more wins",
              CHECKERS: "Checkers is American checkers here"}
 NEW_OPTS = {CORNERSTONE: "standard", QUINTE: "freestyle size=19", CHECKERS: "american limit=0"}
-# The event kinds each game acts on. The EVENTS line holds 78 characters at most, so a list that does not fit
+# The event kinds each game acts on. The EVENTS line holds 127 characters at most, so a list that does not fit
 # with the table and the number is asked for as "*", and the kinds that are not used are ignored.
 KINDS_OF = {CORNERSTONE: "JOIN,CLIENT,LEAVE,UNINVITE,START,CHAT,PUT,END",
             QUINTE: "JOIN,CLIENT,LEAVE,UNINVITE,START,CHAT,PUT,END", CHECKERS: "*"}

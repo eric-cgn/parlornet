@@ -109,7 +109,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
             "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "signin", "quit",
             "help"]
-EVENT_KINDS = "JOIN,CLIENT,LEAVE,UNINVITE,START,CHAT,PUT,NEXT,END"     # what a table's reader asks for (the line fits 78)
+EVENT_KINDS = "JOIN,CLIENT,LEAVE,UNINVITE,START,CHAT,PUT,NEXT,END"     # what a table's reader asks for (the line fits 127)
 BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["NetLuff plays 20 by 20 freestyle tables: five or more in a row wins.", "/invite bot plays the bot."]
 AGAIN = "To play again, click Disconnect, then Connect."

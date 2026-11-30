@@ -68,8 +68,8 @@ This section lists what the client program (`core/pn_proto.c` and the page's scr
 
 **Lines.**
 
-- A line is its fields joined by TAB (0x09), sent as one text message of at most 78 printable ASCII characters. A TAB never appears inside a field. The client cuts every line it receives at TAB and takes a field as it is, so a name, a label or a chat text with spaces is one field.
-- A request line is at most 78 characters, TABs included. A longer one is `ERROR TOOLONG` and the core closes the connection, so a client checks the length before it sends. A long `kinds=` list of `EVENTS` is the line that goes over. A client asks for `kinds=*` or for fewer kinds, and `BoardReader` in adapters/common.py raises before sending a line that is too long.
+- A line is its fields joined by TAB (0x09), sent as one text message of at most 127 printable ASCII characters. A TAB never appears inside a field. The client cuts every line it receives at TAB and takes a field as it is, so a name, a label or a chat text with spaces is one field.
+- A request line is at most 127 characters, TABs included. A longer one is `ERROR TOOLONG` and the core closes the connection, so a client checks the length before it sends. A long `kinds=` list of `EVENTS` is the line that goes over. A client asks for `kinds=*` or for fewer kinds, and `BoardReader` in adapters/common.py raises before sending a line that is too long.
 - A text that a person typed has each TAB turned into four spaces before it goes into a request, since a TAB inside a field would be another field. The input fields of the page do this.
 - A reply is any number of data lines and then one line whose first field is `OK`, `ERROR`, `ASK` or `MORE`. The sign-in labels, such as `Password from the email`, have real spaces and no underscores. The client does not turn an underscore into a space anywhere.
 - The greeting is `PARLORNET/1`, then the server's name and `AUTH=`, `SIGNUP=`, `LABEL=` and `CHAT=` fields. A client with older assumptions about spaces reads none of them.

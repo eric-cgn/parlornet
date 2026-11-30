@@ -1168,19 +1168,22 @@ class F15Informational(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await say(srv, s, "ANSWER", "password", "1234567\ufffd"),
                          line("ERROR", "SYNTAX", "a request is printable ASCII, with TAB between its fields"))
 
-    async def test_lines_fit_80_bytes(self):
+    async def test_lines_fit_the_limit(self):
         srv = server("password")
         srv.set_setting("server.name", "n" * 32)
         srv.set_setting("auth.label", "L" * 40)
         g = srv.greeting()
-        self.assertEqual(g, line("PARLORNET/1", "n" * 32, "AUTH=password", "SIGNUP=password"))     # no room: no label
+        self.assertEqual(g, line("PARLORNET/1", "n" * 32, "AUTH=password", "SIGNUP=password", "CHAT=open",
+                                 "LABEL=" + "L" * 36))                      # the label is cut to the room left
+        self.assertEqual(len(g), 127)
         srv.set_setting("server.name", "n" * 20)
         g = srv.greeting()
-        self.assertEqual(g, line("PARLORNET/1", "n" * 20, "AUTH=password", "SIGNUP=password", "CHAT=open"))   # the label has no room
-        srv.set_setting("server.name", "n" * 10)
+        self.assertEqual(g, line("PARLORNET/1", "n" * 20, "AUTH=password", "SIGNUP=password", "CHAT=open",
+                                 "LABEL=" + "L" * 40))                      # the whole label fits
+        srv.set_setting("auth.label", "L" * 80)
         g = srv.greeting()
-        self.assertEqual(len(g), 78)
-        self.assertTrue(g.startswith(line("PARLORNET/1", "n" * 10, "AUTH=password", "SIGNUP=password", "CHAT=open", "LABEL=LLLL")))
+        self.assertEqual(len(g), 127)
+        self.assertTrue(g.startswith(line("PARLORNET/1", "n" * 20, "AUTH=password", "SIGNUP=password", "CHAT=open", "LABEL=LLLL")))
         srv.set_setting("server.motd", "short line\n" + "x" * 200 + "\n\nwords " * 30)
         out = await srv.dispatch(public(), "GET\tmotd")
         self.assertTrue(all(len(l) <= 78 for l in out), [len(l) for l in out])
