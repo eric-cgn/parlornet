@@ -756,8 +756,8 @@ class Session:
     def say(self, lines):
         self.display.say(lines)
 
-    async def req(self, text):
-        return await self.core.req(text)
+    async def req(self, *fields):
+        return await self.core.req(*fields)
 
     # ---- signing in -------------------------------------------------------------------------------------------
     async def ask(self, label, secret=False, note=()):
