@@ -634,7 +634,7 @@ class IntegrityMark(WordList, unittest.IsolatedAsyncioTestCase):
         await nw.ok("JOIN", "99999")
         await nw.ok("INTEGRITY", "99999", "false", "x" * Limits.integrity_why_len)
         for l in await nw.ok("EVENTS", "99999", "999990"):
-            self.assertLessEqual(len(l), 78, l)
+            self.assertLessEqual(len(l), 127, l)
 
     async def test_the_mark_and_the_data_survive_a_restart(self):
         import shutil

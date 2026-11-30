@@ -47,7 +47,7 @@ WRONG_VERSION = ("VERSION", "wrong version")
 OPENING_SECS = 20.0       # from connecting to the opening
 ENDING_SECS = 0.25        # after the first CR (LF), for the LF (CR) of a two-byte ending
 PAGE = "docs/protocol.html"     # the protocol's reference on the docs site (site.docs_url)
-MAXLINE = 78
+MAXLINE = 127                 # characters in a line, without its ending (wire.MAXLINE)
 # Paged replies (PAGE): any number of bytes from 1 to the largest 16-bit number is valid, and 0 turns paging off.
 # A part holds at least one whole line, so a client that names a very small page still makes progress.
 PAG_MAX = 65535
@@ -167,7 +167,7 @@ def parse_proxy(data):
 
 
 class Lines:
-    def __init__(self, reader, maxline=80):
+    def __init__(self, reader, maxline=MAXLINE):
         self.r = reader
         self.maxline = maxline
         self.buf = bytearray()

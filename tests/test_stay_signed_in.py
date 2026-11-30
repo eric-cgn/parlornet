@@ -95,7 +95,7 @@ class Issuing(unittest.IsolatedAsyncioTestCase):
         await key_for(srv, a, "Commodore  64 with a very long name past it")
         line = (await key_list(srv, a))[0]
         self.assertRegex(line, r"^KEY\t\d+\t\d{4}-\d\d-\d\d\t\d{4}-\d\d-\d\d\there\tCommodore 64 with a very long na$")
-        self.assertLessEqual(len(line), 78)
+        self.assertLessEqual(len(line), 127)
         b = await account(srv, "dee")
         await key_for(srv, b)
         self.assertTrue((await key_list(srv, b))[0].endswith("\there\tunnamed"))

@@ -821,7 +821,7 @@ class Consoles(unittest.IsolatedAsyncioTestCase):
         con = self.console(lambda t: ([], "OK"), current=lambda: "7")
         await con.handle("/report bob " + "x" * 30 + " " + " ".join("word%02d" % i for i in range(30)))
         for fields in self.sent:
-            self.assertLessEqual(len("\t".join(fields)), 78, fields)
+            self.assertLessEqual(len("\t".join(fields)), 127, fields)
         self.assertEqual(self.sent[0], ("PROFILE", "bob"))
         self.assertEqual(self.sent[-1][:3], ("REPORT", "7", "bob"))
         self.assertTrue(all(f[0] == "REPORTTEXT" for f in self.sent[1:-1]))

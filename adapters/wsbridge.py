@@ -21,8 +21,8 @@ What the bridge adds or holds back, and nothing else:
   it itself (SIGNIN name key=key) and answers the SESSION as a resume would, with a HANDLE for the new
   session. A key the core refuses is answered ERROR NOKEY, so the page clears the cookie.
 
-The handshake (RFC 6455) and the framing are written here, with limits: one message is at most 125 bytes
-(a line is at most 78 characters), printable ASCII with TAB between the fields; frames from the browser must be masked; fragments,
+The handshake (RFC 6455) and the framing are written here, with limits: one message is at most 255 bytes
+(a line is at most 127 characters), printable ASCII with TAB between the fields; frames from the browser must be masked; fragments,
 binary frames, extensions and oversized frames close the connection with the code the RFC gives. The
 handshake's Origin must be one the server accepts (origin_ok). A ping goes to the browser every PING_SECS,
 and a browser silent for DEAD_SECS is closed; one that has not signed in after SIGNIN_SECS is closed too.
@@ -43,8 +43,8 @@ WS_PATH = "/play/ws"
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SUBPROTOCOL = "parlornet1"
 
-MAX_MESSAGE = 125           # bytes in one message from the browser (one frame's short length)
-MAX_LINE = 78               # characters in one request line (80 bytes with its CR LF)
+MAX_MESSAGE = 255           # bytes in one message from the browser (a frame's 16-bit length)
+MAX_LINE = 127              # characters in one request line, TABs included
 PING_SECS = 30.0            # a ping to the browser this often
 DEAD_SECS = 75.0            # nothing at all from the browser this long: closed
 SIGNIN_SECS = 600.0         # to sign in after connecting (reading a mailed password included)
@@ -164,7 +164,11 @@ class FrameReader:
         if not b1 & 0x80:
             raise Closed(PROTOCOL, "frames from a client are masked")
         n = b1 & 0x7F
-        if n > MAX_MESSAGE:                 # 126 and 127: a longer frame than any line
+        if n == 126:                        # the length follows in two bytes
+            n = int.from_bytes(await self.exact(2), "big")
+        elif n == 127:                      # eight bytes: a longer frame than any line
+            raise Closed(TOO_BIG, "a message is at most %d bytes" % MAX_MESSAGE)
+        if n > MAX_MESSAGE:
             raise Closed(TOO_BIG, "a message is at most %d bytes" % MAX_MESSAGE)
         mask = await self.exact(4)
         data = await self.exact(n)
@@ -330,7 +334,7 @@ class Conn:
             if not LINE_RE.match(line):
                 raise Closed(BAD_DATA, "lines are printable ASCII")
             if len(line) > MAX_LINE:
-                await self.out.text("ERROR\tTOOLONG\tlines are 78 characters at most")
+                await self.out.text("ERROR\tTOOLONG\tlines are %d characters at most" % MAX_LINE)
                 raise Closed(TOO_BIG, "line too long")
             if not line.strip():
                 continue

@@ -173,19 +173,28 @@ class SignUpByEmail(unittest.IsolatedAsyncioTestCase):
 
 
 class LineLength(unittest.IsolatedAsyncioTestCase):
-    async def test_a_request_of_more_than_78_characters_is_not_sent(self):
+    def test_the_one_guard_takes_127_characters_and_refuses_128(self):
+        from adapters.common import MAX_LINE, check_line
+        self.assertEqual(MAX_LINE, 127)
+        fields = ["EVENTS", "12", "kinds=" + "A" * 111]
+        self.assertIs(check_line(fields), fields)
+        with self.assertRaises(CoreError) as e:
+            check_line(["EVENTS", "12", "kinds=" + "A" * 112])
+        self.assertEqual(e.exception.code, "TOOLONG")
+
+    async def test_a_request_of_more_than_127_characters_is_not_sent(self):
         w = Writer()
         c = CoreClient(None, w)
         with self.assertRaises(CoreError) as e:
-            await c._req("EVENTS", "12", "34", "kinds=" + "A" * 70)
+            await c._req("EVENTS", "12", "34", "kinds=" + "A" * 109)       # 128 characters
         self.assertEqual(e.exception.code, "TOOLONG")
         self.assertEqual(w.data, b"")
 
-    async def test_a_request_of_exactly_78_characters_is_sent(self):
+    async def test_a_request_of_exactly_127_characters_is_sent(self):
         w = Writer()
         c = CoreClient(None, w)
-        fields = ["EVENTS", "12", "kinds=" + "A" * 62]
-        self.assertEqual(len("\t".join(fields)), 78)
+        fields = ["EVENTS", "12", "kinds=" + "A" * 111]
+        self.assertEqual(len("\t".join(fields)), 127)
 
         async def line():
             return "OK"

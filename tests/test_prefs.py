@@ -98,16 +98,15 @@ class Prefs(Base):
         for i in range(L.pref_keys):
             await c.req("PREFS", "DELETE", "k%d" % i)
         await c.req("PREFS", "DELETE", "more")
-        # bytes: 15 keys of 12 and values of 55 are 1005 bytes (a line holds at most 67 of key and value
-        # with PREFS SET and the TABs); one more key with 19 characters passes 1024
+        # bytes: 15 keys of 12 and values of 56 are 1020 bytes; one more key with 5 characters passes 1024
         for i in range(15):
-            self.assertEqual(await c.req("PREFS", "SET", "key-%08d" % i, "v" * 55), ["OK"])
-        self.assertEqual(await c.req("PREFS", "SET", "k", "v" * 19),
+            self.assertEqual(await c.req("PREFS", "SET", "key-%08d" % i, "v" * 56), ["OK"])
+        self.assertEqual(await c.req("PREFS", "SET", "k", "v" * 4),
                          ["ERROR\tLIMIT\tat most 1024 bytes of keys and values"])
-        self.assertEqual(await c.req("PREFS", "SET", "k", "v" * 18), ["OK"])             # 1024 exactly
+        self.assertEqual(await c.req("PREFS", "SET", "k", "v" * 3), ["OK"])             # 1024 exactly
         self.assertEqual(sum(len(k) + len(v) for k, v in self.srv.store.prefs(C.NATIVE_NS, "ann")), 1024)
         bad_key = "ERROR\tBADKEY\ta key is 1 to 12 of A-Z a-z 0-9 _ -"
-        bad_value = "ERROR\tBADVALUE\ta value is 1 to 55 printable ASCII characters"
+        bad_value = "ERROR\tBADVALUE\ta value is 1 to 56 printable ASCII characters"
         self.assertEqual(await c.req("PREFS", "GET", "a.b"), [bad_key])
         self.assertEqual(await c.req("PREFS", "GET", "abcdefghijklm"), [bad_key])          # 13
         self.assertEqual(await c.req("PREFS", "SET", "x", "v" * 57), [bad_value])

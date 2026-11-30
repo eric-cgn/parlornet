@@ -63,7 +63,7 @@ class Waiting(LimitsBase):
         await self.open_table(amy, "dotsandboxes standard players=3")
         theirs = await self.open_table(bo, "dotsandboxes standard players=3")
         self.assertEqual(await self.last(amy, "JOIN", theirs),
-                         tab("ERROR", "LIMIT", "you are waiting at 2 Dots and Boxes tables; start or leave one"))
+                         tab("ERROR", "LIMIT", "you are already waiting at 2 Dots and Boxes tables; start or leave one"))
         self.assertEqual(self.srv.tables[theirs].seats, ["bo", None, None])
 
     async def test_taking_up_an_invitation_is_sitting_down(self):
@@ -75,7 +75,7 @@ class Waiting(LimitsBase):
         await self.open_table(amy, "dotsandboxes standard players=3")
         await bo.ok("INVITE", tid, "amy")
         self.assertEqual(await self.last(amy, "JOIN", tid),
-                         tab("ERROR", "LIMIT", "you are waiting at 2 Dots and Boxes tables; start or leave one"))
+                         tab("ERROR", "LIMIT", "you are already waiting at 2 Dots and Boxes tables; start or leave one"))
         self.assertIn("amy", self.srv.tables[tid].invites)        # the invitation stands
 
     async def test_a_long_game_name_still_fits_the_line(self):
@@ -83,7 +83,7 @@ class Waiting(LimitsBase):
         await self.open_table(amy, "rummytile standard")
         await self.open_table(amy, "rummytile standard")
         r = await self.last(amy, "NEW", "rummytile", "standard")
-        self.assertEqual(r, tab("ERROR", "LIMIT", "you are waiting at 2 Rummy Tile Classic tables; start or leave one"))
+        self.assertEqual(r, tab("ERROR", "LIMIT", "you are already waiting at 2 Rummy Tile Classic tables; start or leave one"))
         self.assertLessEqual(len(r), MAXLINE)
 
     async def test_the_setting(self):

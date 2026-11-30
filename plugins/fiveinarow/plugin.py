@@ -24,7 +24,7 @@ INFO = {
 }
 SIZE_MIN, SIZE_MAX, SIZE_DEFAULT = 9, 20, 15        # 20: the board of NetLuff (Mac, 1998)
 DIRS = [(1, 0), (0, 1), (1, 1), (1, -1)]
-LINE_MAX = 78                           # a wire line, before CR LF (protocol.md: 80 bytes with it)
+LINE_MAX = 78                           # the longest line of the view, before the core adds its prefix
 
 
 def sq_name(n, i):

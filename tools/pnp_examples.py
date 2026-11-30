@@ -17,7 +17,7 @@ the server over the native protocol, and every line sent and received is written
 
 The fields of a line are separated by a TAB on the wire. The docs site is ASCII only, so a block writes each
 TAB as the two characters ^I. This script writes ^I for every TAB it sends or receives, and the replay in
-tests/test_pnp_doc.py reads ^I back as a TAB. A line holds at most 78 characters, each ^I counting as one.
+tests/test_pnp_doc.py reads ^I back as a TAB. A line holds at most 127 characters, each ^I counting as one.
 
 Values that differ from run to run are written as placeholders, and a placeholder stands for one word of a
 field: <secs> (seconds left on a turn clock), <sid> (a session id), <key> (a sign-in key), <mailed> (the
@@ -44,7 +44,7 @@ DOC = os.path.join(ROOT, "docs", "pnp.md")
 TAB = "\t"
 NOTATION = "^I"      # how a block writes a TAB
 TERMINATORS = ("OK", "ERROR", "ASK", "MORE")     # the first field of the line that ends a reply, or a part of it
-MAXLINE = 78
+MAXLINE = 127
 OPENING = "PARLORNET/1"         # what a public-port connection sends first
 PLACEHOLDER_RE = re.compile(r"<([a-z][a-z0-9]*)>")
 
@@ -743,7 +743,7 @@ async def _prefs(r):
     await r.say("A", "PREFS", "LIST")
     await r.say("A", "PREFS", "DELETE", "hello")
     await r.say("A", "PREFS", "SET", "a.b", "x", note="Keys are letters, digits, - and _.")
-    await r.say("A", "PREFS", "SET", "note", "x" * 56, note="Values are at most 55 characters.")
+    await r.say("A", "PREFS", "SET", "note", "x" * 57, note="Values are at most 56 characters.")
     await r.say("B", "REGISTER", "bob", note="Each player has their own.")
     await r.say("B", "PREFS", "LIST")
 
@@ -1285,7 +1285,7 @@ def main(argv):
         recorded[n] = asyncio.run(record(n))
         long = [l for l in recorded[n] if not l.startswith("#") and line_length(l[3:]) > MAXLINE]
         if long:
-            sys.exit("%s: a line over 78 characters: %r" % (n, long[0]))
+            sys.exit("%s: a line over 127 characters: %r" % (n, long[0]))
         print("%s: %d lines" % (n, len(recorded[n])))
     with open(DOC, "w") as f:
         f.write(write_blocks(text, recorded))

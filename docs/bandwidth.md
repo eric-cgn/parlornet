@@ -16,7 +16,7 @@ On LocalTalk and TCP, round trips and bridge latency matter more than bytes; on 
 - A worst-case full view or repaint may take about 10 seconds at 2400 baud (roughly 2400 bytes); a full 80x25 screen fits within that.
 - Routine turns should be small so play feels quick on slow links. The aim, not a rule, is a second or two at 2400, which typed events and piggybacked replies already give.
 - Each game type declares its worst-case full-view and typical-delta sizes so clients and operators can see what to expect on a given link.
-- Lines stay at 78 printable characters at most, which is 80 bytes with the line ending.
+- Lines stay at 127 characters at most, which is 129 bytes with a CR LF line ending.
 
 ## Rough sizes (typed views, from the type specs)
 

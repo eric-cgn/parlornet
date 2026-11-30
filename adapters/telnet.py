@@ -1331,7 +1331,7 @@ class AnsiView:
 
 # ---- commands run on the server (COMMAND; docs/protocol.md, Commands) ------------------------------------
 
-CMD_MAX = 60            # a command line's characters, its slash included (the request is at most 80 bytes)
+CMD_MAX = 60            # a command line's characters, its slash included (the request is well within the line limit)
 DIALOG_WIDTH = 52       # a confirmation's words are wrapped to this in its dialog
 # The confirmations the server asks for (DIALOG kind): the dialog's title. Its words come with the DIALOG line.
 DIALOG_TITLES = {"resign": "Resign", "pass": "Pass", "end": "End turn", "quit": "Sign out"}

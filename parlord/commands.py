@@ -128,6 +128,7 @@ import time
 from collections import namedtuple
 
 from . import bots, phrases
+from .wire import MAXLINE
 from .replies import (LIST_CONTROL, TAB, bot_waits, err_code, err_text, event_texts, is_ok, newest_board,
                       ok_fields, parse_clock, parse_games, parse_idle, parse_invites, parse_players, parse_privacy,
                       parse_profile, parse_tables, parse_text, parse_tim, parse_top, pending_invites, rows)
@@ -180,7 +181,7 @@ PRIVACY_SAYS = {"invites.known": ("Invitations: only players you have shared a t
 PRIVACY_USAGE = "Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."
 TOP_ROWS = 5                # /top: the first five
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
-REQUEST_MAX = 78            # the longest request a console sends: 78 printable characters
+REQUEST_MAX = MAXLINE      # the longest request a console sends
 
 # (name, usage, help): one meaning and one help text each, short enough for a narrow chat box
 COMMANDS = [

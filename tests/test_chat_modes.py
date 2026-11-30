@@ -49,7 +49,7 @@ class Base(RigCase):
         out = await p.req("COMMAND", *fields)
         self.assertEqual(out[-1], "OK", out)
         for l in out:
-            self.assertLessEqual(len(l), 78, l)
+            self.assertLessEqual(len(l), 127, l)
         return [l[5:] for l in out if l.startswith("INFO\t")]
 
 
@@ -223,7 +223,7 @@ class Modes(Base):
         self.mode("off")
         g = self.srv.greeting()
         self.assertRegex(g, r"^PARLORNET/1\t%s\tAUTH=none\tSIGNUP=none\tCHAT=off(\tLABEL=[^\t]+)?$" % name)
-        self.assertLessEqual(len(g), 78)
+        self.assertLessEqual(len(g), 127)
 
     async def test_chatmode_lists_the_phrases_for_a_picker_and_works_before_signing_in(self):
         anon = self.anonymous()
@@ -235,7 +235,7 @@ class Modes(Base):
         self.assertEqual(out[0], tab("CHATMODE", "MODE", "preset"))
         self.assertEqual(out[1], tab("CHATMODE", 1, "Hello!"))
         self.assertEqual(out[-2:], [tab("CHATMODE", 20, "You're welcome."), tab("OK", 20)])
-        self.assertTrue(all(len(l) <= 78 for l in out))
+        self.assertTrue(all(len(l) <= 127 for l in out))
         self.srv.phrases = ("One", "Two")
         self.assertEqual(await anon.req("CHATMODE"), [tab("CHATMODE", "MODE", "preset"), tab("CHATMODE", 1, "One"),
                                                       tab("CHATMODE", 2, "Two"), tab("OK", 2)])

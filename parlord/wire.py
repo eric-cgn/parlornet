@@ -7,7 +7,8 @@ the form name=value, the conversion of external text, and the builders of the re
 import re
 
 TAB = "\t"
-MAXLINE = 78                    # printable characters in a line, which is 80 bytes with its ending
+MAXLINE = 127                   # characters in a line, TABs included and the line ending not, so that a 128-byte buffer holds a line and its zero
+TEXTLINE = 78                   # the width the core wraps text to, so that a line of it shows on an 80-column screen
 OPTION_NAME_RE = re.compile(r"^[a-z0-9]+\Z")
 ANY_OPTION_RE = re.compile(r"^[A-Za-z0-9]+\Z")
 TAB_AS_SPACES = " " * 4

@@ -26,7 +26,7 @@ def T(*fields):
 
 def inf(*texts):
     """The INFO lines the core sends for these lines of text (wrapped as it wraps them)."""
-    return [T("INFO", l) for l in pcore.wrap(list(texts), pcore.MAXLINE - len("INFO\t"))]
+    return [T("INFO", l) for l in pcore.wrap(list(texts), pcore.TEXTLINE - len("INFO\t"))]
 
 
 RULE = inf(auth.PW_RULE)
@@ -488,8 +488,8 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
         await say(srv, c, "SIGNIN", "ola", "caps=s")
         self.assertRegex(await say(srv, c, "ANSWER", "password", "Ola's own 1"), SID)
         self.assertTrue((await say(srv, frontend(), "SIGNIN", "ola", "caps=zz")).startswith("ERROR\tSYNTAX"))
-        out = await req(srv, public(), "SIGNIN", "ola")                           # every line fits 78 characters
-        self.assertTrue(all(len(l) <= 78 for l in out), out)
+        out = await req(srv, public(), "SIGNIN", "ola")                           # every line fits 127 characters
+        self.assertTrue(all(len(l) <= 127 for l in out), out)
 
     async def test_at_most_so_many_pending(self):
         srv = server("password", "email")

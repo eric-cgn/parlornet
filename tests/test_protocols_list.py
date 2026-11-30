@@ -22,7 +22,7 @@ sys.path.insert(0, ROOT)
 from adapters import declare  # noqa: E402
 from adapters.common import CoreClient  # noqa: E402
 from parlord import DOCS_URL, frontends, sitetext  # noqa: E402
-from parlord.core import Server  # noqa: E402
+from parlord.core import NATIVE_PROTOCOL, Server  # noqa: E402
 from speed import slow  # noqa: E402
 
 TERMS_PAGE = "<title>Terms and privacy</title>\n<h1>Terms</h1><p>Be kind to the other players.</p>\n"
@@ -81,7 +81,7 @@ class Declarations(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def own(port):
-        return T("SERVICE", "PARLORNET/1", port, "ParlorNet protocol (PARLORNET/1)")
+        return T("SERVICE", "PARLORNET/1", port, "ParlorNet protocol (PARLORNET/1)", NATIVE_PROTOCOL[2])
 
     async def test_declare_list_and_leave(self):
         port = self.srv.public_port
@@ -119,21 +119,22 @@ class Declarations(unittest.IsolatedAsyncioTestCase):
         ios = await self.ext("ios")
         await self.declare(ios, "IOS", 6503, "IOS", "Reversi for old clients")        # fits the line
         self.assertIn(T("SERVICE", "IOS", 6503, "IOS", "Reversi for old clients"), await self.services())
-        # the name and the description that do not fit one line: the description in a request of its own
-        name = "Internet Othello Server (IOS)"
-        await self.declare(ios, "IOS", 6503, name)
-        self.assertEqual(await ios.req("SERVICE", "IOS", "", "", "Reversi for clients of the Internet Othello Server"),
-                         ["OK"])
+        # a name and a description that fit one line of 127 characters come in one request
+        name, desc = "Internet Othello Server (IOS)", "Reversi for clients of the Internet Othello Server"
+        await self.declare(ios, "IOS", 6503, name, desc)
+        self.assertIn(T("SERVICE", "IOS", 6503, name, desc), await self.services())
+        # the longest name and description with a key of 11 characters do not fit one line (130 characters):
+        # the description goes in a request of its own
+        name, desc = "n" * 48, "d" * 56
+        await self.declare(ios, "NETSPROCKET", 6504, name)
+        self.assertEqual(await ios.req("SERVICE", "NETSPROCKET", "", "", desc), ["OK"])
         got = await self.services()
-        self.assertIn(T("SERVICE", "IOS", 6503, name), got)       # kept, but the line is too long for both
-        self.assertEqual([d for k, p, n, d in self.srv.protocol_list() if k == "IOS"],
-                         ["Reversi for clients of the Internet Othello Server"])
+        self.assertIn(T("SERVICE", "NETSPROCKET", 6504, name), got)       # kept, but the line is too long for both
+        self.assertEqual([d for k, p, n, d in self.srv.protocol_list() if k == "NETSPROCKET"], [desc])
         # declared again: the port and name change, the description stays
-        await self.declare(ios, "IOS", 6603, "IOS again")
-        self.assertEqual([d for k, p, n, d in self.srv.protocol_list() if k == "IOS"],
-                         ["Reversi for clients of the Internet Othello Server"])
-        self.assertIn(T("SERVICE", "IOS", 6603, "IOS again", "Reversi for clients of the Internet Othello Server"),
-                      await self.services())
+        await self.declare(ios, "NETSPROCKET", 6604, "NetBoxes again")
+        self.assertEqual([d for k, p, n, d in self.srv.protocol_list() if k == "NETSPROCKET"], [desc])
+        self.assertIn(T("SERVICE", "NETSPROCKET", 6604, "NetBoxes again", desc), await self.services())
 
     async def test_refusals(self):
         c = await self.ext()
@@ -162,7 +163,7 @@ class Declarations(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.services())[0], T("SERVICE", "DOCS", 0, "https://docs.example.org/parlor/"))
         self.srv.set_setting("site.docs_url", "")
         self.assertFalse([l for l in await self.services() if l.startswith("SERVICE\tDOCS")])
-        for bad in ("not an address", "ftp:/x", "https://" + "x" * 80):
+        for bad in ("not an address", "ftp:/x", "https://" + "x" * 110):
             self.srv.set_setting("site.docs_url", bad)
             self.assertFalse([l for l in await self.services() if l.startswith("SERVICE\tDOCS")], bad)
         self.srv.set_setting("site.docs_url", None)
@@ -270,25 +271,26 @@ class ExtensionSide(unittest.IsolatedAsyncioTestCase):
 
     def test_a_description_that_does_not_fit_goes_in_a_request_of_its_own(self):
         name, desc = "n" * 48, "d" * 56
-        self.assertEqual(declare.requests([("IOS", 6503, name, desc)]),
-                         [["SERVICE", "IOS", "6503", name], ["SERVICE", "IOS", "", "", desc]])
+        self.assertEqual(declare.requests([("NETSPROCKET", 6503, name, desc)]),
+                         [["SERVICE", "NETSPROCKET", "6503", name], ["SERVICE", "NETSPROCKET", "", "", desc]])
+        self.assertEqual(declare.requests([("IOS", 6503, name, desc)]), [["SERVICE", "IOS", "6503", name, desc]])
         for fields in declare.requests([("IOS", 6503, "n" * 20, "d" * 40)]):
-            self.assertLessEqual(len("\t".join(fields)), 78)
+            self.assertLessEqual(len("\t".join(fields)), 127)
 
     async def test_a_long_declaration_reaches_the_core_whole(self):
         name, desc = "n" * 48, "d" * 56
         task = asyncio.ensure_future(declare.keep_declared(
-            "127.0.0.1", self.fe.sockets[0].getsockname()[1], [("OUTLAND", 6506, name, desc)],
+            "127.0.0.1", self.fe.sockets[0].getsockname()[1], [("NETSPROCKET", 6506, name, desc)],
             os.path.join(self.keys, "ios.key"), every=5, retry=0.1))
         try:
             for _ in range(100):
-                if any(l.startswith("SERVICE\tOUTLAND\t") for l in await self.services()):
+                if any(l.startswith("SERVICE\tNETSPROCKET\t") for l in await self.services()):
                     break
                 await asyncio.sleep(0.05)
             await asyncio.sleep(0.2)
             data = await self.services()
-            self.assertIn(T("SERVICE", "OUTLAND", 6506, name), data)          # too long for the description to follow
-            self.assertEqual({k: d for k, _, _, d in self.srv.protocol_list()}["OUTLAND"], desc)    # kept by the core
+            self.assertIn(T("SERVICE", "NETSPROCKET", 6506, name), data)          # too long for the description to follow
+            self.assertEqual({k: d for k, _, _, d in self.srv.protocol_list()}["NETSPROCKET"], desc)    # kept by the core
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

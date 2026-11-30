@@ -62,7 +62,7 @@ class Passwords(unittest.IsolatedAsyncioTestCase):
         self.assertIn("too long", text)
         self.assertIn("at most 28", text)
         self.assertEqual(self.asks(out)[0][1:3], ["password", "Choose a password"])      # asked again
-        self.assertTrue(all(len(l) <= 78 for l in out), out)
+        self.assertTrue(all(len(l) <= 127 for l in out), out)
 
     async def test_sign_up_refuses_29_and_7_characters_and_takes_28_and_8(self):
         sess = self.session()
