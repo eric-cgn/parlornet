@@ -18,7 +18,7 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45   # the whole suite, slow tests too, takes about a quarter of an hour
+    timeout-minutes: 45   # the whole suite, slow tests too, takes a few minutes on four cores
     permissions:
       contents: write
       packages: write
@@ -47,7 +47,7 @@ jobs:
           python-version: "3.13"
       - name: Test (fast and slow)
         if: steps.version.outputs.new == 'yes'
-        run: python3 -m unittest discover -s tests
+        run: python3 tests/run_tests.py
       - name: Docker image
         if: steps.version.outputs.new == 'yes'
         run: |

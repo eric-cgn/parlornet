@@ -136,10 +136,10 @@ class Stack(unittest.TestCase):
         cls.procs = owned(cls)
         cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password"))
         cls.procs.append(spawn(*adapter_args("adapters.rscards", cls.port, cls.fe, cls.keys, "rscards"),
-                               "--poll", "0.3", "--guide", "3", "--guide-again", "6",
+                               "--poll", "0.1", "--guide", "3", "--guide-again", "6",
                                "--trigger-again", "4", err=LOG))
         cls.procs.append(spawn("bot", "--core", "127.0.0.1:%d" % cls.fe, "--key", cls.keys + "/bot.key",
-                               "--think", "0,0", "--pace", "0", "--poll", "0.3"))
+                               "--think", "0,0", "--pace", "0", "--poll", "0.05"))
 
     @classmethod
     def tearDownClass(cls):
@@ -396,8 +396,10 @@ class Service(Stack):
         self.addCleanup(n.close)
         return n
 
-    def quiet(self, f, secs=0.6):
-        """Read until the extension has sent nothing for secs."""
+    def quiet(self, f, secs=0.3):
+        """Read until the extension has sent nothing for secs. The bot looks for its turn every 0.05 s and
+        answers at once, and the extension looks for news every 0.1 s, so the bot's reply and the redraw after it
+        come well inside this."""
         end = time.time() + WAIT
         while time.time() < end:
             if not f.pump(secs):
@@ -512,7 +514,7 @@ class Service(Stack):
                 return None
             if t == seat and any(l.startswith("Q place") for l in view) or (t == seat and (
                     any(l.startswith("M ") for l in view) or not any(l.startswith("M ") for l in view))):
-                f.pump(0.3)
+                f.pump(0.05)
                 if f.shows("Your move") or f.shows("Place your") or f.shows("fleet is placed"):
                     return view
             f.pump(0.3)
@@ -526,7 +528,7 @@ class Service(Stack):
             v = self.core_view(n, tid)
             if next((l.split()[2] for l in v if l.startswith("V ")), None) != seq:
                 return
-            time.sleep(0.2)
+            time.sleep(0.05)
         raise AssertionError("my move was not made")
 
     @staticmethod
