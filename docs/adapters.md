@@ -365,6 +365,28 @@ Every server extension reaches the core on its extension channel (127.0.0.1:6590
 
 A server extension may keep a little data with each player, under its own key name, with `PREFS GET`, `SET`, `DELETE` and `LIST` (docs/protocol.md, data kept per extension and player): at most 16 keys of up to 12 characters, values of up to 55 printable ASCII characters, 1024 bytes per player. It reads and writes only its own namespace and only for the player signed in on the connection. `CoreClient` has `prefs()`, `pref_get()`, `pref_set()` and `pref_del()`, and for settings `load_pref(key, choices, default)` (at sign-in; never fails a sign-in) and `save_pref(key, value)` (when the player changes it). The first user is the telnet extension's movement keys (`MOVE_KEYS_PREF`, `MOVE_KEYS` in adapters/common.py); the side of the Backgammon home board (`BG_HOME_PREF`, `BG_HOMES`: `bghome`, `right` or `left`, missing meaning right) is kept by the telnet and web extensions, and Play shares the web's. Nothing secret goes there.
 
+### Reading a table
+
+An extension that shows a table reads it with `BoardReader` in `adapters/common.py`. The reader keeps what the extension has read of one table: its own event number `n`, the table's static data (the body of the `RULES` event) and the newest board (the body of the newest `BOARD` event). The core keeps no place for a connection, so the reader asks from its own `n`, and a reply that was lost costs nothing, because the next request asks from the same `n` again.
+
+```python
+reader = BoardReader(tid, kinds="*", flags="M")
+events = await reader.read(core.req)                 # the events after n
+events = await reader.read(core.req, wait=20)        # held until an event comes, or 20 seconds pass
+word, events = await reader.move(core.req, "d3")     # MOVE with a read word
+reader.lines                                         # the static data and the board, as lists of fields
+```
+
+`req` is `CoreClient.req`, or any coroutine function that takes the fields of a request and gives back the data lines and the final line. A table id and a move word are passed as they are, and the reader joins the fields with a TAB.
+
+- **Events.** `read` and `move` return the events of the reply as `Event` objects, in order. An event has `seq`, `kind`, `fields` (the fields after the kind, with the count of body lines left out) and `body` (a list of lines, each a list of fields, or `None` for an event that has no body). `event.words` is the kind and the fields in one list, which is what a game's `describe_event` reads. Events that the player does not get are placeholders, with the kind `-` and the numbers `seq` to `last`. A bare `BOARD` with no body is a marker.
+- **The board.** Only the newest `BOARD` of a reply carries its lines, and the reader keeps them in `board` and its number in `board_seq`. A reply with no new board leaves the old one. `rules` holds the static data, which comes once, with the first read from event 0. `lines` is the two together, the static data first, in the form that a game's `parse_view` reads. `board` is `None` until the game has begun.
+- **Lost lines.** The lines of a reply must cover every number from `n + 1` to the number after `OK`, and a body must have as many lines as its event names. A reply that does not is asked for again, up to three times, and then raises `LostLine`. `read` also starts over from event 0, once, when the core answers `ERROR RANGE`. A refusal of any other kind is a `CoreError` with the core's code.
+- **Moves.** `move(req, *tokens, verb="MOVE")` sends `MOVE table @n/kinds/flags tokens`, and `verb` can be `UNDO`, `END` or `RESIGN`. The word it returns is `""` for a whole turn, `"more"` for a staged turn that goes on and `"done"` when `END` is next. A move the core refuses raises `CoreError` and leaves the reader as it was. A move reply that lost a line raises `LostLine` and is not sent again. A caller then calls `read` to see what happened.
+- **Kinds and flags.** `kinds` is the list of event kinds the reader asks for, as the core takes it (`BOARD,CHAT`, `*` for every kind and `-` for none). `flags` is the core's flags, such as `M` for the legal moves and `C` for what each player plays with. Both can be given to a call, and the reader keeps them for the next one. A board that was read without a flag does not have what the flag adds, so `reload(req, flags=...)` reads the table again from event 0.
+- **A snapshot.** `await BoardReader.snapshot(req, tid, flags="M")` is a reader that has read the static data and the newest board in one request. A screen that needs the board once uses it.
+- **Turns.** `parse_turns(data)` turns the reply to `FEED`, or to `EVENTS` with `kinds=TURN`, into a list of dictionaries with the table, the number, the time, the seat, the name and the turn in words, the program and the machine.
+
 ## Rules of the seams
 
 - Server extensions and bridges are the only components that know a foreign protocol; neither the core nor a game plugin does.

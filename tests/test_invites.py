@@ -141,11 +141,11 @@ class FrontendWords(unittest.TestCase):
         self.assertEqual(botflag.listed([("amy", False), ("bot", True), ("bot1", True)]), ["amy", "bot"])
 
     def test_the_words_for_each_ending(self):
-        self.assertEqual(describe_invite_event("UNINVITE - bo declined"), "bo declined the invitation")
-        self.assertEqual(describe_invite_event("UNINVITE - bo expired"), "bo's invitation expired")
-        self.assertEqual(describe_invite_event("UNINVITE 1 bo"), "bo is no longer invited")
-        self.assertEqual(uninvite_of("UNINVITE 1 bo left"), ("bo", "left"))
-        self.assertIsNone(uninvite_of("JOIN 1 bo"))
+        self.assertEqual(describe_invite_event(["UNINVITE", "-", "bo", "declined"]), "bo declined the invitation")
+        self.assertEqual(describe_invite_event(["UNINVITE", "-", "bo", "expired"]), "bo's invitation expired")
+        self.assertEqual(describe_invite_event(["UNINVITE", "1", "bo"]), "bo is no longer invited")
+        self.assertEqual(uninvite_of(["UNINVITE", "1", "bo", "left"]), ("bo", "left"))
+        self.assertIsNone(uninvite_of(["JOIN", "1", "bo"]))
 
 
 class Presence(CoreBase):
