@@ -85,8 +85,9 @@ class WS:
             payload = bytes(c ^ m[i & 3] for i, c in enumerate(payload))
         self.s.sendall(head + payload)
 
-    def send(self, line):
-        self.send_frame(1, line.encode())
+    def send(self, *fields):
+        """One request line: the fields joined by TAB."""
+        self.send_frame(1, "\t".join(str(f) for f in fields).encode())
 
     def frame(self):
         b0, b1 = self._exact(2)
@@ -107,9 +108,9 @@ class WS:
             elif op == 8:
                 return ("CLOSE", int.from_bytes(data[:2], "big") if len(data) >= 2 else None)
 
-    def req(self, line):
-        """Send a request; the lines of its reply, through the final OK, ERR or ASK."""
-        self.send(line)
+    def req(self, *fields):
+        """Send a request; the lines of its reply, through the final OK, ERROR, ASK or MORE."""
+        self.send(*fields)
         out = []
         while True:
             l = self.recv()
@@ -117,7 +118,7 @@ class WS:
                 out.append(l)
                 return out
             out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
+            if l.split("\t")[0] in ("OK", "ERROR", "ASK", "MORE"):
                 return out
 
     def close(self):
@@ -172,41 +173,40 @@ class PlayStack(unittest.TestCase):
         return r, data
 
     def signed_in(self, name, password, first=(), **kw):
-        """A WebSocket signed in as name (the account made if there is none); first: lines sent, each answered
-        OK, between the greeting and the sign-in, as the page sends CLI."""
+        """A WebSocket signed in as name (the account made if there is none); first: requests (each a tuple of
+        fields) sent, each answered OK, between the greeting and the sign-in, as the page sends IDENTIFY."""
         w = self.ws(**kw)
         self.assertEqual(w.status, 101)
-        self.assertTrue(w.recv().startswith("PARLORNET/1 "))
-        for line in first:
-            self.assertEqual(w.req(line), ["OK"], line)
-        r = w.req("USER %s" % name)
-        if r[-1].startswith("ERR NOPLAYER"):
-            r = w.req("REG %s" % name)
-            self.assertTrue(r[-1].startswith("ASK password"), r)
-            r = w.req("AUT password %s" % password)
-            self.assertTrue(r[-1].startswith("ASK confirm"), r)
-            r = w.req("AUT confirm %s" % password)
+        self.assertTrue(w.recv().startswith("PARLORNET/1\t"))
+        for fields in first:
+            self.assertEqual(w.req(*fields), ["OK"], fields)
+        r = w.req("SIGNIN", name)
+        if r[-1].startswith("ERROR\tNOPLAYER"):
+            r = w.req("REGISTER", name)
+            self.assertTrue(r[-1].startswith("ASK\tpassword"), r)
+            r = w.req("ANSWER", "password", password)
+            self.assertTrue(r[-1].startswith("ASK\tconfirm"), r)
+            r = w.req("ANSWER", "confirm", password)
         else:
-            self.assertTrue(r[-1].startswith("ASK password"), r)
-            r = w.req("AUT password %s" % password)
-        self.assertEqual(r[-1], "OK -")
-        hnd = [l for l in r if l.startswith("HND ")]
+            self.assertTrue(r[-1].startswith("ASK\tpassword"), r)
+            r = w.req("ANSWER", "password", password)
+        self.assertEqual(r[-1], "OK\t-")
+        hnd = [l for l in r if l.startswith("HANDLE\t")]
         self.assertEqual(len(hnd), 1)
-        return w, hnd[0].split()[1]
+        return w, hnd[0].split("\t")[1]
 
 
 class Play(PlayStack):
     """Play on its own port, reached directly (no public URL, no proxy) and with no web extension."""
 
     # ---- the handshake -----------------------------------------------------------------------------
-    @pending("3")
     def test_handshake(self):
         w = self.ws()
         self.assertEqual(w.status, 101)
         self.assertIn("Sec-WebSocket-Accept: %s" % wsbridge.accept_key(w.key), w.head)
         self.assertIn("Sec-WebSocket-Protocol: parlornet1", w.head)
         g = w.recv()
-        self.assertRegex(g, r"^PARLORNET/1 \S+ AUTH=password SIGNUP=password")
+        self.assertRegex(g, r"^PARLORNET/1\t\S+\tAUTH=password\tSIGNUP=password")
         self.assertTrue(w.assert_unmasked)
         self.assertEqual(self.ws(origin="https://" + HOST).status, 101)     # a TLS proxy that keeps the Host
 
@@ -234,12 +234,12 @@ class Play(PlayStack):
 
     def test_unmasked_frame_closes(self):
         w = self.opened()
-        w.send_frame(1, b"GAM", mask=False)
+        w.send_frame(1, b"GAMES", mask=False)
         self.assertEqual(w.recv(), ("CLOSE", 1002))
 
     def test_binary_closes(self):
         w = self.opened()
-        w.send_frame(2, b"GAM")
+        w.send_frame(2, b"GAMES")
         self.assertEqual(w.recv(), ("CLOSE", 1003))
 
     def test_oversized_frame_closes(self):
@@ -249,112 +249,118 @@ class Play(PlayStack):
 
     def test_long_line(self):
         w = self.opened()
-        w.send("CHT 1 " + "x" * 90)
-        self.assertEqual(w.recv(), "ERR TOOLONG lines are 80 bytes at most")
+        w.send("CHAT", "1", "x" * 90)
+        self.assertEqual(w.recv(), "ERROR\tTOOLONG\tlines are 78 characters at most")
         self.assertEqual(w.recv(), ("CLOSE", 1009))
 
     def test_not_ascii(self):
         w = self.opened()
-        w.send_frame(1, "MOTD é".encode())
+        w.send_frame(1, "GET\tmotd é".encode())
         self.assertEqual(w.recv(), ("CLOSE", 1007))
         w = self.opened()
         w.send_frame(1, b"\xff\xfe")
         self.assertEqual(w.recv(), ("CLOSE", 1007))
 
-    @pending("3")
     def test_fragments_and_ping(self):
         w = self.opened()
         w.send_frame(9, b"hi")
         op, data = w.frame()
         self.assertEqual((op, data), (10, b"hi"))
-        w.send_frame(1, b"GA", fin=False)
+        w.send_frame(1, b"GAM", fin=False)
         w.send_frame(9, b"x")               # a control frame between fragments
-        w.send_frame(0, b"M")
+        w.send_frame(0, b"ES")
         self.assertEqual(w.frame(), (10, b"x"))
         lines = []
         while not lines or not lines[-1].startswith("OK"):
             lines.append(w.recv())
-        self.assertTrue(any(l.startswith("GAM reversi/1") for l in lines))
+        self.assertTrue(any(l.startswith("GAME\treversi/1") for l in lines))
 
     def test_close_is_answered(self):
         w = self.opened()
         w.send_frame(8, (1000).to_bytes(2, "big"))
         self.assertEqual(w.recv(), ("CLOSE", 1000))
 
-    @pending("3")
     def test_extension_requests_refused(self):
         w = self.opened()
-        for line in ("SRC 10.0.0.1", "PRO X 1 x", "PRD X x", "NFY", "NFY 0 5", "SES AAAAAAAAAAAAAAAAAAAAAA"):
-            self.assertTrue(w.req(line)[-1].startswith("ERR NOTFRONTEND"), line)
-        self.assertEqual(w.req("SES")[-1], "ERR NOSESSION no session to resume")
-        self.assertTrue(w.req("MOTD")[-1].startswith("OK"))      # the connection goes on
+        for line in (("SOURCE", "10.0.0.1"), ("SERVICE", "X", "1", "x"), ("NOTICES",), ("NOTICES", "0", "5"),
+                     ("SESSION", "AAAAAAAAAAAAAAAAAAAAAA"), ("TABLEDATA", "LIST", "1"), ("INTEGRITY", "1", "false", "x"),
+                     ("ANALYTICS", "0")):
+            self.assertTrue(w.req(*line)[-1].startswith("ERROR\tNOTFRONTEND"), line)
+        self.assertEqual(w.req("SESSION")[-1], "ERROR\tNOSESSION\tno session to resume")
+        self.assertTrue(w.req("GET", "motd")[-1].startswith("OK"))      # the connection goes on
 
     # ---- sign-up, sign-in, a game, the session (no web extension running) -------------------------------
-    @pending("3")
+    @staticmethod
+    def board_of(lines):
+        """The lines of the newest BOARD of a reply, as lists of fields, or None."""
+        from adapters.common import parse_events
+        got = [e for e in parse_events(lines[:-1]) if e.kind == "BOARD" and e.body is not None]
+        return got[-1].body if got else None
+
     def test_sign_in_and_play(self):
-        w, h = self.signed_in("wsann", "wsann-Pass-word")       # a new account: REG through the bridge
-        tid = w.req("NEW reversi standard turn=1h")[-1].split()[1]
-        self.assertEqual(w.req("JON %s" % tid)[-1], "OK 0")
+        w, h = self.signed_in("wsann", "wsann-Pass-word")       # a new account: REGISTER through the bridge
+        tid = w.req("NEW", "reversi", "standard", "turn=1h")[-1].split("\t")[1]
+        self.assertEqual(w.req("JOIN", tid)[-1], "OK\t0")
         n = Native(self.core, "wsbob", "wsbob-Pass-word")
         self.addCleanup(n.close)
-        self.assertEqual(n.req("JON %s" % tid)[-1], "OK 1")
-        v = w.req("VUE %s GMT" % tid)
-        self.assertEqual(v[-1], "OK")
-        moves = [l.split()[1] for l in v if l.startswith("M ")]
+        self.assertEqual(n.req("JOIN", tid)[-1], "OK\t1")
+        v = w.req("EVENTS", tid, 0, "kinds=RULES,BOARD", "flags=M")
+        self.assertEqual(v[-1].split("\t")[0], "OK")
+        moves = [l[1] for l in self.board_of(v) if l[0] == "M"]
         self.assertTrue(moves)
-        r = w.req("MOV %s %s" % (tid, moves[0]))
-        self.assertEqual(r[-1], "OK")
-        self.assertTrue(any(" PUT 0 %s" % moves[0] in l for l in r), r)
-        bob = n.req("VUE %s M" % tid)
-        bm = [l.split()[1] for l in bob if l.startswith("M ")]
-        self.assertEqual(n.req("MOV %s %s" % (tid, bm[0]))[-1], "OK")
-        r = w.req("SIN %s" % tid)
-        self.assertTrue(any(" PUT 1 %s" % bm[0] in l for l in r), r)
-        self.assertEqual(w.req("CHT %s good luck" % tid)[-1], "OK")
-        # PRF on the modern client is the Play extension's own namespace
-        self.assertTrue(w.req("PRF SET gwcolors daylight")[-1].startswith("OK"))
-        self.assertIn("PRF gwcolors daylight", w.req("PRF GET gwcolors"))
-        self.assertNotIn("PRF gwcolors daylight", n.req("PRF GET gwcolors"))
-        # signing in again (USER) on a new WebSocket
+        r = w.req("MOVE", tid, "@%s/*/M" % v[-1].split("\t")[1], moves[0])      # with a read word: the events come back
+        self.assertEqual(r[-1].split("\t")[0], "OK")
+        self.assertTrue(any(l.startswith("EVENT\t%s\t" % tid) and "\tPUT\t0\t%s\t" % moves[0] in l for l in r), r)
+        bm = [l[1] for l in n.board(tid) if l[0] == "M"]
+        self.assertEqual(n.req("MOVE", tid, bm[0])[-1], "OK")
+        r = w.req("EVENTS", tid, r[-1].split("\t")[1])
+        self.assertTrue(any("\tPUT\t1\t%s\t" % bm[0] in l for l in r), r)
+        self.assertEqual(w.req("CHAT", tid, "good luck")[-1], "OK")
+        # PREFS on the modern client is the Play extension's own namespace
+        self.assertTrue(w.req("PREFS", "SET", "gwcolors", "daylight")[-1].startswith("OK"))
+        self.assertIn("PREF\tgwcolors\tdaylight", w.req("PREFS", "GET", "gwcolors"))
+        self.assertNotIn("PREF\tgwcolors\tdaylight", n.req("PREFS", "GET", "gwcolors"))
+        # signing in again (SIGNIN) on a new WebSocket
         w2, _ = self.signed_in("wsann", "wsann-Pass-word")
-        self.assertTrue(w2.req("LST")[-1].startswith("OK"))
+        self.assertTrue(w2.req("LIST")[-1].startswith("OK"))
 
-    @pending("3")
     def test_client_turns_and_profiles(self):
-        """What the page sends and reads for the turns and profiles, through the bridge: CLI before signing in,
-        TRN and FEED with the program and machine it named, PFL and PFL SET PREF."""
+        """What the page sends and reads for the turns and profiles, through the bridge: IDENTIFY before signing
+        in, the TURN events and FEED with the program and machine it named, and PROFILE and PROFILE SET."""
         prog, mach = "ParlorNet Play in Firefox 132", "macOS"
-        w, _ = self.signed_in("wsturn", "wsturn-Pass-word", first=("CLI PROG " + prog, "CLI MACH " + mach))
-        self.assertEqual(w.req("CLI"), ["CLI PROG " + prog, "CLI MACH " + mach, "OK"])
-        tid = w.req("NEW reversi standard turn=1h")[-1].split()[1]
-        self.assertEqual(w.req("JON %s" % tid)[-1], "OK 0")
+        w, _ = self.signed_in("wsturn", "wsturn-Pass-word", first=(("IDENTIFY", "PROGRAM", prog),
+                                                                   ("IDENTIFY", "MACHINE", mach)))
+        self.assertEqual(w.req("IDENTIFY"), ["IDENTIFY\tPROGRAM\t" + prog, "IDENTIFY\tMACHINE\t" + mach, "OK"])
+        tid = w.req("NEW", "reversi", "standard", "turn=1h")[-1].split("\t")[1]
+        self.assertEqual(w.req("JOIN", tid)[-1], "OK\t0")
         n = Native(self.core, "wsturnb", "wsturnb-Pass-word")
         self.addCleanup(n.close)
-        self.assertEqual(n.req("JON %s" % tid)[-1], "OK 1")
-        move = next(l.split()[1] for l in w.req("VUE %s M" % tid) if l.startswith("M "))
-        self.assertEqual(w.req("MOV %s %s" % (tid, move))[-1], "OK")
-        r = w.req("TRN %s" % tid)
-        self.assertEqual(r[-1], "OK 1")
-        self.assertRegex(r[0], r"^TRN %s \d+ \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ 0 wsturn reversi/1\Z" % tid)
-        self.assertIn("TRX PROG " + prog, r)
-        self.assertIn("TRX MACH " + mach, r)
-        seq = int(r[0].split()[2])
-        self.assertEqual(w.req("TRN %s %d" % (tid, seq)), ["OK 0"])         # nothing after the last one
-        feed = w.req("FEED 30")
+        self.assertEqual(n.req("JOIN", tid)[-1], "OK\t1")
+        v = w.req("EVENTS", tid, 0, "kinds=BOARD", "flags=M")
+        move = next(l[1] for l in self.board_of(v) if l[0] == "M")
+        self.assertEqual(w.req("MOVE", tid, move)[-1], "OK")
+        r = w.req("EVENTS", tid, 0, "kinds=TURN")
+        self.assertTrue(r[-1].startswith("OK\t"))
+        turn = next(l for l in r if "\tTURN\t" in l)
+        self.assertRegex(turn, r"^EVENT\t%s\t\d+\tTURN\t0\twsturn\t\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\t\d\Z" % tid)
+        self.assertIn("PROG\t" + prog, r)
+        self.assertIn("MACH\t" + mach, r)
+        seq = int(r[-1].split("\t")[1])
+        self.assertEqual(w.req("EVENTS", tid, seq, "kinds=TURN"), ["OK\t%d" % seq])      # nothing after the last one
+        feed = w.req("FEED", 30)
         self.assertTrue(feed[-1].startswith("OK"))
-        self.assertIn(r[0], feed)
+        self.assertIn(turn, feed)
         # the profile: a preferred machine of one's own, read by anyone; an unknown name
-        self.assertEqual(w.req("PFL SET PREF Macintosh SE/30"), ["OK"])
-        self.assertIn("PFL PREF Macintosh SE/30", n.req("PFL wsturn"))
-        mine = w.req("PFL")
-        self.assertEqual(mine[0], "PFL NAME wsturn")
-        self.assertIn("PFL PROG 1 " + prog, mine)
-        self.assertIn("PFL MACH 1 " + mach, mine)
-        self.assertEqual(w.req("PFL SET PREF"), ["OK"])
-        self.assertNotIn("PFL PREF", " ".join(w.req("PFL wsturn")))
-        self.assertTrue(w.req("PFL nobodyhere")[-1].startswith("ERR NOPLAYER"))
+        self.assertEqual(w.req("PROFILE", "SET", "machine", "Macintosh SE/30"), ["OK"])
+        self.assertIn("PROFILE\tPREFERRED\tMacintosh SE/30", n.req("PROFILE", "wsturn"))
+        mine = w.req("PROFILE")
+        self.assertEqual(mine[0], "PROFILE\tNAME\twsturn")
+        self.assertIn("PROFILE\tPROGRAM\t1\t" + prog, mine)
+        self.assertIn("PROFILE\tMACHINE\t1\t" + mach, mine)
+        self.assertEqual(w.req("PROFILE", "SET", "machine"), ["OK"])
+        self.assertNotIn("PROFILE\tPREFERRED", " ".join(w.req("PROFILE", "wsturn")))
+        self.assertTrue(w.req("PROFILE", "nobodyhere")[-1].startswith("ERROR\tNOPLAYER"))
 
-    @pending("3")
     def test_session_handoff_and_resume(self):
         w, h = self.signed_in("wscy", "wscy-Pass-word")
         # the handle sets the Play extension's own session cookie, once
@@ -365,25 +371,24 @@ class Play(PlayStack):
         sid = re.match(r"pnplay=([A-Za-z0-9_-]{22});", cookie).group(1)
         r, _ = self.http("POST", "/play/session", "h=" + h)
         self.assertEqual(r.status, 403)
-        # a new WebSocket with the cookie resumes with SES alone; the session id is never sent to it
+        # a new WebSocket with the cookie resumes with SESSION alone; the session id is never sent to it
         w2 = self.ws(cookie="pnplay=" + sid)
         w2.recv()
-        self.assertEqual(w2.req("SES")[-1], "OK wscy")
-        self.assertTrue(w2.req("LST")[-1].startswith("OK"))
+        self.assertEqual(w2.req("SESSION")[-1], "OK\twscy")
+        self.assertTrue(w2.req("LIST")[-1].startswith("OK"))
         # the web extension's cookie means nothing here
         w4 = self.ws(cookie="pn=" + sid)
         w4.recv()
-        self.assertEqual(w4.req("SES")[-1], "ERR NOSESSION no session to resume")
+        self.assertEqual(w4.req("SESSION")[-1], "ERROR\tNOSESSION\tno session to resume")
         # signing out ends it; out=1 clears the cookie
-        self.assertTrue(w2.req("OUT")[-1].startswith("OK"))
+        self.assertTrue(w2.req("SIGNOUT")[-1].startswith("OK"))
         w3 = self.ws(cookie="pnplay=" + sid)
         w3.recv()
-        self.assertTrue(w3.req("SES")[-1].startswith("ERR NOSESSION"))
+        self.assertTrue(w3.req("SESSION")[-1].startswith("ERROR\tNOSESSION"))
         r, _ = self.http("POST", "/play/session", "out=1")
         self.assertIn("pnplay=; Path=/play/", r.getheader("Set-Cookie"))
         self.assertIn("Max-Age=0", r.getheader("Set-Cookie"))
 
-    @pending("3")
     def test_session_refuses_another_origin(self):
         w, h = self.signed_in("wsev", "wsev-Pass-word")
         r, _ = self.http("POST", "/play/session", "h=" + h, {"Origin": "http://evil.example"})
@@ -391,7 +396,6 @@ class Play(PlayStack):
         self.assertIsNone(r.getheader("Set-Cookie"))
         self.assertEqual(self.http("GET", "/play/session")[0].status, 405)
 
-    @pending("3")
     def test_no_session_id_reaches_the_browser(self):
         w, h = self.signed_in("wsdi", "wsdi-Pass-word")
         self.assertFalse(re.search(r"\b[A-Za-z0-9_-]{22}\b", " ".join(w.req("WHO"))))
@@ -445,20 +449,18 @@ class Play(PlayStack):
             r, _ = self.http("GET", "/play/" + name)
             self.assertEqual((r.status, r.getheader("Content-Type")), (200, kind), name)
 
-    @pending("3")
     def test_declares_its_protocol(self):
         n = Native(self.core, "wsprl", "wsprl-Pass-word")
         self.addCleanup(n.close)
         deadline = time.time() + 15
         while True:
-            rows = [l for l in n.req("PRL") if l.startswith("PRO HTTPS ")]
+            rows = [l for l in n.req("SERVICES") if l.startswith("SERVICE\tHTTPS\t")]
             if rows or time.time() > deadline:
                 break
             time.sleep(0.3)
-        self.assertEqual(rows, ["PRO HTTPS %d ParlorNet Play" % self.play_port])
+        self.assertEqual([r.split("\t")[1:4] for r in rows], [["HTTPS", str(self.play_port), "ParlorNet Play"]])
 
 
-@pending("3")
 class PlayEmail(MailCapture, PlayStack):
     """Sign-up under sign-in password and sign-up email, as the client sends it over the WebSocket: REG, the
     address, the mailed temporary password, then a password of the player's own (its ASK carries new, so the
@@ -477,32 +479,31 @@ class PlayEmail(MailCapture, PlayStack):
     def opened(self):
         w = self.ws()
         self.assertEqual(w.status, 101)
-        self.assertTrue(w.recv().startswith("PARLORNET/1 "))
+        self.assertTrue(w.recv().startswith("PARLORNET/1\t"))
         return w
 
     def test_sign_up_by_email(self):
         w = self.opened()
-        self.assertEqual(w.req("REG wsem")[-1], "ASK email Email_address")
-        r = w.req("AUT email wsem@example.org")
-        self.assertIn("INF We emailed a password for wsem to wsem@example.org.", r)
-        self.assertEqual(r[-1], "ASK password Password_from_the_email secret")
+        self.assertEqual(w.req("REGISTER", "wsem")[-1], "ASK\temail\tEmail address")
+        r = w.req("ANSWER", "email", "wsem@example.org")
+        self.assertIn("INFO\tWe emailed a password for wsem to wsem@example.org.", r)
+        self.assertEqual(r[-1], "ASK\tpassword\tPassword from the email\tsecret")
         temp = self.mailed_password("wsem@example.org")
-        r = w.req("AUT password %s" % temp)
-        self.assertIn("INF That was a temporary password. Choose a password of your own now.", r)
-        self.assertEqual(r[-1], "ASK password New_password secret new")
-        self.assertEqual(w.req("AUT password Wsem own 1")[-1], "ASK confirm Type_it_again secret new")
-        r = w.req("AUT confirm Wsem own 1")
-        self.assertEqual(r[-1], "OK -")
-        self.assertEqual(len([l for l in r if l.startswith("HND ")]), 1)
+        r = w.req("ANSWER", "password", temp)
+        self.assertIn("INFO\tThat was a temporary password. Choose a password of your own now.", r)
+        self.assertEqual(r[-1], "ASK\tpassword\tNew password\tsecret\tnew")
+        self.assertEqual(w.req("ANSWER", "password", "Wsem own 1")[-1], "ASK\tconfirm\tType it again\tsecret\tnew")
+        r = w.req("ANSWER", "confirm", "Wsem own 1")
+        self.assertEqual(r[-1], "OK\t-")
+        self.assertEqual(len([l for l in r if l.startswith("HANDLE\t")]), 1)
         v = self.opened()
-        self.assertEqual(v.req("USER wsem")[-1], "ASK password Password secret cred")
-        self.assertEqual(v.req("AUT password Wsem own 1")[-1], "OK -")
+        self.assertEqual(v.req("SIGNIN", "wsem")[-1], "ASK\tpassword\tPassword\tsecret\tcred")
+        self.assertEqual(v.req("ANSWER", "password", "Wsem own 1")[-1], "OK\t-")
 
 
-@pending("3")
 class PlayAgree(PlayStack):
     """The agreement question through the WebSocket bridge (docs/modern-client.md): the page's sign-up gets
-    ASK agree after the password steps, answers yes or no, and PRL, which the page may send before signing in,
+    ASK agree after the password steps, answers yes or no, and SERVICES, which the page may send before signing in,
     says that sign-up asks it."""
 
     @classmethod
@@ -522,39 +523,39 @@ class PlayAgree(PlayStack):
     def opened(self):
         w = self.ws()
         self.assertEqual(w.status, 101)
-        self.assertTrue(w.recv().startswith("PARLORNET/1 "))
+        self.assertTrue(w.recv().startswith("PARLORNET/1\t"))
         return w
 
     def at_the_question(self, w, name):
-        self.assertTrue(w.req("REG %s" % name)[-1].startswith("ASK password"))
-        self.assertTrue(w.req("AUT password Wsag own 1")[-1].startswith("ASK confirm"))
-        r = w.req("AUT confirm Wsag own 1")
-        self.assertEqual(r[-2:], ["INF You must be 13 or older.", "ASK agree Type_yes_to_agree"])
+        self.assertTrue(w.req("REGISTER", name)[-1].startswith("ASK\tpassword"))
+        self.assertTrue(w.req("ANSWER", "password", "Wsag own 1")[-1].startswith("ASK\tconfirm"))
+        r = w.req("ANSWER", "confirm", "Wsag own 1")
+        self.assertEqual(r[-2:], ["INFO\tYou must be 13 or older.", "ASK\tagree\tType yes to agree"])
 
-    def test_prl_before_signing_in(self):
-        self.assertIn("AGR 13", self.opened().req("PRL"))
+    def test_services_before_signing_in(self):
+        self.assertIn("SERVICE\tAGREE\t0\t13", self.opened().req("SERVICES"))
 
     def test_y_is_not_yes(self):
         w = self.opened()
         self.at_the_question(w, "wsagx")
-        self.assertEqual(w.req("AUT agree y")[-1], "ASK agree Type_yes_to_agree")
-        self.assertTrue(self.opened().req("USER wsagx")[-1].startswith("ERR NOPLAYER"))
+        self.assertEqual(w.req("ANSWER", "agree", "y")[-1], "ASK\tagree\tType yes to agree")
+        self.assertTrue(self.opened().req("SIGNIN", "wsagx")[-1].startswith("ERROR\tNOPLAYER"))
 
     def test_yes_makes_the_account(self):
         w = self.opened()
         self.at_the_question(w, "wsagy")
-        r = w.req("AUT agree yes")
-        self.assertEqual(r[-1], "OK -")
-        self.assertEqual(len([l for l in r if l.startswith("HND ")]), 1)
+        r = w.req("ANSWER", "agree", "yes")
+        self.assertEqual(r[-1], "OK\t-")
+        self.assertEqual(len([l for l in r if l.startswith("HANDLE\t")]), 1)
         v = self.opened()
-        self.assertEqual(v.req("USER wsagy")[-1], "ASK password Password secret cred")
+        self.assertEqual(v.req("SIGNIN", "wsagy")[-1], "ASK\tpassword\tPassword\tsecret\tcred")
 
     def test_no_ends_sign_up(self):
         w = self.opened()
         self.at_the_question(w, "wsagn")
-        self.assertEqual(w.req("AUT agree n")[-1],
-                         "ERR CANCELLED No account was made. An account needs the answer yes.")
-        self.assertTrue(self.opened().req("USER wsagn")[-1].startswith("ERR NOPLAYER"))
+        self.assertEqual(w.req("ANSWER", "agree", "n")[-1],
+                         "ERROR\tCANCELLED\tNo account was made. An account needs the answer yes.")
+        self.assertTrue(self.opened().req("SIGNIN", "wsagn")[-1].startswith("ERROR\tNOPLAYER"))
 
 
 class BehindProxy(PlayStack):
@@ -570,7 +571,6 @@ class BehindProxy(PlayStack):
         self.assertEqual(self.ws(origin="https://play.example:8443").status, 403)
         self.assertEqual(self.ws(origin="http://" + HOST).status, 403)                 # the port itself
 
-    @pending("3")
     def test_secure_cookie_and_redirect(self):
         w, h = self.signed_in("wspx", "wspx-Pass-word")
         r, _ = self.http("POST", "/play/session", "h=" + h, {"Origin": "https://play.example"})
@@ -582,23 +582,22 @@ class BehindProxy(PlayStack):
         r, _ = self.http("GET", "/play/")
         self.assertIsNone(r.getheader("Strict-Transport-Security"))
 
-    @pending("3")
     def test_forwarded_for_from_a_trusted_proxy(self):
         """Each browser's address comes from X-Forwarded-For: four still signing in from one address are its
         limit (a fifth closes the first), and other addresses behind the same proxy are not counted with it."""
         def opened(addr):
             w = self.ws(headers={"X-Forwarded-For": "%s, 10.99.0.5" % addr, "X-Forwarded-Proto": "https"})
-            self.assertTrue(w.recv().startswith("PARLORNET/1 "))
+            self.assertTrue(w.recv().startswith("PARLORNET/1\t"))
             return w
         others = [opened("192.0.2.%d" % i) for i in range(1, 6)]
         same = [opened("198.51.100.7") for _ in range(4)]
         for w in others + same:
-            self.assertTrue(w.req("MOTD")[-1].startswith("OK"))
+            self.assertTrue(w.req("GET", "motd")[-1].startswith("OK"))
         opened("198.51.100.7")
         with self.assertRaises((EOFError, ConnectionError, socket.timeout)):
-            same[0].req("MOTD")
+            same[0].req("GET", "motd")
         for w in others + same[1:]:
-            self.assertTrue(w.req("MOTD")[-1].startswith("OK"))
+            self.assertTrue(w.req("GET", "motd")[-1].startswith("OK"))
 
 
 class Untrusted(PlayStack):
@@ -613,7 +612,7 @@ class Untrusted(PlayStack):
             w.recv()
             ws.append(w)
         with self.assertRaises((EOFError, ConnectionError, socket.timeout)):
-            ws[0].req("MOTD")
+            ws[0].req("GET", "motd")
 
 
 class Client(unittest.TestCase):
@@ -707,7 +706,7 @@ class Client(unittest.TestCase):
         self.assertIn('href="http://10.0.0.5:8080/parlor/welcome.htm"', body)
 
     def test_terms_page_at_the_web_url(self):
-        """The terms page's link is the web address plus terms.htm, whatever address the core's TRM line gave;
+        """The terms page's link is the web address plus terms.htm, whatever address the core's TERMS line gave;
         without the web address it is the core's."""
         import asyncio
         page = open(os.path.join(play_files.use(), "index.html"), "rb").read()
@@ -867,7 +866,6 @@ class WebOnly(Stack):
         self.assertEqual(w.status, 404)
 
 
-@pending("3")
 class WebAndPlay(unittest.TestCase):
     """The web extension beside a running Play extension: linked at its port, or at play.public_url (and
     then /play answers 301 there)."""
@@ -878,13 +876,14 @@ class WebAndPlay(unittest.TestCase):
         cls.web_port, cls.web2_port, cls.play_port = free_port(), free_port(), free_port()
         cls.keys = make_keys("web", "play")
         cls.procs = procs.owned(cls)
-        cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password"))
-        cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play")))
-        cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web")))
-        cls.site = tempfile.mkdtemp(prefix="pnsite")        # the second web extension has a terms page
+        cls.site = tempfile.mkdtemp(prefix="pnsite")        # the core and the second web extension have a terms page
         os.makedirs(os.path.join(cls.site, "pages"))
         with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
             f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
+        cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password",
+                               "--terms", os.path.join(cls.site, "pages", "terms.htm")))
+        cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play")))
+        cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web")))
         cls.procs.append(spawn(*adapter_args("adapters.web", cls.web2_port, cls.fe, cls.keys, "web"),
                                "--play-url", PUBLIC, "--site", cls.site))
 
@@ -935,7 +934,7 @@ class WebAndPlay(unittest.TestCase):
 
     def test_play_names_the_terms_page(self):
         """While a web extension serves the site's terms page, Play's index.html has the meta tag pn-terms with
-        its address (the core's PRL names it); Play's own page and the client's files stay as they are."""
+        its address (the core's SERVICES names it); Play's own page and the client's files stay as they are."""
         deadline = time.time() + 40
         while True:
             c = http.client.HTTPConnection("127.0.0.1", self.play_port, timeout=5)
@@ -972,7 +971,8 @@ class PlainPagesAtTheWebUrl(unittest.TestCase):
         os.makedirs(os.path.join(cls.site, "pages"))
         with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
             f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
-        cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password"))
+        cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password",
+                               "--terms", os.path.join(cls.site, "pages", "terms.htm")))
         cls.procs.append(spawn(*adapter_args("adapters.web", cls.web_port, cls.fe, cls.keys, "web"),
                                "--public-url", "https://games.example.org/", "--site", cls.site))
         cls.procs.append(spawn(*adapter_args("adapters.playserver", cls.play_port, cls.fe, cls.keys, "play"),
@@ -1008,7 +1008,6 @@ class PlainPagesAtTheWebUrl(unittest.TestCase):
                 return body
             time.sleep(1)
 
-    @pending("3")
     def test_index(self):
         body = self.index()
         self.assertIn('<meta name="pn-classic" content="https://games.example.org/">', body)
@@ -1050,7 +1049,6 @@ class SharedPrefs(unittest.TestCase):
 
 
 # ---- Rummy Tile Classic's colors in Play (docs/design/rummytile-colours.md) -----------------------------------
-@pending("3")
 class RummyTileServed(PlayStack):
     """The Play extension serves the Rummy Tile presets with the page's own policy, and keeps a player's colors
     with PRF."""
@@ -1062,8 +1060,8 @@ class RummyTileServed(PlayStack):
         self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
         self.assertEqual(json.loads(data), json.loads(rtpalette.client_json()))
         w, _ = self.signed_in("wsrt", "wsrt-Pass-word")
-        self.assertTrue(w.req("PRF SET rtcolors cvd")[-1].startswith("OK"))
-        self.assertIn("PRF rtcolors cvd", w.req("PRF GET rtcolors"))
+        self.assertTrue(w.req("PREFS", "SET", "rtcolors", "cvd")[-1].startswith("OK"))
+        self.assertIn("PREF\trtcolors\tcvd", w.req("PREFS", "GET", "rtcolors"))
 
 
 class Release(unittest.TestCase):

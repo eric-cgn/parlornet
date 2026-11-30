@@ -16,7 +16,6 @@ import time
 import unittest
 
 import procs
-from native_client import Native, password_for
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
@@ -271,7 +270,7 @@ class Unit(unittest.TestCase):
             cells[s - 1] = "o"
         cells = "".join(cells)
         self.assertEqual(sorted(A.jump_lines(cells, 2, 18, 0)), [[2, 9, 18], [2, 11, 18]])
-        # by shape alone a man may seem to jump back (2x11x18x9): CHECK, that is the plugin, refuses that line
+        # by shape alone a man may seem to jump back (2x11x18x9): CHK, that is the plugin, refuses that line
         self.assertEqual(A.jump_lines(cells, 2, 9, 0), [[2, 9], [2, 11, 18, 9]])
         self.assertEqual(A.jump_lines(cells, 6, 18, 0), [])         # not Black's piece
 
@@ -284,8 +283,8 @@ class Unit(unittest.TestCase):
         v = {"cells": "".join(cells), "moves": ["2x9", "2x11"]}
         s = A.Session.__new__(A.Session)
 
-        async def req(*fields):
-            return [], "OK"
+        async def req(text):
+            return [], "OK ok"
         s.core_req = req
         tr = A.Track("1", 0)
         steps, refusal = asyncio.run(s.resolve(tr, "2-18", v))
@@ -314,9 +313,11 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        return password_for(self.core, name)
+        from test_fibs import Stack as FibsStack
+        return FibsStack.password_for(self, name)
 
     def native(self, name, password):
+        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
@@ -425,9 +426,9 @@ class Stack(unittest.TestCase):
         n = self.native("wes", pw2)
         c.type("match wes black")
         c.text("Issuing: bea (Black) wes")
-        invs = n.req("INVITATIONS")
-        tid = next(l.split("\t")[1] for l in invs if l.startswith("INVITATION\t"))
-        self.assertTrue(n.req("JOIN", tid)[-1].startswith("OK"))
+        invs = n.req("IVL")
+        tid = next(l.split()[1] for l in invs if l.startswith("IVT"))
+        self.assertTrue(n.req("JON %s" % tid)[-1].startswith("OK"))
         c.next_board(lambda f: f["mover"] == "B")
         for mine, theirs in (("9-13", "21-17"), ("5-9", "23-18"), ("10-14", "17x10")):
             a, z = mine.split("-")
@@ -437,8 +438,8 @@ class Stack(unittest.TestCase):
                 c.type("13-17")
                 c.until(lambda l: l.startswith("icds% It is not your move."), what="not your move")
                 c.next_board()
-            self.assertTrue(n.req("MOVE", tid, theirs)[-1].startswith("OK\tdone"))
-            self.assertTrue(n.req("END", tid)[-1] == "OK")
+            self.assertTrue(n.req("MOV %s %s" % (tid, theirs))[-1].startswith("OK done"))
+            self.assertTrue(n.req("END %s" % tid)[-1] == "OK")
             c.next_board(lambda f: f["mover"] == "B")
         c.drag(7, 23)
         c.next_board(lambda f: f["mover"] == "W")
@@ -447,8 +448,8 @@ class Stack(unittest.TestCase):
         self.assertEqual(c.grid.cells32()[17], ".")
         c.type("say good one")
         c.text("(told game")
-        view = n.req("EVENTS", tid, "0", "kinds=CHAT")
-        self.assertTrue(any("CHAT\t0\tgood one" in l for l in view), view)
+        view = n.req("SIN %s 0" % tid)
+        self.assertTrue(any("CHT 0 good one" in l for l in view), view)
 
     def test_challenge_from_elsewhere_and_chat(self):
         pw, pw2, pw3 = self.signup("cora"), self.signup("dina"), self.signup("ezra")
@@ -457,9 +458,9 @@ class Stack(unittest.TestCase):
         d.type("tell cora hello there")
         c.text("dina tells you: hello there")
         n = self.native("ezra", pw3)
-        tid = n.req("NEW", "checkers", "american")[-1].split("\t")[1]
-        n.req("JOIN", tid, "0")
-        n.req("INVITE", tid, "cora", "1")
+        tid = n.req("NEW checkers american")[-1].split()[1]
+        n.req("JON %s 0" % tid)
+        n.req("INV %s cora 1" % tid)
         c.text("Challenge: ezra (Black) cora, unrated checkers (american), table %s." % tid)
         c.type("accept ezra")
         c.text("Creating unrated checkers match")
@@ -476,8 +477,8 @@ class Stack(unittest.TestCase):
         d.until(lambda l: l.startswith("Game"), what="the observer's style 1 board")
         d.next_board()
         self.assertEqual(d.fields()["pov"], "B")
-        n.req("MOVE", tid, "11-15")
-        n.req("END", tid)
+        n.req("MOV %s 11-15" % tid)
+        n.req("END %s" % tid)
         c.text("ezra moves 11-15.")
         d.text("ezra moves 11-15.")
         c.type("resign")
@@ -489,20 +490,20 @@ class Stack(unittest.TestCase):
         pw, pw2 = self.signup("flo"), self.signup("gil")
         c = self.client("flo", pw)
         n = self.native("gil", pw2)
-        n.req("IDENTIFY", "PROGRAM", "Xcheckers 2.1")
-        n.req("IDENTIFY", "MACHINE", "SPARCstation 2")
-        tid = n.req("NEW", "checkers", "american")[-1].split("\t")[1]
-        n.req("JOIN", tid, "0")
-        n.req("INVITE", tid, "flo", "1")
+        n.req("CLI PROG Xcheckers 2.1")
+        n.req("CLI MACH SPARCstation 2")
+        tid = n.req("NEW checkers american")[-1].split()[1]
+        n.req("JON %s 0" % tid)
+        n.req("INV %s flo 1" % tid)
         c.text("Challenge: gil (Black) flo")
         c.type("accept gil")
         c.text("Creating unrated checkers match")
         c.text("gil plays with Xcheckers 2.1 on a SPARCstation 2.")
         c.next_board()
         m = self.native("gil", pw2)
-        m.req("IDENTIFY", "PROGRAM", "Telnet 1")
-        m.req("MOVE", tid, "11-15")
-        m.req("END", tid)
+        m.req("CLI PROG Telnet 1")
+        m.req("MOV %s 11-15" % tid)
+        m.req("END %s" % tid)
         c.text("gil now plays with Telnet 1.")
         c.text("gil moves 11-15.")
 

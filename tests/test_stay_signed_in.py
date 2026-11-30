@@ -616,13 +616,12 @@ class Web(Stack):
         self.assertNotIn(key, logs)
 
 
-@pending("3")
 class PlayKeys(PlayStack):
     def test_stay_signed_in_on_play(self):
-        w, h = self.signed_in("plo", "Plo-pass-word", first=("CLI PROG Firefox 132", "CLI MACH Linux"))
-        r = w.req("KEY NEW")
-        self.assertEqual(r[-1], "OK -")                                  # the key never reaches the page
-        hnd = [l.split()[1] for l in r if l.startswith("HND ")]
+        w, h = self.signed_in("plo", "Plo-pass-word", first=(("IDENTIFY", "PROGRAM", "Firefox 132"), ("IDENTIFY", "MACHINE", "Linux")))
+        r = w.req("KEY", "NEW")
+        self.assertEqual(r[-1], "OK\t-")                                # the key never reaches the page
+        hnd = [l.split("\t")[1] for l in r if l.startswith("HANDLE\t")]
         self.assertEqual(len(hnd), 1)
         resp, _ = self.http("POST", "/play/session", "h=" + hnd[0], {"Origin": self.origin})
         cookie = resp.getheader("Set-Cookie")
@@ -630,20 +629,20 @@ class PlayKeys(PlayStack):
                                  r"SameSite=Strict\Z")
         value = re.match(r"pnplaykey=([^;]+);", cookie).group(1)
         key = value.split(".")[1]
-        self.assertTrue(w.req("KEY LST")[0].endswith(" here Linux"))
-        # a new WebSocket with only the key cookie: SES alone signs in with it, and gives a session handle
+        self.assertTrue(w.req("KEY", "LIST")[0].endswith("\there\tLinux"))
+        # a new WebSocket with only the key cookie: SESSION alone signs in with it, and gives a session handle
         w2 = self.ws(cookie="pnplaykey=" + value)
         w2.recv()
-        r = w2.req("SES")
-        self.assertEqual(r[-1], "OK plo")
-        self.assertEqual(len([l for l in r if l.startswith("HND ")]), 1)
-        self.assertTrue(w2.req("LST")[-1].startswith("OK"))
+        r = w2.req("SESSION")
+        self.assertEqual(r[-1], "OK\tplo")
+        self.assertEqual(len([l for l in r if l.startswith("HANDLE\t")]), 1)
+        self.assertTrue(w2.req("LIST")[-1].startswith("OK"))
         self.assertFalse(re.search(r"\b%s\b" % re.escape(key), " ".join(r)))
         # signing out forgets it on the server; the page clears both cookies (out=1)
-        self.assertTrue(w2.req("OUT")[-1].startswith("OK"))
+        self.assertTrue(w2.req("SIGNOUT")[-1].startswith("OK"))
         w3 = self.ws(cookie="pnplaykey=" + value)
         w3.recv()
-        self.assertTrue(w3.req("SES")[-1].startswith("ERR NOKEY"))
+        self.assertTrue(w3.req("SESSION")[-1].startswith("ERROR\tNOKEY"))
         resp, _ = self.http("POST", "/play/session", "out=1")
         cleared = [v for k, v in resp.getheaders() if k.lower() == "set-cookie"]
         self.assertTrue(any(v.startswith("pnplaykey=;") and "Max-Age=0" in v for v in cleared), cleared)

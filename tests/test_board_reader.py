@@ -118,6 +118,18 @@ class Parse(unittest.TestCase):
              "prog": "ParlorNet 2.0 C64", "mach": "Commodore 64"}])
 
 
+class LongLines(unittest.IsolatedAsyncioTestCase):
+    async def test_a_request_over_78_characters_is_not_sent(self):
+        req = FakeReq()
+        r = BoardReader("5", kinds="JOIN,CLIENT,START,STEP,JUMP,UNDO,NEXT,DRAW,REJECT,CHAT,UNINVITE,END")
+        with self.assertRaises(CoreError) as c:
+            await r.read(req)
+        self.assertEqual(c.exception.code, "TOOLONG")
+        with self.assertRaises(CoreError):
+            await r.move(req, "d3")
+        self.assertEqual(req.sent, [])
+
+
 class Typed(unittest.TestCase):
     def test_a_tab_a_person_typed_is_four_spaces(self):
         from adapters.common import typed_text
