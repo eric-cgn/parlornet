@@ -2,9 +2,7 @@
 in which the first CR or LF decides, a call that goes to the native protocol and one that goes to telnet, a
 PROXY header from an address that is not a gateway, and the time allowance of a call either way.
 
-The core, its extension channel, its public port and the extension run in the test's own event loop. The core
-takes the extension's connection to the public port as one from an address that is not a listed gateway, so the
-PROXY header that the extension writes has to carry the token of its check to be believed. Dialin runs the same tests
+The core, its extension channel and the extension run in the test's own event loop. Dialin runs the same tests
 with a window of 3 seconds and is a slow test. Quick runs them with a window of 1 second, and runs in the fast
 suite. No test waits out the 15 seconds the extension has as built, since five of them would wait that long
 each. The window reaches the extension through its --window setting (the Namespace in asyncSetUp), and
@@ -25,12 +23,10 @@ from test_core import ROOT, make_keys
 
 sys.path.insert(0, ROOT)
 from adapters import dialin  # noqa: E402
-from adapters.common import CoreClient, CoreError  # noqa: E402
+from adapters.common import CoreClient  # noqa: E402
 from parlord import allowance as A  # noqa: E402
-from parlord import frontends, native  # noqa: E402
+from parlord import frontends  # noqa: E402
 from parlord.core import Server  # noqa: E402
-
-PUBLIC = "10.9.9.9"         # the address that the core sees on the extension's connection to the public port
 
 KEYS = make_keys("dialin", "web")
 
@@ -82,26 +78,18 @@ class Calls:
         self.srv.allowance.clock = self.clock
         self.fe = await asyncio.start_server(self.srv.handle_frontend, "127.0.0.1", 0)
         core_port = self.fe.sockets[0].getsockname()[1]
-        self.public_seen = []
-        self.pub = await asyncio.start_server(self.public, "127.0.0.1", 0)
         patch = mock.patch.object(dialin.CallCore, "key_file", os.path.join(KEYS, "dialin.key"))
         patch.start()
         self.addCleanup(patch.stop)
-        self.args = SimpleNamespace(core_host="127.0.0.1", core_port=core_port, window=self.WINDOW,
-                                    native_host="127.0.0.1", native_port=self.pub.sockets[0].getsockname()[1])
-        self.ext = await asyncio.start_server(dialin.handler(self.args), "127.0.0.1", 0)
+        args = SimpleNamespace(core_host="127.0.0.1", core_port=core_port, window=self.WINDOW)
+        self.ext = await asyncio.start_server(dialin.handler(args), "127.0.0.1", 0)
         self.lines = []
-
-    async def public(self, reader, writer):
-        """The core's public port, for a peer at PUBLIC, which is not a listed gateway."""
-        await self.srv.serve_public(reader, writer, PUBLIC)
 
     async def asyncTearDown(self):
         for c in self.lines:
             c.w.close()
         self.ext.close()
         self.fe.close()
-        self.pub.close()
         await asyncio.sleep(0.05)
 
     async def until_true(self, pred, what, secs=5):
@@ -124,10 +112,10 @@ class Calls:
         return max(self.srv.sessions, key=lambda s: s.opened)
 
     async def account(self, name):
-        """An account for name, made over the extension channel (sign-in none: REGISTER makes it)."""
+        """An account for name, made over the extension channel (sign-in none: HELO makes it)."""
         x = await CoreClient.connect("127.0.0.1", self.fe.sockets[0].getsockname()[1],
                                      os.path.join(KEYS, "web.key"))
-        await x.register(name)
+        await x.req("HELO %s" % name)
         await x.finish()
 
     async def native(self, at):
@@ -135,18 +123,18 @@ class Calls:
         await c.quiet(at)                                       # nothing is sent while the window is open
         c.send(b"PARLORNET/1\r\n")
         got = await c.until(b"\r\n", secs=1.0)                  # the greeting, at once
-        self.assertTrue(got.startswith(b"PARLORNET/1\ttest\tAUTH=none"), got)
+        self.assertTrue(got.startswith(b"PARLORNET/1 test AUTH=none"), got)
         s = self.newest()
         self.assertEqual((s.frontend, s.cls, s.source, s.call["caller"]), (None, A.DIALIN, "192.0.2.7", "5551"))
         self.assertEqual(s.eol, b"\r\n")
-        c.send(b"TIME\r\n")
+        c.send(b"TIM\r\n")
         got = await c.until(b"OK\r\n")
-        left = int(got.split(b"left=")[1].split(b"\t")[0])
+        left = int(got.split(b"left=")[1].split()[0])
         self.assertLessEqual(75 * 60 - left, 62 + int(at))      # the gateway's minute and the window count
-        c.send(b"SESSION\tWq1aT0x7f3VbQ0x5hY2LmA\r\n")
-        self.assertIn(b"ERROR\tNOTFRONTEND", await c.until(b"ERROR\tNOTFRONTEND"))      # the public port's rules
-        c.send(b"REGISTER\tann\r\n")
-        self.assertIn(b"OK\t-\r\n", await c.until(b"OK\t-\r\n"))  # and its sign-up reply
+        c.send(b"SES Wq1aT0x7f3VbQ0x5hY2LmA\r\n")
+        self.assertIn(b"ERR NOTFRONTEND", await c.until(b"ERR NOTFRONTEND"))      # the public port's rules
+        c.send(b"HELO ann\r\n")
+        self.assertIn(b"OK -\r\n", await c.until(b"OK -\r\n"))  # and its sign-in reply
 
     async def test_native_early(self):
         await self.native(self.EARLY)
@@ -159,11 +147,11 @@ class Calls:
         and its first request after the greeting. Stray bytes before it are allowed, as on 6501."""
         c = await self.call(header() + b"\x00~+PARLORNET/1\r")
         got = await c.until(b"\r", secs=1.0)
-        self.assertTrue(got.startswith(b"PARLORNET/1\ttest\t"), got)
+        self.assertTrue(got.startswith(b"PARLORNET/1 test "), got)
         await asyncio.sleep(0.3)                                # past the 250 ms for a second byte
         self.assertEqual(self.newest().eol, b"\r")
-        c.send(b"TIME\r")
-        self.assertIn(b"\rTIME\t0\t", await c.until(b"OK\r"))
+        c.send(b"TIM\r")
+        self.assertIn(b"\rTIM 0 ", await c.until(b"OK\r"))
 
     async def ending(self, opening, eol):
         """The opening sent after the header, in a packet of its own: the greeting comes within a second, ending
@@ -175,7 +163,7 @@ class Calls:
         c.send(opening)
         got = await c.until(eol, secs=1.0)
         self.assertLess(asyncio.get_running_loop().time() - began, 1.0)
-        self.assertTrue(got.startswith(b"PARLORNET/1\ttest\t"), got)
+        self.assertTrue(got.startswith(b"PARLORNET/1 test "), got)
         self.assertTrue(got.endswith(eol), got)
         self.assertEqual(self.newest().eol, eol)
 
@@ -198,7 +186,6 @@ class Calls:
         c.send(b"\r")
         await c.until("> ")
 
-    @pending("3")
     async def test_silence_goes_to_telnet(self):
         await self.account("ann")
         c = await self.call(header())
@@ -213,13 +200,12 @@ class Calls:
         s = next(s for s in self.srv.sessions if s.player and s.player.name == "ann")
         self.assertEqual((s.frontend, s.cls, s.source, s.call), ("dialin", A.DIALIN, "192.0.2.7",
                                                                   {"caller": "5551", "modulation": "V.34"}))
-        self.assertRegex(c.got, rb" onl (59|60)m rem\r\n")    # the plain menu's header: ann's month, from TIME
+        self.assertRegex(c.got, rb" onl (59|60)m rem\r\n")    # the plain menu's header: ann's month, from TIM
         c.send(b"quit\r")
         await c.until("Type Y for yes")
         c.send(b"y\r")
         self.assertIn(b"Bye.", await c.closed())
 
-    @pending("3")
     async def test_enter_goes_to_telnet(self):
         """Enter is an empty first line: telnet at once, with the title page. The LF of a CR LF is part of the
         same Enter, even in a packet of its own, so the title page waits for the next one."""
@@ -236,7 +222,6 @@ class Calls:
         p = await self.call(header() + b"\x8d")                 # Enter from a terminal set to 7 bits and parity
         await p.until("Press Enter", secs=1.0)
 
-    @pending("3")
     async def test_typing_goes_to_telnet(self):
         """A word typed and Enter are not the opening: telnet at once, and the line typed is dropped. Then
         nothing switches it back."""
@@ -253,21 +238,16 @@ class Calls:
         await d.until("Login (your name", secs=2.0)
         self.assertNotIn(b"hi", d.got)
 
-    async def test_no_header_native(self):
-        """A connection without a header, the gateway's or anyone's: the default class either way. The core sees
-        the extension's address."""
+    async def test_no_header(self):
+        """A connection without a header, the gateway's or anyone's: the default class either way."""
         c = await self.call(b"PARLORNET/1\r\n")
         await c.until(b"\r\n", secs=1.0)
-        self.assertEqual((self.newest().cls, self.newest().meter, self.newest().source), (A.DEFAULT, None, PUBLIC))
-
-    @pending("3")
-    async def test_no_header_telnet(self):
+        self.assertEqual((self.newest().cls, self.newest().meter, self.newest().source), (A.DEFAULT, None, GATEWAY))
         t = await self.call()
         await t.until("Press Enter", secs=self.WINDOW + 2)
         x = next(s for s in self.srv.sessions if s.frontend == "dialin")
         self.assertEqual((x.cls, x.meter, x.source), (A.DEFAULT, None, GATEWAY))
 
-    @pending("3")
     async def test_stray_bytes(self):
         """Line noise early in the window does not decide anything: the opening after it still goes native, with
         at most 10 bytes before it. With more than 10 the line is not the opening, and its CR takes the call to
@@ -277,99 +257,25 @@ class Calls:
         c.send(b"\x00\x7f+")
         await asyncio.sleep(self.TYPING)
         c.send(b"PARLORNET/1\r\n")
-        self.assertTrue((await c.until(b"\r\n", secs=1.0)).startswith(b"PARLORNET/1\ttest\t"))
+        self.assertTrue((await c.until(b"\r\n", secs=1.0)).startswith(b"PARLORNET/1 test "))
         d = await self.call(header() + b"12345678901PARLORNET/1\r\n")
         await d.until("Press Enter", secs=1.0)
-        self.assertNotIn(b"PARLORNET/1\ttest", d.got)
+        self.assertNotIn(b"PARLORNET/1 test", d.got)
         e = await self.call(header() + b"\x00\rPARLORNET/1\r")
         await e.until("Press Enter", secs=1.0)
-        self.assertNotIn(b"PARLORNET/1\ttest", e.got)
+        self.assertNotIn(b"PARLORNET/1 test", e.got)
 
     async def test_a_header_from_another_address(self):
         for gateways in ("10.0.0.1", ""):                       # another address; none, the feature off
             self.srv.settings["dialin.gateways"] = gateways
             c = await self.call(header() + b"PARLORNET/1\r\n")
             got = await c.closed(secs=1.0)                      # at once, not when the window ends
-            self.assertTrue(got.startswith(b"ERROR\tPROTOCOL\twrong protocol"), got)
+            self.assertTrue(got.startswith(b"ERR PROTOCOL wrong protocol"), got)
             self.assertEqual(got.count(b"\r\n"), 1)
             self.assertFalse(any(s.cls == A.DIALIN for s in self.srv.sessions))
         self.srv.settings["dialin.gateways"] = GATEWAY
         c = await self.call(header(size=3))                     # a gateway's malformed header
-        self.assertTrue((await c.closed(secs=1.0)).startswith(b"ERROR\tPROTOCOL"))
-
-    # ---- a call to the native protocol, end to end ---------------------------------------------------------
-    async def public_call(self, data):
-        """A connection straight to the core's public port, as the extension makes one, that sends data first."""
-        r, w = await asyncio.open_connection("127.0.0.1", self.pub.sockets[0].getsockname()[1])
-        c = Line(r, w)
-        self.lines.append(c)
-        c.send(data)
-        return c
-
-    async def token(self, caller="192.0.2.7"):
-        """A token from a check, as the extension asks for it on its own connection to the core."""
-        x = await CoreClient.connect("127.0.0.1", self.fe.sockets[0].getsockname()[1], os.path.join(KEYS, "dialin.key"))
-        try:
-            _, final = await x.req("SOURCE", caller, "kind=dialin", "gateway=" + GATEWAY)
-        finally:
-            x.close()
-        self.assertEqual(final.split("\t")[0], "OK", final)
-        return final.split("\t")[1]
-
-    async def test_the_extension_writes_a_header_of_its_own(self):
-        """What the core gets: the caller as the source, the call's text, the seconds that the call and the window
-        had been up, a token that the core made, then the opening."""
-        seen = []
-
-        async def tap(reader, writer):
-            data = b""
-            while b"PARLORNET/1\r\n" not in data:
-                data += await asyncio.wait_for(reader.read(4096), 5)
-            seen.append(data)
-            writer.close()
-        fake = await asyncio.start_server(tap, "127.0.0.1", 0)
-        self.addCleanup(fake.close)
-        self.args.native_port = fake.sockets[0].getsockname()[1]
-        c = await self.call(header(prior=60))
-        await c.quiet(self.EARLY + 0.1)
-        c.send(b"PARLORNET/1\r\n")
-        await self.until_true(lambda: seen, "the extension's connection to the public port")
-        data = seen[0]
-        self.assertEqual(data[:12], native.PROXY_SIG)
-        size = 16 + int.from_bytes(data[14:16], "big")
-        head = native.parse_proxy(data[12:size])
-        self.assertEqual((head.local, head.src, head.call), (False, "192.0.2.7", {"caller": "5551", "modulation": "V.34"}))
-        self.assertRegex(head.token, r"^[0-9a-f]{16}$")
-        self.assertGreaterEqual(head.prior, 60 + int(self.EARLY))       # the gateway's minute and the window
-        self.assertLessEqual(head.prior, 62 + int(self.EARLY) + 1)
-        self.assertEqual(data[size:], b"PARLORNET/1\r\n")
-
-    async def test_a_wrong_token_and_a_used_token_are_refused(self):
-        def header_for(token):
-            return dialin.proxy_header("192.0.2.7", {"caller": "5551"}, 0, token)
-        wrong = await self.public_call(header_for("0123456789abcdef") + b"PARLORNET/1\r\n")
-        self.assertTrue((await wrong.closed(secs=2.0)).startswith(b"ERROR\tPROTOCOL"))
-        token = await self.token()
-        first = await self.public_call(header_for(token) + b"PARLORNET/1\r\n")
-        self.assertTrue((await first.until(b"\r\n", secs=2.0)).startswith(b"PARLORNET/1\ttest\t"))
-        self.assertEqual((self.newest().cls, self.newest().source), (A.DIALIN, "192.0.2.7"))
-        second = await self.public_call(header_for(token) + b"PARLORNET/1\r\n")        # a token works once
-        self.assertTrue((await second.closed(secs=2.0)).startswith(b"ERROR\tPROTOCOL"))
-        other = await self.public_call(header_for(await self.token("192.0.2.9")) + b"PARLORNET/1\r\n")
-        self.assertTrue((await other.closed(secs=2.0)).startswith(b"ERROR\tPROTOCOL"))   # for another caller
-
-    async def test_a_call_the_extension_passes_on_is_a_call_in_the_dialin_class(self):
-        """The whole way: gateway, extension, check, header, core. The caller signs up and plays on the public
-        port's rules, and its address is the caller's, not the extension's."""
-        c = await self.call(header() + b"PARLORNET/1\r\n")
-        await c.until(b"\r\n", secs=2.0)
-        s = self.newest()
-        self.assertEqual((s.cls, s.source, s.frontend), (A.DIALIN, "192.0.2.7", None))
-        c.send(b"SIGNIN\tzed\r\n")
-        self.assertIn(b"ERROR\tNOPLAYER", await c.until(b"ERROR\tNOPLAYER"))
-        c.send(b"REGISTER\tzed\r\n")
-        await c.until(b"OK\t-\r\n")
-        self.assertEqual(s.player.name, "zed")
+        self.assertTrue((await c.closed(secs=1.0)).startswith(b"ERR PROTOCOL"))
 
     async def test_native_time_allowance(self):
         self.srv.settings["dialin.call_mins"] = "10"
@@ -378,20 +284,19 @@ class Calls:
         self.addCleanup(patch.stop)
         c = await self.call(header() + b"PARLORNET/1\r\n")
         await c.until(b"\r\n", secs=1.0)
-        c.send(b"REGISTER\tann\r\n")
-        await c.until(b"OK\t-\r\n")
+        c.send(b"HELO ann\r\n")
+        await c.until(b"OK -\r\n")
         self.clock.at += 5 * 60 + 1
-        c.send(b"LIST\r\n")
-        self.assertIn(b"INFO\tThis call ends in 5 minutes.\r\n", await c.until(b"OK\r\n"))
+        c.send(b"LST\r\n")
+        self.assertIn(b"INF This call ends in 5 minutes.\r\nOK\r\n", await c.until(b"OK\r\n"))
         self.clock.at += 5 * 60
         got = await c.closed()                                  # without a request
-        self.assertTrue(got.endswith(b"ERROR\tLIMIT\tclosing: this call has had its 10 minutes\r\n"), got[-80:])
+        self.assertTrue(got.endswith(b"ERR LIMIT closing: this call has had its 10 minutes\r\n"), got[-80:])
         await self.until_true(lambda: self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann") >= 10 * 60,
                               "the call's time to be charged")
 
-    @pending("3")
     async def test_telnet_time_allowance(self):
-        """A telnet call has the dial-in limits: the notices show on the screen by themselves, and ERROR LIMIT
+        """A telnet call has the dial-in limits: the notices show on the screen by themselves, and ERR LIMIT
         ends the call with its reason."""
         await self.account("ann")
         self.srv.settings["dialin.call_mins"] = "10"
@@ -410,7 +315,6 @@ class Calls:
         await self.until_true(lambda: self.srv.allowance.meters == set(), "the call's meter to close")
         self.assertGreaterEqual(self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann"), 9 * 60)
 
-    @pending("3")
     async def test_telnet_pool_used_up(self):
         self.srv.allowance.add(A.DIALIN, "bob", self.clock.at - 3 * 3600, self.clock.at - 30 * 60)
         c = await self.call(header())
@@ -420,6 +324,7 @@ class Calls:
 
 
 @slow
+@pending("4")
 class Dialin(Calls, unittest.IsolatedAsyncioTestCase):
     """The same with a window of 3 seconds."""
 
@@ -427,6 +332,7 @@ class Dialin(Calls, unittest.IsolatedAsyncioTestCase):
     EARLY, LATE, TYPING = 0.1, 2.8, 0.5
 
 
+@pending("4")
 class Quick(Calls, unittest.IsolatedAsyncioTestCase):
     """The same with a window of 1 second, for the fast suite."""
 

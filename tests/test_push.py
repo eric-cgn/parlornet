@@ -1,5 +1,5 @@
 """Push notifications for ParlorNet Play (docs/play-notifications.md): the cryptography in adapters/pushcrypto.py
-against the RFCs' examples and NIST's vectors, the helpers of adapters/playpush.py, the core's notices (NFY,
+against the RFCs' examples and NIST's vectors, the helpers of adapters/playpush.py, the core's notices (NOTICES,
 docs/protocol.md, Notices), and the whole path: a browser's subscription posted to the Play extension, a game
 played, and a local push service that decrypts what it receives."""
 import asyncio
@@ -204,11 +204,15 @@ class Helpers(unittest.TestCase):
         self.assertEqual(p["v"], "with Lynx 2.8.9", "a join: what the one who sat down plays with")
 
     def test_nfx_belongs_to_the_notice_before_it(self):
-        lines = ["NFY 3 join 7 ann Tok12345 bob reversi/1", "NFX CLIENT with GameMaster 1.0.0 on a Macintosh Plus",
-                 "NFY 4 join 8 ann Tok12345 cy reversi/1", "NFX SOMETHING new", "NFY 5 turn 7 ann - bob reversi/1"]
+        lines = ["NOTICE\t3\tjoin\t7\tann\tTok12345\tbob\treversi/1",
+                 "NOTICEDETAIL\tCLIENT\twith GameMaster 1.0.0 on a Macintosh Plus",
+                 "NOTICE\t4\tjoin\t8\tann\tTok12345\tcy\treversi/1", "NOTICEDETAIL\tSOMETHING\tnew",
+                 "NOTICE\t5\tturn\t7\tann\t-\tbob\treversi/1"]
         self.assertEqual(PP.with_clients(lines), [
-            ("NFY 3 join 7 ann Tok12345 bob reversi/1", "with GameMaster 1.0.0 on a Macintosh Plus"),
-            ("NFY 4 join 8 ann Tok12345 cy reversi/1", ""), ("NFY 5 turn 7 ann - bob reversi/1", "")])
+            (["NOTICE", "3", "join", "7", "ann", "Tok12345", "bob", "reversi/1"],
+             "with GameMaster 1.0.0 on a Macintosh Plus"),
+            (["NOTICE", "4", "join", "8", "ann", "Tok12345", "cy", "reversi/1"], ""),
+            (["NOTICE", "5", "turn", "7", "ann", "-", "bob", "reversi/1"], "")])
 
 
 # ---- the core's notices -----------------------------------------------------------------------------------
@@ -359,14 +363,14 @@ class EndToEnd(unittest.TestCase):
         w = WS(self.play_port, origin=self.ORIGIN, host="play.example")
         self.addCleanup(w.close)
         w.recv()
-        r = w.req("USER %s" % name)
-        if r[-1].startswith("ERR NOPLAYER"):
-            w.req("REG %s" % name)
-            w.req("AUT password %s-Pass-word" % name)
-            r = w.req("AUT confirm %s-Pass-word" % name)
+        r = w.req("SIGNIN", name)
+        if r[-1].startswith("ERROR\tNOPLAYER"):
+            w.req("REGISTER", name)
+            w.req("ANSWER", "password", "%s-Pass-word" % name)
+            r = w.req("ANSWER", "confirm", "%s-Pass-word" % name)
         else:
-            r = w.req("AUT password %s-Pass-word" % name)
-        hnd = [l for l in r if l.startswith("HND ")][0].split()[1]
+            r = w.req("ANSWER", "password", "%s-Pass-word" % name)
+        hnd = [l for l in r if l.startswith("HANDLE\t")][0].split("\t")[1]
         r, _ = self.http("POST", "/play/session", "h=" + hnd, {"Origin": self.ORIGIN})
         w.close()
         return re.match(r"(pnplay=[A-Za-z0-9_-]{22});", r.getheader("Set-Cookie")).group(1)
@@ -395,7 +399,6 @@ class EndToEnd(unittest.TestCase):
         for f in ("sw.js", "manifest.webmanifest", "icon-180.png", "icon-192.png"):
             self.assertEqual(self.http("GET", "/play/" + f)[0].status, 200, f)
 
-    @pending("3")
     def test_refusals(self):
         b = Browser("http://127.0.0.1:%d/push/x" % self.svc_port)
         cookie = self.signed_in_cookie("pxeve")
@@ -409,7 +412,6 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.post(b.fields(kinds="moves"), cookie)[0], 400)
         self.assertEqual(self.http("GET", "/play/push")[0].status, 405)
 
-    @pending("3")
     def test_a_game_reaches_the_browser(self):
         path = "/push/ann-%d" % os.getpid()
         phone, old = Browser("http://127.0.0.1:%d%s" % (self.svc_port, path)), \
@@ -422,10 +424,10 @@ class EndToEnd(unittest.TestCase):
         ann, bob = Native(self.core, "pxann", "pxann-Pass-word"), Native(self.core, "pxbob", "pxbob-Pass-word")
         self.addCleanup(ann.close)
         self.addCleanup(bob.close)
-        tid = ann.req("NEW reversi standard")[-1].split()[1]
-        ann.req("JON %s" % tid)
-        bob.req("CLI PROG Lynx 2.8.9")
-        bob.req("JON %s" % tid)
+        tid = ann.req("NEW", "reversi", "standard")[-1].split("\t")[1]
+        ann.req("JOIN", tid)
+        bob.req("IDENTIFY", "PROGRAM", "Lynx 2.8.9")
+        bob.req("JOIN", tid)
         got = self.messages(2, path)
         # sent on several threads, so in either order
         self.assertEqual(sorted((phone.read(g[2]) for g in got), key=lambda m: m["k"]),
@@ -452,9 +454,8 @@ class EndToEnd(unittest.TestCase):
                          [(phone.endpoint,)])
         # only the end from now on; bob resigns
         self.assertEqual(self.post("op=kinds&kinds=end", cookie), (200, {"ok": True, "kinds": "end"}))
-        v = ann.req("VUE %s M" % tid)
-        ann.req("MOV %s %s" % (tid, [l.split()[1] for l in v if l.startswith("M ")][0]))
-        bob.req("RES %s" % tid)
+        ann.req("MOVE", tid, [l[1] for l in ann.board(tid) if l[0] == "M"][0])
+        bob.req("RESIGN", tid)
         got = self.messages(3, path)
         self.assertEqual(phone.read(got[2][2]), {"k": "end", "t": tid, "g": "Reversi", "w": "pxbob"})
         # off for this device, the last one: the notify key goes too
@@ -463,11 +464,10 @@ class EndToEnd(unittest.TestCase):
         w = WS(self.play_port, origin=self.ORIGIN, host="play.example", cookie=cookie)
         self.addCleanup(w.close)
         w.recv()
-        self.assertEqual(w.req("SES")[-1], "OK pxann")
-        self.assertEqual(w.req("PRF GET notify"), ["OK"])
-        self.assertTrue(w.req("NFY 0")[-1].startswith("ERR NOTFRONTEND"))
+        self.assertEqual(w.req("SESSION")[-1], "OK\tpxann")
+        self.assertEqual(w.req("PREFS", "GET", "notify"), ["OK"])
+        self.assertTrue(w.req("NOTICES", "0")[-1].startswith("ERROR\tNOTFRONTEND"))
 
-    @pending("3")
     def test_nothing_while_the_page_is_in_view(self):
         path = "/push/cy-%d" % os.getpid()
         phone = Browser("http://127.0.0.1:%d%s" % (self.svc_port, path))
@@ -476,12 +476,12 @@ class EndToEnd(unittest.TestCase):
         w = WS(self.play_port, origin=self.ORIGIN, host="play.example", cookie=cookie)
         self.addCleanup(w.close)
         w.recv()
-        self.assertEqual(w.req("SES")[-1], "OK pxcy")
-        tid = w.req("NEW reversi standard")[-1].split()[1]
-        w.req("JON %s" % tid)
+        self.assertEqual(w.req("SESSION")[-1], "OK\tpxcy")
+        tid = w.req("NEW", "reversi", "standard")[-1].split("\t")[1]
+        w.req("JOIN", tid)
         dee = Native(self.core, "pxdee", "pxdee-Pass-word")
         self.addCleanup(dee.close)
-        dee.req("JON %s" % tid)
+        dee.req("JOIN", tid)
         time.sleep(1.5)
         self.assertEqual([g for g in PushService.got if g[0] == path], [])
 

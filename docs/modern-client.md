@@ -52,7 +52,7 @@ The tiles are ParlorNet's own design, described with the palette and the reasons
 
 **The site's terms and privacy page.** While the site has a terms and privacy page, the Play extension adds a second meta tag to `index.html`, right after `pn-classic`: `<meta name="pn-terms" content="http://games.example.org:6500/terms.htm">`. Its content is the page's full address, taken from the core's `SERVICES` (the `TERMS` line, docs/protocol.md, Terms page), which gives it in the web site's address (`web.public_url`, or the server's name and the web extension's port). The extension asks for it every 30 seconds, with the web extension's port. When the extension has `--web-url` (`PARLOR_WEB_URL`), the tag's content is that address plus `terms.htm`, whatever address the core's line gave, so no port is in it. A server without a terms page has no such tag, and a client then shows no link. A client that wants the address on its own can send `SERVICES` itself, before it signs in, and read the `TERMS` line. Play links the page from its sign-in screen and from Settings.
 
-**The agreement question at sign-up.** While the site has a terms page or `signup.min_age` is 13, 16 or 18, the core asks each new player one text question after the other sign-up steps (docs/accounts.md, The agreement step). The Play extension's WebSocket bridge carries it as it carries every other step. After `REGISTER name` and the password steps, the reply is up to four `INFO` lines of at most 38 characters and `ASK^Iagree^IType yes to agree`, a plain text question with no `yn` flag. The page answers with `ANSWER^Iagree^Iyes`, and the reply is the usual `HND` and `OK -`. Only the word `yes` agrees, so a Yes button must send `yes` and not `y`. The answer `ANSWER^Iagree^Ino` ends the sign-up with `ERROR CANCELLED`, and the bridge keeps the connection open. Play's step screen shows the `INFO` lines and a text box, so a sign-up completes with no change to the page. The explanation comes with each asking, so a second try shows it again. Play sends neither `PAGE` nor `caps=`, so it is not offered the answer `show`, and its explanation lines carry the terms page's address. A client that wants a checkbox on its form instead sends `SERVICES` before it signs in and reads the `AGREE` line. It checks that the line is there, shows a box with the words of its own, and answers `yes` when the box is checked. It never answers `yes` for the player. Without an `AGREE` line the server asks nothing, and the sign-up goes as before.
+**The agreement question at sign-up.** While the site has a terms page or `signup.min_age` is 13, 16 or 18, the core asks each new player one text question after the other sign-up steps (docs/accounts.md, The agreement step). The Play extension's WebSocket bridge carries it as it carries every other step. After `REGISTER name` and the password steps, the reply is up to four `INFO` lines of at most 38 characters and `ASK^Iagree^IType yes to agree`, a plain text question with no `yn` flag. The page answers with `ANSWER^Iagree^Iyes`, and the reply is the usual `HANDLE` and `OK -`. Only the word `yes` agrees, so a Yes button must send `yes` and not `y`. The answer `ANSWER^Iagree^Ino` ends the sign-up with `ERROR CANCELLED`, and the bridge keeps the connection open. Play's step screen shows the `INFO` lines and a text box, so a sign-up completes with no change to the page. The explanation comes with each asking, so a second try shows it again. Play sends neither `PAGE` nor `caps=`, so it is not offered the answer `show`, and its explanation lines carry the terms page's address. A client that wants a checkbox on its form instead sends `SERVICES` before it signs in and reads the `AGREE` line. It checks that the line is there, shows a box with the words of its own, and answers `yes` when the box is checked. It never answers `yes` for the player. Without an `AGREE` line the server asks nothing, and the sign-up goes as before.
 
 **Transport.** The page opens a WebSocket to `/play/ws` and speaks PARLORNET/1 over it, one line per text message. The server side is the Play extension, which relays each line to the core on its extension channel; every rule, the sign-in included, stays in the core. docs/protocol.md (WebSocket) has the details. On a page loaded over HTTPS the client uses `wss://` instead of `ws://`.
 
@@ -61,3 +61,76 @@ The tiles are ParlorNet's own design, described with the palette and the reasons
 **What Play says it is.** On every new WebSocket, reconnections included, Play tells the core which browser and system it runs in, right after the greeting and before signing in: `IDENTIFY PROGRAM ParlorNet Play in Firefox 132` and `IDENTIFY MACHINE macOS`, for example (docs/protocol.md, Clients and machines). The browser is Firefox, Safari, Chrome, Edge, Opera, Samsung Internet, Vivaldi, Brave or Chromium with its major version, and the system is macOS, Windows, iPhone, iPad, Android, Linux or ChromeOS. The page works these out from `navigator.userAgentData` where the browser offers it and otherwise from the User-Agent string; an iPad that presents itself as a Mac is told apart by its touch screen. A browser it does not recognize is sent as plain `ParlorNet Play`, and an unknown system is not sent at all. Each text is at most 40 characters. The claim only labels the turns played on that connection, and Play does not wait for the answer, so a core without `IDENTIFY` changes nothing.
 
 **Polling.** At a table the client asks for new events (`EVENTS`) every second while the page is visible, and the reply carries the board when something happened; the lobby asks every four seconds. A move's reply carries its events at once.
+
+## What the client sends and reads
+
+This section lists what the client program (`core/pn_proto.c` and the page's script in eric-cgn/parlornet-opengl) must send and read over the WebSocket. [protocol.md](protocol.md) is the full description, and the section WebSocket there has the framing.
+
+**Lines.**
+
+- A line is its fields joined by TAB (0x09), sent as one text message of at most 78 printable ASCII characters. A TAB never appears inside a field. The client cuts every line it receives at TAB and takes a field as it is, so a name, a label or a chat text with spaces is one field.
+- A request line is at most 78 characters, TABs included. A longer one is `ERROR TOOLONG` and the core closes the connection, so a client checks the length before it sends. A long `kinds=` list of `EVENTS` is the line that goes over. A client asks for `kinds=*` or for fewer kinds, and `BoardReader` in adapters/common.py raises before sending a line that is too long.
+- A text that a person typed has each TAB turned into four spaces before it goes into a request, since a TAB inside a field would be another field. The input fields of the page do this.
+- A reply is any number of data lines and then one line whose first field is `OK`, `ERROR`, `ASK` or `MORE`. The sign-in labels, such as `Password from the email`, have real spaces and no underscores. The client does not turn an underscore into a space anywhere.
+- The greeting is `PARLORNET/1`, then the server's name and `AUTH=`, `SIGNUP=`, `LABEL=` and `CHAT=` fields. A client with older assumptions about spaces reads none of them.
+
+**Signing in.**
+
+| The client sends | The reply |
+|---|---|
+| `IDENTIFY PROGRAM text` and `IDENTIFY MACHINE text`, before signing in | `OK` |
+| `SIGNIN name [caps=letters] [password=text]` | `ASK field label [flags]` lines, or `OK -` after a `HANDLE` line, or `ERROR` with a code such as `NOPLAYER` or `WRONG` |
+| `REGISTER name [caps=letters]` | the same, with `NAMEINUSE`, `RESERVED` and `NAMERULE` |
+| `ANSWER field value` | the next `ASK`, or `OK -` after a `HANDLE` line, or an `ERROR` |
+| `SESSION` alone | `OK name` when the cookie's session or the key cookie signs in, else `ERROR NOSESSION` or `ERROR NOKEY` |
+| `SIGNOUT [all]` | `OK n` |
+
+- `caps=` is the step kinds the client can show, one letter each: `t` text, `s` secret, `y` yn, `i` info, `m` more. The page shows every kind.
+- The old names `HELO`, `USER`, `REG`, `AUT`, `SES`, `OUT` and `CLI` are gone. A password is 8 to 28 characters.
+- The line that carries the one-time handle is `HANDLE`, then the handle (the old name was `HND`). It comes before the `OK -` of a sign-in, of a sign-up and of `KEY NEW`. The client trades the handle for a cookie with `POST /play/session`, and the cookie never reaches the script.
+- The agreement question comes as `INFO` lines and `ASK agree label`. The client answers `ANSWER agree yes`.
+
+**Reading a table.** There is no `VUE`, `SIN`, `WAT` or `TRN`, and no `V` line. The client keeps its own number `n`, the number of the last event it has, and asks for the events after it.
+
+- `EVENTS table n [kinds=list] [flags=letters] [wait=secs]`. The reply is `EVENT table seq kind fields` lines, some followed by a body, and `OK seq`. The client asks again with `n = seq`.
+- The first read of a table uses `n = 0` and `kinds=RULES,BOARD,CHAT`, with `flags=M` for the legal moves and `C` for what each player plays with. `EVENT table seq RULES count` is followed by `count` lines of static data, and `EVENT table seq BOARD count` is followed by `count` lines of the board. Only the newest board of a reply has its lines. A `BOARD` with no count is a marker, and the client leaves its board as it is.
+- An event line of `-` as its kind is a placeholder: `EVENT table 4 -` or `EVENT table 4..9 -`. The numbers of a reply cover `n + 1` to `seq` without a gap, and a gap or a body with fewer lines than it names means a line was lost. The client then asks again with the same `n`.
+- To wait for the next change, the client sends `EVENTS table n kinds=BOARD,CHAT wait=20` and keeps no timer of its own. It may send `STOP` to end a wait, and `OK` answers it.
+- The board's lines are the game's own lines (each type/ver spec in docs/types has them), then `BOT`, `CLK seat secs_left turn_secs`, `S text`, `M token ...` (one line for each legal move, with the flag `M`), `CLIENT seat text` (with the flag `C`) and `INTEGRITY false text`. Each line is a list of fields.
+- A game's events (`PUT`, `SOW`, `FIRE` and the others) arrive as `EVENT table seq kind fields` lines. The event that says the turn passed is `NEXT seat`. `TURN seat name stamp count` is the record of a turn that was played, and its body has `MOVE`, `PROG` and `MACH` lines.
+- `CHAT seat text` is one event with the text as one field. The notes are gone, and so is `NOTE`.
+
+**Playing.**
+
+| The client sends | The reply |
+|---|---|
+| `NEW type rules [name=value ...]` | `OK table` |
+| `JOIN table [seat]`, `LEAVE table`, `WATCH table` | `OK` |
+| `INVITE table name`, `UNINVITE table name` | `OK` |
+| `MOVE table [@n/kinds/flags] token ...` | `OK [more or done] [seq]`, with the events after `n` before it when there is a read word |
+| `UNDO table [@read]`, `END table [@read]`, `RESIGN table [@read]` | as `MOVE` |
+| `CHECK table token ...` | `OK info`, or `ERROR ILLEGAL reason` |
+| `CHAT table text` | `OK` |
+| `COMMAND [table] [YES] /line` | `INFO` lines, then `OK`, or a `DIALOG kind [table]` first |
+| `REPORT table [name] [text]`, `REPORTTEXT text` | `OK` |
+| `IGNORE ADD name`, `IGNORE DELETE name`, `IGNORE LIST` | `OK name`, `OK`, or `IGNORE name` lines then `OK n` |
+
+- Each token of a move is its own field, so `MOVE 12 d3` and `MOVE 12 PLAY 8 8 H QUIZ` are lines of three and six fields. A read word such as `@21/BOARD,PUT,CHAT/M` is one field that starts with `@` and comes right after the table. With it the reply to a move carries the new board, so the client does not ask for it again.
+- An `ERROR ILLEGAL reason` has the reason as its third field.
+
+**Lists and the lobby.**
+
+| The client sends | The reply |
+|---|---|
+| `LIST [open or playing] [mine] [clients] [game=type] [table=id] [tag=n] [wait=secs] [rows=n] [fields=list]` | `TABLE id type/ver rules filled/seats status names [turn=secs] ...` lines, `TAG n`, then `OK` or `MORE n`. `OK =` means nothing changed since the client's tag. |
+| `INVITATIONS`, `WHO`, `GAMES`, `RULES type rules`, `TOP [n] [game=]`, `FEED [n [name]]`, `TIME` | `INVITATION`, `PLAYER`, `GAME`, `RULE`, `RANK`, `EVENT ... TURN` and `TIME` lines, each then `OK` |
+| `GET motd`, `GET terms` | `TEXT text` lines, then `OK` |
+| `SERVICES` | `SERVICE key port name [description]` lines. The keys `DOCS`, `TERMS` and `AGREE` have the port 0 and carry the docs address, the terms page address and the agreement question. |
+| `PROFILE [name]`, `PROFILE SET key value` | `PROFILE field value` lines, then `OK` |
+| `PREFS GET key`, `PREFS LIST`, `PREFS SET key value`, `PREFS DELETE key` | `PREF key value` lines, then `OK` |
+| `KEY NEW [label]`, `KEY LIST`, `KEY DELETE [n or all]` | `OK key`, `KEY` lines then `OK count`, or `OK count` |
+| `ACTIVITY`, `CHATMODE` | `OK`, and `CHATMODE MODE mode` with `CHATMODE n text` lines then `OK n` |
+
+- `FEED` turns name a table and no game.
+- `ERROR code text` has the code as its second field and the text as its third.
+- The requests `SOURCE`, `SERVICE`, `TABLEDATA`, `NOTICES`, `INTEGRITY`, `ANALYTICS` and `SESSION` with a session id are `ERROR NOTFRONTEND` over the WebSocket.

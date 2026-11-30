@@ -13,16 +13,16 @@ It answers under /play/ only:
 - /play/ws, PARLORNET/1 over a WebSocket (adapters/wsbridge.py; docs/protocol.md, WebSocket);
 - index.html names the classic pages (the web extension's) by their full address, since they are another site
   now. That is the web site's own address when --web-url gives one, and otherwise http://<this host>:<the
-  port the web extension declared>/. While the web extension does not run (it is not in the core's PRL), the
-  page has none and hides its links to them;
+  port the web extension declared>/. While the web extension does not run (it is not in the core's SERVICES),
+  the page has none and hides its links to them;
 - while the site has a terms and privacy page, index.html also has the meta tag pn-terms, with that page's
-  address (the core's PRL names it in a TRM line), for the sign-in and Settings screens to link to;
+  address (the core's SERVICES names it in a TERMS line), for the sign-in and Settings screens to link to;
 - POST /play/push, the page's requests about push notifications (adapters/playpush.py,
   docs/play-notifications.md): this browser's subscription on or off, and which notices the player wants;
   index.html carries the extension's VAPID public key in its meta tag pn-push while push is on;
-- POST /play/session, which trades the one-time handle a sign-in over the WebSocket gave (HND) for this
+- POST /play/session, which trades the one-time handle a sign-in over the WebSocket gave (HANDLE) for this
   extension's own session cookie, pnplay (Path=/play/, HttpOnly, SameSite=Strict), so a reload resumes with
-  SES alone. The handle KEY NEW gave (Stay signed in) sets the key cookie, pnplaykey, the same way but kept
+  SESSION alone. The handle KEY NEW gave (Stay signed in) sets the key cookie, pnplaykey, the same way but kept
   long. out=1 clears both. The web extension's cookies (pn, pnkey) are never read or set here.
 
 It speaks plain HTTP and is meant to sit behind a reverse proxy that terminates TLS (deploy/README.md):
@@ -36,7 +36,7 @@ It speaks plain HTTP and is meant to sit behind a reverse proxy that terminates 
   a player for the plain web pages, the terms page included, is that address plus the page, with no port.
   Without it, they are the host name and the port that the web extension declared to the core.
 - --proxies (play.proxies, PARLOR_PLAY_PROXIES) lists the proxies' addresses or networks. For a request from
-  one of them, the client is the last address in X-Forwarded-For that is not a proxy (SRC to the core, and
+  one of them, the client is the last address in X-Forwarded-For that is not a proxy (SOURCE to the core, and
   the per-address limits), and X-Forwarded-Proto says whether the browser came over https. From any other
   address those headers are ignored and the peer is the client.
 
@@ -65,7 +65,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from parlord.accounts import proxy_list, trusted_proxy
 
-from .common import CoreClient, CoreError, addr_key, forwarded_client, keepalive, peer_addr, terms_of
+from .common import CoreClient, CoreError, addr_key, forwarded_client, keepalive, parse_services, peer_addr, terms_of
 from . import declare
 from . import palette as PAL
 from . import playpush
@@ -102,7 +102,7 @@ MAX_BODY = 512
 MAX_PUSH_BODY = 2048        # POST /play/push: a push service's address and the browser's keys
 GOOD_SECS = 86400           # how long a session id that resumed is remembered (session.max_secs)
 SES_FAIL_LIMIT = (10, 600)  # failed resumes per client address in that many seconds, then no more tries
-PRL_SECS = 30               # the core's list of protocols (PRL), for the web extension's port, is asked again
+PRL_SECS = 30               # the core's list of services (SERVICES), for the web extension's port, is asked again
 WEB_KEY = "HTTP"            # the web extension's protocol key (web.PROTOCOL)
 CLASSIC_META = '<meta name="pn-classic" content="">'      # in index.html: the classic pages' address goes here
 PUSH_META = '<meta name="pn-push" content="">'            # ... and the VAPID public key, while push is on
@@ -210,8 +210,8 @@ class Play:
         self.ses_fails = {}         # client address -> [times of failed resumes]
         self.good = {}              # SHA-256 of a session id that resumed here -> when it last did
         self.bridge = wsbridge.Bridge(self)
-        self.web_port, self.prl_when = None, 0.0     # the web extension's port, from PRL; when it was asked
-        self.terms_url = ""         # the terms and privacy page's address, from PRL ("" without one)
+        self.web_port, self.prl_when = None, 0.0     # the web extension's port, from SERVICES; when it was asked
+        self.terms_url = ""         # the terms and privacy page's address, from SERVICES ("" without one)
         self.push = playpush.Push(self, data_dir, push_contact, push_hosts)
 
     # ---- what the bridge asks of its server -------------------------------------------------------
@@ -315,13 +315,12 @@ class Play:
             try:
                 core = await self.connect()
                 try:
-                    data, final = await core.req("PRL")
+                    data, final = await core.req("SERVICES")
                 finally:
                     core.close()
                 if final.startswith("OK"):
-                    rows = [l.split(" ", 3) for l in data]
-                    self.web_port = next((int(f[2]) for f in rows if len(f) > 2 and f[0] == "PRO" and f[1] == WEB_KEY
-                                          and f[2].isdigit()), None)
+                    self.web_port = next((port for key, port, _, _ in parse_services(data)["list"] if key == WEB_KEY),
+                                         None)
                     self.terms_url = terms_of(data)
             except (OSError, asyncio.TimeoutError, CoreError):
                 pass
@@ -370,7 +369,7 @@ class Play:
 
     def session(self, req):
         """POST /play/session: h= (the one-time handle the WebSocket gave after a sign-in) sets this
-        extension's session cookie, so the client resumes after a reload (SES alone, wsbridge.py). The handle
+        extension's session cookie, so the client resumes after a reload (SESSION alone, wsbridge.py). The handle
         KEY NEW gave sets the Stay signed in cookie instead. out=1 clears both: signing out forgets the key.
         A request whose Origin is not this site's is refused. Text answers: ok, or no."""
         if req["method"] != "POST":

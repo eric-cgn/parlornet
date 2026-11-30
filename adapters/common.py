@@ -970,6 +970,17 @@ def check_covers(events, n, seq):
         raise LostLine("the reply ends at %d and not at %d" % (at - 1, seq))
 
 
+LINE_MAX = 78       # the longest request line; the core answers a longer one with ERROR TOOLONG and closes the connection
+
+
+def short_enough(fields):
+    """The fields of a request, if they make a line of at most 78 characters; else a CoreError with the code
+    TOOLONG, before anything is sent (the core would close the connection)."""
+    if len("\t".join(str(f) for f in fields)) > LINE_MAX:
+        raise CoreError("the request is longer than %d characters" % LINE_MAX, "TOOLONG")
+    return fields
+
+
 class BoardReader:
     """Reads one table for one player over one connection, and keeps what the player has read: its own
     number n, the table's static data (the body of the RULES event) and the newest board (the body of the
@@ -1047,7 +1058,7 @@ class BoardReader:
                 fields.append("flags=" + flags)
             if wait:
                 fields.append("wait=%d" % wait)
-            data, final = await req(*fields)
+            data, final = await req(*short_enough(fields))
             try:
                 _, seq = events_final(final)
             except CoreError as e:
@@ -1085,7 +1096,7 @@ class BoardReader:
         and the move is not sent again: call read() to see what happened."""
         kinds, flags = self._ask(kinds, flags)
         fields = [verb, self.tid, "@%d/%s/%s" % (self.n, kinds, flags)] + [str(t) for t in tokens]
-        data, final = await req(*fields)
+        data, final = await req(*short_enough(fields))
         word, seq = events_final(final)
         if seq is None:
             raise LostLine("the reply has no number to ask from next")
