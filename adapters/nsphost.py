@@ -10,10 +10,10 @@ telnet, where the player chooses their own (the denial's reason says so).
 
 After the approval, Join waits for the program's first message. NetSprocket's join request carries no game ID
 on TCP, so the program is known by that message (each game's recognises(frame)), and the core is told which
-program it is (CLI PROG: the program's own claim). The game's Session then takes the connection over.
+program it is (IDENTIFY PROGRAM: the program's own claim). The game's Session then takes the connection over.
 
 GameSession holds what the games share once the program is known: sending NetSprocket messages, the core
-session, the poll of the table's events, the lobby's timeout, the idle note, and going away. Silence: neither
+session, the reader of the table's events (BoardReader), the lobby's timeout, the idle note, and going away. Silence: neither
 NetSprocket nor these programs send anything while a player thinks or sits in a lobby, and a proxy on the way
 may reset a connection that has carried nothing for about 150 seconds (Docker's userland proxy probes it with
 TCP keepalive, which a Mac does not answer). So when no message has gone either way for idle_note seconds (45;
@@ -29,8 +29,10 @@ import time
 from collections import deque
 
 from . import nspwire as N
-from .common import AGREE_TEXT, NEWPASS_TEXT, CoreClient, CoreError, peer_addr, sign_in_lines
-from .common import chat_reason
+from parlord.wire import text_in
+
+from .common import AGREE_TEXT, NEWPASS_TEXT, BoardReader, CoreClient, CoreError, peer_addr, sign_in_lines
+from .common import chat_reason, parse_tables
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 JOIN_SECS = 30.0            # the join request after connecting
@@ -199,7 +201,7 @@ class GameSession(Wire):
         self.ready = False          # the program has had its lobby (the idle note waits for it)
         self.tid = None             # my table
         self.seat = None
-        self.cursor = 0             # the last event of my table handled
+        self.reader = None          # the BoardReader of my table: it keeps the number of the last event handled
         self.started = False        # the game is under way on the Mac
         self.over = False
         self.over_at = 0.0
@@ -213,9 +215,9 @@ class GameSession(Wire):
         """Build self.console and anything else the session needs before the first message."""
 
     # ---- the core ---------------------------------------------------------------------------------------
-    async def req(self, text):
+    async def req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     # ---- the session ------------------------------------------------------------------------------------
     async def run(self, first):
@@ -242,10 +244,10 @@ class GameSession(Wire):
             return
         try:
             if self.started and not self.over and self.tid:
-                await self.req("RES %s" % self.tid)
+                await self.req("RESIGN", self.tid)
                 log(self.sid, "resigned table %s: the Mac went away" % self.tid)
             elif self.tid and not self.started:
-                await self.req("LVE %s" % self.tid)
+                await self.req("LEAVE", self.tid)
             await self.core.out()
         except (CoreError, OSError, asyncio.TimeoutError):
             pass
@@ -267,8 +269,8 @@ class GameSession(Wire):
             if await self.console.handle(text):
                 return
             if self.tid:
-                _, final = await self.req("CHT %s %s" % (self.tid, re.sub(r"[^ -~]", "?", text)[:56]))
-                if not final.startswith("OK"):
+                _, final = await self.req("CHAT", self.tid, re.sub(r"[^ -~]", "?", text_in(text))[:56])
+                if final.split("\t")[0] != "OK":
                     await self.say(chat_reason(final))
             else:
                 await self.say("Chat goes to your opponent once you have a table. /help for the commands.")
@@ -299,27 +301,28 @@ class GameSession(Wire):
                 traceback.print_exc()
                 self.close()
 
+    def watch(self, tid, kinds):
+        """Start reading table tid from its first event, asking for the event kinds in kinds (a string as the
+        core takes it, such as "JOIN,START,CHAT"). A game lists only the kinds it acts on, so a board it does not
+        draw is never sent."""
+        self.reader = BoardReader(tid, kinds=kinds, flags="")
+
     async def events(self):
-        """The table's new events since the cursor -> [(seq, kind, rest)], or None when the table is gone."""
-        data, final = await self.req("SIN %s %d" % (self.tid, self.cursor))
-        if final.startswith("ERR"):
+        """The table's new events since the last read -> [Event], or None when the table is gone. Placeholders
+        stand for events of kinds the game did not ask for, and are left out."""
+        try:
+            got = await self.reader.read(self.req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
             return None
-        evs = []
-        for l in data:
-            p = l.split(" ", 4)
-            if len(p) < 4 or p[0] != "EVT" or not p[2].isdigit() or int(p[2]) <= self.cursor:
-                continue
-            evs.append((int(p[2]), p[3], p[4] if len(p) > 4 else ""))
-        return evs
+        return [e for e in got if not e.placeholder]
 
     async def names(self):
         """The names at my table, seat by seat ('-' for an empty seat)."""
-        data, final = await self.req("LST table=%s" % self.tid)
-        for l in data:
-            p = l.split()
-            if len(p) >= 7 and p[0] == "TAB" and p[1] == self.tid:
-                return p[6].split(",")
-        return []
+        data, final = await self.req("LIST", "table=%s" % self.tid)
+        t = next((t for t in parse_tables(data) if t["id"] == self.tid), None) if final.split("\t")[0] == "OK" else None
+        return t["seated"] if t else []
 
     # ---- the idle note -------------------------------------------------------------------------------------
     def idle_due(self):
