@@ -570,7 +570,6 @@ class Channels(Base):
         await s.chat("ann nods")                                 # /me: "* nods" is no phrase
         self.assertEqual([PRESET_ANSWER in r for r in self.refusals(mine[mark:])], [True])
 
-    @pending("4")
     async def test_worthy_talk_window(self):
         from adapters import worthy
         ann, bob, tid = await self.pair()
@@ -651,7 +650,6 @@ class Channels(Base):
             told.extend([err] if err else [])
         await self.check("telnet chat", speak, lambda: self.table_said(bob, tid, 0), lambda: told)
 
-    @pending("4")
     async def test_rscards_bottom_line(self):
         from adapters import rscgames
         ann, bob, tid = await self.pair()
@@ -663,7 +661,6 @@ class Channels(Base):
         g.playing, g.poll = lambda: False, lambda: asyncio.sleep(0)
         await self.check("rscards", lambda t: g.typed(t), lambda: self.table_said(bob, tid, 0), lambda: told)
 
-    @pending("4")
     async def test_the_netboxes_chat_box(self):
         from adapters import nsp_netboxes
         ann, bob, tid = await self.pair()
