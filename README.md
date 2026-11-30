@@ -175,7 +175,7 @@ The version number is in `VERSION`. Changes go into the `dev` branch by pull req
 
 Every pull request and every push to `main` runs the fast tests on Python 3.13 and builds the Docker image (`.github/workflows/ci.yml`). A pull request into `main` fails unless it comes from `dev`. Every push to `dev` runs the same tests and build on the new commit (`.github/workflows/dev.yml`).
 
-`PARLOR_TESTS=fast python3 -m unittest discover -s tests` runs the fast tests, and `python3 -m unittest discover -s tests` runs them all. The slow tests play whole games through the server extensions and the bot, use real timers and run the long matrices. They run together with the fast tests every night and by hand on `dev` (`.github/workflows/slow.yml`), and before a release is tagged (`.github/workflows/release.yml`). `tests/speed.py` says which tests are slow and how they are marked.
+`PARLOR_TESTS=fast python3 -m unittest discover -s tests` runs the fast tests, and `python3 -m unittest discover -s tests` runs them all. `python3 tests/run_tests.py` runs the same tests on several cores, one worker per CPU (`-j N` or `PARLOR_TEST_JOBS=N` sets the number), and the release and slow workflows use it. The slow tests play whole games through the server extensions and the bot, use real timers and run the long matrices. They run together with the fast tests every night and by hand on `dev` (`.github/workflows/slow.yml`), and before a release is tagged (`.github/workflows/release.yml`). `tests/speed.py` says which tests are slow and how they are marked.
 
 There is no separate dev pre-release, so the `dev` branch is the dev build.
 

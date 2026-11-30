@@ -13,6 +13,8 @@ by hand on dev (.github/workflows/slow.yml), and in release.yml before a release
     python3 -m unittest discover -s tests                     # everything, fast and slow
     PARLOR_TESTS=fast python3 -m unittest discover -s tests   # the fast tests only, as CI runs them
 
+    python3 tests/run_tests.py                                # the same tests on several cores (-j N)
+
 A slow test is skipped when PARLOR_TESTS is fast, so the plain command still runs everything. Mark a test
 class, or a single test, with @slow from this module:
 

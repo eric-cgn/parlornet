@@ -2,9 +2,11 @@
 in which the first CR or LF decides, a call that goes to the native protocol and one that goes to telnet, a
 PROXY header from an address that is not a gateway, and the time allowance of a call either way.
 
-The core, its extension channel and the extension run in the test's own event loop. Dialin runs the window as
-built, 15 seconds, and is a slow test. Quick runs the same tests with a window of 1 second, and runs in the
-fast suite.
+The core, its extension channel and the extension run in the test's own event loop. Dialin runs the same tests
+with a window of 3 seconds and is a slow test. Quick runs them with a window of 1 second, and runs in the fast
+suite. No test waits out the 15 seconds the extension has as built, since five of them would wait that long
+each. The window reaches the extension through its --window setting (the Namespace in asyncSetUp), and
+Built checks that the default is still 15 seconds.
 
     python3 -m unittest discover -s tests -p "test_dialin.py"
 """
@@ -302,6 +304,9 @@ class Calls:
 
     async def test_native_time_allowance(self):
         self.srv.settings["dialin.call_mins"] = "10"
+        patch = mock.patch.object(A, "CHECK_SECS", 0.2)         # the core looks at a call's time this often
+        patch.start()
+        self.addCleanup(patch.stop)
         c = await self.call(header() + b"PARLORNET/1\r\n")
         await c.until(b"\r\n", secs=1.0)
         c.send(b"HELO ann\r\n")
@@ -345,10 +350,10 @@ class Calls:
 
 @slow
 class Dialin(Calls, unittest.IsolatedAsyncioTestCase):
-    """The window as built: 15 seconds."""
+    """The same with a window of 3 seconds."""
 
-    WINDOW = dialin.WINDOW_SECS
-    EARLY, LATE, TYPING = 0.2, 14.9, 1.0
+    WINDOW = 3.0
+    EARLY, LATE, TYPING = 0.1, 2.8, 0.5
 
 
 class Quick(Calls, unittest.IsolatedAsyncioTestCase):
@@ -360,3 +365,12 @@ class Quick(Calls, unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Built(unittest.TestCase):
+    """The window the extension has as built, which no test waits out."""
+
+    def test_the_window_is_15_seconds_by_default(self):
+        import inspect
+        self.assertEqual(dialin.WINDOW_SECS, 15.0)
+        self.assertEqual(inspect.signature(dialin.Call.__init__).parameters["window"].default, 15.0)
