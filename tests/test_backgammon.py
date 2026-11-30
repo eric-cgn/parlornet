@@ -7,7 +7,6 @@ import unittest
 from rig import ROOT, Rig, last, tabs, texts
 
 import importlib.util  # noqa: E402
-from speed import pending  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("bg_plugin", os.path.join(ROOT, "plugins", "backgammon", "plugin.py"))
 bg = importlib.util.module_from_spec(_spec)
@@ -430,14 +429,14 @@ class TelnetCountdowns(unittest.TestCase):
             asyncio.run(g.tick())
             self.assertEqual(self.line(g).strip(), "Rolling in 3 seconds. Press Esc to double or wait.")
             self.assertLessEqual(g.tick_in(), 0.5)          # the loop wakes when the number changes
-            self.assertNotIn("MOV 3 roll", core.reqs)
+            self.assertNotIn("MOVE 3 roll", core.reqs)
             self.t[0] += 2.5
             asyncio.run(g.tick())
-            self.assertIn("MOV 3 roll", core.reqs, mode)
+            self.assertIn("MOVE 3 roll", core.reqs, mode)
             self.t[0] += 10                                 # the same view comes back: no second roll
             asyncio.run(g.tick())
             asyncio.run(g.tick())
-            self.assertEqual(core.reqs.count("MOV 3 roll"), 1)
+            self.assertEqual(core.reqs.count("MOVE 3 roll"), 1)
 
     def test_esc_stops_it_and_the_turn_waits(self):
         g, core = self.screen("pc", "roll")
@@ -445,10 +444,10 @@ class TelnetCountdowns(unittest.TestCase):
         self.assertTrue(asyncio.run(g.key_seen("ESC")), "Esc only stops the countdown: no menu")
         self.t[0] += 60
         asyncio.run(g.tick())
-        self.assertNotIn("MOV 3 roll", core.reqs)
+        self.assertNotIn("MOVE 3 roll", core.reqs)
         self.assertIn("The dice wait for you. Press Enter when you want to roll.", self.line(g))
         asyncio.run(g.on_key("d"))                          # then the player can double
-        self.assertIn("MOV 3 double", core.reqs)
+        self.assertIn("MOVE 3 double", core.reqs)
 
     def test_any_other_key_stops_it_too(self):
         g, core = self.screen("pc", "roll")
@@ -457,7 +456,7 @@ class TelnetCountdowns(unittest.TestCase):
         self.assertIsNone(g.auto)
         self.t[0] += 60
         asyncio.run(g.tick())
-        self.assertNotIn("MOV 3 roll", core.reqs)
+        self.assertNotIn("MOVE 3 roll", core.reqs)
 
     def test_not_on_the_opponents_turn_nor_while_typing(self):
         g, core = self.screen("pc", "roll", me=1)
@@ -505,7 +504,7 @@ class TelnetCountdowns(unittest.TestCase):
         self.assertIn(" Rolling in 5 seconds. Type /double, or press Enter to wait.\n", said)
         self.t[0] += 4
         asyncio.run(g.tick())
-        self.assertIn("MOV 3 roll", core.reqs)
+        self.assertIn("MOVE 3 roll", core.reqs)
         g, core = self.screen("plain", "done")
         asyncio.run(g.tick())
         self.assertIn(" Sending your move in 5 seconds. Press Enter to change it.\n", "".join(g.io.out))
@@ -557,33 +556,32 @@ class TelnetOffers(unittest.TestCase):
     def test_the_double_is_a_dialog(self):
         g, core = self.screen("pc")
         self.press(g, "ENTER")                      # the dialog starts on Accept
-        self.assertIn("MOV 3 take", core.reqs)
+        self.assertIn("MOVE 3 take", core.reqs)
         g, core = self.screen("pc")
         self.press(g, "y")
-        self.assertIn("MOV 3 take", core.reqs)
+        self.assertIn("MOVE 3 take", core.reqs)
 
     def test_declining_asks_first(self):
         g, core = self.screen("pc")
         self.press(g, "n", "ESC")                   # Decline, then Esc: No, so nothing is sent
-        self.assertNotIn("MOV 3 drop", core.reqs)
+        self.assertNotIn("MOVE 3 drop", core.reqs)
         g, core = self.screen("pc")
         self.press(g, "RIGHT", "ENTER", "ENTER")    # Decline, then Enter on No: the safe answer
-        self.assertNotIn("MOV 3 drop", core.reqs)
+        self.assertNotIn("MOVE 3 drop", core.reqs)
         g, core = self.screen("pc")
         self.press(g, "n", "y")
-        self.assertIn("MOV 3 drop", core.reqs)
+        self.assertIn("MOVE 3 drop", core.reqs)
         shown = "\n".join("\n".join(s) for s in g.io.screens)
         self.assertIn("Drop the double? You lose 1 point and the game.", shown)
 
     def test_esc_puts_it_away(self):
         g, core = self.screen("pc")
         self.press(g, "ESC")
-        self.assertFalse([r for r in core.reqs if r.startswith("MOV")])
+        self.assertFalse([r for r in core.reqs if r.startswith("MOVE")])
         self.assertIn("doubles to 2. Press Enter to answer.", g.screen()[0].lines()[ROWS_HINT])
         self.press(g, "ENTER", "y")                 # Enter brings the dialog back
-        self.assertIn("MOV 3 take", core.reqs)
+        self.assertIn("MOVE 3 take", core.reqs)
 
-    @pending("3")
     def test_no_command_answers_it(self):
         for word in ("take", "drop", "accept", "decline", "pass"):
             g, core = self.screen("pc", ["ESC"] * 3)          # an answer that needs a box is closed again
@@ -591,19 +589,18 @@ class TelnetOffers(unittest.TestCase):
                 asyncio.run(g.command(word))
             except EOFError:
                 pass
-            self.assertFalse([r for r in core.reqs if r.startswith("MOV")], word)
+            self.assertFalse([r for r in core.reqs if r.startswith("MOVE")], word)
 
-    @pending("3")
     def test_plain_asks_at_the_prompt(self):
         g, core = self.screen("plain", ["n", "n"])
         asyncio.run(g.line_in("n"))                 # decline, then no to dropping
-        self.assertNotIn("MOV 3 drop", core.reqs)
+        self.assertNotIn("MOVE 3 drop", core.reqs)
         g, core = self.screen("plain", ["y"])
         asyncio.run(g.line_in("n"))
-        self.assertIn("MOV 3 drop", core.reqs)
+        self.assertIn("MOVE 3 drop", core.reqs)
         g, core = self.screen("plain")
         asyncio.run(g.line_in("y"))
-        self.assertIn("MOV 3 take", core.reqs)
+        self.assertIn("MOVE 3 take", core.reqs)
         self.assertIn("Type Y to accept, or N to decline.", g.full_prompt())
 
 

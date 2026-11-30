@@ -118,6 +118,13 @@ class Parse(unittest.TestCase):
              "prog": "ParlorNet 2.0 C64", "mach": "Commodore 64"}])
 
 
+class Typed(unittest.TestCase):
+    def test_a_tab_a_person_typed_is_four_spaces(self):
+        from adapters.common import typed_text
+        self.assertEqual(typed_text("a\tb"), "a    b")
+        self.assertEqual(typed_text("no tab"), "no tab")
+
+
 class FakeReq:
     """A req() that answers from a script: each reply is (lines, final). It records the requests as field lists."""
 

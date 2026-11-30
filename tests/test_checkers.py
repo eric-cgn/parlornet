@@ -10,7 +10,6 @@ from game_checks import LONG, ansi_screens, board_image, module_problems, plain_
 from rig import ROOT, Rig, last, tabs, texts
 
 from adapters.games import checkers as C  # noqa: E402
-from speed import pending  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("ck_plugin", os.path.join(ROOT, "plugins", "checkers", "plugin.py"))
 ck = importlib.util.module_from_spec(_spec)
@@ -394,19 +393,19 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
 
 # ---- the frontends ----------------------------------------------------------------------------------
 
-def view_lines(st, seat, seq=9, clock=True):
-    """What VUE 3 GMT would answer for seat."""
+def view_lines(st, seat, clock=True):
+    """The lines of the table for seat, as the core builds them from the plugin (each a list of fields)."""
     r = ck.op_view({"state": st, "seat": seat})
-    out = ["V checkers/1 %d" % seq] + [" ".join(l) for l in r["geometry"] + r["wire"]]
+    out = r["geometry"] + r["wire"]
     if clock and not st["over"]:
-        out.append("CLK %d 250 300" % st["turn"])
-    out.append("S " + r["status"])
+        out.append(["CLK", str(st["turn"]), "250", "300"])
+    out.append(["S", r["status"]])
     if seat >= 0:
-        out += ["M " + " ".join(m) for m in moves(st, seat)]
+        out += [["M"] + m for m in moves(st, seat)]
     return out
 
 
-WAITING = ["V checkers/1 1", "S Waiting for players"]
+WAITING = [["S", "Waiting for players"]]
 OPENING = ck.op_new({"players": 2, "options": {}})["state"]
 JUMPING = play(position({9: "x", 14: "o", 23: "o", 32: "o", 1: "x"}), 0, "9x18")["state"]
 DONE = play(OPENING, 0, "11-15")["state"]
@@ -462,11 +461,11 @@ class Module(unittest.TestCase):
                            ("END win 1 captured", "Game over: bob wins (ann has no pieces left)"),
                            ("END win 0 blocked", "Game over: ann wins (bob cannot move)"),
                            ("END draw agreed", "Game over: a draw by agreement")):
-            self.assertEqual(C.describe_event(text, names), want)
-        self.assertIn("move limit", C.describe_event("END draw limit", names))
-        for text in ("TURN 1", "END resign 0", "PUT 0 d3 FLP d4", "CHT 0 hi"):
-            self.assertIsNone(C.describe_event(text, names))
-        self.assertEqual(C.describe_event("STEP 1 22 18", ["ann", "-"]), "White moves 22-18")
+            self.assertEqual(C.describe_event(text.split(), names), want)
+        self.assertIn("move limit", C.describe_event("END draw limit".split(), names))
+        for text in ("NEXT 1", "END resign 0", "PUT 0 d3 FLP d4", "CHAT 0 hi"):
+            self.assertIsNone(C.describe_event(text.split(), names))
+        self.assertEqual(C.describe_event("STEP 1 22 18".split(), ["ann", "-"]), "White moves 22-18")
 
 
 class Web(unittest.TestCase):
@@ -542,7 +541,7 @@ class Telnet(unittest.TestCase):
                     self.assertIn("Checkers", shown)
                     self.assertNotIn("Waiting for a second player", shown)
                     self.assertIn(("(█)" if mode != "ansi" else "(x)"), shown, (mode, me))
-                    self.assertFalse([r for r in reqs if r.split()[0] in ("MOV", "UND", "END")], reqs)
+                    self.assertFalse([r for r in reqs if r.split()[0] in ("MOVE", "UNDO", "END")], reqs)
                 text = plain_screen(self, C, view_lines(st, me), me)
                 self.assertIn("(x)", text)
         shown = ansi_screens(self, C, view_lines(CROWDED, 0), 0)["pc"][0]
@@ -552,50 +551,48 @@ class Telnet(unittest.TestCase):
 
     def test_keys_pick_and_put_down(self):
         _, reqs = ansi_screens(self, C, view_lines(OPENING, 0), 0, keys=["ENTER", "ENTER"])["pc"]
-        self.assertIn("MOV 3 11-15", reqs)                       # the piece under the cursor, its first target
+        self.assertIn("MOVE 3 11-15", reqs)                       # the piece under the cursor, its first target
         _, reqs = ansi_screens(self, C, view_lines(OPENING, 0), 0, keys=["RIGHT", "ENTER", "ENTER"])["ansi"]
-        self.assertIn("MOV 3 10-14", reqs)                       # Black's board is turned round: right is 10
+        self.assertIn("MOVE 3 10-14", reqs)                       # Black's board is turned round: right is 10
         shown, _ = ansi_screens(self, C, view_lines(OPENING, 0), 0, keys=["ENTER", "ESC"])["utf8"]
         self.assertIn("Press Enter on a marked square to move there", shown)
         self.assertIn("»11«", shown)                   # the picked piece's number
         # a cursor off the movable pieces goes to the first of them when the turn starts
         _, reqs = ansi_screens(self, C, view_lines(OPENING, 0), 0, keys=["ENTER", "ENTER"],
                                prepare=lambda g: setattr(g, "cur", 30))["pc"]
-        self.assertIn("MOV 3 9-13", reqs)
+        self.assertIn("MOVE 3 9-13", reqs)
 
-    @pending("3")
     def test_click_and_typed_moves(self):
         x0, y0 = disp_xy(11, 0)
         x1, y1 = disp_xy(15, 0)
         _, reqs = ansi_screens(self, C, view_lines(OPENING, 0), 0,
                                keys=[("CLICK", x0, y0), ("CLICK", x1, y1)])["pc"]
-        self.assertIn("MOV 3 11-15", reqs)
+        self.assertIn("MOVE 3 11-15", reqs)
         x, y = disp_xy(27, 0)
         _, reqs = ansi_screens(self, C, view_lines(JUMPING, 0), 0, keys=[("CLICK", x, y)])["ansi"]
-        self.assertIn("MOV 3 18x27", reqs)
+        self.assertIn("MOVE 3 18x27", reqs)
         for typed in ("11-15", "18x27"):                    # typed, a move runs on the server (CMD)
             _, reqs = ansi_screens(self, C, view_lines(OPENING, 0), 0, keys=["/"] + list(typed) + ["ENTER"])["pc"]
-            self.assertIn("CMD 3 /" + typed, reqs)
+            self.assertIn("COMMAND 3 /" + typed, reqs)
 
-    @pending("3")
     def test_hotkeys(self):
-        cases = [(DONE, 0, ["e"], "END 3"), (DONE, 0, ["ENTER"], "END 3"), (DONE, 0, ["u"], "UND 3"),
-                 (JUMPING, 0, ["u"], "UND 3"), (OFFER, 1, ["y"], "MOV 3 accept"),
-                 (OFFER, 1, ["n"], "MOV 3 reject"), (OFFER, 1, ["ENTER"], "MOV 3 reject"),     # it starts on Decline
-                 (OPENING, 0, ["d"], "MOV 3 draw"), (OPENING, 1, ["d"], "MOV 3 draw"),
-                 (DONE, 0, ["/"] + list("end") + ["ENTER"], "CMD 3 /end")]
+        cases = [(DONE, 0, ["e"], "END 3"), (DONE, 0, ["ENTER"], "END 3"), (DONE, 0, ["u"], "UNDO 3"),
+                 (JUMPING, 0, ["u"], "UNDO 3"), (OFFER, 1, ["y"], "MOVE 3 accept"),
+                 (OFFER, 1, ["n"], "MOVE 3 reject"), (OFFER, 1, ["ENTER"], "MOVE 3 reject"),     # it starts on Decline
+                 (OPENING, 0, ["d"], "MOVE 3 draw"), (OPENING, 1, ["d"], "MOVE 3 draw"),
+                 (DONE, 0, ["/"] + list("end") + ["ENTER"], "COMMAND 3 /end")]
         for st, me, keys, want in cases:
             _, reqs = ansi_screens(self, C, view_lines(st, me), me, keys=keys)["pc"]
             self.assertIn(want, reqs, (keys, want))
         _, reqs = ansi_screens(self, C, view_lines(OPENING, 0), 0, keys=["e"])["pc"]
-        self.assertFalse([r for r in reqs if r.startswith(("MOV", "END"))], reqs)
+        self.assertFalse([r for r in reqs if r.startswith(("MOVE", "END"))], reqs)
         _, reqs = ansi_screens(self, C, view_lines(OFFER, 1), 1, keys=["ESC", "x"])["pc"]       # put away
-        self.assertFalse([r for r in reqs if r.startswith("MOV")], reqs)
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")], reqs)
         for word in ("accept", "reject", "decline"):
             _, reqs = ansi_screens(self, C, view_lines(OFFER, 1), 1, keys=["ESC", "/"] + list(word) + ["ENTER"])["pc"]
-            self.assertFalse([r for r in reqs if r.startswith("MOV")], word)
+            self.assertFalse([r for r in reqs if r.startswith("MOVE")], word)
         _, reqs = ansi_screens(self, C, view_lines(OPENING, -1), -1, keys=["ENTER", "d"])["pc"]
-        self.assertFalse([r for r in reqs if r.startswith("MOV")], reqs)
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")], reqs)
 
     def test_hints_and_status_bar(self):
         shown = ansi_screens(self, C, view_lines(JUMPING, 0), 0)["pc"][0]

@@ -328,7 +328,6 @@ TELNET_LOGIN = ((b"new", "Name you want"), (b"tess", "Choose a password"), (b"te
                 (b"tess-Pass-word", "Press Enter"), (b"", "or /help for the commands."))
 
 
-@pending("3")
 class WebAndTelnet(Stack):
     """The leaderboard page, the score on a profile, the links to it, and telnet's scores command."""
 
@@ -435,7 +434,6 @@ def telnet_session(test):
     return s
 
 
-@pending("3")
 class ScoresOff(Stack):
     """scores.show off (here from the settings file): no leaderboard page, link, command or score."""
 

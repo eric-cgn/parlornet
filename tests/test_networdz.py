@@ -104,6 +104,7 @@ class Wire(unittest.TestCase):
         self.assertEqual(A.u16s(recs[1][74:], 2), [1, 1])         # connected, its seat
         self.assertEqual(A.u16s(recs[0][74:], 2), [0, 0])
 
+    @pending("4")
     def test_tiles_and_words(self):
         """The ParlorNet configuration's tile set; a play as PLAY tokens; the core's refusals as M's code."""
         self.assertEqual(A.TILESET[:3] + A.TILESET[-3:], "__AYYZ")

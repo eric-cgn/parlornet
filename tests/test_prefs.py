@@ -189,17 +189,18 @@ class Persistence(Prefs):
 
 
 @unittest.skipUnless(frontends.supported(), "the extension channel needs Python 3.13")
-@pending("3")
 class AdapterHelpers(Base):
-    """The extension library's side of PREFS (adapters/common.py, CoreClient.load_pref and save_pref). It
-    waits for the stage that moves the extensions to the new protocol."""
+    """The extension library's side of PREFS (adapters/common.py, CoreClient.load_pref and save_pref)."""
 
     async def helper_client(self, name, player=None):
-        from adapters.common import CoreClient
+        from adapters.common import CoreClient, CoreError
         c = await CoreClient.connect("127.0.0.1", self.fe, os.path.join(self.keys, name + ".key"))
         self.conns.append(c)
         if player:
-            await c.helo(player)
+            try:
+                await c.signin(player)
+            except CoreError:           # sign-in none: a name with no account is made by REGISTER
+                await c.register(player)
         return c
 
     async def test_load_and_save_helpers(self):

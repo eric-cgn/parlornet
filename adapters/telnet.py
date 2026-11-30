@@ -19,7 +19,7 @@ the last cell of the screen is never written, so the screen never scrolls.
 Every screen has two modes. In game mode every key is a shortcut and nothing
 types. The / key opens command mode on row 22, where everything types: Enter
 runs the line, Esc clears it, Up and Down recall earlier lines, and the lit
-keys go dark. A line runs on the server with CMD (docs/protocol.md, Commands):
+keys go dark. A line runs on the server with COMMAND (docs/protocol.md, Commands):
 the shared commands (/say, /invite, /time ...) and typed moves (/d3) get the
 server's words, and a command that asks first opens its dialog with them.
 Telnet keeps only its own screens (/help, /leave, /tutorial ...). T or Tab opens a
@@ -33,7 +33,7 @@ the login's last prompt): IJKL, ESDF, WASD or HJKL (vi). The arrows work in
 every choice. The four letters, either case, move the cursor in the lobby,
 the pickers and every board. A shortcut on one of them is given as its
 command (/double for D under WASD). The choice is kept with the player (the
-core's per-extension data, PRF) and comes back at the next sign-in.
+core's per-extension data, PREFS) and comes back at the next sign-in.
 
 It starts by asking for the terminal type. For a few seconds one line says
 that Enter opens the display menu. Without Enter it goes on in the mode the
@@ -61,13 +61,11 @@ from parlord.auth import NEW_NAME_RULE
 from parlord.replies import parse_tim
 
 from . import declare
-from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CLAIM_LEN, CoreClient, CoreError, Gate, claim_text,
-                     keepalive, NeedAuth,
-                     no_wait, describe_invite_event, err_text, group_games, parse_games, parse_invites,
-                     parse_reversi_view, parse_players, parse_tables, peer_addr, MOVE_KEYS_PREF, TUTORIAL_PREF,
-                     TUTORIAL_STATES,
-                     describe_integrity_event, parse_turns,
-                     turn_sentence, turn_time)
+from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CLAIM_LEN, BoardReader, CoreClient, CoreError, Gate, LostLine,
+                     claim_text, keepalive, NeedAuth, no_wait, describe_invite_event, err_text, group_games,
+                     parse_games, parse_invites, parse_players, parse_tables, peer_addr, MOVE_KEYS_PREF,
+                     TUTORIAL_PREF, TUTORIAL_STATES, describe_integrity_event, parse_turns, split_line, turn_sentence,
+                     turn_time, typed_text)
 from .common import CUT_ENDS, fit, parse_client, parse_clients
 from . import botflag
 from . import games
@@ -88,7 +86,7 @@ TUTORIAL_LINE = "Type /tutorial for a short lesson on these keys."
 TUTORIAL_QUESTION = ("Would you like a short tutorial on how the games work? You can run it again any time "
                      "with /tutorial.")
 POLL_SECS = 2.0         # game screen: ask the core for new events this often
-TIME_SECS = 60.0        # ask the core for the time left (TIM's left=) this often, for the clock
+TIME_SECS = 60.0        # ask the core for the time left (TIME's left=) this often, for the clock
 MENU_SECS = 15.0        # menu: reload the table list this often
 DETECT_SECS = 3.0       # the start: how long telnet waits for the terminal type, and for Enter to open the menu
 ECHO_WAIT = 0.5         # before a password: how long telnet waits for the client to agree to stop echoing
@@ -490,6 +488,11 @@ class TelnetIO:
                     if self.server_echo:
                         self.write("\b \b")
                         await self.flush()
+            elif k == "TAB" and len(buf) + 4 <= maxlen:         # a TAB in text is four spaces (docs/protocol.md)
+                buf.extend("    ")
+                if self.server_echo:
+                    self.write("*" * 4 if secret else "    ")
+                    await self.flush()
             elif len(k) == 1 and len(buf) < maxlen:
                 buf.append(k)
                 if self.server_echo:
@@ -545,7 +548,7 @@ def connected_text(secs):
 def online_text(s, now=None):
     """The clock at the end of the title bar: the time signed in and the time left, as "12m onl 63m rem", or
     "12m onl unl rem" when the connection has no time limit. s is the session (Session.since, and the left
-    and left_at that Session.sync_time keeps from TIM)."""
+    and left_at that Session.sync_time keeps from TIME)."""
     now = time.time() if now is None else now
     left = getattr(s, "left", None)
     rem = "unl" if left is None else "%dm" % (max(0, int(left - (now - s.left_at))) // 60)
@@ -613,11 +616,11 @@ def turn_text(secs):
     return fmt_secs(secs)
 
 
-def describe_event(text, names):
-    """An EVT payload (after the seq) -> a short human line, or None. The events
-    every game shares; each game's own are described by its module in
-    adapters/games/ (describe_event there), which is asked first."""
-    p = text.split()
+def describe_event(words, names):
+    """An event's words (its kind and its fields, as Event.words gives them) -> a short human line, or None.
+    The events every game shares; each game's own are described by its module in adapters/games/
+    (describe_event there), which is asked first."""
+    p = words
     k = p[0]
 
     def nm(i):
@@ -634,7 +637,7 @@ def describe_event(text, names):
     if k == "GONE" and len(p) == 3:
         return "%s %s and leaves the game; the others play on" % (
             nm(p[1]), "ran out of time" if p[2] == "timeout" else "resigned")
-    if k == "CHT":
+    if k == "CHAT":
         who = nm(p[1]) if p[1] != "-" else "watcher"
         return "<%s> %s" % (who, " ".join(p[2:]))
     if k == "END" and len(p) > 1:
@@ -665,7 +668,7 @@ def with_clients(templates, names, clients, sep, width):
     """A line naming the players at a table with what each plays with, as much of it as fits width: each
     template has one %s for the names, each "ann (with GameMaster 1.0.0 on a Macintosh Plus)", joined with
     sep; a template (or a list of them, the shorter ones later) is tried with each player's words whole,
-    then cut shorter until a line fits. names: [(seat, name)]; clients: {seat: text} (LST clients, VUE C).
+    then cut shorter until a line fits. names: [(seat, name)]; clients: {seat: text} (LIST clients, the CLIENT lines of a board).
     When nothing of them fits, the first template with the names alone."""
     templates = [templates] if isinstance(templates, str) else templates
     for most in range(60, 15, -2):
@@ -1326,15 +1329,15 @@ class AnsiView:
         await self.show()
 
 
-# ---- commands run on the server (CMD; docs/protocol.md, Commands) ------------------------------------
+# ---- commands run on the server (COMMAND; docs/protocol.md, Commands) ------------------------------------
 
 CMD_MAX = 60            # a command line's characters, its slash included (the request is at most 80 bytes)
 DIALOG_WIDTH = 52       # a confirmation's words are wrapped to this in its dialog
-# The confirmations the server asks for (DLG kind): the dialog's title. Its words come with the DLG line.
+# The confirmations the server asks for (DIALOG kind): the dialog's title. Its words come with the DIALOG line.
 DIALOG_TITLES = {"resign": "Resign", "pass": "Pass", "end": "End turn", "quit": "Sign out"}
 # A command whose answer is several lines shows them in a box under this title.
 BOX_TITLES = {"who": "Who is online", "tables": "Tables", "top": "Leaderboard", "score": "Score",
-              "motd": "Message of the day", "terms": "Terms and privacy", "list": "Your games and the open tables", "note": "Notes",
+              "motd": "Message of the day", "terms": "Terms and privacy", "list": "Your games and the open tables",
               "privacy": "Privacy", "time": "Time", "phrases": "Phrases", "help": "Commands"}
 
 
@@ -1462,7 +1465,7 @@ class MenuBase:
         return await self.shared(line)
 
     async def shared(self, line):
-        """A shared command, run on the server (CMD). One that seats you at a new table takes you there."""
+        """A shared command, run on the server (COMMAND). One that seats you at a new table takes you there."""
         cmd = line.split()[0].lower()
         seats = cmd in ("open", "invite", "join")
         before = {t["id"] for t in (await self.s.load())[0] if self.s.name in t["names"]} if seats else set()
@@ -1505,13 +1508,13 @@ class MenuBase:
         return await self.enter(arg, watch=True)
 
     async def machine(self, text):
-        """machine [text]: set your preferred machine (PFL SET PREF); asked when not given, and "-" clears it."""
+        """machine [text]: set your preferred machine (PROFILE SET machine); asked when not given, and "-" clears it."""
         if text is None:
             text = await self.ask_machine()
             if not text:
                 return await self.notice("Your preferred machine is not changed.")
         text = "" if text == "-" else claim_text(text)
-        _, final = await self.s.core.req(("PFL SET PREF %s" % text).rstrip())
+        _, final = await self.s.core.req("PROFILE", "SET", "machine", *([text] if text else []))
         if not final.startswith("OK"):
             return await self.notice("That didn't work. %s" % sentence(err_text(final)))
         return await self.notice("Your preferred machine is now %s." % text if text else
@@ -1583,11 +1586,11 @@ class MenuBase:
         if err:
             return await self.notice(err)
         if whom != "anyone":            # sit down, then invite the bot to each other seat, or the player named
-            await self.s.core.req("JON %s" % tid)
+            await self.s.core.req("JOIN", tid)
             names = botflag.NAMES[:max(0, (players or lo) - 1)] if whom.lower() == "bot" else [whom]
             for name in names:
-                _, final = await self.s.core.req("INV %s %s" % (tid, name))
-                if final.startswith("ERR NOPLAYER"):
+                _, final = await self.s.core.req("INVITE", tid, name)
+                if split_line(final)[:2] == ["ERROR", "NOPLAYER"]:
                     await self.notice("There is no player called %s, so table %s is open to anyone." % (name, tid))
         return await self.enter(tid, watch=False)
 
@@ -1605,9 +1608,9 @@ class MenuBase:
         return await self.back(tid)
 
     async def decline(self, tid):
-        """/decline NAME: my invitation to that table declined (UNV); whoever invited me hears of it."""
+        """/decline NAME: my invitation to that table declined (UNINVITE); whoever invited me hears of it."""
         inv = next((i for i in self.s.invites if i["id"] == tid), None)
-        _, final = await self.s.core.req("UNV %s %s" % (tid, self.s.name))
+        _, final = await self.s.core.req("UNINVITE", tid, self.s.name)
         if not final.startswith("OK"):
             return await self.notice("You have no invitation to table %s." % tid[:6])
         await self.relist()
@@ -1692,7 +1695,7 @@ class PlainMenu(MenuBase):
         await self.io.flush()
 
     def client_lines(self, t, names):
-        """Under a table's line, what each of these players plays with, where the server said (LST clients)."""
+        """Under a table's line, what each of these players plays with, where the server said (LIST clients)."""
         for n in names:
             say = t["clients"].get(t["seat_of"].get(n, -1), "")
             if say:
@@ -1885,7 +1888,7 @@ class AnsiMenu(MenuBase, AnsiView):
             return "%s invites you to play %s at table %s. Press Enter to answer." % (
                 x["from"], self.s.game_name(x["key"]), x["id"])
         opp = [n for n in x["names"] if n != self.s.name]
-        seats = [(x["seat_of"][n], n) for n in x["names"]]       # with what each plays (LST clients)
+        seats = [(x["seat_of"][n], n) for n in x["names"]]       # with what each plays (LIST clients)
         cl, w = x.get("clients") or {}, COLS - 2
         if self.s.name in x["names"]:
             if x["status"] == "open":
@@ -2072,11 +2075,11 @@ class AnsiMenu(MenuBase, AnsiView):
         except CoreError as e:
             return await self.notice("That didn't work. %s" % sentence(no_wait(str(e))))
         while True:
-            value = await self.ask_text(ask.label, ask.info or [ask.label], maxlen=64, secret=ask.secret)
+            value = await self.ask_text(ask.label, ask.info or [ask.label], maxlen=28, secret=ask.secret)
             if not value:
                 return self.say("Your password is not changed.", A_DIM)
             try:
-                await self.s.core.aut(ask.field, value)
+                await self.s.core.answer(ask.field, value)
                 return self.say("Your password is changed. You are signed out everywhere else.", A_GREEN)
             except NeedAuth as again:
                 ask = again
@@ -2133,9 +2136,9 @@ class GameBase:
         self.s, self.io, self.core = sess, sess.io, sess.core
         self.tid, self.gkey, self.me = tid, key, me
         self.names, self.log = [], []
-        self.clients = {}       # seat -> what its player plays with (VUE C)
+        self.clients = {}       # seat -> what its player plays with (the CLIENT lines of the board)
         self.told = set()       # seats whose CLIENT event the log has shown
-        self.seq = 0
+        self.reader = BoardReader(tid, kinds="*", flags="MC")       # what this screen has read of the table
         self.v = None
         self.over = ""
         self.last = ""          # the last move, as a sentence (last_move, from the events)
@@ -2202,15 +2205,15 @@ class GameBase:
         from the next."""
         return None
 
-    def refused(self, what, final):
+    def refused(self, what, why):
         """A move the server refused, in the player's own terms: "You can't play d3. Not your turn." """
-        return "You can't play %s. %s" % (what, sentence(err_text(final)))
+        return "You can't play %s. %s" % (what, sentence(why))
 
-    def describe(self, text):
-        return describe_event(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names)
 
     def move_word(self, cmd, words=()):
-        """A typed command -> the move it stands for (sent with MOV: one token or several, space-separated),
+        """A typed command -> the move it stands for (sent with MOVE: one token or several, space-separated),
         or None if it is not one. cmd is the first word in lower case, words every word as typed."""
         return None
 
@@ -2220,7 +2223,6 @@ class GameBase:
         "resign": "/resign gives up the game, after asking first.",
         "invite": "/invite brings a player to this table, and /invite bot brings in the bot.",
         "uninvite": "/uninvite takes back an invitation you sent.",
-        "note": "/note shows the table's notes, and /note with words adds one.",
         "phrases": "/phrases lists what you can say, when this server uses set phrases.",
         "report": "/report tells the operator about a player or a problem. Nobody else sees it.",
         "ignore": "/ignore NAME hides a player's chat from you, and /unignore NAME brings it back.",
@@ -2241,7 +2243,7 @@ class GameBase:
     HELP_KEYS = []
     HELP_COMMANDS = []
     HELP_REFERENCE = []
-    EVERY_TABLE = "Every table also takes /say, /invite, /note, /time, /report, /leave."
+    EVERY_TABLE = "Every table also takes /say, /invite, /time, /report, /leave."
 
     def reference(self):
         """Help's second page: the facts to look up."""
@@ -2311,7 +2313,7 @@ class GameBase:
         """Before a line runs on the server: a pick in progress is put down, since the board may change."""
 
     async def shared(self, line):
-        """A command line or a typed move, run on the server (CMD) with this table's words, then the events
+        """A command line or a typed move, run on the server (COMMAND) with this table's words, then the events
         it caused and its answer -> "menu" when it signed you out."""
         self.typed_reset()
         lines = answer_lines(await self.s.command(self, line, self.tid))
@@ -2339,10 +2341,10 @@ class GameBase:
         """Play move_word's answer -> an error text or None."""
         return await self.move(word)
 
-    def on_event(self, text):
-        """Called for every new event (the payload after the seq)."""
+    def on_event(self, words):
+        """Called for every new event with its words: the kind, then its fields."""
 
-    def last_move(self, text):
+    def last_move(self, words):
         """A game's event -> the last-move sentence it makes (docs/design.md, The last move), or None when the
         event says nothing about the last move."""
         return None
@@ -2386,8 +2388,9 @@ class GameBase:
             return "Each turn has %s." % turn_words(self.turn_secs), False
         return "", False
 
-    async def refresh(self):
-        data, _ = await self.core.req("LST table=%s" % self.tid)
+    async def list_table(self):
+        """The table's seats, its turn time and this player's seat, from LIST."""
+        data, _ = await self.core.req("LIST", "table=%s" % self.tid)
         tab = next((t for t in parse_tables(data) if t["id"] == self.tid), None)
         if tab:
             self.names, self.turn_secs = tab["seated"], tab["turn"]
@@ -2395,20 +2398,29 @@ class GameBase:
                 self.me = tab["seat_of"][self.s.name]
         elif not self.over:
             self.over = "Game over"
-        data, final = await self.core.req("VUE %s GMTC" % self.tid)
-        if not final.startswith("OK"):
-            return False
-        self.clients = parse_clients(data)
-        self.v = self.parse([l for l in data if not l.startswith("CLIENT ")])
-        self.clock_at = time.time()
+
+    def sync_view(self):
+        """The parsed view and the players' programs, from the newest board the reader holds."""
+        r = self.reader
+        if r.rules is None and r.board is None:
+            return              # nothing read yet: the view stays as it is
+        self.clients.update(parse_clients(["\t".join(l) for l in r.board or ()]))
+        self.v = self.parse([l for l in r.lines if l[0] != "CLIENT"])
+        self.v["seq"] = r.board_seq
+
+    async def refresh(self):
+        """The table's seats, and the view from the newest board read. The board itself comes with the events
+        (pull and move)."""
+        await self.list_table()
+        self.sync_view()
         return True
 
-    def client_text(self, text, out, backlog):
+    def client_text(self, words, out, backlog):
         """A CLIENT event: what a seat's player plays with. Right after that seat's JOIN it joins the JOIN's line
         ("ann sat down with GameMaster 1.0.0 on a Macintosh Plus"), which takes the JOIN's place in out;
         later it is a line of its own ("ann now plays with ...": another program, mid-game). A CLIENT with
         nothing to say (a private table's, for a watcher who may not see it) shows nothing."""
-        c = parse_client(text)
+        c = parse_client("\t".join(words))
         if c is None:
             return
         seat, say = c
@@ -2424,48 +2436,62 @@ class GameBase:
         self.log.append("%s %s %s" % (name, "plays" if backlog else "now plays", say))
         out.append(("CLIENT", self.log[-1], seat))
 
-    async def pull(self, since=None):
-        """New events -> [(kind, description or None)]; adds to the log."""
-        data, final = await self.core.req("SIN %s %d" % (self.tid, self.seq if since is None else since))
+    def take_events(self, events, backlog=False):
+        """The events of a reply -> [(kind, description or None)]; adds to the log. A new board, the body of a
+        BOARD event, is the kind BOARD, with nothing to say. The placeholders, the static data and the turn
+        records are not events of the game."""
         out = []
-        for l in data:
-            p = l.split(" ", 3)
-            if len(p) == 4 and p[0] == "EVT":
-                kind = p[3].split()[0]
-                f = p[3].split()
-                if kind == "CLIENT":
-                    self.on_event(p[3])
-                    self.client_text(p[3], out, since is not None)
-                    continue
-                if kind == "JOIN" and len(f) >= 3 and f[1].isdigit() and int(f[1]) < 16:
-                    # a seat filled since the last refresh: the events after it (the opening roll) name them
-                    self.names += ["-"] * (int(f[1]) + 1 - len(self.names))
-                    self.names[int(f[1])] = f[2]
-                self.on_event(p[3])
-                said = self.last_move(p[3])
-                if said is not None:
-                    self.last = said
-                d = self.describe(p[3])
-                if d:
-                    self.log.append(d)
-                if kind == "END":
-                    self.over = d or "Game over"
-                out.append((kind, d, int(f[1]) if kind == "JOIN" and f[1:2] and f[1].isdigit() else None))
-        if final.startswith("OK") and len(final.split()) > 1:
-            self.seq = int(final.split()[1])
+        for e in events:
+            if e.placeholder or e.kind in ("RULES", "TURN"):
+                continue
+            kind, f = e.kind, e.words
+            if kind == "BOARD":
+                if e.body is not None:
+                    self.clock_at = time.time()
+                    out.append(("BOARD", None, None))
+                continue
+            if kind == "CLIENT":
+                self.on_event(f)
+                self.client_text(f, out, backlog)
+                continue
+            if kind == "JOIN" and len(f) >= 3 and f[1].isdigit() and int(f[1]) < 16:
+                # a seat filled since the last refresh: the events after it (the opening roll) name them
+                self.names += ["-"] * (int(f[1]) + 1 - len(self.names))
+                self.names[int(f[1])] = f[2]
+            self.on_event(f)
+            said = self.last_move(f)
+            if said is not None:
+                self.last = said
+            d = self.describe(f)
+            if d:
+                self.log.append(d)
+            if kind == "END":
+                self.over = d or "Game over"
+            out.append((kind, d, int(f[1]) if kind == "JOIN" and f[1:2] and f[1].isdigit() else None))
         del self.log[:-40]
         return [(k, d) for k, d, _ in out]
+
+    async def pull(self, backlog=False):
+        """New events -> [(kind, description or None)]; adds to the log and takes in a new board."""
+        out = self.take_events(await self.reader.read(self.core.req), backlog)
+        if any(k == "BOARD" for k, _ in out):
+            self.sync_view()
+        return out
 
     BACKLOG = 12        # events shown in the log on arrival
 
     async def open_view(self):
         """The table's view and its latest events, when the screen opens (a game's screen may use any
         attribute name of its own except the methods of these classes: Grid Words keeps self.start)."""
-        if not await self.refresh():
+        await self.list_table()
+        try:
+            events = await self.reader.read(self.core.req, flags="MCL%d" % self.BACKLOG)
+        except CoreError:
             return False
-        self.seq = self.v["seq"]
-        await self.pull(max(0, self.seq - self.BACKLOG))
-        # what each other player plays with, when the events shown did not say it (VUE C)
+        self.reader.flags = "MC"
+        self.take_events(events, True)
+        self.sync_view()
+        # what each other player plays with, when the events shown did not say it (the CLIENT lines of the board)
         self.log += ["%s plays %s" % (self.name(i), say) for i, say in sorted(self.clients.items())
                      if i != self.me and i not in self.told and 0 <= i < len(self.names) and self.names[i] != "-"]
         return True
@@ -2497,25 +2523,37 @@ class GameBase:
         seat, left, limit = c
         return seat, max(0, left - (time.time() - self.clock_at)), limit
 
+    async def moved(self, verb, tokens=()):
+        """MOVE, UNDO, END or RESIGN with a read word: the events the request made come with the reply. -> the
+        core's error, or None."""
+        try:
+            _, events = await self.reader.move(self.core.req, *tokens, verb=verb)
+        except LostLine:
+            await self.pull()       # the request may have been done: read the table again, and not send it again
+            return None
+        except CoreError as e:
+            return e
+        self.take_events(events)
+        self.sync_view()
+        return None
+
     async def move(self, sq):
-        _, final = await self.core.req("MOV %s %s" % (self.tid, sq))
-        if not final.startswith("OK"):
-            return self.refused(sq, final)
-        await self.pull()
+        e = await self.moved("MOVE", typed_text(sq).split())
+        if e:
+            return self.refused(sq, str(e))
         await self.refresh()
         return None
 
     async def staged(self, verb, what):
-        """UND or END for games with staged turns."""
-        _, final = await self.core.req("%s %s" % (verb, self.tid))
-        if not final.startswith("OK"):
-            return "You can't %s now. %s" % (what, sentence(err_text(final)))
-        await self.pull()
+        """UNDO or END for games with staged turns."""
+        e = await self.moved(verb)
+        if e:
+            return "You can't %s now. %s" % (what, sentence(str(e)))
         await self.refresh()
         return None
 
     async def chat(self, text):
-        _, final = await self.core.req("CHT %s %s" % (self.tid, text))
+        _, final = await self.core.req("CHAT", self.tid, typed_text(text))
         return None if final.startswith("OK") else "Your line can't be sent. %s" % sentence(err_text(final))
 
 class AnsiGame(GameBase, AnsiView):
@@ -2934,7 +2972,7 @@ class PlainGame(GameBase):
     a prompt (prompt()), typed moves (move_word, play_word) and the shared
     commands: say, resign, redraw, menu, help."""
 
-    BOARD_KINDS = ("JOIN", "LEAVE", "START", "END")   # events that redraw the board (others are printed)
+    BOARD_KINDS = ("BOARD", "JOIN", "LEAVE", "START", "END")   # events that redraw the board (others are printed)
 
     def lines(self):
         raise NotImplementedError
@@ -3171,9 +3209,9 @@ class Session:
         self.g = glyph_set(mode)
         self.painter = Painter() if self.ansi else None
         self.games = []
-        self.invites = []           # my invitations (IVL), loaded with the tables
+        self.invites = []           # my invitations (INVITATIONS), loaded with the tables
         self.since = getattr(io, "since", None) or time.time()     # signed in: the time connected counts from here
-        self.left, self.left_at = None, 0.0     # the time left (TIM's left=; None: no limit) and when it was asked
+        self.left, self.left_at = None, 0.0     # the time left (TIME's left=; None: no limit) and when it was asked
         self.history = []           # the command lines run, for Up and Down in command mode
         self.quitting = False       # /quit at a table, said yes to: the session ends
         self.tutorial_next = False  # /tutorial at a table: the lobby opens the tutorial
@@ -3182,7 +3220,7 @@ class Session:
         """Ask the core for the time left, at most once every TIME_SECS, for the clock (online_text)."""
         if time.time() - self.left_at < TIME_SECS:
             return
-        data, final = await self.core.req("TIM")
+        data, final = await self.core.req("TIME")
         tim = parse_tim(data) if final.startswith("OK") else None
         self.left, self.left_at = tim[2] if tim else None, time.time()
 
@@ -3191,22 +3229,23 @@ class Session:
         for the tables where this player plays a running game."""
         await self.sync_time()
         if not self.games:
-            data, _ = await self.core.req("GAM")
+            data, _ = await self.core.req("GAMES")
             order = list(RENDERERS)         # the menu lists games in a fixed order, Reversi first
             self.games = sorted(group_games(parse_games(data)),     # one entry per game, with its rulesets
                                 key=lambda g: order.index(g["key"]) if g["key"] in order else len(order))
-        data, final = await self.core.req("LST clients")      # with what each seated player plays
-        if not final.startswith("OK"):                          # a core from before LST clients
-            data, _ = await self.core.req("LST")
+        data, _ = await self.core.req("LIST", "clients")      # with what each seated player plays
         tabs = parse_tables(data)
-        idata, final = await self.core.req("IVL")
+        idata, final = await self.core.req("INVITATIONS")
         self.invites = parse_invites(idata) if final.startswith("OK") else []
         clocks = {}
         for t in tabs:
             if self.name in t["names"] and t["status"] == "playing":
-                vd, final = await self.core.req("VUE %s" % t["id"])
-                for l in vd if final.startswith("OK") else []:
-                    c = l.split()
+                try:
+                    board = BoardReader(t["id"], kinds="BOARD", flags="")
+                    await board.read(self.core.req)
+                except CoreError:
+                    continue
+                for c in board.board or ():
                     if c[0] == "CLK" and len(c) >= 4:
                         clocks[t["id"]] = (int(c[1]), int(c[2]), int(c[3]), time.time())
         return tabs, clocks
@@ -3230,37 +3269,36 @@ class Session:
         g = next((g for g in self.games if g["key"] == key), None)
         return g["name"] if g else key.split("/")[0].capitalize()
 
-    # ---- profiles and the activity (PFL, FEED; docs/protocol.md) ---------------------------------------------
+    # ---- profiles and the activity (PROFILE, FEED; docs/protocol.md) ---------------------------------------------
     async def activity_lines(self, width=52, most=5):
         """The latest turns at public tables (FEED), each a sentence wrapped to width."""
         if not self.games:
             await self.load()
-        data, final = await self.core.req("FEED %d" % most)
+        data, final = await self.core.req("FEED", most)
         if not final.startswith("OK"):
             return ["That didn't work. %s" % sentence(err_text(final))]
         out = []
         for t in parse_turns(data):
-            out += textwrap.wrap("%s: %s" % (turn_time(t["at"]), turn_sentence(t, self.game_name(t["key"]))),
-                                 width, subsequent_indent="  ")
+            out += textwrap.wrap("%s: %s" % (turn_time(t["at"]), turn_sentence(t)), width, subsequent_indent="  ")
         return out or ["No turns at public tables yet."]
 
     async def cmd(self, line, tid=None, sure=False):
-        """One command line on the server: CMD [table] [YES] /line (docs/protocol.md, Commands) -> (the dialog
+        """One command line on the server: COMMAND [table] [YES] /line (docs/protocol.md, Commands) -> (the dialog
         it asks for as (kind, table), or None, and the lines it answered)."""
         if len(line) + 1 > CMD_MAX:
             return None, ["A command line takes up to %d characters." % CMD_MAX]
-        head = " ".join(w for w in (tid or "", "YES" if sure else "") if w)
-        data, final = await self.core.req("CMD %s/%s" % (head + " " if head else "", line))
+        data, final = await self.core.req("COMMAND", *([tid] if tid else []), *(["YES"] if sure else []),
+                                          "/" + typed_text(line))
         if not final.startswith("OK"):
-            return None, ["Not so fast. Wait a moment and type it again." if final.startswith("ERR RATE")
+            return None, ["Not so fast. Wait a moment and type it again." if split_line(final)[:2] == ["ERROR", "RATE"]
                           else "That didn't work. %s" % sentence(err_text(final))]
         dialog, lines = None, []
         for l in data:
-            f = l.split()
-            if f[:1] == ["DLG"] and len(f) >= 2:
+            f = split_line(l)
+            if f[0] == "DIALOG" and len(f) >= 2:
                 dialog = (f[1], f[2] if len(f) > 2 else None)
-            elif f[:1] == ["INF"]:
-                lines.append(l[4:])
+            elif f[0] == "INFO":
+                lines.append(f[1] if len(f) > 1 else "")
         return dialog, lines
 
     async def command(self, view, line, tid=None):
@@ -3292,11 +3330,11 @@ class Session:
         return "their move, %s left" % left, A_TEXT
 
     async def new_table(self, game, turn, rules=None, players=None):
-        _, final = await self.core.req("NEW %s %s turn=%s%s" % (game["key"], rules or game["rules"], turn,
-                                                              " players=%d" % players if players else ""))
+        _, final = await self.core.req("NEW", game["key"], rules or game["rules"], "turn=%s" % turn,
+                                       *(["players=%d" % players] if players else []))
         if not final.startswith("OK"):
             return None, "That didn't work. %s" % sentence(err_text(final))
-        return final.split()[1], None
+        return split_line(final)[1], None
 
     async def enter(self, tid, watch=False, sit=False):
         """Open a table's screen (sitting down or watching as asked); returns
@@ -3305,7 +3343,7 @@ class Session:
         sit (join n) asks for a seat, and a running game says how to watch it."""
         if not tid.isdigit():
             return "Table numbers are digits."
-        data, _ = await self.core.req("LST table=%s" % tid)
+        data, _ = await self.core.req("LIST", "table=%s" % tid)
         tab = next((t for t in parse_tables(data) if t["id"] == tid), None)
         if tab is None:
             return "No such table."
@@ -3318,10 +3356,10 @@ class Session:
                 if sit:
                     return "Table %s is already playing. Type /watch %s to watch it." % (tid, tid)
                 watch = True
-            _, final = await self.core.req("%s %s" % ("SEE" if watch else "JON", tid))
+            _, final = await self.core.req("WATCH" if watch else "JOIN", tid)
             if not final.startswith("OK"):
                 return "That didn't work. %s" % sentence(err_text(final))
-            me = -1 if watch else int(final.split()[1])
+            me = -1 if watch else int(split_line(final)[1])
         try:
             screen = RENDERERS[tab["key"]][0 if self.ansi else 1](self, tid, tab["key"], me)
             err = await screen.run()
@@ -3333,7 +3371,7 @@ class Session:
             if self.painter:
                 self.painter.invalidate()       # the menu repaints the whole screen
         if me < 0:
-            await self.core.req("LVE %s" % tid)
+            await self.core.req("LEAVE", tid)
         return err
 
     async def tutorial(self):
@@ -3345,7 +3383,7 @@ class Session:
 
     async def offer_tutorial(self):
         """Once, at the first sign-in on the full screen, ask whether the player wants the tutorial. The answer
-        is kept with the player (PRF) either way, so that the question never comes back."""
+        is kept with the player (PREFS) either way, so that the question never comes back."""
         load = getattr(self.core, "load_pref", None)
         if not load or await load(TUTORIAL_PREF, TUTORIAL_STATES, "new") != "new":
             return
@@ -3448,7 +3486,7 @@ async def answer_asks(io, core, ask, login=False):
                         "choose it.")
             return None
         try:
-            return await core.aut(ask.field, value)
+            return await core.answer(ask.field, value)
         except NeedAuth as again:
             ask = again
         except CoreError as e:
@@ -3483,7 +3521,7 @@ MOTD = MotdCache()
 
 
 def terminal_name(ttype):
-    """The client program the core records with each turn (CLI PROG): telnet and the terminal type the
+    """The client program the core records with each turn (IDENTIFY PROGRAM): telnet and the terminal type the
     player's program named (TTYPE), such as "telnet (VT100)", or "telnet" when it named none."""
     t = claim_text(ttype or "", CLAIM_LEN - len("telnet ()"))
     return "telnet (%s)" % t if t else "telnet"
@@ -3494,7 +3532,7 @@ NEW_WORD = "new"
 
 
 async def sign_in(io, args, ticket=None, core=None):
-    """The login phase: a name signs in (USER), or "new" starts a sign-up (REG) that asks for the name
+    """The login phase: a name signs in (SIGNIN), or "new" starts a sign-up (REGISTER) that asks for the name
     wanted and then whatever the server's sign-up method needs. A name with no account says so and points
     to "new"; it never starts a sign-up. The connection to the core is opened once a valid name (or new)
     has been typed, unless core is one opened already (the dial-in extension's, which has told the core what
@@ -3537,8 +3575,6 @@ async def sign_in(io, args, ticket=None, core=None):
                         core = await CoreClient.connect(args.core_host, args.core_port)
                         await core.source(peer_addr(io.w))
                     await core.claim(terminal_name(io.ttype))      # what the turns say they were played with
-                    if hasattr(core, "can"):        # so the sign-up's question offers the terms to read
-                        await core.can({"text", "secret", "yn", "info", "more"})
                     claimed = True
                 except (OSError, asyncio.TimeoutError, CoreError):
                     core = None
@@ -3546,7 +3582,8 @@ async def sign_in(io, args, ticket=None, core=None):
                     await io.flush()
                     return None
             try:
-                await (core.reg(name) if new else core.user(name))
+                caps = {"text", "secret", "yn", "info", "more"}     # so the sign-up's question offers the terms to read
+                await (core.register(name, caps) if new else core.signin(name, caps))
                 break
             except NeedAuth as ask:
                 if await answer_asks(io, core, ask, login=True):    # whatever the server's sign-in or sign-up wants
@@ -3570,7 +3607,7 @@ async def sign_in(io, args, ticket=None, core=None):
         raise
 
 
-# ---- the movement keys, kept with the player (PRF: adapters/common.py, docs/protocol.md) ------------------
+# ---- the movement keys, kept with the player (PREFS: adapters/common.py, docs/protocol.md) ------------------
 
 async def load_moves(core):
     """The player's kept movement keys (a key of MOVE_SETS); "arrows" if none are kept, or for a stand-in

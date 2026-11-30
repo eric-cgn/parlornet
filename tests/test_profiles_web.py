@@ -70,21 +70,19 @@ class BrowserNames(unittest.TestCase):
         self.assertEqual(turn_time("2026-11-23T14:05:09Z"), "Nov 23, 14:05 UTC")
 
 
-@pending("3")
 class JoinLog(unittest.TestCase):
     def test_event_log(self):
         """CLIENT after a JOIN finishes its line; later it is a line of its own; with no text it says nothing."""
         from adapters.web import event_log
         names = ["ann", "bob"]
-        events = ["JOIN 0 ann", "CLIENT 0 with GameMaster 1.0.0 on a Macintosh Plus", "JOIN 1 bob", "CLIENT 1",
-                  "START", "CLIENT 1 with Lynx 2.8.9", "CLIENT 1"]
+        events = [["JOIN", "0", "ann"], ["CLIENT", "0", "with GameMaster 1.0.0 on a Macintosh Plus"],
+                  ["JOIN", "1", "bob"], ["CLIENT", "1"], ["START"], ["CLIENT", "1", "with Lynx 2.8.9"], ["CLIENT", "1"]]
         log = event_log(events, list(range(1, 8)), names, "reversi/1")
         self.assertEqual([d for _, d in log], ["ann sat down with GameMaster 1.0.0 on a Macintosh Plus",
                                                "bob sat down", "Game started", "bob now plays with Lynx 2.8.9"])
         self.assertEqual([n for n, _ in log], [1, 3, 5, 6])
 
 
-@pending("3")
 class WebProfiles(Stack):
     @classmethod
     def setUpClass(cls):
@@ -185,7 +183,6 @@ class WebProfiles(Stack):
         self.assertRegex(page, r"Netscape Navigator 3\.0</font></td><td align=\"right\"><font[^>]*>1<")
 
 
-@pending("3")
 class TelnetProfiles(Stack):
     """The telnet extension names the terminal type with each turn, and shows profiles."""
 

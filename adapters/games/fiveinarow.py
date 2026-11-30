@@ -50,18 +50,14 @@ def pt(tok):
 
 
 def parse_view(lines):
-    """VUE lines for fiveinarow/1 -> dict. rows is False until the game starts (the first W line); stones maps
-    (column, row) to the seat; order lists each seat's stones in the order played."""
+    """The lines of a table (the static data, then the board, each a list of fields) for fiveinarow/1 -> dict.
+    rows is False until the game starts (the first W line); stones maps (column, row) to the seat; order lists
+    each seat's stones in the order played."""
     v = {"rows": False, "n": 15, "rules": "", "stones": {}, "order": ([], []), "counts": (0, 0), "last": None,
          "five": [], "turn": -1, "moves": [], "status": "", "seq": 0, "clock": None}
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
-        if tag == "V" and len(f) >= 3:
-            v["seq"] = int(f[2])
-        elif tag == "BRD" and len(f) >= 2:
+        if tag == "BRD" and len(f) >= 2:
             v["n"] = int(f[1])
         elif tag == "RUL" and len(f) >= 2:
             v["rules"] = f[1]
@@ -85,16 +81,16 @@ def parse_view(lines):
         elif tag == "CLK" and len(f) >= 4:
             v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     return v
 
 
 COUNT_WORDS = {5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
 
 
-def describe_event(text, names):
-    """Five in a Row's own events -> a line for the log (None for the shared ones)."""
-    p = text.split()
+def describe_event(words, names):
+    """Five in a Row's own events (kind and fields) -> a line for the log (None for the shared ones)."""
+    p = words
 
     def nm(i):
         i = int(i)
@@ -297,8 +293,8 @@ class FiveBase(GameBase):
     GAME = NAME
     MOVE_EXAMPLE = "/h8"
 
-    def describe(self, text):
-        return describe_event(text, self.names) or describe_common(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names) or describe_common(words, self.names)
 
     def move_word(self, cmd, words=()):
         return cmd if MOVE_RE.match(cmd) else None
@@ -309,8 +305,7 @@ class FiveBase(GameBase):
             return "%s placed a stone on %s." % (self.actor(v["stones"][v["last"]]), sq(*v["last"]))
         return ""
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, p):
         if p[0] == "PUT" and len(p) >= 3:
             return "%s placed a stone on %s." % (self.actor(p[1]), p[2])
         return None
@@ -504,8 +499,6 @@ class AnsiFive(FiveBase, AnsiGame):
 
 class PlainFive(FiveBase, PlainGame):
     """Five in a Row for plain terminals: the board printed line by line, typed points at a prompt."""
-
-    BOARD_KINDS = ("PUT", "JOIN", "LEAVE", "START", "END")
 
     def lines(self):
         v = self.v

@@ -6,7 +6,7 @@ import os
 import re
 import unittest
 
-from game_checks import LONG, ansi_screens, board_image, plain_screen, web_page
+from game_checks import LONG, ansi_screens, as_fields, board_image, plain_screen, web_page
 from test_adapters import Native, Stack
 from test_adapters import query_of  # noqa: E402
 import procs
@@ -61,17 +61,22 @@ def tokens(st, seat):
     return [m[0] for m in nc.op_moves({"state": st, "seat": seat})["moves"]]
 
 
-def vue(st, seat, moves=True, seq=40, clock=True):
-    """The lines VUE GMT returns (before OK), as the core builds them: the fields of each plugin line
-    joined with spaces, which is the form the adapters parse."""
+def vue(st, seat, moves=True, clock=True):
+    """The lines of the table for seat, as the core builds them: the fields of each plugin line joined with
+    spaces, so that a test reads like the spec. view() gives the same lines as lists of fields."""
     r = nc.op_view({"state": st, "seat": seat})
-    out = ["V navalcombat/1 %d" % seq] + [" ".join(l) for l in r["geometry"] + r["wire"]]
+    out = [" ".join(l) for l in r["geometry"] + r["wire"]]
     if clock and st["phase"] != "over":
         out.append("CLK %d 250 300" % (st["turn"] if st["phase"] == "shoot" else nc.clock_seat(st)))
     out.append("S " + r["status"])
     if moves and seat >= 0:
         out += ["M " + " ".join(m) for m in nc.op_moves({"state": st, "seat": seat})["moves"]]
     return out
+
+
+def view(st, seat, **kw):
+    """The lines of vue() as lists of fields, the form the adapters parse."""
+    return as_fields(vue(st, seat, **kw))
 
 
 def board(lines, seat):
@@ -541,7 +546,6 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await b.req("MOVE", "1", "a2-c2"))[-1].split("\t")[:2], ["ERROR", "ILLEGAL"])
 
 
-@pending("3")
 class WebGame(Stack):
     """A whole Naval Combat game on the web, both players signed in with sessions (a password, then the
     cookie): the fleets placed at random and readied from the page, then every shot from a /move.htm
@@ -568,7 +572,7 @@ class WebGame(Stack):
                 body = b.go(loc)[3]
         fleets = {}
         for name, n in natives.items():
-            ships = [l.split()[2] for l in n.req("VUE %s GMT" % tid) if l.startswith("Y ")]
+            ships = [l[2] for l in n.board(tid) if l[0] == "Y"]
             self.assertEqual(len(ships), 5)
             fleets[name] = sorted({nc.sq_name(x, y) for t in ships for x, y in G.squares(t)})
         misses = sorted({nc.sq_name(x, y) for x in range(10) for y in range(10)} - set(fleets["ann"]))
@@ -578,8 +582,7 @@ class WebGame(Stack):
             if i < len(fleets["bob"]) - 1:
                 bob.get("/table.htm?t=%s&r=0" % tid)
                 self.assertEqual(bob.act("/move.htm?t=%s&mv=%s" % (tid, misses[i]))[0], 302)
-        events = [l.split(" ", 3)[3] for l in natives["bob"].req("SIN %s 0" % tid) if l.startswith("EVT ")]
-        self.assertIn("END win 0 17-0", events)
+        self.assertIn(["END", "win", "0", "17-0"], natives["bob"].events(tid))
         for b in (ann, bob):
             self.assertIn("Game over", b.get("/table.htm?t=%s" % tid)[3])
             self.assertNotIn("Pass-word", "".join(b.urls))
@@ -640,10 +643,10 @@ SHIP_SHAPES = ("█", "[]")
 
 class Parse(unittest.TestCase):
     def test_parse(self):
-        v = G.parse_view(["V navalcombat/1 1", "S Waiting for players"])
+        v = G.parse_view([["S", "Waiting for players"]])
         self.assertFalse(v["rows"])
         st = late_game()
-        v = G.parse_view(vue(st, 0))
+        v = G.parse_view(view(st, 0))
         self.assertTrue(v["rows"])
         self.assertEqual((v["phase"], v["turn"], v["n"]), ("shoot", 0, 10))
         self.assertEqual(v["fleet"], [4, 3, 3, 2, 2, 2, 1, 1, 1, 1])
@@ -654,17 +657,17 @@ class Parse(unittest.TestCase):
 
     def test_describe(self):
         names = ["ann", "bob"]
-        self.assertEqual(G.describe_event("READY 1", names), "bob's fleet is ready")
-        self.assertEqual(G.describe_event("SHOT 0 e5 miss", names), "ann fires at e5: miss")
-        self.assertEqual(G.describe_event("SHOT 1 e5 hit", names), "bob fires at e5: hit")
-        self.assertEqual(G.describe_event("SHOT 0 e5 sunk 3 c5-e5", names),
+        self.assertEqual(G.describe_event("READY 1".split(), names), "bob's fleet is ready")
+        self.assertEqual(G.describe_event("SHOT 0 e5 miss".split(), names), "ann fires at e5: miss")
+        self.assertEqual(G.describe_event("SHOT 1 e5 hit".split(), names), "bob fires at e5: hit")
+        self.assertEqual(G.describe_event("SHOT 0 e5 sunk 3 c5-e5".split(), names),
                          "ann fires at e5: hit, and sinks bob's 3-square ship")
-        self.assertEqual(G.describe_event("END win 1 9-17", names),
+        self.assertEqual(G.describe_event("END win 1 9-17".split(), names),
                          "Game over: bob sinks ann's whole fleet (hits 9-17)")
-        self.assertIsNone(G.describe_event("END resign 0", names))
-        self.assertIsNone(G.describe_event("JOIN 0 ann", names))
+        self.assertIsNone(G.describe_event("END resign 0".split(), names))
+        self.assertIsNone(G.describe_event("JOIN 0 ann".split(), names))
         from adapters import web as W
-        self.assertEqual(W.describe("SHOT 1 a1 hit", names, "navalcombat/1"), "bob fires at a1: hit")
+        self.assertEqual(W.describe("SHOT 1 a1 hit".split(), names, "navalcombat/1"), "bob fires at a1: hit")
 
 
 def tiles(tc, lines, seat, sel=""):
@@ -687,76 +690,76 @@ class Web(unittest.TestCase):
         """Over 40 squares to start on are not listed as links, so a form takes the square, and the same page
         then offers Across and Down."""
         st = placing_view(done=0)
-        html = web_page(self, G, vue(st, 0), 0)
+        html = web_page(self, G, view(st, 0), 0)
         self.assertIn('<form action="/table.htm" method="get">', html)
         self.assertIn('<input name="sel" size="4" maxlength="3" id="sel" title="The square the ship starts on">', html)
         self.assertIn('<label for="sel">Or type the square the ship starts on</label> (like a1)', html)
-        html = web_page(self, G, vue(st, 0), 0, sel="a5")
+        html = web_page(self, G, view(st, 0), 0, sel="a5")
         self.assertIn("Across", html)
         self.assertNotIn('name="sel"', html)
 
     def test_a_one_square_ship_is_placed_from_a_typed_square_too(self):
         st = placing_view(rules="batnav", done=6)
-        lines = vue(st, 0)
+        lines = view(st, 0)
         html = web_page(self, G, lines, 0)
         self.assertIn('<input name="sel" size="4" maxlength="3" id="sel"', html)
-        start = next(m for m in (l[2:] for l in lines if l.startswith("M ")) if "-" in m).split("-")[0]
+        start = next(l[1] for l in lines if l[0] == "M" and "-" in l[1]).split("-")[0]
         html = web_page(self, G, lines, 0, sel=start)
         self.assertIn("Place the 1-square ship on %s</b>" % start, html)
         self.assertIn("mv=%s-%s" % (start, start), html)
 
     def test_placing(self):
         st = placing_view()
-        html = web_page(self, G, vue(st, 0), 0)
+        html = web_page(self, G, view(st, 0), 0)
         mvs = self.mvs(html)
         self.assertEqual(sorted(set(mvs)), ["clear", "random", "undo"])
         self.assertIn("sel=a5", html)
-        self.assertEqual(ships(self, vue(st, 0), 0), 9)             # the two ships placed: 5 + 4 squares
-        self.assertIn(G.IMG % "start", tiles(self, vue(st, 0), 0))
+        self.assertEqual(ships(self, view(st, 0), 0), 9)             # the two ships placed: 5 + 4 squares
+        self.assertIn(G.IMG % "start", tiles(self, view(st, 0), 0))
         self.assertIn("Place the rest at random", html)
         # a start square picked: across and down, and the yellow rings
-        html = web_page(self, G, vue(st, 0), 0, sel="a5")
+        html = web_page(self, G, view(st, 0), 0, sel="a5")
         # each end three times: a map area, the same link as text under the image, and Across or Down
         self.assertEqual(sorted(self.mvs(html)), sorted(["a5-c5", "a5-a7"] * 3 + ["random", "undo", "clear"]))
-        used = tiles(self, vue(st, 0), 0, sel="a5")
+        used = tiles(self, view(st, 0), 0, sel="a5")
         self.assertIn(G.IMG % "end", used)
         self.assertIn(G.IMG % "sel", used)
         # a start square that is not one: no direction links
-        html = web_page(self, G, vue(st, 0), 0, sel="a1")
+        html = web_page(self, G, view(st, 0), 0, sel="a1")
         self.assertNotIn("Across", html)
         for mv in self.mvs(html):
             self.assertTrue(G.MOVE_RE.match(mv), mv)
         # the other seat and a watcher see nothing of seat 0's ships
         for viewer in (1, -1):
-            html = web_page(self, G, vue(st, viewer), viewer)
-            self.assertEqual(ships(self, vue(st, viewer), viewer), 0)
+            html = web_page(self, G, view(st, viewer), viewer)
+            self.assertEqual(ships(self, view(st, viewer), viewer), 0)
             self.assertNotIn("a1-e1", html)
         # fleet complete: ready
         st = place_all(new(), 0, CLASSIC_FLEET, ready=False)
-        html = web_page(self, G, vue(st, 0), 0)
+        html = web_page(self, G, view(st, 0), 0)
         self.assertEqual(sorted(set(self.mvs(html))), ["clear", "random", "ready", "undo"])
         self.assertIn("<b>Ready</b>", html)
 
     def test_batnav_one_square_ships(self):
         st = placing_view(done=6, rules="batnav")
-        html = web_page(self, G, vue(st, 0), 0)
+        html = web_page(self, G, view(st, 0), 0)
         self.assertIn("mv=j10-j10", html)                         # no direction to choose
         self.assertNotIn("sel=", html)
 
     def test_shooting(self):
         st = late_game()
-        html = web_page(self, G, vue(st, 0), 0, names=(LONG, LONG.upper()))
+        html = web_page(self, G, view(st, 0), 0, names=(LONG, LONG.upper()))
         mvs = self.mvs(html)
         self.assertEqual(sorted(mvs), sorted(tokens(st, 0)))
         for mv in mvs:
             self.assertTrue(G.MOVE_RE.match(mv), mv)
-        self.assertEqual(ships(self, vue(st, 0), 0), sum(r.count("s") for r in board(vue(st, 0), 0)))
+        self.assertEqual(ships(self, view(st, 0), 0), sum(r.count("s") for r in board(vue(st, 0), 0)))
         self.assertIn("Last shot", html)
-        html1 = web_page(self, G, vue(st, 1), 1)
+        html1 = web_page(self, G, view(st, 1), 1)
         self.assertEqual(self.mvs(html1), [])
-        self.assertEqual(ships(self, vue(st, 1), 1), sum(r.count("s") for r in board(vue(st, 1), 1)))
-        watch = web_page(self, G, vue(st, -1), -1)
-        self.assertEqual(ships(self, vue(st, -1), -1), 0)
+        self.assertEqual(ships(self, view(st, 1), 1), sum(r.count("s") for r in board(vue(st, 1), 1)))
+        watch = web_page(self, G, view(st, -1), -1)
+        self.assertEqual(ships(self, view(st, -1), -1), 0)
         self.assertNotIn("Your ships", watch)
         # the page source names none of the other fleet's squares: no ship token, no hidden square in an alt
         own1 = {nc.ship_token(s) for s in st["ships"][1]}
@@ -768,18 +771,17 @@ class Web(unittest.TestCase):
     def test_end(self):
         st = finished()
         for seat in (0, 1, -1):
-            html = web_page(self, G, vue(st, seat), seat)
+            html = web_page(self, G, view(st, seat), seat)
             self.assertEqual(self.mvs(html), [])
-        self.assertGreater(ships(self, vue(st, 0), 0), 0)                   # the winner's own ships
-        self.assertEqual(ships(self, vue(st, 1), 1), 0)                     # all sunk
-        self.assertEqual(ships(self, vue(st, -1), -1), 0)
-        self.assertIn("Game over", G.parse_view(vue(st, 1))["status"])
+        self.assertGreater(ships(self, view(st, 0), 0), 0)                   # the winner's own ships
+        self.assertEqual(ships(self, view(st, 1), 1), 0)                     # all sunk
+        self.assertEqual(ships(self, view(st, -1), -1), 0)
+        self.assertIn("Game over", G.parse_view(view(st, 1))["status"])
 
 
-@pending("3")
 class Screens(unittest.TestCase):
     def test_waiting(self):
-        lines = ["V navalcombat/1 1", "S Waiting for players"]
+        lines = [["S", "Waiting for players"]]
         for me in (0, 1, -1):
             for mode, (shown, _) in ansi_screens(self, G, lines, me).items():
                 self.assertIn("Waiting for a second player", shown)
@@ -789,71 +791,71 @@ class Screens(unittest.TestCase):
         """Enter picks where the ship starts, Right or Down point it with a preview, and Enter places it. Esc
         drops the pick. G places the rest at random, U takes back a ship and Z clears them all."""
         st = placing_view()                         # the 3-square ship next
-        for mode, (shown, reqs) in ansi_screens(self, G, vue(st, 0), 0,
+        for mode, (shown, reqs) in ansi_screens(self, G, view(st, 0), 0,
                                                 keys=["DOWN", "DOWN", "DOWN", "ENTER", "ENTER"]).items():
-            self.assertIn("MOV 3 a4-c4", reqs, mode)
+            self.assertIn("MOVE 3 a4-c4", reqs, mode)
             self.assertIn("Ship 3 of 5 is 3 squares long.", shown)
             self.assertIn("Ship 3 starts at a4. Press Right or Down to point it, then Enter to place it.", shown)
-        for mode, (shown, reqs) in ansi_screens(self, G, vue(st, 0), 0,
+        for mode, (shown, reqs) in ansi_screens(self, G, view(st, 0), 0,
                                                 keys=["RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "ENTER", "DOWN",
                                                       "ENTER"]).items():
-            self.assertIn("MOV 3 f1-f3", reqs, mode)
-        _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=["DOWN", "ENTER", "ESC", "ESC"])["pc"]
-        self.assertFalse([r for r in reqs if r.startswith("MOV")])          # Esc drops the pick
-        _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=["g"])["pc"]
-        self.assertIn("MOV 3 random", reqs)
-        _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=["u", "z"])["ansi"]
-        self.assertIn("MOV 3 undo", reqs)
-        self.assertIn("MOV 3 clear", reqs)
-        shown, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=["ENTER", "ENTER"])["utf8"]   # a1 is taken
-        self.assertFalse([r for r in reqs if r.startswith("MOV")])
+            self.assertIn("MOVE 3 f1-f3", reqs, mode)
+        _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=["DOWN", "ENTER", "ESC", "ESC"])["pc"]
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")])          # Esc drops the pick
+        _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=["g"])["pc"]
+        self.assertIn("MOVE 3 random", reqs)
+        _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=["u", "z"])["ansi"]
+        self.assertIn("MOVE 3 undo", reqs)
+        self.assertIn("MOVE 3 clear", reqs)
+        shown, reqs = ansi_screens(self, G, view(st, 0), 0, keys=["ENTER", "ENTER"])["utf8"]   # a1 is taken
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")])
         self.assertIn("doesn't fit", shown)
         for typed in ("h8 down", "b9-d9", "reset"):           # typed, each runs on the server (CMD)
-            _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=["/"] + list(typed) + ["ENTER"])["pc"]
-            self.assertIn("CMD 3 /" + typed, reqs)
+            _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=["/"] + list(typed) + ["ENTER"])["pc"]
+            self.assertIn("COMMAND 3 /" + typed, reqs)
         cell = (G.GX[0] + 2 * 4, G.GY + 6)
-        _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=[("CLICK",) + cell, ("CLICK",) + cell])["pc"]
-        self.assertIn("MOV 3 e7-g7", reqs)
+        _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=[("CLICK",) + cell, ("CLICK",) + cell])["pc"]
+        self.assertIn("MOVE 3 e7-g7", reqs)
         # the preview of the ship picked, in its own shape
-        shown, _ = ansi_screens(self, G, vue(st, 0), 0, keys=["DOWN", "DOWN", "DOWN", "ENTER"])["pc"]
+        shown, _ = ansi_screens(self, G, view(st, 0), 0, keys=["DOWN", "DOWN", "DOWN", "ENTER"])["pc"]
         self.assertIn("░░" * 3, screens(shown)[-1][G.GY + 3])
         st = place_all(new(), 0, CLASSIC_FLEET, ready=False)
-        for mode, (shown, reqs) in ansi_screens(self, G, vue(st, 0), 0, keys=["ENTER"]).items():
-            self.assertIn("MOV 3 ready", reqs)
+        for mode, (shown, reqs) in ansi_screens(self, G, view(st, 0), 0, keys=["ENTER"]).items():
+            self.assertIn("MOVE 3 ready", reqs)
             self.assertIn("Your fleet is placed.", shown)
 
     def test_shooting_keys(self):
         st = late_game()
         free = tokens(st, 0)
-        for mode, (shown, reqs) in ansi_screens(self, G, vue(st, 0), 0, keys=["ENTER"]).items():
-            mov = [r for r in reqs if r.startswith("MOV")]
+        for mode, (shown, reqs) in ansi_screens(self, G, view(st, 0), 0, keys=["ENTER"]).items():
+            mov = [r for r in reqs if r.startswith("MOVE")]
             self.assertEqual(len(mov), 1)
             self.assertIn(mov[0].split()[2], free)
             self.assertIn("Your shot", shown)
-        _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=["/"] + list(free[-1]) + ["ENTER"])["ansi"]
-        self.assertIn("CMD 3 /%s" % free[-1], reqs)
+        _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=["/"] + list(free[-1]) + ["ENTER"])["ansi"]
+        self.assertIn("COMMAND 3 /%s" % free[-1], reqs)
         x, y = G.xy(free[0])
-        _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=[("CLICK", G.GX[1] + 2 * x + 1, G.GY + y)])["pc"]
-        self.assertIn("MOV 3 %s" % free[0], reqs)
+        _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=[("CLICK", G.GX[1] + 2 * x + 1, G.GY + y)])["pc"]
+        self.assertIn("MOVE 3 %s" % free[0], reqs)
         # a click on your own grid fires nothing; neither does the other seat
-        _, reqs = ansi_screens(self, G, vue(st, 0), 0, keys=[("CLICK", G.GX[0] + 1, G.GY)])["pc"]
-        self.assertFalse([r for r in reqs if r.startswith("MOV")])
-        shown, reqs = ansi_screens(self, G, vue(st, 1), 1, keys=["ENTER"])["pc"]
-        self.assertFalse([r for r in reqs if r.startswith("MOV")])
+        _, reqs = ansi_screens(self, G, view(st, 0), 0, keys=[("CLICK", G.GX[0] + 1, G.GY)])["pc"]
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")])
+        shown, reqs = ansi_screens(self, G, view(st, 1), 1, keys=["ENTER"])["pc"]
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")])
         self.assertIn("It is %s's turn." % LONG, shown)
 
     def test_hidden_on_screen(self):
         """The other fleet's ships never show: seat 1 and a watcher see no ship shape on seat 0's grid."""
         for st in (placing_view(done=5), late_game(), late_game("classic", 5, 40), finished()):
             for me in (0, 1, -1):
-                for mode, (shown, _) in ansi_screens(self, G, vue(st, me), me).items():
+                for mode, (shown, _) in ansi_screens(self, G, view(st, me), me).items():
                     for scr in screens(shown):
                         for side, seat in enumerate(G.sides(me)):
                             grid = "".join(region(scr, side))
                             own = sum(r.count("s") for r in board(vue(st, me), seat)) if seat == me else 0
                             shape = "██" if mode != "ansi" else "[]"
                             self.assertEqual(grid.count(shape), own, (mode, me, side))
-                text = plain_screen(self, G, vue(st, me), me)
+                text = plain_screen(self, G, view(st, me), me)
                 grids = [l for l in text.split("\n") if re.match(r"^ ?\d+ \|", l)]
                 self.assertEqual(len(grids), 10)
                 for side, seat in enumerate(G.sides(me)):
@@ -864,37 +866,37 @@ class Screens(unittest.TestCase):
     def test_crowded_and_end(self):
         for st in (late_game(), late_game("classic", 9, 90), finished()):
             for me in (0, 1, -1):
-                for mode, (shown, _) in ansi_screens(self, G, vue(st, me), me, keys=["?", "WAIT", "x"]).items():
+                for mode, (shown, _) in ansi_screens(self, G, view(st, me), me, keys=["?", "WAIT", "x"]).items():
                     self.assertIn(LONG[:12], shown)
-                text = plain_screen(self, G, vue(st, me), me)
+                text = plain_screen(self, G, view(st, me), me)
                 self.assertIn("is sea,", text)
         st = finished()
-        shown, _ = ansi_screens(self, G, vue(st, 1), 1, prepare=lambda g: setattr(g, "over", "Game over: x"))["pc"]
+        shown, _ = ansi_screens(self, G, view(st, 1), 1, prepare=lambda g: setattr(g, "over", "Game over: x"))["pc"]
         self.assertIn("Game over", shown)
 
     def test_plain(self):
         st = placing_view()
-        text = plain_screen(self, G, vue(st, 0), 0)
+        text = plain_screen(self, G, view(st, 0), 0)
         self.assertIn("Place your 3-square ship. Type /a1 across or /a1 down, or /random. > ", text)
         self.assertIn("[][][][][]", text)
-        text = plain_screen(self, G, vue(late_game(), 0), 0)
+        text = plain_screen(self, G, view(late_game(), 0), 0)
         self.assertIn("Your shot. Type a square such as /", text)
         self.assertIn("%s's fleet" % LONG.upper(), text)
-        text = plain_screen(self, G, vue(late_game(), -1), -1)
+        text = plain_screen(self, G, view(late_game(), -1), -1)
         self.assertIn("%s's fleet" % LONG, text)
         self.assertNotIn("[]", text)
 
     def test_plain_typed(self):
         st = placing_view()
         g = G.PlainScreen.__new__(G.PlainScreen)
-        g.v, g.me, g.over, g.names = G.parse_view(vue(st, 0)), 0, "", ["ann", "bob"]
+        g.v, g.me, g.over, g.names = G.parse_view(view(st, 0)), 0, "", ["ann", "bob"]
         self.assertEqual(g.move_word("a4", ["a4"]), "a4-c4")
         self.assertEqual(g.move_word("a4", ["a4", "down"]), "a4-a6")
         self.assertEqual(g.move_word("a4", ["a4", "sideways"]), None)
         self.assertEqual(g.move_word("random", ["random"]), "random")
         self.assertEqual(g.move_word("j9", ["j9", "across"]), None)        # off the grid
         self.assertEqual(g.move_word("a1-c1", ["a1-c1"]), "a1-c1")
-        g.v = G.parse_view(vue(late_game(), 0))
+        g.v = G.parse_view(view(late_game(), 0))
         self.assertEqual(g.move_word("e5", ["e5"]), "e5")
         self.assertIsNone(g.move_word("k5", ["k5"]))
 

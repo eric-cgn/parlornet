@@ -98,7 +98,6 @@ def check(page):
     return c
 
 
-@pending("3")
 class Site(Stack):
     """One server with a message of the day, two players and a table of every game."""
 
@@ -107,11 +106,11 @@ class Site(Stack):
         cls.motd = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False)
         cls.motd.write(MOTD)
         cls.motd.close()
-        cls.core_extra = ("--motd", cls.motd.name)
         cls.site = tempfile.mkdtemp(prefix="pnsite")       # a terms page, so every page is checked with its link
         os.makedirs(os.path.join(cls.site, "pages"))
         with open(os.path.join(cls.site, "pages", "terms.htm"), "w") as f:
             f.write("<title>Terms and privacy</title>\n<p>This server keeps sign-up emails.</p>\n")
+        cls.core_extra = ("--motd", cls.motd.name, "--terms", os.path.join(cls.site, "pages", "terms.htm"))
         with mock.patch.dict(os.environ, {"PARLOR_SITE": cls.site}):
             super().setUpClass()
         cls.ann, cls.bob = Browser(cls.web_port), Browser(cls.web_port)
@@ -381,13 +380,12 @@ class Site(Stack):
         self.assertEqual([a["id"] for _, a in self.fields(self.act("/bghome.htm")[3])], ["h-right", "h-left"])
         colours = self.fields(self.act("/colours.htm")[3])
         self.assertGreater(len(colours), 10)
-        # a table page: the invite form and the notes form, and a game's own forms
+        # a table page: the invite form, and a game's own forms
         tid = self.tables["reversi/1"]
-        self.assertEqual([a["id"] for _, a in self.fields(self.ann.get("/table.htm?t=%s&r=0" % tid)[3])], ["note"])
-        for key, ids in (("fiveinarow/1", ["mv", "note"]), ("gridwords/1", ["play-sq", "play-dir", "play-letters",
-                                                                           "chk-sq", "chk-dir", "chk-letters", "exch",
-                                                                           "note"]),
-                         ("cannonfire/1", ["angle", "power", "note"])):
+        self.assertEqual([a["id"] for _, a in self.fields(self.ann.get("/table.htm?t=%s&r=0" % tid)[3])], [])
+        for key, ids in (("fiveinarow/1", ["mv"]), ("gridwords/1", ["play-sq", "play-dir", "play-letters",
+                                                                           "chk-sq", "chk-dir", "chk-letters", "exch"]),
+                         ("cannonfire/1", ["angle", "power"])):
             page = self.ann.get("/table.htm?t=%s&r=0" % self.tables[key])[3]
             got = [a["id"] for _, a in self.fields(page)]
             self.assertTrue(set(ids) <= set(got) or got == ids, (key, got))
@@ -443,11 +441,10 @@ class Site(Stack):
 
     def test_position_texts(self):
         from adapters.games import reversi, mancala, fiveinarow, checkers
-        v = reversi.parse_view(["V reversi/1 1", "BRD 8", "R 0 ........", "R 1 ...01...", "R 2 ...10...",
-                                "R 3 ........", "C 2 2", "W 0", "M d3"][:0] + ["V reversi/1 1", "BRD 4", "R 0 ....",
-                                "R 1 .01.", "R 2 .10.", "R 3 ....", "C 2 2", "W 0", "M a2"])
+        v = reversi.parse_view([["BRD", "4"], ["R", "0", "...."], ["R", "1", ".01."], ["R", "2", ".10."],
+                                ["R", "3", "...."], ["C", "2", "2"], ["W", "0"], ["M", "a2"]])
         self.assertEqual(reversi.position_text(v, ["ann", "bob"]), "X (ann) has b2 c3. O (bob) has c2 b3.")
-        v = mancala.parse_view(["V mancala/1 1", "B 4 4 4 4 4 4 0 4 4 4 4 4 4 1", "W 0", "M 1"])
+        v = mancala.parse_view([["B"] + "4 4 4 4 4 4 0 4 4 4 4 4 4 1".split(), ["W", "0"], ["M", "1"]])
         self.assertEqual(mancala.position_text(v, ["ann", "bob"]),
                          "ann: pits 4, 4, 4, 4, 4, 4, store 0. bob: pits 4, 4, 4, 4, 4, 4, store 1.")
 
@@ -595,7 +592,7 @@ class Site(Stack):
         s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
         f = s.makefile("rb")
         f.readline()
-        s.sendall(b"MOTD\r\n")
+        s.sendall(b"GET\tmotd\r\n")
         native = []
         while True:
             l = f.readline().decode("ascii").rstrip("\r\n")

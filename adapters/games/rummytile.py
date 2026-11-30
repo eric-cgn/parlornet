@@ -1,7 +1,7 @@
 """Rummy Tile Classic (rummytile/1, docs/types/rummytile-1.md): the web table and the telnet screens.
 
 A staged game: a turn is any number of steps that rearrange the table (each
-sent with MOV, taken back with UND), ended with END. The view carries the
+sent with MOVE, taken back with UNDO), ended with END. The view carries the
 table's sets in a fixed order, so a tile is named by its set and position
 (3.2) or by its set and face (3.R7); rack tiles are named by their face (R7).
 Colors are never the only difference: every tile shows its color letter
@@ -67,17 +67,13 @@ def num_key(t):
 # ---- the view and the events (docs/types/rummytile-1.md) ------------------------------
 
 def parse_view(lines):
-    """VUE lines for rummytile/1 -> dict. rows is True once the game has started."""
+    """The lines of a table (the static data, then the board, each a list of fields) for rummytile/1 -> dict.
+    rows is True once the game has started."""
     v = {"seq": 0, "rows": False, "turn": -1, "moves": [], "status": "", "clock": None, "pool": 0,
          "counts": [], "melded": [], "gone": [], "sets": [], "rack": [], "played": None, "scores": {}, "over": False}
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
-        if tag == "V" and len(f) >= 3:
-            v["seq"] = int(f[2])
-        elif tag == "P" and len(f) == 2:
+        if tag == "P" and len(f) == 2:
             v["pool"], v["rows"] = int(f[1]), True
         elif tag == "C":
             v["counts"] = [int(x) for x in f[1:]]
@@ -101,7 +97,7 @@ def parse_view(lines):
         elif tag == "CLK" and len(f) == 4:
             v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     return v
 
 
@@ -119,9 +115,10 @@ def _where(t):
     return "a new set" if t == "n" else "set %s" % t
 
 
-def describe_event(text, names):
-    """Rummy Tile Classic's events -> a line for the log (None for events that are not the game's)."""
-    p = text.split()
+def describe_event(words, names):
+    """Rummy Tile Classic's events (kind and fields) -> a line for the log (None for events that are not the
+    game's)."""
+    p = words
     k = p[0]
     if k == "PUT" and len(p) == 4:
         return "%s puts %s into %s" % (_nm(names, p[1]), _tiles(p[2]), _where(p[3]))
@@ -441,9 +438,9 @@ class RtBase(GameBase):
         self.by_number = False      # the rack shown by number instead of by color
         self.tg = tile_glyphs(sess.mode)
 
-    def describe(self, text):
-        d = describe_event(text, self.names)
-        return d if d is not None else describe_common(text, self.names)
+    def describe(self, words):
+        d = describe_event(words, self.names)
+        return d if d is not None else describe_common(words, self.names)
 
     def move_word(self, cmd, words=()):
         if cmd in WORDS:
@@ -465,8 +462,8 @@ class RtBase(GameBase):
         return self.v["played"][2] if self.v and self.v["played"] else "none"
 
     async def check(self):
-        """CHK the turn as it stands -> (text, ok?)."""
-        _, final = await self.core.req("CHK %s !end" % self.tid)
+        """CHECK the turn as it stands -> (text, ok?)."""
+        _, final = await self.core.req("CHECK", self.tid, "!end")
         if final.startswith("OK"):
             return "Your turn counts as it stands.", True
         return "Your turn doesn't count yet. %s" % sentence(err_text(final)), False
@@ -475,15 +472,14 @@ class RtBase(GameBase):
         if not self.my_turn():
             return self.not_yours()
         if word == "undo":
-            return await self.staged("UND", "take that back")
+            return await self.staged("UNDO", "take that back")
         if word == "end":
             return await self.staged("END", "end the turn")
         if word == "check":
             return (await self.check())[0]
         return await self.move(word)
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, p):
         k = p[0]
         if k == "DONE" and len(p) == 3:
             return "%s played %s tile%s." % (self.actor(p[1]), p[2], "" if p[2] == "1" else "s")
@@ -907,9 +903,6 @@ class AnsiRummy(RtBase, AnsiGame):
 
 class PlainRummy(RtBase, PlainGame):
     """Rummy Tile Classic for plain terminals: the sets and the rack printed as text, typed steps."""
-
-    BOARD_KINDS = ("PUT", "MOVE", "BACK", "MERGE", "SPLIT", "RESET", "UNDO", "UNDONE", "DONE", "DRAW", "PASS",
-                   "TURN", "JOIN", "LEAVE", "START", "END")
 
     async def game_command(self, cmd, args):
         if cmd == "sort":

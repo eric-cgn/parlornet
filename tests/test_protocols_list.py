@@ -328,13 +328,12 @@ class LiveList(Stack):
                 return url, rows
             time.sleep(0.3)
 
-    @pending("3")
     def test_the_live_list(self):
         from adapters import telnet, web
         url, rows = self.protocols_page(("HTTP", "TELNET", "PARLORNET/1"))
         self.assertEqual(url, DOCS_URL)
-        self.assertEqual(rows["HTTP"], (self.web_port, web.PROTOCOL[1], web.PROTOCOL[2]))
-        self.assertEqual(rows["TELNET"], (self.tel_port, telnet.PROTOCOL[1], telnet.PROTOCOL[2]))
+        self.assertEqual(rows["HTTP"][:2], (self.web_port, web.PROTOCOL[1]))       # a description only if it fits
+        self.assertEqual(rows["TELNET"][:2], (self.tel_port, telnet.PROTOCOL[1]))
         self.assertEqual(rows["PARLORNET/1"][0], self.core)
         for key in ("IOS", "FIBS", "OUTLAND"):            # not connected: not listed
             self.assertNotIn(key, rows)

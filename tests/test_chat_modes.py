@@ -348,8 +348,8 @@ class Link:
         self.sid = None
         self.auth = "none"
 
-    async def req(self, text):
-        out = await self.srv.dispatch(self.sess, text)
+    async def req(self, *fields):
+        out = await self.srv.dispatch(self.sess, "\t".join(str(f) for f in fields))
         return out[:-1], out[-1]
 
     def user_input(self):
@@ -648,7 +648,6 @@ class Channels(Base):
             return item
         return bytes(item).split(b"\x00")[-2 if bytes(item).endswith(b"\x00") else -1].decode("mac_roman", "replace")
 
-    @pending("3")
     async def test_telnet_chat_screen(self):
         from adapters import telnet
         ann, bob, tid = await self.pair()

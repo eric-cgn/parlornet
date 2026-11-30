@@ -680,7 +680,6 @@ class WebStack(unittest.TestCase):
 
 
 class F06WebFlood(WebStack):
-    @pending("3")
     def test_a_hundred_posts_do_not_block_sign_in(self):
         p = raw_http(self.port, post("/signup.htm", "n=amy"))          # amy signs up before the flood
         lid = re.search(r'name="lid" value="([^"]+)"', p).group(1)
@@ -929,7 +928,6 @@ class F09CoreRefuses(unittest.IsolatedAsyncioTestCase):
 
 
 class F09Web(WebStack):
-    @pending("3")
     def test_a_newline_in_an_answer_is_refused(self):
         from urllib.parse import quote
         p = raw_http(self.port, post("/signup.htm", "n=mallory"))
@@ -1036,7 +1034,6 @@ class F11SharedAddress(unittest.TestCase):
 class F11Web(WebStack):
     auth = "none"
 
-    @pending("3")
     def test_junk_from_a_neighbour_keeps_the_victims_cookie(self):
         r = raw_http(self.port, post("/signup.htm", "n=victim"))
         sid = re.search(r"Set-Cookie: pn=([A-Za-z0-9_-]{22})", r).group(1)
