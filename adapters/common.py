@@ -15,8 +15,8 @@ from parlord.auth import NEWPASS_TEXT
 from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, score_text  # noqa: F401
 from parlord.frontends import client_context, read_key
 from parlord.wire import text_in
-from parlord.replies import (SCORE_FIELDS, err_text, parse_client, parse_clients,  # noqa: F401
-                             parse_players, parse_privacy, parse_profile, parse_score, parse_top, pending_invites)
+from parlord.replies import (SCORE_FIELDS, err_code, err_text, is_ok, ok_fields, parse_client,  # noqa: F401
+                             parse_clients, parse_players, parse_privacy, parse_profile, parse_score, parse_top, pending_invites)
 
 from . import report  # noqa: E402
 
@@ -1222,10 +1222,11 @@ def parse_backgammon_view(lines):
     return parse_view(lines)
 
 
-def describe_bg_event(text, names):
-    """Backgammon events -> human text, None if not a backgammon event (adapters/games/backgammon.py)."""
+def describe_bg_event(words, names):
+    """A backgammon event's words (Event.words) -> human text, None if not a backgammon event
+    (adapters/games/backgammon.py)."""
     from .games.backgammon import describe_event
-    return describe_event(text, names)
+    return describe_event(words, names)
 
 
 # ---- free text: every channel asks the core's one check (docs/chat-commands.md, Chat modes) -------------------

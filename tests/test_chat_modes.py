@@ -439,7 +439,6 @@ class Channels(Base):
         await self.check("/say", say, lambda: self.table_said(bob, tid, 0), lambda: shown)
 
     # ---- the extensions' own channels ----------------------------------------------------------------------
-    @pending("4")
     async def test_fibs_say_kibitz_and_tell_at_a_table(self):
         from adapters import fibs
 
@@ -457,7 +456,6 @@ class Channels(Base):
         for kind in ("say", "kibitz", "tell"):
             await self.table_channel("fibs " + kind, build(kind))
 
-    @pending("4")
     async def test_fibs_shout_whisper_and_tell_to_a_connected_player(self):
         from adapters import fibs
         for kind in ("shout", "whisper", "tell"):
@@ -506,7 +504,6 @@ class Channels(Base):
         await s.say("3", to="bob")
         self.assertEqual(await self.table_said(bob, tid, 0), ["[to bob] hello", "Have fun!"])
 
-    @pending("4")
     async def test_ios_tell_to_a_connected_player_and_to_the_table(self):
         from adapters import ios
         ann, bob, tid = await self.pair()

@@ -14,7 +14,7 @@ from test_adapters import Browser, spawn
 from test_adapters import query_of  # noqa: E402
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 import json
-from speed import pending, slow
+from speed import slow
 
 DIRS = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
 
@@ -351,7 +351,6 @@ class Ios(unittest.TestCase):
         self.addCleanup(c.close)
         return c
 
-    @pending("4")
     def test_eclipse_login_who_and_presence(self):
         self.web_table("steve")
         c = Eclipse(self.ios)
@@ -382,7 +381,6 @@ class Ios(unittest.TestCase):
         self.assertTrue(l.startswith("steve "), l)
         self.assertFalse(any(x.startswith("login:") for x in c.quiet(0.3)))
 
-    @pending("4")
     def test_eclipse_match_board_observe_tell(self):
         amy, bo, cat = self.eclipse("amy"), self.eclipse("bo"), self.eclipse("cat")
         for c in (amy, bo, cat):
@@ -432,7 +430,6 @@ class Ios(unittest.TestCase):
         amy.send("fi amy")
         self.assertTrue(amy.wait(lambda l: l.strip() != "" and not l.startswith("Game ")).startswith("amy "))
 
-    @pending("4")
     def test_play_to_end_terminal_match_and_text_board(self):
         pia, quin = self.eclipse("pia"), self.eclipse("quin")
         pia.who()
@@ -463,7 +460,6 @@ class Ios(unittest.TestCase):
         pia.send("board")
         pia.wait(lambda l: "not playing" in l)
 
-    @pending("4")
     def test_ios_joins_a_web_table_and_resigns(self):
         self.web_table("webby")
         c = IosClient(self.ios)
@@ -480,7 +476,6 @@ class Ios(unittest.TestCase):
         c.send("resign")
         c.until("(webby vs. ike) (unrated) ended")
 
-    @pending("4")
     def test_join_says_the_client(self):
         """When the game starts, a line after [GAME n ...] created says what the opponent plays with
         (docs/protocol.md, CLIENT)."""
@@ -490,15 +485,16 @@ class Ios(unittest.TestCase):
         n.sendall(b"PARLORNET/1\r\n")
         f.readline()
 
-        def req(line):
-            n.sendall(line.encode() + b"\r\n")
+        def req(*fields):
+            n.sendall("\t".join(fields).encode() + b"\r\n")
             while True:
-                r = f.readline().decode().strip()
-                if r.startswith(("OK", "ERR")):
+                r = f.readline().decode().rstrip("\r\n").split("\t")
+                if r[0] in ("OK", "ERROR"):
                     return r
-        for line in ("CLI PROG Netscape Navigator 3.0", "CLI MACH Power Macintosh", "HELO nettie"):
-            req(line)
-        req("JON %s" % req("NEW reversi standard").split()[1])
+        for line in (("IDENTIFY", "PROGRAM", "Netscape Navigator 3.0"), ("IDENTIFY", "MACHINE", "Power Macintosh"),
+                     ("REGISTER", "nettie")):
+            req(*line)
+        req("JOIN", req("NEW", "reversi", "standard")[1])
         c = IosClient(self.ios)
         c.login("ivo")
         c.send("match nettie")
@@ -541,7 +537,6 @@ class IosPassword(unittest.TestCase):
     def tearDownClass(cls):
         procs.stop_all(cls.procs)
 
-    @pending("4")
     def test_sign_up_in_the_window_then_sign_in(self):
         """A new name: the IOS password is the password chosen; "Type it again"
         is a prompt in the window; then the lobby. Mac line endings (LF CR)."""
@@ -549,7 +544,7 @@ class IosPassword(unittest.TestCase):
         ok, asked, text = c.login("mac1", "mac1-Pass-word", typed=["mac1-Pass-word"])
         self.assertTrue(ok, text)
         self.assertEqual(asked, {"login:": 1, "password:": 1, "typed": 1})
-        self.assertIn("mac1 is new here. To sign up, choose a password.", text)
+        self.assertIn("New account mac1: choose a password.", text)
         self.assertIn("\r\nType it again: ", text)
         self.assertNotIn("Choose a password: ", text)          # answered by the password field
         self.assertNotIn("token", text.lower())
@@ -566,7 +561,6 @@ class IosPassword(unittest.TestCase):
         self.assertIn("Wrong password", text)
         self.assertNotIn("wait=", text)
 
-    @pending("4")
     def test_password_typed_at_the_prompt_and_refusals(self):
         Browser(self.web).login("tyra", "tyra-Pass-word")
         c = Eclipse(self.ios)                                  # no password in the login: the server's label
@@ -631,7 +625,7 @@ class RecordingCore:
 @slow
 class IosNeverVolunteers(unittest.TestCase):
     """The IOS password goes to the core only as the answer to a credential
-    question: never on HELO, never under none, never for an email sign-up's
+    question: never on SIGNIN, never under none, never for an email sign-up's
     other steps. Asserted on the lines the core receives."""
 
     def run_ios(self, signin, signup, name, password, typed=None, prepare=None):
@@ -653,14 +647,12 @@ class IosNeverVolunteers(unittest.TestCase):
         finally:
             core.stop()
 
-    @pending("4")
     def test_none_drops_the_password(self):
         ok, asked, text, lines = self.run_ios("none", None, "nan", "secret-pw-1")
         self.assertTrue(ok, text)
-        self.assertIn("HELO nan", lines)
+        self.assertTrue(any(l.startswith("SIGNIN\tnan\t") for l in lines), lines)
         self.assertFalse(any("secret-pw-1" in l for l in lines), lines)
 
-    @pending("4")
     def test_password_answers_the_credential_question_only(self):
         from parlord import auth
 
@@ -670,21 +662,19 @@ class IosNeverVolunteers(unittest.TestCase):
             srv.accounts.save_player(p)
         ok, asked, text, lines = self.run_ios("password", None, "pia", "pia-Pass-word", prepare=prepare)
         self.assertTrue(ok, text)
-        self.assertIn("HELO pia", lines)
-        self.assertIn("AUT password pia-Pass-word", lines)
-        self.assertEqual([l for l in lines if "pia-Pass-word" in l], ["AUT password pia-Pass-word"])
+        self.assertTrue(any(l.startswith("SIGNIN\tpia\t") for l in lines), lines)
+        self.assertIn("ANSWER\tpassword\tpia-Pass-word", lines)
+        self.assertEqual([l for l in lines if "pia-Pass-word" in l], ["ANSWER\tpassword\tpia-Pass-word"])
 
-    @pending("4")
     def test_two_questions_field_then_prompt(self):
         """Password sign-up asks two things: the field answers the first, the
         second is a prompt with the server's label."""
         ok, asked, text, lines = self.run_ios("password", None, "pat", "pat-Pass-word", typed=["typed-again", ""])
         self.assertFalse(ok)                                   # typed differently: the two do not match
-        self.assertIn("AUT password pat-Pass-word", lines)
-        self.assertIn("AUT confirm typed-again", lines)
+        self.assertIn("ANSWER\tpassword\tpat-Pass-word", lines)
+        self.assertIn("ANSWER\tconfirm\ttyped-again", lines)
         self.assertIn("Type it again: ", text)
 
-    @pending("4")
     def test_email_sign_up_from_the_window(self):
         """Sign-up email with sign-in password, in the client's window: y, the address, the password from
         the mail, then a password of the player's own, typed twice. Nothing asks for the account's
@@ -701,8 +691,8 @@ class IosNeverVolunteers(unittest.TestCase):
                      "That was a temporary password. Choose a password of your own now.",
                      "New password (8 or more characters): ", "Type it again: "):
             self.assertIn(want, text)
-        self.assertEqual([l.split()[1] for l in lines if l.startswith("AUT")],
-                         ["confirm", "email", "password", "password", "confirm"])
+        self.assertEqual([l.split("\t")[1] for l in lines if l.startswith("ANSWER")],
+                         ["email", "password", "password", "confirm"])
         self.assertFalse(any("eve-Pass-word" in l for l in lines), "the field was sent")
 
 
@@ -756,20 +746,19 @@ class IosEmail(unittest.TestCase):
         s = socket.create_connection(("127.0.0.1", self.core), timeout=5)
         s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
         f = s.makefile("rb")
-        self.assertIn("AUTH=password SIGNUP=email", f.readline().decode())
+        self.assertIn("AUTH=password\tSIGNUP=email", f.readline().decode())
 
-        def req(text):
-            s.sendall(text.encode() + b"\r\n")
+        def req(*fields):
+            s.sendall("\t".join(fields).encode() + b"\r\n")
             while True:
-                l = f.readline().decode().strip()
-                if l.startswith(("OK", "ERR", "ASK")):
+                l = f.readline().decode().rstrip("\r\n")
+                if l.split("\t")[0] in ("OK", "ERROR", "ASK"):
                     return l
-        self.assertEqual(req("REG %s" % name), "ASK email Email_address")
-        self.assertEqual(req("AUT email %s" % addr), "ASK password Password_from_the_email secret")
+        self.assertEqual(req("REGISTER", name), "ASK\temail\tEmail address")
+        self.assertEqual(req("ANSWER", "email", addr), "ASK\tpassword\tPassword from the email\tsecret")
         s.close()                # the account waits for its first sign-in
         return mailed_password(self.mails, addr)
 
-    @pending("4")
     def test_first_sign_in_chooses_a_password_in_the_window(self):
         pw = self.signup("tia", "tia@example.org")
         c = Eclipse(self.ios)                  # the mailed password in the password field, then two prompts
@@ -815,7 +804,6 @@ class IosEmail(unittest.TestCase):
 class IosNone(unittest.TestCase):
     """--auth none: a name alone signs in and no token is shown."""
 
-    @pending("4")
     def test_name_alone(self):
         core, fe, ios = free_port(), free_port(), free_port()
         keys = make_keys("ios")

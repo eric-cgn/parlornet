@@ -36,7 +36,7 @@ Board lines (boardstyle 3, the default) carry all 53 fields; boardstyle 1
 and 2 draw a small text board. One shared task polls the core's table list
 and the core's list of players online (WHO) for presence ("who", "<name> logs
 in."): players at tables, players connected elsewhere and the bot. invite
-makes a private table and invites the other player through the core (INV),
+makes a private table and invites the other player through the core (INVITE),
 anyone with an account, the bot included; join sits down at it. Invitations
 made anywhere else (the web, telnet, the native protocol) come as FIBS's
 "<name> wants to play a 1 point match with you." and "Type 'join <name>' to
@@ -58,8 +58,9 @@ import sys
 import time
 
 from . import botflag, declare
-from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, claim_text, CoreError, Gate, Where,
-                     client_change_sentence, client_sentence, keepalive, err_text, parse_client, with_program,
+from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, BoardReader, CoreClient, claim_text, CoreError, Gate,
+                     Where, client_change_sentence, client_sentence, keepalive, err_text, is_ok, ok_fields,
+                     parse_client, with_program,
                      loggable, parse_backgammon_view, parse_invites, parse_players, parse_tables, peer_addr,
                      sign_in_lines, uninvite_of)
 from .common import check_say, say_at_table
@@ -423,11 +424,11 @@ class Hub:
                 s.presence(new, gone)
 
     async def poll(self, via, silent=False):
-        data, final = await via.core_req("LST all")
-        if final.startswith("OK"):
+        data, final = await via.core_req("LIST", "all")
+        if is_ok(final):
             self.tables = parse_tables(data)
             await self.who(via)
-            while len(self.lengths) > 200:     # private tables are not in every LST: keep the newest
+            while len(self.lengths) > 200:     # private tables are not in every LIST: keep the newest
                 del self.lengths[next(iter(self.lengths))]
             self.sync_presence(silent=silent)
 
@@ -435,7 +436,7 @@ class Hub:
         """The core's players online (WHO): who lists show only them. A core without WHO: None, and the
         lists show the players at tables and those connected here, as before."""
         data, final = await via.core_req("WHO")
-        if final.startswith("OK"):
+        if is_ok(final):
             players = parse_players(data)
             self.online = botflag.listed(players)
             self.bots = {n.lower() for n, bot in players if bot}
@@ -497,7 +498,7 @@ class Track:
     def __init__(self, tid, seat, persp=None):
         self.tid, self.seat = tid, seat
         self.persp = seat if seat >= 0 else (persp or 0)
-        self.cursor = 0
+        self.reader = BoardReader(tid, kinds="*", flags="")     # the events read so far (its n)
         self.names = ["?", "?"]
         self.m = Model()
         self.pending = []       # steps of the turn being played: (seat, from, to, hit)
@@ -564,9 +565,9 @@ class Session:
         self.post(lines, prompt)
         await self.io.w.drain()
 
-    async def core_req(self, text):
+    async def core_req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     def presence(self, new, gone):
         if not self.name or not self.toggles["notify"]:
@@ -1123,28 +1124,28 @@ class Session:
 
     # ---- tables: invite and join --------------------------------------------------
     # A FIBS invitation is a private table (NEW ... vis=private) where I sit
-    # as O and the other player is invited to the X seat (INV); join is JON.
+    # as O and the other player is invited to the X seat (INVITE); join is JOIN.
     async def open_invited_table(self, length, opp):
         """Returns (table id, None) or (None, error text)."""
-        opts = " match=%d" % length if length else ""
-        _, final = await self.core_req("NEW %s standard%s vis=private" % (BG, opts))
-        if not final.startswith("OK"):
+        opts = ["match=%d" % length] if length else []
+        _, final = await self.core_req("NEW", BG, "standard", *opts, "vis=private")
+        if not is_ok(final):
             return None, err_text(final)
-        tid = final.split()[1]
-        self.hub.lengths[tid] = length          # before INV: the invited player's look may come at once
-        _, final = await self.core_req("JON %s 0" % tid)
-        if final.startswith("OK"):
-            _, final = await self.core_req("INV %s %s 1" % (tid, opp))
-        if not final.startswith("OK"):
-            await self.core_req("LVE %s" % tid)
+        tid = ok_fields(final)[0]
+        self.hub.lengths[tid] = length          # before INVITE: the invited player's look may come at once
+        _, final = await self.core_req("JOIN", tid, 0)
+        if is_ok(final):
+            _, final = await self.core_req("INVITE", tid, opp, 1)
+        if not is_ok(final):
+            await self.core_req("LEAVE", tid)
             return None, err_text(final)
-        self.offline = final == "OK offline"    # not online now (WHO): the invitation waits for them
+        self.offline = ok_fields(final) == ["offline"]    # not online now (WHO): the invitation waits for them
         return tid, None
 
     async def invitation_from(self, name):
         """The open backgammon table name invited me to, or None."""
-        data, final = await self.core_req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.core_req("INVITATIONS")
+        if not is_ok(final):
             return None
         for inv in parse_invites(data):
             if inv["key"] == BG and inv["from"].lower() == name.lower():
@@ -1209,8 +1210,8 @@ class Session:
         """Invitations made elsewhere (the web, telnet, the native protocol) are announced once, in FIBS's
         words: a Backgammon table not opened here is a single game, a 1 point match. An invitation to
         another game is a line of text. One that goes away is forgotten (it can be announced again)."""
-        data, final = await self.core_req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.core_req("INVITATIONS")
+        if not is_ok(final):
             return
         invs = parse_invites(data)
         live = {i["id"] for i in invs}
@@ -1233,17 +1234,17 @@ class Session:
             self.post(out)
 
     async def cmd_decline(self, args, line):
-        """decline <name>: an invitation declined (UNV). ParlorNet's own command; the inviter hears of it."""
+        """decline <name>: an invitation declined (UNINVITE). ParlorNet's own command; the inviter hears of it."""
         if not args:
             await self.send(["** decline whom?"])
             return
-        data, final = await self.core_req("IVL")
+        data, final = await self.core_req("INVITATIONS")
         inv = next((i for i in parse_invites(data) if i["from"].lower() == args[0].lower()), None) \
-            if final.startswith("OK") else None
+            if is_ok(final) else None
         if inv is None:
             await self.send(["** %s didn't invite you." % args[0]])
             return
-        await self.core_req("UNV %s %s" % (inv["id"], self.name))
+        await self.core_req("UNINVITE", inv["id"], self.name)
         self.announced.pop(inv["id"], None)
         await self.send(["** You decline the invitation from %s." % inv["from"]])
 
@@ -1293,17 +1294,17 @@ class Session:
             await self.send(["** %s didn't invite you." % name])
             return
         await self.drop_open_table()
-        _, final = await self.core_req("JON %s" % tid)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("JOIN", tid)
+        if not is_ok(final):
             await self.send(["** Can't join %s: %s" % (name, err_text(final))])
             return
-        await self.poll_track(self.track(tid, int(final.split()[1])))     # from its first event
+        await self.poll_track(self.track(tid, int(ok_fields(final)[0])))     # from its first event
 
     async def drop_open_table(self):
         """A new invitation or join cancels my open table."""
         tr = self.tracks.get(self.table) if self.table else None
         if tr and not tr.started:
-            await self.core_req("LVE %s" % tr.tid)
+            await self.core_req("LEAVE", tr.tid)
             self.untrack(tr.tid)
 
     async def resume(self, t):
@@ -1332,7 +1333,7 @@ class Session:
 
     async def rejoin(self):
         """At login: pick up a running match (or my open table)."""
-        data, _ = await self.core_req("LST")
+        data, _ = await self.core_req("LIST")
         me = self.name.lower()
         mine = [t for t in parse_tables(data) if t["key"] == BG and t["status"] in ("playing", "open")
                 and me in [n.lower() for n in t["names"]]]
@@ -1384,7 +1385,7 @@ class Session:
         return tr if tr and tr.started and not tr.hold else None
 
     async def mov(self, tr, token):
-        _, final = await self.core_req("MOV %s %s" % (tr.tid, token))
+        _, final = await self.core_req("MOVE", tr.tid, token)
         return final
 
     async def cmd_roll(self, args, line):
@@ -1402,7 +1403,7 @@ class Session:
             await self.send(["** You can't roll now."])
         else:
             final = await self.mov(tr, "roll")
-            if not final.startswith("OK"):
+            if not is_ok(final):
                 await self.send(["** %s" % err_text(final)])
             await self.poll_track(tr)
 
@@ -1425,7 +1426,7 @@ class Session:
             await self.send(["** You can't double now."])
         else:
             final = await self.mov(tr, "double")
-            if not final.startswith("OK"):
+            if not is_ok(final):
                 await self.send(["** %s" % err_text(final)])
             await self.poll_track(tr)
 
@@ -1444,7 +1445,7 @@ class Session:
             await self.send(["** You can't %s now. Nobody doubled or resigned." % ("accept" if yes else "reject")])
             return
         final = await self.mov(tr, token)
-        if not final.startswith("OK"):
+        if not is_ok(final):
             await self.send(["** %s" % err_text(final)])
         await self.poll_track(tr)
 
@@ -1464,7 +1465,7 @@ class Session:
             await self.send(["** Type 'resign n' (normal), 'resign g' (gammon) or 'resign b' (backgammon)."])
             return
         final = await self.mov(tr, "resign-" + level)
-        if not final.startswith("OK"):
+        if not is_ok(final):
             await self.send(["** %s" % err_text(final)])
         await self.poll_track(tr)
 
@@ -1495,9 +1496,9 @@ class Session:
             await self.send(["** Moves are like 'move 13-9 8-7', 'bar-22' or '6-off'."])
             return
         need = m.need
-        made, final, error = 0, "OK more", None
+        made, final, error = 0, "OK\tmore", None
         for f, t in pairs:
-            if final == "OK done":
+            if final == "OK\tdone":
                 error = "** Please don't give more than %s." % plural(need, "move")
                 break
             if final == "OK":
@@ -1507,16 +1508,16 @@ class Session:
                 error = "** You can't move %s-%s." % (f, t)
                 break
             made += n
-        if error is None and final == "OK more":
+        if error is None and final == "OK\tmore":
             error = "** You must give %s." % plural(need, "move")
         if error:
             for _ in range(made):
-                await self.core_req("UND %s" % tr.tid)
+                await self.core_req("UNDO", tr.tid)
             await self.send([error])
             return
-        if final == "OK done":
-            _, final = await self.core_req("END %s" % tr.tid)
-            if not final.startswith("OK"):
+        if final == "OK\tdone":
+            _, final = await self.core_req("END", tr.tid)
+            if not is_ok(final):
                 await self.send(["** %s" % err_text(final)])
         await self.poll_track(tr)
 
@@ -1525,12 +1526,17 @@ class Session:
         through free points (8-2 with 3-3). Returns (steps made, last reply)
         or (None, reply) with nothing left made."""
         final = await self.mov(tr, "%s-%s" % (f, t))
-        if final.startswith("OK"):
+        if is_ok(final):
             return 1, final
         if depth >= 3:
             return None, final
-        data, _ = await self.core_req("VUE %s M" % tr.tid)
-        moves = [l.split()[1] for l in data if l.startswith("M ") and "-" in l]
+        try:
+            moves = [f[1] for f in (await BoardReader.snapshot(self.core_req, tr.tid, flags="M")).board or []
+                     if f[0] == "M" and len(f) > 1 and "-" in f[1]]
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
+            moves = []
         down = tr.seat == 0
         start = (25 if down else 0) if f == "bar" else f
         end = (0 if down else 25) if t == "off" else t
@@ -1542,14 +1548,14 @@ class Session:
             if not ((end < mid < start) if down else (start < mid < end)):
                 continue
             first = await self.mov(tr, mv)
-            if not first.startswith("OK"):
+            if not is_ok(first):
                 continue
             if first == "OK":
                 return 1, first
             n, last = await self.step(tr, mid, t, depth + 1)
             if n is not None:
                 return n + 1, last
-            await self.core_req("UND %s" % tr.tid)
+            await self.core_req("UNDO", tr.tid)
         return None, final
 
     async def cmd_board(self, args, line):
@@ -1586,8 +1592,8 @@ class Session:
             await self.send(["** You're playing that game."])
             return
         await self.stop_watching()
-        _, final = await self.core_req("SEE %s" % t["id"])
-        if not final.startswith("OK"):
+        _, final = await self.core_req("WATCH", t["id"])
+        if not is_ok(final):
             await self.send(["** Can't watch %s: %s" % (args[0], err_text(final))])
             return
         persp = [n.lower() for n in t["seated"]].index(args[0].lower())
@@ -1602,7 +1608,7 @@ class Session:
         if tr:
             self.untrack(tr.tid)
             if tr.tid != self.table:
-                await self.core_req("LVE %s" % tr.tid)
+                await self.core_req("LEAVE", tr.tid)
             return tr
         return None
 
@@ -1624,43 +1630,57 @@ class Session:
             await self.fresh(mine)
             await self.send(self.board_lines(mine, mine.m, force=True))
             return
-        await self.core_req("SEE %s" % t["id"])
+        await self.core_req("WATCH", t["id"])
         persp = [n.lower() for n in t["seated"]].index(args[0].lower())
         tr = Track(t["id"], -1, persp)
         tr.names = list(t["seated"][:2])
         await self.catch_up(tr)
-        await self.core_req("LVE %s" % t["id"])
+        await self.core_req("LEAVE", t["id"])
         await self.send(self.board_lines(tr, tr.m))
 
     # ---- game events --------------------------------------------------------------
     async def view(self, tr):
-        data, final = await self.core_req("VUE %s" % tr.tid)
-        return parse_backgammon_view(data) if final.startswith("OK") else None
+        """The table's static data and its newest board, read now -> (the parsed view, the number of the table's
+        newest event the board shows), or (None, 0) when the core has no such table for this player."""
+        try:
+            r = await BoardReader.snapshot(self.core_req, tr.tid, flags="")
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
+            return None, 0
+        return parse_backgammon_view(r.lines), r.n
 
     async def fresh(self, tr):
         """Take the core's view when it shows exactly what the events said."""
         if tr.pending:
             return
-        v = await self.view(tr)
-        if v and v["seq"] == tr.cursor:
+        v, seq = await self.view(tr)
+        if v and seq == tr.reader.n:
             tr.m.from_view(v)
+
+    async def read_events(self, tr):
+        """The table's new events -> [Event], or None when the core has no such table for this player now."""
+        try:
+            return await tr.reader.read(self.core_req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):        # the connection, or a reply that broke again and again
+                raise
+            return None
 
     async def catch_up(self, tr):
         """Start following a table: names from its events, the position from
-        the view, events from now on."""
-        data, final = await self.core_req("SIN %s 0" % tr.tid)
-        for l in data:
-            p = l.split()
-            if len(p) >= 6 and p[0] == "EVT" and p[3] == "JOIN" and p[4] in ("0", "1"):
-                tr.names[int(p[4])] = p[5]
-            if len(p) >= 4 and p[0] == "EVT" and p[3] == "START":
+        the board, events from now on."""
+        for e in await self.read_events(tr) or []:
+            f = e.fields
+            if e.kind == "JOIN" and len(f) >= 2 and f[0] in ("0", "1"):
+                tr.names[int(f[0])] = f[1]
+            if e.kind == "START":
                 tr.started = True
-            c = parse_client(l.split(" ", 3)[3]) if len(p) >= 5 and p[0] == "EVT" and p[3] == "CLIENT" else None
+            c = parse_client("\t".join(e.words)) if e.kind == "CLIENT" else None
             if c:
                 tr.clients[c[0]] = c[1]
-        v = await self.view(tr)
-        if v:
-            tr.cursor = v["seq"]
+        if tr.reader.started:
+            v = parse_backgammon_view(tr.reader.lines)
             if tr.started:
                 tr.m.from_view(v)
                 tr.m.use_cube = tr.m.cube > 1 or any(tr.m.ca) or tr.m.crawford
@@ -1671,11 +1691,11 @@ class Session:
             async with self.ev_lock:
                 if self.tracks.get(tr.tid) is not tr or tr.hold:
                     return
-                data, final = await self.core_req("SIN %s %d" % (tr.tid, tr.cursor))
-                if final.startswith("ERR"):
+                events = await self.read_events(tr)
+                if events is None:
                     self.untrack(tr.tid)
                     return
-                await self.handle_events(tr, data)
+                await self.handle_events(tr, events)
                 roll = tr.autoroll
                 tr.autoroll = False
             if not roll:
@@ -1707,26 +1727,21 @@ class Session:
                     % (tr.names[m.offer[0]], plural(m.offer[1], "point"))]
         return []
 
-    async def handle_events(self, tr, lines):
-        evs = []
-        for l in lines:
-            p = l.split()
-            if len(p) < 4 or p[0] != "EVT" or p[1] != tr.tid or int(p[2]) <= tr.cursor:
-                continue
-            evs.append((int(p[2]), p[3], p[4:], l.split(" ", 4)[4] if len(p) > 4 else ""))
+    async def handle_events(self, tr, events):
+        evs = [(e.seq, e.kind, e.fields, e) for e in events if not e.placeholder
+               and e.kind not in ("BOARD", "RULES", "TURN")]      # TURN is the core's record of a turn played
         out = []            # text lines and ("board", Model) items
         m = tr.m
         boards = self.toggles["autoboard"] or self.toggles["moreboards"]
         ended = None
-        for i, (seq, kind, a, rest) in enumerate(evs):
+        for i, (seq, kind, a, event) in enumerate(evs):
             nxt = evs[i + 1][1:3] if i + 1 < len(evs) else (None, [])
-            tr.cursor = seq
-            if kind != "TURN":
+            if kind != "NEXT":
                 m.keep = False
             if kind == "JOIN" and len(a) >= 2 and a[0] in ("0", "1"):
                 tr.names[int(a[0])] = a[1]
             elif kind == "CLIENT":
-                c = parse_client("CLIENT " + rest)
+                c = parse_client("\t".join(event.words))
                 if c and c[0] in (0, 1):
                     known = tr.clients.get(c[0])
                     tr.clients[c[0]] = c[1]
@@ -1734,8 +1749,8 @@ class Session:
                         out += client_line(tr.names[c[0]], c[1], None if known else "plays")
             elif kind == "START":
                 await self.on_start(tr, out)
-            elif kind == "CHT" and len(a) >= 2:
-                self.on_chat(tr, a[0], rest.split(" ", 1)[1] if " " in rest else "")
+            elif kind == "CHAT" and len(a) >= 2:
+                self.on_chat(tr, a[0], a[1])
             elif kind == "GAME":
                 m.game, m.crawford = int(a[0]), "crawford" in a[1:]
                 m.new_game()
@@ -1780,7 +1795,7 @@ class Session:
                     if tr.pending[k][0] == s:
                         del tr.pending[k]
                         break
-            elif kind == "TURN":
+            elif kind == "NEXT":
                 self.flush(tr, out)
                 s = int(a[0])
                 m.turn = s
@@ -1841,7 +1856,7 @@ class Session:
                 m.offer, m.keep = None, True
                 out.append("You reject. The game continues." if s == tr.seat else
                            "%s rejects. The game continues." % tr.names[s])
-                if s != tr.seat and tr.seat >= 0 and nxt[0] != "TURN":
+                if s != tr.seat and tr.seat >= 0 and nxt[0] != "NEXT":
                     out += self.turn_prompt(tr)
             elif kind == "WON":
                 self.flush(tr, out)
@@ -1857,6 +1872,7 @@ class Session:
                 if nxt[0] == "GAME" and tr.seat >= 0:
                     out.append("Type 'join' if you want to play the next game, type 'leave' if you don't.")
                     tr.hold = True
+                    tr.reader.n = seq       # the events after the score are read again once the player joins
                     break
             elif kind == "END":
                 self.flush(tr, out)
@@ -1867,12 +1883,12 @@ class Session:
                 out.append(("board", m.copy()))
                 break
             elif kind == "UNINVITE" and tr.created and not tr.started and tr.seat >= 0:
-                who, why = uninvite_of(" ".join([kind] + a))
+                who, why = uninvite_of(event.words)
                 if why == "declined":
                     out.append("** %s declines your invitation." % who)
                 elif why == "expired":
                     out.append("** Your invitation to %s has expired." % who)
-            elif kind in ("TURN", "LEAVE", "INVITE", "UNINVITE"):
+            elif kind in ("NEXT", "LEAVE", "INVITE", "UNINVITE"):
                 pass
         if ended is None and not tr.hold and out:
             await self.fresh(tr)
@@ -1907,7 +1923,7 @@ class Session:
 
     async def on_start(self, tr, out):
         tr.started = True
-        v = await self.view(tr)
+        v, _ = await self.view(tr)
         m = tr.m
         if v:
             m.match = v["match"]

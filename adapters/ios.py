@@ -8,25 +8,25 @@ challenge each other by name.
     match X   takes up X's invitation if X invited me; else joins X's open
               Reversi table if X waits alone at one (web, telnet or IOS);
               otherwise opens a table, sits down and invites X through the
-              core (INV, the other seat held for X). X may be anyone with an
+              core (INVITE, the other seat held for X). X may be anyone with an
               account: an IOS player, a web or telnet player, or the bot.
               Eclipse's form (match [bronstein] t inc def X t inc def [b|w])
               and the terminal form (match X [t inc def] [white|black]) both
               work; the challenger's time in minutes becomes the time per turn.
-    accept X  takes up X's invitation (JON); decline X declines it (UNV)
+    accept X  takes up X's invitation (JOIN); decline X declines it (UNINVITE)
     PM D3 ... plays a move; passes are automatic here, so "ps" is ignored
     ob N      watches game N (again: stops); board N sends game N's board
 
 Invitations from anyone (IOS, web, telnet, the native protocol) reach an IOS
 player as an <ios> MATCH offer with FROM, which Eclipse shows as its Accept
-dialog: each session looks at its invitations (IVL) every few seconds, and at
+dialog: each session looks at its invitations (INVITATIONS) every few seconds, and at
 once when another IOS player challenges it. An invitation to another game
 is one line of text. A declined or expired challenge is a line for the
 challenger (the core's UNINVITE event and its reason).
 
 Boards go out as one-line <ios> PB records (what Eclipse reads); "set board 1"
 adds the human <ios> BOARD block for terminal users. One shared task polls the
-core's table list (LST) and its list of players online (WHO) every few
+core's table list (LIST) and its list of players online (WHO) every few
 seconds, so players at web and telnet tables, players connected elsewhere and
 the bot appear in "who" and as <ios> [name(-) connected lines, and every game is
 announced with <ios> [GAME n ...] created / ended. Game numbers are the table
@@ -63,8 +63,9 @@ import re
 import sys
 
 from . import botflag, declare
-from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, CoreError, Gate, keepalive, err_text,
-                     client_change_sentence, client_sentence, loggable, parse_client, parse_invites, parse_players, parse_reversi_view, parse_tables, peer_addr,
+from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, BoardReader, CoreClient, CoreError, Gate, keepalive,
+                     err_code, err_text, is_ok, ok_fields, client_change_sentence, client_sentence, loggable,
+                     parse_client, parse_invites, parse_players, parse_reversi_view, parse_tables, peer_addr,
                      sign_in_lines, uninvite_of)
 from .common import check_say, say_at_table
 from .telnet import TelnetIO
@@ -106,6 +107,7 @@ MAX_BUFFER = 256 * 1024     # a client that stops reading is dropped
 WHO_HEADER = "login    blitz  stand.  G  M  idle  on for from host"
 WHO_RULE = "-" * 52
 CELL = {"0": "*", "1": "O"}
+TRACK_KINDS = "JOIN,START,CLIENT,PUT,PASS,CHAT,UNINVITE,END"     # the events of a table this extension tells of
 
 ids = itertools.count(1)
 
@@ -220,7 +222,7 @@ class Hub:
 
     def __init__(self):
         self.sessions = {}      # lower name -> Session
-        self.tables = []        # the last LST, parsed
+        self.tables = []        # the last LIST, parsed
         self.online = []        # the last WHO: players connected anywhere, and one bot (botflag.listed)
         self.bots = set()       # lower names of the bots WHO listed
         self.who_ok = False     # the core answers WHO: the who list is the players online, nobody else
@@ -328,8 +330,8 @@ class Hub:
         """Read the core's table list through one session's core connection and
         announce what changed: players, games created, games ended."""
         before = set(self.games)
-        data, final = await via.core_req("LST all")
-        if not final.startswith("OK"):
+        data, final = await via.core_req("LIST", "all")
+        if not is_ok(final):
             return
         self.tables = parse_tables(data)
         await self.who(via)
@@ -356,7 +358,7 @@ class Hub:
         """The core's players online (WHO): who lists show only them. A core without WHO: None, and the
         lists show the players at tables and those connected here, as before."""
         data, final = await via.core_req("WHO")
-        if final.startswith("OK"):
+        if is_ok(final):
             players = parse_players(data)
             self.online = botflag.listed(players)
             self.bots = {n.lower() for n, bot in players if bot}
@@ -407,7 +409,7 @@ class Track:
 
     def __init__(self, tid, seat):
         self.tid, self.seat = tid, seat
-        self.cursor = 0
+        self.reader = BoardReader(tid, kinds=TRACK_KINDS, flags="")     # the events read so far (its n)
         self.names = ["?", "?"]
         self.last = -1          # last move as row * 10 + column; -1 none or a pass
         self.started = False
@@ -454,9 +456,9 @@ class Session:
         async with self.drain_lock:
             await self.io.w.drain()
 
-    async def core_req(self, text):
+    async def core_req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     # ---- login --------------------------------------------------------------
     async def login(self):
@@ -619,7 +621,7 @@ class Session:
 
     async def rejoin(self):
         """Pick up a Reversi game this player is already seated in."""
-        data, _ = await self.core_req("LST")
+        data, _ = await self.core_req("LIST")
         me = self.name.lower()
         mine = [t for t in parse_tables(data) if t["key"] == REVERSI and t["status"] in ("playing", "open")
                 and me in [n.lower() for n in t["names"]]]
@@ -677,13 +679,13 @@ class Session:
 
     async def leave_open(self):
         tid = self.table
-        await self.core_req("LVE %s" % tid)         # the invitations I made there end with it
+        await self.core_req("LEAVE", tid)           # the invitations I made there end with it
         self.untrack(tid)
 
     async def invitation_from(self, name):
-        """My invitation from name to a Reversi table (IVL), or None."""
-        data, final = await self.core_req("IVL")
-        if not final.startswith("OK"):
+        """My invitation from name to a Reversi table (INVITATIONS), or None."""
+        data, final = await self.core_req("INVITATIONS")
+        if not is_ok(final):
             return None
         k = name.lower()
         return next((i for i in parse_invites(data) if i["key"] == REVERSI and
@@ -706,7 +708,7 @@ class Session:
             return
         if not await self.free_seat():
             return
-        data, _ = await self.core_req("LST open game=%s" % REVERSI)
+        data, _ = await self.core_req("LIST", "open", "game=" + REVERSI)
         tables = parse_tables(data)
         open_tab = next((t for t in tables if t["key"] == REVERSI and t["status"] == "open" and t["names"]
                          and t["vis"] == "public" and all(n[:8].lower() == opp.lower() for n in t["names"])
@@ -715,24 +717,24 @@ class Session:
             await self.join(open_tab["id"], colour)
             return
         opp = self.hub.full_name(opp)
-        _, final = await self.core_req("NEW %s standard%s" % (REVERSI, " turn=%dm" % minutes if minutes else ""))
-        if not final.startswith("OK"):
+        _, final = await self.core_req("NEW", REVERSI, "standard", *(["turn=%dm" % minutes] if minutes else []))
+        if not is_ok(final):
             await self.send(["Can't start a game: %s" % err_text(final)])
             return
-        tid = final.split()[1]
+        tid = ok_fields(final)[0]
         seat = {"black": 0, "white": 1}.get(colour, random.randint(0, 1))
-        _, final = await self.core_req("JON %s %d" % (tid, seat))
-        if not final.startswith("OK"):
+        _, final = await self.core_req("JOIN", tid, seat)
+        if not is_ok(final):
             await self.send(["Can't sit down: %s" % err_text(final)])
             return
         self.track(tid, seat)
-        _, final = await self.core_req("INV %s %s %d" % (tid, opp, 1 - seat))      # the other seat held for X
-        if not final.startswith("OK"):
+        _, final = await self.core_req("INVITE", tid, opp, 1 - seat)      # the other seat held for X
+        if not is_ok(final):
             await self.leave_open()
-            await self.send(["There is no player called %s here." % opp if final.startswith("ERR NOPLAYER")
+            await self.send(["There is no player called %s here." % opp if err_code(final) == "NOPLAYER"
                              else "Can't challenge %s: %s" % (opp, err_text(final))])
             return
-        offline = final.split()[1:] == ["offline"]      # not online now (WHO): the invitation waits for them
+        offline = ok_fields(final) == ["offline"]      # not online now (WHO): the invitation waits for them
         target = self.hub.sessions.get(opp.lower())
         if target:                          # an IOS player: the offer now, not at their next look
             asyncio.ensure_future(target.check_invites())
@@ -745,17 +747,17 @@ class Session:
                              "%s is not online now. The invitation will wait for an hour." % opp])
 
     async def check_invites(self):
-        """My invitations (IVL): each new one shown once, a Reversi one as an <ios> MATCH offer (Eclipse's
+        """My invitations (INVITATIONS): each new one shown once, a Reversi one as an <ios> MATCH offer (Eclipse's
         Accept dialog), another game's as a line of text; one that went away unanswered, a line."""
         if self.closing or not self.name or self.core is None:
             return
         async with self.inv_lock:
             try:
-                data, final = await self.core_req("IVL")
+                data, final = await self.core_req("INVITATIONS")
             except (CoreError, OSError, asyncio.TimeoutError):
                 self.closing = True
                 return
-            if not final.startswith("OK"):
+            if not is_ok(final):
                 return
             invs = {i["id"]: i for i in parse_invites(data)}
             out = []
@@ -782,7 +784,7 @@ class Session:
                     (i["from"], game, i["id"])]
         t = next((t for t in self.hub.tables if t["id"] == i["id"]), None)
         if t is None:
-            data, _ = await self.core_req("LST table=%s" % i["id"])
+            data, _ = await self.core_req("LIST", "table=" + i["id"])
             t = next((t for t in parse_tables(data) if t["id"] == i["id"]), None)
         turn = (t["turn"] if t and t["turn"] else 86400) // 60
         seated = [n.lower() for n in t["seated"]] if t else []
@@ -810,17 +812,17 @@ class Session:
             self.table = None
 
     async def join(self, tid, colour=None):
-        seat = {"black": " 0", "white": " 1"}.get(colour, "")
-        _, final = await self.core_req("JON %s%s" % (tid, seat))
-        if not final.startswith("OK") and seat:
-            _, final = await self.core_req("JON %s" % tid)
-        if not final.startswith("OK"):
+        seat = {"black": "0", "white": "1"}.get(colour)
+        _, final = await self.core_req("JOIN", tid, *([seat] if seat else []))
+        if not is_ok(final) and seat:
+            _, final = await self.core_req("JOIN", tid)
+        if not is_ok(final):
             await self.send(["Can't join: %s" % err_text(final)])
             return
-        await self.poll_track(self.track(tid, int(final.split()[1])))
+        await self.poll_track(self.track(tid, int(ok_fields(final)[0])))
 
     async def accept(self, args):
-        """accept X: X's invitation taken up (JON: the seat held for me)."""
+        """accept X: X's invitation taken up (JOIN: the seat held for me)."""
         if not args:
             await self.send(["Usage: accept <name>"])
             return
@@ -833,7 +835,7 @@ class Session:
             await self.join(inv["id"])
 
     async def decline(self, args):
-        """decline X: X's invitation declined (UNV); X hears of it from the core (UNINVITE ... declined)."""
+        """decline X: X's invitation declined (UNINVITE); X hears of it from the core (UNINVITE ... declined)."""
         if not args:
             await self.send(["Usage: decline <name>"])
             return
@@ -842,7 +844,7 @@ class Session:
             await self.send(["There is no offer from %s." % args[0]])
             return
         self.shown.pop(inv["id"], None)
-        await self.core_req("UNV %s %s" % (inv["id"], self.name))
+        await self.core_req("UNINVITE", inv["id"], self.name)
         await self.send(["You decline the match with %s." % inv["from"]])
 
     async def move(self, token):
@@ -856,8 +858,8 @@ class Session:
         if not SQ_RE.match(token):
             await self.send(["Illegal move: %s" % token])
             return
-        _, final = await self.core_req("MOV %s %s" % (tr.tid, token.lower()))
-        if not final.startswith("OK"):
+        _, final = await self.core_req("MOVE", tr.tid, token.lower())
+        if not is_ok(final):
             await self.send(["Illegal move: %s (%s)" % (token.upper(), err_text(final))])
             return
         await self.poll_track(tr)
@@ -867,9 +869,9 @@ class Session:
         if not tr:
             await self.send([])     # Eclipse sends resign when a finished game's window closes
             return
-        _, final = await self.core_req("RES %s" % tr.tid)
+        _, final = await self.core_req("RESIGN", tr.tid)
         await self.poll_track(tr)
-        if not final.startswith("OK") and self.table == tr.tid:
+        if not is_ok(final) and self.table == tr.tid:
             if tr.started:
                 await self.send(["Can't resign game %d: %s" % (self.hub.number(tr.tid), err_text(final))])
             else:
@@ -919,7 +921,7 @@ class Session:
             return
         if tr:
             self.untrack(tid)
-            await self.core_req("LVE %s" % tid)
+            await self.core_req("LEAVE", tid)
             await self.send(["You stop observing game %d." % no])
             return
         if tid not in self.hub.numbers:
@@ -933,8 +935,8 @@ class Session:
         await self.send_pb(tr)
 
     async def watch(self, tid):
-        _, final = await self.core_req("SEE %s" % tid)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("WATCH", tid)
+        if not is_ok(final):
             await self.send(["Can't observe game %d: %s" % (self.hub.number(tid), err_text(final))])
             return None
         tr = Track(tid, -1)
@@ -955,7 +957,7 @@ class Session:
         tr = await self.watch(tid)
         if tr:
             await self.send_pb(tr)
-            await self.core_req("LVE %s" % tid)
+            await self.core_req("LEAVE", tid)
 
     async def text_board(self):
         tr = self.tracks.get(self.table) if self.table else None
@@ -996,85 +998,87 @@ class Session:
         await self.send(lines)
 
     # ---- game events --------------------------------------------------------
+    async def read_events(self, tr):
+        """The table's new events -> [Event], or None when the core has no such table for this player now."""
+        try:
+            return await tr.reader.read(self.core_req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):        # the connection, or a reply that broke again and again
+                raise
+            return None
+
     async def poll_track(self, tr):
         async with self.ev_lock:
             if self.tracks.get(tr.tid) is not tr:
                 return
-            data, final = await self.core_req("SIN %s %d" % (tr.tid, tr.cursor))
-            if final.startswith("ERR"):
+            events = await self.read_events(tr)
+            if events is None:
                 self.untrack(tr.tid)
                 return
-            await self.handle_events(tr, data)
+            await self.handle_events(tr, events)
 
     async def catch_up(self, tr):
-        """Read a table's past events without output: names, last move, cursor."""
-        data, final = await self.core_req("SIN %s 0" % tr.tid)
-        for l in data:
-            p = l.split()
-            if len(p) < 4 or p[0] != "EVT" or p[1] != tr.tid:
-                continue
-            tr.cursor = max(tr.cursor, int(p[2]))
-            if p[3] == "JOIN" and len(p) >= 6 and p[4].isdigit() and int(p[4]) < 2:
-                tr.names[int(p[4])] = self.own(p[5])
-            elif p[3] == "START":
+        """Read a table's past events without output: names, last move, whether it started or ended."""
+        for e in await self.read_events(tr) or []:
+            f = e.fields
+            if e.kind == "JOIN" and len(f) >= 2 and f[0].isdigit() and int(f[0]) < 2:
+                tr.names[int(f[0])] = self.own(f[1])
+            elif e.kind == "START":
                 tr.started = True
-            elif p[3] == "CLIENT":
-                c = parse_client(l.split(" ", 3)[3])
+            elif e.kind == "CLIENT":
+                c = parse_client("\t".join(e.words))
                 if c:
                     tr.clients[c[0]] = c[1]
-            elif p[3] == "PUT" and len(p) >= 6:
-                tr.last = sq_code(p[5])
-            elif p[3] == "PASS":
+            elif e.kind == "PUT" and len(f) >= 2:
+                tr.last = sq_code(f[1])
+            elif e.kind == "PASS":
                 tr.last = -1
-            elif p[3] == "END":
+            elif e.kind == "END":
                 tr.over = True
-        if final.startswith("OK") and len(final.split()) > 1:
-            tr.cursor = max(tr.cursor, int(final.split()[1]))
 
-    async def handle_events(self, tr, lines):
+    async def handle_events(self, tr, events):
         board = created = False
         ended = None
         msgs = []
-        for l in lines:
-            p = l.split()
-            if len(p) < 4 or p[0] != "EVT" or p[1] != tr.tid or int(p[2]) <= tr.cursor:
+        for e in events:
+            if e.placeholder:
                 continue
-            tr.cursor = int(p[2])
-            kind = p[3]
-            if kind == "JOIN" and len(p) >= 6:
-                seat = int(p[4])
+            f = e.fields
+            kind = e.kind
+            if kind == "JOIN" and len(f) >= 2:
+                seat = int(f[0])
                 if seat < 2:
-                    tr.names[seat] = self.own(p[5])
+                    tr.names[seat] = self.own(f[1])
             elif kind == "START":
                 tr.started = created = True
             elif kind == "CLIENT":
-                c = parse_client(l.split(" ", 3)[3])
+                c = parse_client("\t".join(e.words))
                 if c and c[0] < 2:
                     known = tr.clients.get(c[0])
                     tr.clients[c[0]] = c[1]
                     if tr.started and c[0] != tr.seat:       # playing on from another program
                         msgs.append(client_change_sentence(tr.names[c[0]], c[1], WIDTH) if known else
                                     client_sentence(tr.names[c[0]], c[1], "plays", WIDTH))
-            elif kind == "PUT" and len(p) >= 6:
-                tr.last = sq_code(p[5])
+            elif kind == "PUT" and len(f) >= 2:
+                tr.last = sq_code(f[1])
                 board = True
             elif kind == "PASS":
                 tr.last = -1
-                msgs.append("%s has no move and passes." % tr.names[int(p[4])])
+                msgs.append("%s has no move and passes." % tr.names[int(f[0])])
                 board = True
-            elif kind == "CHT" and len(p) >= 6:
-                who = tr.names[int(p[4])] if p[4].isdigit() and int(p[4]) < 2 else "watcher"
-                if tr.seat < 0 or p[4] != str(tr.seat):
-                    msgs.append("%s: %s" % (who[:8], " ".join(p[5:])))     # Eclipse's Talk window
+            elif kind == "CHAT" and len(f) >= 2:
+                who = tr.names[int(f[0])] if f[0].isdigit() and int(f[0]) < 2 else "watcher"
+                if tr.seat < 0 or f[0] != str(tr.seat):
+                    msgs.append("%s: %s" % (who[:8], f[1]))     # Eclipse's Talk window
             elif kind == "UNINVITE" and tr.seat >= 0 and not tr.started:
-                who, why = uninvite_of(" ".join(p[3:]))
+                who, why = uninvite_of(e.words)
                 if why == "declined":
                     msgs.append("%s declines the match. Your table %s stays open for anyone." % (who, tr.tid))
                 elif why == "expired":
                     msgs.append("Your challenge to %s has expired. Your table %s stays open for anyone."
                                 % (who, tr.tid))
             elif kind == "END":
-                ended = p[4:]
+                ended = f
                 tr.over = True
         if created:
             await self.refresh_names(tr)
@@ -1096,14 +1100,21 @@ class Session:
         return self.name if name.lower() == self.name.lower() else self.hub.own_case(name)[:8]
 
     async def refresh_names(self, tr):
-        data, _ = await self.core_req("LST table=%s" % tr.tid)
+        data, _ = await self.core_req("LIST", "table=" + tr.tid)
         tab = next((t for t in parse_tables(data) if t["id"] == tr.tid), None)
         if tab:
             tr.names = [self.own(n) for n in tab["seated"][:2]]
 
     async def view(self, tr):
-        data, final = await self.core_req("VUE %s T" % tr.tid)
-        return parse_reversi_view(data) if final.startswith("OK") else None
+        """The table's static data and its newest board, read now (the clock is worked out when the core
+        answers) -> the parsed view, or None when the core has no such table for this player."""
+        try:
+            r = await BoardReader.snapshot(self.core_req, tr.tid, flags="")
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
+            return None
+        return parse_reversi_view(r.lines)
 
     def board_facts(self, tr, v):
         turn = v["turn"] if v["turn"] in (0, 1) else 0

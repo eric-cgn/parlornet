@@ -22,7 +22,6 @@ sys.path.insert(0, ROOT)
 from parlord import admin as PA, auth  # noqa: E402
 from parlord.core import Session  # noqa: E402
 from parlord.store import Store  # noqa: E402
-from speed import pending  # noqa: E402
 
 FULL = "Too many sign-ups in progress"
 ASKED = T("ASK", "password", "Password from the email", "secret")      # the step after the address, whatever happened
@@ -355,7 +354,6 @@ def spawn(*args):
     return procs.spawn(*args, stderr=subprocess.DEVNULL)
 
 
-@pending("4")
 class FrontendsWhenFull(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
