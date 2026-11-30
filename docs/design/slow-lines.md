@@ -12,7 +12,7 @@ The proposal makes five changes.
 2. `wait=secs` holds a tagged request until its list changes or the time is up, so the client keeps no timer.
 3. `rows=n` and `fields=` let a client with a small screen ask for the rows and columns it shows.
 4. A reply that is cut short ends with `MORE` instead of `OK`, and the client asks for the next part with the request `MORE`. `CNT` goes away.
-5. Any further request line from the client ends a request that waits. A new request, `STOP`, does nothing else, for a client that has no request to send.
+5. Any further request line from the client ends a request that waits or a long reply that is being sent. A request that changes something is never cancelled, and it finishes first. A new request, `STOP`, does nothing else, for a client that has no request to send.
 
 ## 1. What the lobby costs today
 
@@ -221,7 +221,7 @@ What a client does with a cut reply to a request that has already taken effect:
 
 Any request that waits or sends a long reply has to be cancellable. A client on a slow line cannot be left with a screen that does not answer.
 
-**The rule.** While a request is outstanding, any further request line from the client ends it early. A wait answers as if its time had run out, `OK seq` for `EVENTS` and `OK =` for a tagged request. Then the new request is answered, in order. The client gets one reply for each request, as always.
+**The rule.** Only a wait and a long reply are cancelled. A request that changes something finishes first, and the further request is answered after it. While a request that waits or sends a long reply is outstanding, any further request line from the client ends it early. A wait answers as if its time had run out, `OK seq` for `EVENTS` and `OK =` for a tagged request. Then the new request is answered, in order. The client gets one reply for each request, as always.
 
 **`STOP`.** A client that has no next request to send, such as one that leaves a wait because the player pressed a key, sends `STOP`. Its only reply is `OK`, and it ends a pending wait in the same way. `STOP` is valid at any time. With nothing outstanding it is `OK` too, and it is never an error. `STOP` is a new message type, and nothing was ever called `STOP` on the wire.
 
@@ -268,7 +268,7 @@ The AppleTalk bridge carries the line protocol in ATP transactions. An early stu
 - A client uses the long timeouts only for waits, which are safe to run twice.
 - If the reply to a move is lost for good, the client asks for the events from its own `n` to see whether the move took effect, as table-events.md says. It does not send the move again.
 
-**Superseding.** A next request always cancels a pending one. The client kills its pending ATP request locally and sends the next request, the new line or `STOP`, as a new transaction. The bridge sees a new request on a session that has a wait outstanding. It does three things.
+**Superseding.** A next request always cancels a pending wait or long reply, and never a request that changes something. The client kills its pending ATP request locally and sends the next request, the new line or `STOP`, as a new transaction. The bridge sees a new request on a session that has a wait outstanding. It does three things.
 
 1. It relays the new line to the TCP connection. By the core's rule, this ends the wait early.
 2. It keeps the wait's reply, which the core sends first, as the saved response of the old transaction, in case that transaction is repeated. Nobody reads it, since the client killed the request.
@@ -297,7 +297,7 @@ Sizes are small (a few lines in a few places), medium (a module's request handli
 
 ## 11. Staging and open questions
 
-**Staging.** The change is a clean break, and this note follows the plan in section 7 of [table-events.md](table-events.md). The names of every message type in this note, `MORE` and `STOP` among them, change in stage 1 with all the others, and the old word `CNT` is gone from the server at that point. The 8-bit programs and the other clients move after it, and the ones already deployed do not work against the new server until they are updated, which is accepted. The parts that only add options and rename nothing follow in their own order: the reader and `STOP` first, because every other part relies on a wait that can end, then `MORE` with the paging tests, and then the tag, the wait, `rows` and `fields`. Each step is tested by its own tests and by the existing lobby tests.
+**Staging.** The change is one coordinated cutover, and this note follows the plan in section 7 of [table-events.md](table-events.md). The work is prepared on an integration branch named `protocol` and deployed with everything else when nobody is online, and the database starts empty. The names of every message type in this note, `MORE` and `STOP` among them, change with all the others, and the old word `CNT` is gone. Inside the preparation the parts go in this order. The reader and `STOP` come first, because every other part relies on a wait that can end. Then come `MORE` with the paging tests, and the tag, the wait, `rows` and `fields`. Each step is tested by its own tests and by the existing lobby tests.
 
 **Open questions.**
 
