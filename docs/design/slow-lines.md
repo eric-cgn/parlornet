@@ -1,6 +1,6 @@
 # Design note: the lobby and long replies on slow lines (proposal, not built)
 
-This is a proposal. Nothing here is in use yet, and [protocol.md](../protocol.md) still describes what the server does today. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable. This note belongs with [table-events.md](table-events.md), which changes how a table sends events and boards.
+This is a proposal. Nothing here is in use yet, and [protocol.md](../protocol.md) still describes what the server does today. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable. This note belongs with [table-events.md](table-events.md), which changes how a table sends events and boards. That note also renames every request and reply, and this note uses the new names. Its section Names lists them, with the name each one has today.
 
 ## Summary
 
@@ -8,7 +8,7 @@ A player on a 2400 bit/s line waits several seconds for each refresh of the lobb
 
 The proposal makes five changes.
 
-1. `LST`, `IVL` and `WHO` take `tag=n`. The server keeps one counter for each list query that a client has made, and answers `OK =` when nothing the client asked about has changed.
+1. `LIST`, `INVITATIONS` and `WHO` take `tag=n`. The server keeps one counter for each list query that a client has made, and answers `OK =` when nothing the client asked about has changed.
 2. `wait=secs` holds a tagged request until its list changes or the time is up, so the client keeps no timer.
 3. `rows=n` and `fields=` let a client with a small screen ask for the rows and columns it shows.
 4. A reply that is cut short ends with `MORE` instead of `OK`, and the client asks for the next part with the request `MORE`. `CNT` goes away.
@@ -16,15 +16,15 @@ The proposal makes five changes.
 
 ## 1. What the lobby costs today
 
-An `LST` reply is one `TAB` line for each table, at most `lists.max` of them besides the player's own (20 by default), and each line is about 55 to 90 bytes. A full page is 1.1 to 1.8 KB. That takes 4.5 to 7.5 seconds to send at 2400 bit/s and 37 to 60 seconds at 300 bit/s. `WHO` is up to 200 lines of about 17 bytes, 3.4 KB, which is about 14 seconds at 2400 bit/s and about 113 seconds at 300.
+A `LIST` reply is one `TABLE` line for each table, at most `lists.max` of them besides the player's own (20 by default), and each line is about 55 to 90 bytes. A full page is 1.1 to 1.8 KB. That takes 4.5 to 7.5 seconds to send at 2400 bit/s and 37 to 60 seconds at 300 bit/s. `WHO` is up to 200 lines of about 17 bytes, 3.4 KB, which is about 14 seconds at 2400 bit/s and about 113 seconds at 300. These sizes are the ones of today's names. The new names make the lines longer, since `TABLE` has 2 bytes more than `TAB` and `PLAYER` has 3 more than `PLR`. A full `LIST` reply grows by about 40 bytes, and a full `WHO` reply by about 600.
 
-The 8-bit programs refresh `LST` and `IVL` every 30 seconds (`src/core/lobby.c` asks again when 1,800 ticks have passed). On a slow line a refresh may take longer than the time between two of them, and the screen is busy while it runs. The server answers every refresh with the whole list, whether or not anything changed.
+The 8-bit programs refresh `LIST` and `INVITATIONS` every 30 seconds (`src/core/lobby.c` asks again when 1,800 ticks have passed). On a slow line a refresh may take longer than the time between two of them, and the screen is busy while it runs. The server answers every refresh with the whole list, whether or not anything changed.
 
 ## 2. A tag for each list query
 
 ### 2.1 The request and the reply
 
-`LST`, `IVL` and `WHO` take an optional word `tag=n`, where `n` is a number from 0 to 65535. Every list reply carries a line `TAG n`, just before its final line, so a client that sends no tag gets the list and a number to send next time.
+`LIST`, `INVITATIONS` and `WHO` take an optional word `tag=n`, where `n` is a number from 0 to 65535. Every list reply carries a line `TAG n`, just before its final line, so a client that sends no tag gets the list and a number to send next time.
 
 A reply is one of these.
 
@@ -34,24 +34,24 @@ A reply is one of these.
 The client treats the number as opaque. It sends back the last one it was given and compares nothing.
 
 ```
-C> LST open
-S< TAB 4 reversi/1 standard 1/2 open ann,- turn=86400
-S< TAB 9 mancala/1 kalah 1/2 open dee,- turn=3600
+C> LIST open
+S< TABLE 4 reversi/1 standard 1/2 open ann,- turn=86400
+S< TABLE 9 mancala/1 kalah 1/2 open dee,- turn=3600
 S< TAG 1
 S< OK
-C> LST open tag=1
+C> LIST open tag=1
 S< OK =
-C> LST open tag=1
-S< TAB 4 reversi/1 standard 1/2 open ann,- turn=86400
-S< TAB 9 mancala/1 kalah 1/2 open dee,- turn=3600
-S< TAB 12 checkers/1 american 1/2 open eve,- turn=86400
+C> LIST open tag=1
+S< TABLE 4 reversi/1 standard 1/2 open ann,- turn=86400
+S< TABLE 9 mancala/1 kalah 1/2 open dee,- turn=3600
+S< TABLE 12 checkers/1 american 1/2 open eve,- turn=86400
 S< TAG 2
 S< OK
 ```
 
 ### 2.2 What the server keeps
 
-The server keeps a record for each distinct list query that a client has made. The key is the text of the query without its `tag` and `wait` words, such as `LST open game=reversi`, `IVL` or `WHO an`. A record is either null, which means that the client has made no such query yet, or it holds a counter and the hash of the reply last rendered for that query. A connection has at most 8 records. On the extension channel the records belong to the session, so a web page that opens a new connection for each request still finds them. When a ninth query comes, the server drops the oldest record, and that record is null again.
+The server keeps a record for each distinct list query that a client has made. The key is the text of the query without its `tag` and `wait` words, such as `LIST open game=reversi`, `INVITATIONS` or `WHO an`. A record is either null, which means that the client has made no such query yet, or it holds a counter and the hash of the reply last rendered for that query. A connection has at most 8 records. On the extension channel the records belong to the session, so a web page that opens a new connection for each request still finds them. When a ninth query comes, the server drops the oldest record, and that record is null again.
 
 On every request for a list, with a tag or without one, the server renders the reply for the query, hashes it and looks at the record.
 
@@ -63,7 +63,7 @@ On every request for a list, with a tag or without one, the server renders the r
 
 The counter has 16 bits and wraps plainly, with nothing skipped. Only equality matters, so wrapping is harmless. A client that missed exactly 65,536 changes of one query would take an old list for the current one, and that is not a case worth a longer tag.
 
-- **The tag follows the filter.** Because the hash is of the filtered reply, a client that asks for `LST open game=reversi` is told about Reversi tables and nothing else. A table of another game that opens and closes does not change its counter.
+- **The tag follows the filter.** Because the hash is of the filtered reply, a client that asks for `LIST open game=reversi` is told about Reversi tables and nothing else. A table of another game that opens and closes does not change its counter.
 - **What the hash covers.** It covers the reply without values that change with the clock. `WHO` carries `idle=secs`, which changes every second, so the hash leaves it out. A reply of `OK =` to `WHO` may hold older idle times than the client's screen shows, and a client that wants them sends the request without its tag and gets the list.
 - **No other state.** The server keeps these eight records and nothing else for the lobby. A change to the protocol of a table does not touch them.
 
@@ -78,26 +78,26 @@ A list that is cut into parts (section 6) is one query. The `TAG` line comes in 
 `wait=secs` on a tagged request, from 1 to 30, holds the request until the reply would not be `OK =`, or until the time is up. When it is up, the server answers `OK =`, which says "no change", and the client sends the same request again at once. The client keeps no timer. The server's own clock decides when to ask again.
 
 ```
-C> LST open tag=2 wait=25
+C> LIST open tag=2 wait=25
    (25 seconds pass, nothing changes)
 S< OK =
-C> LST open tag=2 wait=25
+C> LIST open tag=2 wait=25
    (a table opens after 8 seconds)
-S< TAB 4 reversi/1 standard 1/2 open ann,- turn=86400
-S< TAB 9 mancala/1 kalah 1/2 open dee,- turn=3600
-S< TAB 12 checkers/1 american 1/2 open eve,- turn=86400
-S< TAB 15 reversi/1 standard 1/2 open gus,- turn=86400
+S< TABLE 4 reversi/1 standard 1/2 open ann,- turn=86400
+S< TABLE 9 mancala/1 kalah 1/2 open dee,- turn=3600
+S< TABLE 12 checkers/1 american 1/2 open eve,- turn=86400
+S< TABLE 15 reversi/1 standard 1/2 open gus,- turn=86400
 S< TAG 3
 S< OK
 ```
 
-`wait` without a tag is `ERR SYNTAX`. A connection has one request outstanding at a time, so it has at most one wait.
+`wait` without a tag is `ERROR SYNTAX`. A connection has one request outstanding at a time, so it has at most one wait.
 
 **How the server checks a waiting request.** The server keeps one number that goes up on any change that could appear in a list: a table made, filled, started or ended, an invitation, a player who comes online or goes offline. This number is not part of the protocol, and a client never sees it. It only says that something may have changed. The server looks at the waiting requests when this number has gone up since the request's last check, and at most every two seconds. A check renders the list, hashes it and compares the hash, as for any tagged request.
 
-**What it costs.** One render for each waiting connection at most every two seconds, while the lobby is busy. An idle lobby costs nothing, since the number does not move. In a test with 400 tables, one `LST` render took 0.1 to 0.2 milliseconds, and `WHO` for 200 players is of the same size. With 200 connections waiting, the worst case is 100 renders a second, which is about 20 to 30 milliseconds of work in each second. The 8-bit programs' refresh today costs the same render for every connection every 30 seconds. Connections that ask the same query as the same player could share one render in a round, and the first version need not do it.
+**What it costs.** One render for each waiting connection at most every two seconds, while the lobby is busy. An idle lobby costs nothing, since the number does not move. In a test with 400 tables, one `LIST` render took 0.1 to 0.2 milliseconds, and `WHO` for 200 players is of the same size. With 200 connections waiting, the worst case is 100 renders a second, which is about 20 to 30 milliseconds of work in each second. The 8-bit programs' refresh today costs the same render for every connection every 30 seconds. Connections that ask the same query as the same player could share one render in a round, and the first version need not do it.
 
-The wait for table events (`WAT`) is not changed by this note. It waits for an event number, not for a tag.
+The request `EVENTS` takes the same word, `wait=secs`, and holds the request until an event comes after its own number `n`, not until a tag changes (table-events.md). This note does not change that.
 
 ## 4. Rows and fields
 
@@ -105,7 +105,7 @@ A client with a screen of 22 rows does not need 20 rows of 90 bytes.
 
 **`rows=n`** asks for at most `n` rows in the first part, where `n` is from 1 to `lists.max`. When more rows are left, the reply ends with `MORE n` instead of `OK`, where `n` is the number left (section 6). Without `rows`, the first part holds `lists.max` rows, as today.
 
-**`fields=`** chooses the columns of a `TAB` line. It is a list of names separated by commas, in the order the client wants them.
+**`fields=`** chooses the columns of a `TABLE` line. It is a list of names separated by commas, in the order the client wants them.
 
 | Field | The column |
 |---|---|
@@ -120,69 +120,69 @@ A client with a screen of 22 rows does not need 20 rows of 90 bytes.
 | `bot` | `bot=seat,...` when a bot holds a seat |
 | `integrity` | `integrity=false` for a table marked so, and nothing otherwise |
 
-The line has the word `TAB` and then the fields in the order asked. A field that is keyed (`turn`, `vis`, `bot`, `integrity`) is written with its key, and is left out when it does not apply. Without `fields`, the line is the one today. A name the server does not know is `ERR SYNTAX`. Later changes can add fields, and a client that did not ask for them does not get them.
+The line has the word `TABLE` and then the fields in the order asked. A field that is keyed (`turn`, `vis`, `bot`, `integrity`) is written with its key, and is left out when it does not apply. Without `fields`, the line is the one today. A name the server does not know is `ERROR SYNTAX`. Later changes can add fields, and a client that did not ask for them does not get them.
 
 ```
-C> LST open rows=3 fields=id,game,fill,names
-S< TAB 4 reversi/1 1/2 ann,-
-S< TAB 7 gridwords/1 2/4 bob,cy,-,-
-S< TAB 9 mancala/1 1/2 dee,-
+C> LIST open rows=3 fields=id,game,fill,names
+S< TABLE 4 reversi/1 1/2 ann,-
+S< TABLE 7 gridwords/1 2/4 bob,cy,-,-
+S< TABLE 9 mancala/1 1/2 dee,-
 S< TAG 1
 S< MORE 5
 ```
 
-The three lines are 25 to 41 bytes each, against 55 to 90 for the whole line, and the `rows=3` reply is about 130 bytes. `IVL` takes `tag`, `wait` and `rows`. It has no `fields`.
+The three lines are 25 to 41 bytes each, against 55 to 90 for the whole line, and the `rows=3` reply is about 130 bytes. `INVITATIONS` takes `tag`, `wait` and `rows`. It has no `fields`.
 
 ## 5. `WHO`
 
 `WHO` lists the players who are online now. Today it lists them by name, up to `players.online_max` (200), which is 3.4 KB. The new form is `WHO [prefix] [rows=n] [count] [tag=n] [wait=secs]`.
 
-- **Order.** The players with the most recent activity come first, as the lines `PLR name idle=secs [bot]` give it, with the name breaking a tie. A client with room for ten names shows the ten players who are about.
+- **Order.** The players with the most recent activity come first, as the lines `PLAYER name idle=secs [bot]` give it, with the name breaking a tie. A client with room for ten names shows the ten players who are about.
 - **A prefix.** `WHO an` lists the players whose names start with `an`, in any case.
 - **`rows=n`**, with the parts of section 6, so the first part is `lists.max` players unless the client asks for fewer.
 - **`count`** answers only `OK n`, the number of players who match, with no lines and no tag.
-- **`tag` and `wait`** as for `LST`. The hash leaves out the idle seconds.
+- **`tag` and `wait`** as for `LIST`. The hash leaves out the idle seconds.
 
 ## 6. One way to continue a reply
 
 Today a reply to a long request continues in two different ways.
 
-- On the public port, a client that sent `PAG bytes` gets a long reply in pages. Each page but the last ends with the line `CNT`, and the client asks for the next page with the request `CNT`.
-- `LST` stops at `lists.max` tables and ends with `MORE n`, which says how many were left out. No request gets them.
+- On the public port, a client that sent `PAGE bytes` gets a long reply in pages. Each page but the last ends with the line `CNT`, and the client asks for the next page with the request `CNT`.
+- `LIST` stops at `lists.max` tables and ends with `MORE n`, which says how many were left out. No request gets them.
 
 The proposal makes one mechanism of it. A reply that is cut short ends with `MORE [n]` instead of `OK`. `n` is the number of items still to come when the server knows it, such as the rows of a list, and is left out when it does not, as in a cut of a long text. The client asks for the next part with the request `MORE`. `CNT` goes away.
 
-**How `PAG`, `rows` and `MORE` work together.**
+**How `PAGE`, `rows` and `MORE` work together.**
 
-- A part ends when it has the number of rows the request named, or when the next line would take it past the number of bytes `PAG` named, whichever comes first. A line is never split, and a part holds at least one whole line, so a client that names a very small page still makes progress.
-- `PAG` sets a byte limit on every reply of a public-port connection. `rows=n` limits the rows of one list reply on either listener. The extension channel does not take `PAG`, and it takes `rows` and `MORE`.
-- A client reads a part until a line that starts with `OK`, `ERR`, `ASK` or `MORE`. No data line starts with any of them.
+- A part ends when it has the number of rows the request named, or when the next line would take it past the number of bytes `PAGE` named, whichever comes first. A line is never split, and a part holds at least one whole line, so a client that names a very small page still makes progress.
+- `PAGE` sets a byte limit on every reply of a public-port connection. `rows=n` limits the rows of one list reply on either listener. The extension channel does not take `PAGE`, and it takes `rows` and `MORE`.
+- A client reads a part until a line that starts with `OK`, `ERROR`, `ASK` or `MORE`. No data line starts with any of them.
 - `MORE` gives the next part with the same rules. The last part ends with the reply's own final line.
-- `MORE` with nothing waiting is `ERR STATE no reply is waiting for MORE`. It counts against the rate limit like any request.
-- **Any other request** while a reply is cut short drops the rest, as `CNT` does today, and the new request is answered as usual. A line the server refuses without running it, with `ERR RATE` or `ERR NEWLINE`, leaves the rest waiting.
+- `MORE` with nothing waiting is `ERROR STATE no reply is waiting for MORE`. It counts against the rate limit like any request.
+- **Any other request** while a reply is cut short drops the rest, as `CNT` does today, and the new request is answered as usual. A line the server refuses without running it, with `ERROR RATE` or `ERROR NEWLINE`, leaves the rest waiting.
 
 ```
-C> PAG 512
+C> PAGE 512
 S< OK
 C> WHO rows=10
-S< PLR ann idle=0
-   (nine more PLR lines)
+S< PLAYER ann idle=0
+   (nine more PLAYER lines)
 S< TAG 1
 S< MORE 31
 C> MORE
-S< PLR kim idle=95
-   (nine more PLR lines)
+S< PLAYER kim idle=95
+   (nine more PLAYER lines)
 S< MORE 21
 C> WHO rows=10 tag=1 wait=20
    (any other request drops what was left of the list)
 S< OK =
 ```
 
-**Any page size is valid, and a part may end anywhere.** `PAG bytes` takes any number from 1 to 65535, and `PAG 0` still turns paging off. The old least of 512 bytes goes, and so does the rule that the reply to a request that changes something always fits in one page. That rule was there because the server's own event cursor moved when it made a reply, so a reply that was dropped lost events for good. The new model has no such cursor. The client keeps `n`, and a reply that is cut short or dropped loses nothing that it cannot ask for again. A `MORE` can therefore appear at any point of any reply, after any line, but not inside one.
+**Any page size is valid, and a part may end anywhere.** `PAGE bytes` takes any number from 1 to 65535, and `PAGE 0` still turns paging off. The old least of 512 bytes goes, and so does the rule that the reply to a request that changes something always fits in one page. That rule was there because the server's own event cursor moved when it made a reply, so a reply that was dropped lost events for good. The new model has no such cursor. The client keeps `n`, and a reply that is cut short or dropped loses nothing that it cannot ask for again. A `MORE` can therefore appear at any point of any reply, after any line, but not inside one.
 
 What a client does with a cut reply to a request that has already taken effect:
 
-- **A request such as `JON` or `MOV`.** The request took effect when the server ran it, whatever the client reads. The client can read on with `MORE` to get the final line, or send its next request, which drops the rest. Either way it re-reads the events from its own `n` with `SIN`, and they tell it what happened. It does not send the request again.
+- **A request such as `JOIN` or `MOVE`.** The request took effect when the server ran it, whatever the client reads. The client can read on with `MORE` to get the final line, or send its next request, which drops the rest. Either way it re-reads the events from its own `n` with `EVENTS`, and they tell it what happened. It does not send the request again.
 - **A sign-up or sign-in step.** The reply of a step ends with the `ASK` line that holds the question. A client that sends another request instead of `MORE` drops the question. So it reads on with `MORE` until it has the `ASK`.
 - **A reply with a body.** A body may continue on the next part. A client that stops in the middle of one has not read that event, and its `n` stays before it (table-events.md).
 
@@ -190,14 +190,14 @@ What a client does with a cut reply to a request that has already taken effect:
 
 | Where | What |
 |---|---|
-| `docs/protocol.md` | line 120 (what a reply is), the `CNT` row of the requests table (line 188), the section Paged replies (lines 239 to 266, with its example), the `LST` row (the `MORE n` line), and the `PAG` row |
-| `docs/pnp.md` | the `CNT` lines of the sample session for `GAM` (lines 129 to 179) and `MORE n` in the `LST` section (line 544) |
+| `docs/protocol.md` | line 120 (what a reply is), the `CNT` row of the requests table (line 188), the section Paged replies (lines 239 to 266, with its example), the `LIST` row (the `MORE n` line), and the `PAGE` row |
+| `docs/pnp.md` | the `CNT` lines of the sample session for `GAMES` (lines 129 to 179) and `MORE n` in the `LIST` section (line 544) |
 | `docs/design.md`, `docs/security-design.md`, `docs/accounts.md` | line 482 of the first, lines 212 to 216 of the second, line 399 of the third (`lists.max`) |
 | `parlord/native.py` | `CNT`, `page`, and the comments about them |
 | `parlord/core.py` | the request list (line 32), `serve_conn` (line 1524, the line that keeps `sess.rest`), the paged reply code (lines 1700 and 2144 to 2160), `cmd_lst` (`MORE n`, line 2259) |
-| `parlord/commands.py` | the code that reads `LST`'s `MORE n` (line 473) |
+| `parlord/commands.py` | the code that reads `LIST`'s `MORE n` (line 473) |
 | `adapters/common.py`, `adapters/web.py` | the reading of `MORE n` for the count of tables left out (lines 699 and 1059) |
-| `tools/pnp_examples.py` | the `CNT` terminator and the recorded `GAM` session |
+| `tools/pnp_examples.py` | the `CNT` terminator and the recorded `GAMES` session |
 | `tests/test_paging.py`, `tests/test_agreement_clients.py`, `tests/test_game_limits.py` | 34 and 4 mentions of `CNT`, and `MORE 5` |
 | The 8-bit programs | `src/core/net.c` (7), `net.h` (2), `machine.h` (2), `test/README.md` |
 | ParlorNet Play | none |
@@ -206,14 +206,14 @@ What a client does with a cut reply to a request that has already taken effect:
 
 | Where | What |
 |---|---|
-| `docs/protocol.md` | the `PAG` row and the bullet Asking for pages (the number "from 512 to 65535"), the bullets Requests that change something and Events after a move (the one-page rule, and the reply to `MOV` cut at the page), and the example with `PAG 512` |
-| `docs/pnp.md` | the paragraphs at lines 127 to 139 (a reply that changes something "always fits in one page"), and lines 180 to 182 (`PAG 300` refused, "a page holds at least 512 bytes") |
-| `tools/pnp_examples.py` | the `PAG 300` example (line 600) and its note |
+| `docs/protocol.md` | the `PAGE` row and the bullet Asking for pages (the number "from 512 to 65535"), the bullets Requests that change something and Events after a move (the one-page rule, and the reply to `MOVE` cut at the page), and the example with `PAGE 512` |
+| `docs/pnp.md` | the paragraphs at lines 127 to 139 (a reply that changes something "always fits in one page"), and lines 180 to 182 (`PAGE 300` refused, "a page holds at least 512 bytes") |
+| `tools/pnp_examples.py` | the `PAGE 300` example (line 600) and its note |
 | `parlord/native.py` | `PAG_MIN` (line 55) and the comment above it (lines 52 to 54) |
 | `parlord/core.py` | the check of the number in `cmd_pag`, the cut of the reply to a move in `unseen` (lines 2711 to 2727), and the comment at line 1700 |
 | `docs/security-design.md` | lines 212 to 216, which size the memory a waiting reply holds |
 | `tests/test_paging.py` | `MIN = native.PAG_MIN` (line 28), the refusal of numbers under 512 (line 195), and the class that checks that every reply that changes something fits one page at the fewest bytes (lines 5 and 514) |
-| `tests/test_agreement_clients.py` | the sign-in reply read at `PAG 512` (lines 175 to 192), which must now read on with `MORE` until the `ASK` |
+| `tests/test_agreement_clients.py` | the sign-in reply read at `PAGE 512` (lines 175 to 192), which must now read on with `MORE` until the `ASK` |
 | The 8-bit programs | `src/core/net.c`, where the comment at the top says that a request that changes something "always fits one page", `net.h` (`PAG_BYTES`), and `machine.h` |
 | ParlorNet Play | none |
 
@@ -221,27 +221,27 @@ What a client does with a cut reply to a request that has already taken effect:
 
 Any request that waits or sends a long reply has to be cancellable. A client on a slow line cannot be left with a screen that does not answer.
 
-**The rule.** While a request is outstanding, any further request line from the client ends it early. A wait answers as if its time had run out, `OK seq` for `WAT` and `OK =` for a tagged request. Then the new request is answered, in order. The client gets one reply for each request, as always.
+**The rule.** While a request is outstanding, any further request line from the client ends it early. A wait answers as if its time had run out, `OK seq` for `EVENTS` and `OK =` for a tagged request. Then the new request is answered, in order. The client gets one reply for each request, as always.
 
 **`STP`.** A client that has no next request to send, such as one that leaves a wait because the player pressed a key, sends `STP`. Its reply is `OK`, and it ends a pending wait in the same way. `STP` with nothing outstanding is `OK`. The name is open (section 11).
 
 ```
-C> WAT 5 21 30 BOARD,CHT
+C> EVENTS 5 21 BOARD,CHAT wait=30
    (the player presses Esc after 6 seconds)
 C> STP
 S< OK 21
 S< OK
 ```
 
-**A reply that is being sent cannot be taken back.** The server finishes the line it has started, and a page that it has begun to write goes out whole. A request that cancels a long reply drops the rest of the reply, as the rule above says, and the page already on the line still arrives. So a client sizes `PAG` to the line, at most about 10 seconds of data in a page. At 300 bit/s that is about 300 bytes, and at 2400 bit/s about 2,400. The protocol sets no least size, so a client may choose any.
+**A reply that is being sent cannot be taken back.** The server finishes the line it has started, and a page that it has begun to write goes out whole. A request that cancels a long reply drops the rest of the reply, as the rule above says, and the page already on the line still arrives. So a client sizes `PAGE` to the line, at most about 10 seconds of data in a page. At 300 bit/s that is about 300 bytes, and at 2400 bit/s about 2,400. The protocol sets no least size, so a client may choose any.
 
 **What the core must change.** `cmd_wat` in `parlord/core.py` waits inside the request handler, and `serve_conn` reads the next line only after it has written the reply. A line that comes during a wait sits in the connection's buffer and is read when the wait is over. The change has three parts.
 
-1. **A reader.** `serve_conn` splits into a reader and a handler. The reader reads lines (the public port's `native.Lines`, or `readline` on the extension channel), applies the checks that belong to a line, which are the length, `ERR TOOLONG`, the line ending and the rate limit, and puts the lines on a small queue for the handler. When the queue holds a few lines, the reader stops reading and the transport's own flow control holds the client back.
-2. **A signal.** The reader sets an event on the session when a line arrives while the handler is in a wait. A wait is the sleep inside `WAT` and inside a tagged request with `wait`. The wait ends when the event is set, as when its time runs out.
+1. **A reader.** `serve_conn` splits into a reader and a handler. The reader reads lines (the public port's `native.Lines`, or `readline` on the extension channel), applies the checks that belong to a line, which are the length, `ERROR TOOLONG`, the line ending and the rate limit, and puts the lines on a small queue for the handler. When the queue holds a few lines, the reader stops reading and the transport's own flow control holds the client back.
+2. **A signal.** The reader sets an event on the session when a line arrives while the handler is in a wait. A wait is the sleep inside `EVENTS` with `wait` and inside a tagged request with `wait`. The wait ends when the event is set, as when its time runs out.
 3. **Order.** The handler takes lines from the queue one at a time. A reply is written before the next request is run, so the replies come in the order of the requests.
 
-Everything else about a connection stays: the idle time, the time allowance, the notices that go in front of a reply, `ERR RATE`. The idle time counts from the last line read.
+Everything else about a connection stays: the idle time, the time allowance, the notices that go in front of a reply, `ERROR RATE`. The idle time counts from the last line read.
 
 **The same rule for every transport.** The rule is made in the core, for the line protocol, so it is the one rule for all the transports that carry that protocol. The public port has it. The WebSocket bridge relays each text message as a line, so a message sent during a wait reaches the core during the wait. The extension channel has it, so every server extension that holds a core connection and sends a line during a wait can end it. Only the ATP bridge needs something more (section 9). The protocols that old programs speak themselves, such as FIBS and IOS, are translated by the server extensions, and those programs need none of this.
 
@@ -274,7 +274,7 @@ The AppleTalk bridge carries the line protocol in ATP transactions. An early stu
 2. It keeps the wait's reply, which the core sends first, as the saved response of the old transaction, in case that transaction is repeated. Nobody reads it, since the client killed the request.
 3. It returns the new request's reply as the response to the new transaction.
 
-The response of one ATP transaction holds at most 4,624 bytes, which is eight packets of 578. A bridge sets `PAG` for the connection so that a page fits it, and the client's `MORE` is one transaction for each page.
+The response of one ATP transaction holds at most 4,624 bytes, which is eight packets of 578. A bridge sets `PAGE` for the connection so that a page fits it, and the client's `MORE` is one transaction for each page.
 
 So the rule that any further request line ends an outstanding wait is what every transport uses. ATP needs nothing on top of it but the framing above. How the old `.ATP` driver behaves when a client kills a request and sends another has not been tried.
 
@@ -284,12 +284,12 @@ Sizes are small (a few lines in a few places), medium (a module's request handli
 
 | Place | What changes | Size |
 |---|---|---|
-| `docs/protocol.md` | the `LST`, `IVL`, `WHO` and `PAG` rows, a new `STP` row and `MORE` row, the Paged replies section, a new section for the tag and the wait, the rules for clients | large |
+| `docs/protocol.md` | the `LIST`, `INVITATIONS`, `WHO` and `PAGE` rows, a new `STP` row and `MORE` row, the Paged replies section, a new section for the tag and the wait, the rules for clients | large |
 | `parlord/core.py` | the reader and handler (`serve_conn`), the record of list queries, the dirty number, the checks of waiting requests, `rows` and `fields` in `cmd_lst`, `cmd_who`, `cmd_ivl`, `STP`, the `MORE` request | large |
 | `parlord/native.py` | the page cut and `MORE` in place of `CNT` | small |
 | `parlord/commands.py` | the reading of `MORE n` | small |
 | `adapters/web.py`, `adapters/common.py` | the count of tables left out | small |
-| Every server extension that polls `LST`, `IVL` or `WHO` | none required. A request without a tag works as before. Adding `tag` and `wait` is a saving, and the longest lobby polls are the telnet, web and Play lobbies. | small each, optional |
+| Every server extension that polls `LIST`, `INVITATIONS` or `WHO` | none required. A request without a tag works as before. Adding `tag` and `wait` is a saving, and the longest lobby polls are the telnet, web and Play lobbies. | small each, optional |
 | The AppleTalk bridge | the framing (`OPEN`, `<id> <line>`), the saved reply of a request that was superseded, and the timeouts a client uses | medium |
 | `tests/` | new tests for tags, waits, rows, fields, `MORE`, `STP` and the reader. The paging tests change from `CNT` to `MORE`. | large |
 | The 8-bit programs | `lobby.c` uses `tag`, `wait`, `rows` and `fields`, drops its 30-second timer and its tick count, and stays interactive while a wait is out. `net.c` reads `MORE` in place of `CNT`. | medium |
@@ -301,8 +301,8 @@ Sizes are small (a few lines in a few places), medium (a module's request handli
 
 **Open questions.**
 
-- **The name of `STP`.** The word is open. `CAN` is taken by the sign-in kinds. Recommendation: `STP`, in the style of the other three-letter verbs.
-- **How far `MORE` reaches.** Today `LST` stops at `lists.max` for the others' tables, and `MORE n` only says how many were left out. Recommendation: let `MORE` reach every row the list would have had without the limit, with each part at most `lists.max` rows. The limit then bounds a part and not the list.
+- **The name of `STP`.** The name is open. Every other request message type is now a whole word, so `STOP` would match them better than `STP`. Recommendation: `STOP`. Until the choice is made, this note writes `STP`.
+- **How far `MORE` reaches.** Today `LIST` stops at `lists.max` for the others' tables, and `MORE n` only says how many were left out. Recommendation: let `MORE` reach every row the list would have had without the limit, with each part at most `lists.max` rows. The limit then bounds a part and not the list.
 - **The order of `WHO`.** The new order, by activity, differs from today's order by name. Recommendation: use the new order, since a client that wants names sorts them itself, and a short screen shows the players who are about.
 - **Sharing a render.** Waiting connections that ask the same query as the same player could share one render in a round. Recommendation: leave it out until the render of a busy lobby shows in the server's load.
 - **The ATP driver.** A kill followed by a new send has not been tried on the old driver. The bridge can keep to plain requests and replies until it has been.
