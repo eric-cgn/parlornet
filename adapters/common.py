@@ -11,9 +11,10 @@ import time
 
 from parlord.accounts import as_ip, trusted_proxy
 from parlord.agreement import from_token, text as agreement_text
-from parlord.auth import NEWPASS_TEXT
+from parlord.auth import NEWPASS_TEXT, PW_MAX
 from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, score_text  # noqa: F401
 from parlord.frontends import client_context, read_key
+from parlord.wire import text_in
 from parlord.replies import (SCORE_FIELDS, err_text, parse_client, parse_clients,  # noqa: F401
                              parse_players, parse_privacy, parse_profile, parse_score, parse_top, pending_invites)
 
@@ -21,7 +22,7 @@ from . import report  # noqa: E402
 
 
 class CoreError(Exception):
-    """A refusal or a failure; code is the core's ERR code (NOPLAYER, NAMEINUSE, ...) when it sent one."""
+    """A refusal or a failure; code is the core's ERROR code (NOPLAYER, NAMEINUSE, ...) when it sent one."""
 
     def __init__(self, text="", code=None):
         super().__init__(text)
@@ -621,10 +622,11 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
       info  -> show(lines)             lines to display
       ask   -> prompt(label, secret)   a line typed back ("" if none came)
       yn    -> prompt("label", False)  y or n
-    The name alone goes to the core. What the client already supplied (its
-    password field) answers only the first question flagged cred (the
-    account's password, or a password chosen at sign-up); if none comes
-    (method none, an email sign-up) it is dropped, never sent, logged or kept.
+    The name alone goes to the core, with the step kinds this client can show (caps=). What the client already
+    supplied (its password field) answers only the first question flagged cred (the account's password, or a
+    password chosen at sign-up): SIGNIN carries it as password= when it fits the longest password, and it
+    answers the question with ANSWER otherwise. If no such question comes (method none, an email sign-up) it
+    is dropped, never sent, logged or kept.
     Without prompt (a client that cannot be asked anything after its login
     packet) the frontend declares only "secret", the core refuses any other
     step cleanly, and the password answers every credential question (so it
@@ -632,23 +634,38 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
     temporary one (ASK ... new, not cred) needs a prompt: without one the
     reason is NEWPASS_TEXT, to sign in on the web or by telnet first. Returns
     None when signed in, else the reason to show (without the wait= prefix).
-    mode: "any" (HELO: a name with no account signs up, the convention of IOS clients), "signin" (USER:
-    such a name is refused with the text unknown, or the server's; under sign-in none, where a name is
-    the whole sign-in and nothing can be lost to a typing mistake, it is HELO), "signup" (REG)."""
+    mode: "any" (SIGNIN, and REGISTER when the name has no account: the convention of IOS clients), "signin"
+    (SIGNIN only: such a name is refused with the text unknown, or the server's; under sign-in none, where a
+    name is the whole sign-in and nothing can be lost to a typing mistake, it is "any"), "signup" (REGISTER)."""
     kinds = {"secret"}
     if prompt is not None:
         kinds |= {"text", "yn"}
     if show is not None:
         kinds.add("info")
-    start = {"any": core.helo, "signin": core.user, "signup": core.reg}[mode]
     if mode == "signin" and core.auth == "none":
-        start = core.helo
+        mode = "any"
+    spent = bool(password) and len(password) <= PW_MAX      # the password goes with SIGNIN as password=
     try:
-        await core.can(kinds)
-        await start(name)
+        try:
+            if mode == "signup":
+                await core.register(name, kinds)
+            else:
+                try:
+                    await core.signin(name, kinds, password=password if spent else None)
+                except NeedAuth:
+                    raise
+                except CoreError as e:
+                    if e.code != "NOPLAYER" or mode != "any":
+                        raise
+                    spent = False
+                    await core.register(name, kinds)
+        except NeedAuth:
+            raise
         return None
     except NeedAuth as first:
         ask = first
+        if spent and prompt is not None:
+            password = None     # with prompts, the field answers the first credential question only
     except CoreError as e:
         if e.code == "NOPLAYER" and unknown:
             return unknown
@@ -673,10 +690,11 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
                 return ("This client cannot answer the next question (%s); sign up or sign in on the web or "
                         "by telnet." % ask.label)
             return "No answer came to: %s. Log in again and type it at the prompt." % ask.label
+        answer = text_in(answer)
         if len(answer) > 64:
             return "That is not a valid answer to %s." % ask.label.lower()
         try:
-            await core.aut(ask.field, answer)
+            await core.answer(ask.field, answer)
             return None
         except NeedAuth as again:
             ask = again
@@ -684,7 +702,7 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
             return no_wait(str(e))
 
 
-AGREE_TEXT = agreement_text("cannot")      # ERR AGREE's text: the client cannot answer the agreement question
+AGREE_TEXT = agreement_text("cannot")      # ERROR AGREE's text: the client cannot answer the agreement question
 
 
 def parse_services(lines):
@@ -786,7 +804,7 @@ def more_tables(final):
 
 def group_games(games):
     """parse_games' list (one entry per game and ruleset) -> one entry per game, in the order first seen:
-    the first ruleset's entry with "rulesets", every ruleset in GAM's order (the first is the default)."""
+    the first ruleset's entry with "rulesets", every ruleset in GAMES' order (the first is the default)."""
     out = {}
     for g in games:
         if g["key"] in out:
@@ -1183,28 +1201,39 @@ def describe_bg_event(text, names):
 # ---- free text: every channel asks the core's one check (docs/chat-commands.md, Chat modes) -------------------
 
 def chat_reason(final):
-    """The reply to a refused chat request (ERR CODE text) as a sentence for the player: "Chat here uses set
+    """The reply to a refused chat request (ERROR CODE text) as a sentence for the player: "Chat here uses set
     phrases. Type /phrases to see them."."""
     text = err_text(final).strip()
     return text[:1].upper() + text[1:] + ("" if text.endswith((".", "!", "?")) else ".")
 
 
+def chat_field(text, most=70):
+    """What a person typed, or an old program sent, as the one text field of a chat request: each TAB made four
+    spaces, any other control character dropped, the ends trimmed, at most most characters (the core cuts a line
+    to its own length)."""
+    return "".join(c for c in text_in(text) if c >= " " and c != "\x7f").strip()[:most]
+
+
 async def check_say(req, text):
     """May the player say text in a channel this extension carries itself (a lobby chat, a private tell)? Asks
-    the core (CHC), which applies chat.mode and muting as it does to a table's chat. req(line) is the
+    the core (CHAT -), which applies chat.mode and muting as it does to a table's chat. req(*fields) is the
     extension's request to the core on the player's connection -> (data, final). Returns (the text to show, ""),
     which is the phrase when the player typed its number, or ("", why not, as a sentence)."""
-    _, final = await req("CHC " + " ".join(text.split())[:70])
-    if final.startswith("OK"):
-        return final[2:].strip(), ""
+    text = chat_field(text)
+    if not text:
+        return "", "There is nothing to say."
+    _, final = await req("CHAT", "-", text)
+    f = split_line(final)
+    if f[0] == "OK":
+        return (f[1] if len(f) > 1 else ""), ""
     return "", chat_reason(final)
 
 
 async def say_at_table(req, tid, text):
-    """A line said at a table with CHT, after the same check: -> (the text said, ""), or ("", why not). The
+    """A line said at a table with CHAT, after the same check: -> (the text said, ""), or ("", why not). The
     text is what the table gets, so an echo shows the phrase when the player typed a number."""
     shown, why = await check_say(req, text)
     if why:
         return "", why
-    _, final = await req("CHT %s %s" % (tid, shown))
-    return (shown, "") if final.startswith("OK") else ("", chat_reason(final))
+    _, final = await req("CHAT", tid, shown)
+    return (shown, "") if split_line(final)[0] == "OK" else ("", chat_reason(final))
