@@ -19,7 +19,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from speed import pending, slow
+from speed import slow
 from test_allowance import GATEWAY, NOV_30, Clock, header
 from test_core import ROOT, make_keys
 
@@ -198,7 +198,6 @@ class Calls:
         c.send(b"\r")
         await c.until("> ")
 
-    @pending("3")
     async def test_silence_goes_to_telnet(self):
         await self.account("ann")
         c = await self.call(header())
@@ -219,7 +218,6 @@ class Calls:
         c.send(b"y\r")
         self.assertIn(b"Bye.", await c.closed())
 
-    @pending("3")
     async def test_enter_goes_to_telnet(self):
         """Enter is an empty first line: telnet at once, with the title page. The LF of a CR LF is part of the
         same Enter, even in a packet of its own, so the title page waits for the next one."""
@@ -236,7 +234,6 @@ class Calls:
         p = await self.call(header() + b"\x8d")                 # Enter from a terminal set to 7 bits and parity
         await p.until("Press Enter", secs=1.0)
 
-    @pending("3")
     async def test_typing_goes_to_telnet(self):
         """A word typed and Enter are not the opening: telnet at once, and the line typed is dropped. Then
         nothing switches it back."""
@@ -260,14 +257,12 @@ class Calls:
         await c.until(b"\r\n", secs=1.0)
         self.assertEqual((self.newest().cls, self.newest().meter, self.newest().source), (A.DEFAULT, None, PUBLIC))
 
-    @pending("3")
     async def test_no_header_telnet(self):
         t = await self.call()
         await t.until("Press Enter", secs=self.WINDOW + 2)
         x = next(s for s in self.srv.sessions if s.frontend == "dialin")
         self.assertEqual((x.cls, x.meter, x.source), (A.DEFAULT, None, GATEWAY))
 
-    @pending("3")
     async def test_stray_bytes(self):
         """Line noise early in the window does not decide anything: the opening after it still goes native, with
         at most 10 bytes before it. With more than 10 the line is not the opening, and its CR takes the call to
@@ -389,7 +384,6 @@ class Calls:
         await self.until_true(lambda: self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann") >= 10 * 60,
                               "the call's time to be charged")
 
-    @pending("3")
     async def test_telnet_time_allowance(self):
         """A telnet call has the dial-in limits: the notices show on the screen by themselves, and ERROR LIMIT
         ends the call with its reason."""
@@ -410,7 +404,6 @@ class Calls:
         await self.until_true(lambda: self.srv.allowance.meters == set(), "the call's meter to close")
         self.assertGreaterEqual(self.srv.allowance.used_secs("2026-11", A.DIALIN, "ann"), 9 * 60)
 
-    @pending("3")
     async def test_telnet_pool_used_up(self):
         self.srv.allowance.add(A.DIALIN, "bob", self.clock.at - 3 * 3600, self.clock.at - 30 * 60)
         c = await self.call(header())
