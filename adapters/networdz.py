@@ -58,9 +58,9 @@ so the extension plays only tables of one ruleset, standard (RULES), and the Net
 configuration (PARLOR.CFG, on the client's page), which is standard's board, its 100 tiles and their points, and
 racks of 7 (plugins/gridwords/rules/standard.json). On a server without standard there is no Grid Words here.
 Each guest's game keeps its own numbering of the table's tiles (Tiles): where each one is, on the board, on a
-rack or in the bag. The extension reads the whole table with VUE O, which the core answers with every rack and
-the bag only for a table marked integrity=false; the extension marks each table where a Networdz guest sits
-(INT, REASON), because Networdz's protocol sends the bag and every rack to the guest's program. Networdz shows
+rack or in the bag. The extension reads the whole table with the flag O of EVENTS, which the core honors with every
+rack and the bag only for a table marked integrity=false, and then sends every BOARD; the extension marks each
+table where a Networdz guest sits (INTEGRITY, REASON), because Networdz's protocol sends the bag and every rack to the guest's program. Networdz shows
 its player only their own rack (E: Show Racks off).
 
 The deal. The table deals and draws. Before the guest draws, A holds only the tiles the table dealt it, so the
@@ -109,8 +109,9 @@ import time
 
 from . import chatcmd, declare
 from .clients import BY_ID
-from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, CoreClient, CoreError, Gate, describe_integrity_event,
-                     err_text, keepalive, no_wait, parse_tables, peer_addr, sign_in_lines)
+from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, BoardReader, CoreClient, CoreError, Gate,
+                     describe_integrity_event, err_text, keepalive, no_wait, parse_tables, peer_addr, sign_in_lines,
+                     split_line)
 from .games import gridwords as G
 
 CLIENT_NAME = BY_ID["networdz"].name        # "Networdz 2.0"
@@ -120,7 +121,7 @@ GRID = "gridwords/1"
 RULES = "standard"          # the only ruleset whose board and tiles PARLOR.CFG describes
 STANDARD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "gridwords",
                         "rules", RULES + ".json")
-REASON = "a Networdz program receives the bag and all racks"     # INT: why the table is marked integrity=false
+REASON = "a Networdz program receives the bag and all racks"     # INTEGRITY: why the table is marked integrity=false
 VOICE = "ParlorNet"                         # the name the parlor's own chat lines come under
 MAX_SESSIONS = 40
 POLL_SECS = 0.5             # the table's events
@@ -130,7 +131,7 @@ CHAT_GAP = 0.3              # between lines in the chat (the instructions box sh
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 LOBBY_SEAT = 1              # the guest's seat on connecting, before a game (X); not 3, ParlorNet Link's
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "terms", "time", "signin", "quit", "help"]
+            "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "signin", "quit", "help"]
 BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["/open 3 or /open 4 opens a table for more players.", "Your game starts in Networdz once everyone sits."]
 ids = itertools.count(1)
@@ -369,12 +370,11 @@ def play_move(placed, tiles):
 
 
 def parse_open_view(lines):
-    """VUE O -> {"racks": {seat: letters}, "bag": letters, "turn", "tiles", ...} (G.parse_view and the RK and
-    BO lines)."""
+    """The lines of a table read with the flag O (the static data and the board, each a list of fields) ->
+    {"racks": {seat: letters}, "bag": letters, "turn", "tiles", ...} (G.parse_view and the RK and BO lines)."""
     v = G.parse_view(lines)
     racks, bag = {}, ""
-    for l in lines:
-        f = l.split()
+    for f in lines:
         if len(f) >= 2 and f[0] == "RK" and f[1].isdigit():
             racks[int(f[1])] = "" if len(f) < 3 or f[2] == "-" else f[2]
         elif len(f) == 2 and f[0] == "BO" and f[1] != "-":
@@ -593,7 +593,7 @@ class Guest:
         self.voice = 0              # the seat the parlor's own lines come from
         self.tid = None             # my table, once seated
         self.seat = None            # my seat there
-        self.cursor = 0
+        self.reader = None          # the table's events as this guest has read them (BoardReader)
         self.started = False        # the table's game has begun
         self.over = False           # ... and ended
         self.game = None            # Tiles, while a game is relayed
@@ -625,9 +625,9 @@ class Guest:
                 await asyncio.sleep(self.svc.chat_gap)
             await self.send(msg_b(self.voice, line[:TEXT_LEN - 1]))
 
-    async def req(self, text):
+    async def req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     # ---- the session ---------------------------------------------------------------------------------------
     async def run(self):
@@ -720,7 +720,7 @@ class Guest:
             return
         try:
             if self.name and self.tid and not self.started:
-                await self.req("LVE %s" % self.tid)      # stand up from a table whose game has not begun
+                await self.req("LEAVE", self.tid)      # stand up from a table whose game has not begun
             if self.name:
                 await self.core.out()
         except (CoreError, OSError, asyncio.TimeoutError):
@@ -806,7 +806,7 @@ class Guest:
             return
         self.pending = ("play", placed, tokens)
         self.my_turn = False
-        _, final = await self.req("MOV %s %s" % (self.tid, " ".join(tokens)))
+        _, final = await self.req("MOVE", self.tid, *tokens)
         if final.startswith("OK"):
             word = tokens[4].replace("_", "")
             await self.send(msg_m(self.nseat, TAKEN, tokens[3] == "H", word))
@@ -844,37 +844,37 @@ class Guest:
             await self.guest_move("PASS")
             return
         self.pending = ("exch", put)
-        await self.guest_move("EXCH %s" % give)
+        await self.guest_move("EXCH", give)
 
-    async def guest_move(self, move):
-        _, final = await self.req("MOV %s %s" % (self.tid, move))
+    async def guest_move(self, *move):
+        _, final = await self.req("MOVE", self.tid, *move)
         if not final.startswith("OK"):
             self.pending = None
-            raise Desync("the table refused %s: %s" % (move.split()[0].lower(), err_text(final)))
-        if move.startswith("EXCH"):
+            raise Desync("the table refused %s: %s" % (move[0].lower(), err_text(final)))
+        if move[0] == "EXCH":
             self.game.put_back(self.nseat, slots_=self.pending[1])
 
     # ---- the table's side ------------------------------------------------------------------------------
     async def table_events(self):
-        data, final = await self.req("SIN %s %d" % (self.tid, self.cursor))
-        if final.startswith("ERR"):
+        """Read the table's events after the guest's own number and put them in the backlog. The core's own
+        events (RULES, BOARD and TURN) are not Networdz's, and the last play is left for the next read when its
+        tiles (the X event after it) have not come yet."""
+        try:
+            got = await self.reader.read(self.req, flags="")
+        except CoreError as e:
+            if e.code == "LOST":
+                return          # a line was lost twice over: the next read asks again from the same number
             if not self.started:
                 self.tid = None
                 await self.say("Your table is gone. /open or /invite to make another.")
             return
-        evs = []
-        for l in data:
-            p = l.split(" ", 4)
-            if len(p) < 4 or p[0] != "EVT" or not p[2].isdigit() or int(p[2]) <= self.cursor:
-                continue
-            evs.append((int(p[2]), p[3], (p[4] if len(p) > 4 else "").split()))
-        if evs and evs[-1][1] == "PLAY":    # its tiles come in the X event after it: wait for that
-            evs.pop()
-        says = chatcmd.join_says(["%s %s" % (kind, " ".join(a)) for _, kind, a in evs])
-        for i, (seq, kind, a) in enumerate(evs):
-            self.cursor = seq
+        evs = [e for e in got if not e.placeholder and e.kind not in ("RULES", "BOARD", "TURN")]
+        if evs and evs[-1].kind == "PLAY":      # its tiles come in the X event after it: wait for that
+            self.reader.n = evs.pop().seq - 1
+        says = chatcmd.join_says(evs)
+        for i, e in enumerate(evs):
             nxt = evs[i + 1] if i + 1 < len(evs) else None
-            self.backlog.append((kind, a, nxt[2] if nxt and nxt[1] == "X" else None, says))
+            self.backlog.append((e.kind, e.fields, nxt.fields if nxt and nxt.kind == "X" else None, says))
 
     async def pump(self):
         """Tell Networdz what the table did, in order, while it is not drawing or discarding."""
@@ -901,13 +901,13 @@ class Guest:
             await self.say(chatcmd.client_change(name, change[1], SAY_LEN))
         elif kind == "LEAVE" and seat >= 0 and seat != self.seat and not self.started:
             await self.say("Seat %d stands up from table %s." % (seat + 1, self.tid))
-        elif kind == "CHT" and len(a) >= 2:
+        elif kind == "CHAT" and len(a) >= 2:
             if seat != self.seat:
                 text = " ".join(a[1:])
                 await (self.send(msg_b(self.nw_of(seat), text)) if self.game and seat >= 0 else
                        self.say("%s: %s" % (self.name_of(seat), text) if seat >= 0 else text))
-        elif kind == "INT":
-            await self.say(describe_integrity_event(" ".join([kind] + a)))
+        elif kind == "INTEGRITY":
+            await self.say(describe_integrity_event([kind] + a))
         elif kind == "UNINVITE" and len(a) >= 2 and not self.started:
             why = a[2] if len(a) > 2 else ""
             await self.say("%s %s." % (a[1], {"declined": "declined your invitation", "expired":
@@ -928,7 +928,7 @@ class Guest:
             await self.exchanged(seat)
         elif kind == "PASS" and seat != self.seat:
             await self.send(msg_k(seat), *([msg_o(seat, self.game.racks[seat], [])] if self.game.bag_letters() else []))
-        elif kind == "TURN" and seat >= 0:
+        elif kind == "NEXT" and seat >= 0:
             self.my_turn = seat == self.seat
             await self.send(msg_i(self.nw_of(seat)))
 
@@ -936,16 +936,18 @@ class Guest:
         return self.names[seat] if 0 <= seat < len(self.names) and self.names[seat] != "-" else "seat %d" % (seat + 1)
 
     async def view(self):
-        data, final = await self.req("VUE %s O" % self.tid)
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final))
-        v = parse_open_view(data)
+        """The whole table as it is now: the static data and the newest board, read with every rack and the bag."""
+        r = await BoardReader.snapshot(self.req, self.tid, "O")
+        if not r.started:
+            raise CoreError("the table has no board")
+        v = parse_open_view(r.lines)
+        v["bots"] = {int(x) for f in r.board if f[0] == "BOT" for x in f[1:] if x.isdigit()}
         if self.seat is not None and self.seat not in v["racks"]:
             raise Desync("the table shows no racks (is it marked integrity=false?)")
         return v
 
     async def table(self):
-        data, final = await self.req("LST table=%s clients" % self.tid)
+        data, final = await self.req("LIST", "clients", "table=" + self.tid)
         return next((t for t in parse_tables(data) if t["id"] == self.tid), None) if final.startswith("OK") else None
 
     async def start(self):
@@ -956,11 +958,7 @@ class Guest:
         self.names = t["seated"] if t else []
         v = await self.view()
         n = len(v["racks"])
-        bots = set()
-        data, final = await self.req("VUE %s" % self.tid)
-        for l in data:
-            if l.startswith("BOT "):
-                bots |= {int(x) for x in l.split()[1:] if x.isdigit()}
+        bots = v["bots"]
         players = []
         for s in range(n):
             kind = REMOTE if s == self.seat else COMPUTER if s in bots else PERSON
@@ -1087,7 +1085,7 @@ class Guest:
             if cmd is not None and await self.console.handle(text):
                 return
             if self.tid:
-                _, final = await self.req("CHT %s %s" % (self.tid, re.sub(r"[^ -~]", "?", text)[:56]))
+                _, final = await self.req("CHAT", self.tid, re.sub(r"[^ -~]", "?", text)[:56])
                 if not final.startswith("OK"):
                     await self.say("Your chat did not go: %s" % err_text(final))
             else:
@@ -1148,12 +1146,13 @@ class Guest:
         the bag and every rack)."""
         if self.tid and self.tid != tid and self.started and not self.over:
             await self.say("Table %s goes on at the parlor." % self.tid)
-        self.tid, self.seat, self.cursor, self.started, self.over = tid, seat, 0, False, False
+        self.tid, self.seat, self.started, self.over = tid, seat, False, False
+        self.reader = BoardReader(tid, kinds="*", flags="")
         self.game, self.waiting, self.pending, self.my_turn = None, None, None, False
         self.backlog.clear()
-        _, final = await self.req("INT %s false %s" % (tid, REASON))
+        _, final = await self.req("INTEGRITY", tid, "false", REASON)
         if not final.startswith("OK"):
-            log(self.sid, "INT %s: %s" % (tid, final))
+            log(self.sid, "INTEGRITY %s: %s" % (tid, final.replace("\t", " ")))
         log(self.sid, "seated at table %s, seat %d (%s)" % (tid, seat, how))
 
 
