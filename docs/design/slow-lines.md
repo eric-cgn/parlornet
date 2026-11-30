@@ -260,17 +260,23 @@ These belong in the documentation of each client.
 
 The AppleTalk bridge carries the line protocol in ATP transactions. An early study of the AppleTalk Manager found that a requester can cancel its own pending request, by killing the send request and releasing the transaction. ATP has no message that tells the responder to stop. A cancel for the bridge is therefore a new request, and the bridge's job is to turn it into the core's rule.
 
-**Superseding.** A next request always cancels a pending one. For ATP the sequence number says it. The client kills its pending ATP request locally and sends the next request, the new line or `STP`, with a higher sequence number. A request with a new sequence number while another is outstanding supersedes it, and a repeat of the same sequence number is only a retry. This needs no second outstanding request, so it does not depend on whether the old `.ATP` driver allows two.
+**The framing.** The first call opens a session. Its payload is just `OPEN`, and the response holds the session id and the greeting. Every later request payload is `<id> <line>`, and every response starts with the id, once for each message. The four ATP user bytes are not used. A request and its reply are self-contained, and requests do not arrive out of order, because a client sends its next request only after the reply or by superseding the one before. The id is still needed. A plain ATP send uses a new socket for each request, and LocalTalk node numbers can change, so the sender's address cannot name the session.
 
-**The bridge.** When the bridge sees a higher sequence number while a wait is outstanding on that session, it does three things.
+**Retries.** ATP already tells a retry from a new request. A retry has the same transaction number and the same source socket, and ATP's exactly-once service answers it from the saved response. A retry keeps its socket, and only a new request gets a new one. One case is left. A retry can arrive after the responder dropped its saved response, which the Phase 1 release timer does after 30 seconds, and then the request runs a second time. The protocol handles it with a rule and not with a number.
+
+- A client uses an ATP timeout of under about 10 seconds for a request that changes something, so that its retries fall inside the time the response is kept.
+- A client uses the long timeouts only for waits, which are safe to run twice.
+- If the reply to a move is lost for good, the client asks for the events from its own `n` to see whether the move took effect, as table-events.md says. It does not send the move again.
+
+**Superseding.** A next request always cancels a pending one. The client kills its pending ATP request locally and sends the next request, the new line or `STP`, as a new transaction. The bridge sees a new request on a session that has a wait outstanding. It does three things.
 
 1. It relays the new line to the TCP connection. By the core's rule, this ends the wait early.
-2. It swallows the wait's reply. It keeps the reply for the exactly-once cache of ATP, in case the old request is repeated. It answers a repeat of the old sequence number with the kept reply, or with an error that says the request was superseded.
-3. It returns the new request's reply as the response to the new sequence number.
+2. It keeps the wait's reply, which the core sends first, as the saved response of the old transaction, in case that transaction is repeated. Nobody reads it, since the client killed the request.
+3. It returns the new request's reply as the response to the new transaction.
 
 The response of one ATP transaction holds at most 4,624 bytes, which is eight packets of 578. A bridge sets `PAG` for the connection so that a page fits it, and the client's `MORE` is one transaction for each page.
 
-So the rule that any further request line ends an outstanding wait is what every transport uses, and ATP adds only the meaning of a higher sequence number.
+So the rule that any further request line ends an outstanding wait is what every transport uses. ATP needs nothing on top of it but the framing above. How the old `.ATP` driver behaves when a client kills a request and sends another has not been tried.
 
 ## 10. What changes where
 
@@ -284,7 +290,7 @@ Sizes are small (a few lines in a few places), medium (a module's request handli
 | `parlord/commands.py` | the reading of `MORE n` | small |
 | `adapters/web.py`, `adapters/common.py` | the count of tables left out | small |
 | Every server extension that polls `LST`, `IVL` or `WHO` | none required. A request without a tag works as before. Adding `tag` and `wait` is a saving, and the longest lobby polls are the telnet, web and Play lobbies. | small each, optional |
-| The AppleTalk bridge | the handling of a higher sequence number during a wait, and the exactly-once cache of the old reply | medium |
+| The AppleTalk bridge | the framing (`OPEN`, `<id> <line>`), the saved reply of a request that was superseded, and the timeouts a client uses | medium |
 | `tests/` | new tests for tags, waits, rows, fields, `MORE`, `STP` and the reader. The paging tests change from `CNT` to `MORE`. | large |
 | The 8-bit programs | `lobby.c` uses `tag`, `wait`, `rows` and `fields`, drops its 30-second timer and its tick count, and stays interactive while a wait is out. `net.c` reads `MORE` in place of `CNT`. | medium |
 | ParlorNet Play | nothing in its own repository today | none |
@@ -299,4 +305,4 @@ Sizes are small (a few lines in a few places), medium (a module's request handli
 - **How far `MORE` reaches.** Today `LST` stops at `lists.max` for the others' tables, and `MORE n` only says how many were left out. Recommendation: let `MORE` reach every row the list would have had without the limit, with each part at most `lists.max` rows. The limit then bounds a part and not the list.
 - **The order of `WHO`.** The new order, by activity, differs from today's order by name. Recommendation: use the new order, since a client that wants names sorts them itself, and a short screen shows the players who are about.
 - **Sharing a render.** Waiting connections that ask the same query as the same player could share one render in a round. Recommendation: leave it out until the render of a busy lobby shows in the server's load.
-- **The ATP driver.** The handling of a higher sequence number during a wait has not been tried on the old driver. The bridge can keep to plain requests and replies until it has been.
+- **The ATP driver.** A kill followed by a new send has not been tried on the old driver. The bridge can keep to plain requests and replies until it has been.
