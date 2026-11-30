@@ -367,8 +367,13 @@ class Listeners(unittest.IsolatedAsyncioTestCase):
         for length in (79, 80, 200, 5000, 100000):
             for c in await self.connections():
                 c.send("X" * length)
-                self.assertEqual(await c.line(), "ERROR\tTOOLONG\tlines are 78 characters at most", length)
-                self.assertEqual(await asyncio.wait_for(c.r.read(), 5), b"", length)
+                try:
+                    self.assertEqual(await c.line(), "ERROR\tTOOLONG\tlines are 78 characters at most", length)
+                    self.assertEqual(await asyncio.wait_for(c.r.read(), 5), b"", length)
+                except ConnectionResetError:
+                    # The core closed with most of the line unread, and some systems then reset the connection
+                    # before the client has read the reply. A long enough line can do that.
+                    self.assertGreaterEqual(length, 5000)
 
     async def test_a_long_request_with_fields_is_too_long(self):
         for c in await self.connections():
