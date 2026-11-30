@@ -368,7 +368,8 @@ class Requests(Base):
             self.assertGreater(len(parts), 3)
             if most >= SMALL:
                 self.check_parts(parts, sizes, most)
-            self.assertEqual(self.joined(parts), whole)
+            clockless = lambda lines: [l for l in lines if not l.startswith("CLK\t")]      # the clock ticks between reads
+            self.assertEqual(clockless(self.joined(parts)), clockless(whole))
             await ann.req("PAGE", "0")
 
     async def test_the_extension_channel_refuses_page(self):
