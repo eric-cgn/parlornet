@@ -496,7 +496,9 @@ class Session:
         elif cmd == "finger":
             await self.finger(p[1:])
         elif cmd == "motd":
-            self.reply(framed_motd(await self.core.motd()) or ["There is no message of the day."])
+            async with self.core_lock:
+                motd = await self.core.motd()
+            self.reply(framed_motd(motd) or ["There is no message of the day."])
         elif cmd == "tell" and len(p) >= 3:
             await self.tell(p[1], line.split(None, 2)[2])
         elif cmd == "say" and len(p) >= 2:
@@ -921,7 +923,8 @@ class Session:
             self.reply("Style %s is not offered; styles 1 (text) and 5 (xcheckers) are." % (args[0] if args else "?"))
             return
         self.style = args[0]
-        await self.core.save_pref(STYLE_PREF, self.style)
+        async with self.core_lock:      # the poller asks the core over the same connection
+            await self.core.save_pref(STYLE_PREF, self.style)
         self.reply("Style %s set." % self.style)
 
     def game_tid(self, word):
