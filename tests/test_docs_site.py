@@ -870,6 +870,49 @@ class Downloads(unittest.TestCase):
             self.assertEqual(len(problems), 1)
             self.assertIn("The tag v1.3 of eric-cgn/parlornet-gamemaster has no file release/e.txt", problems[0])
 
+    def test_fetch_tries_again_after_a_server_error(self):
+        """A reply that may pass (a 618 here, then a reset connection) is tried again after 1 and 2 seconds; a
+        server that never answers is given up on after five tries with the last error named; a 404 is asked for
+        once; the wrong file is not asked for twice."""
+        import io
+        import fetch_downloads
+        from docsite import downloads
+        import urllib.error
+        good = b"the installer"
+        entry = {"repo": "eric-cgn/parlornet-gamemaster", "tag": "v1.3", "file": "a.bin",
+                 "sha256": hashlib.sha256(good).hexdigest()}
+
+        def opener_of(script):
+            asked = []
+
+            def opener(url, timeout=None):
+                asked.append(url)
+                how = script.pop(0) if len(script) > 1 else script[0]
+                if how == "reset":
+                    raise ConnectionResetError(104, "Connection reset by peer")
+                if isinstance(how, int):
+                    raise urllib.error.HTTPError(url, how, "no", {}, io.BytesIO(b""))
+                return io.BytesIO(how)
+            return opener, asked
+
+        def run(script):
+            opener, asked, waits = *opener_of(script), []
+            with tempfile.TemporaryDirectory() as tmp:
+                problems = fetch_downloads.fetch([entry], tmp, opener, waits.append)
+                return problems, len(asked), waits, os.listdir(tmp)
+        self.assertEqual(run([618, "reset", good]), ([], 3, [1, 2], ["a.bin"]))
+        problems, asked, waits, files = run([503])
+        self.assertEqual((asked, waits, files), (5, [1, 2, 4, 8], []))
+        self.assertIn("HTTP 503, after 5 attempts", problems[0])
+        problems, asked, waits, files = run(["reset"])
+        self.assertEqual((asked, files), (5, []))
+        self.assertIn("after 5 attempts", problems[0])
+        problems, asked, waits, files = run([404])
+        self.assertEqual((asked, waits, len(problems)), (1, [], 1))
+        problems, asked, waits, files = run([500, b"something else"])
+        self.assertEqual((asked, files), (2, []))
+        self.assertIn("SHA-256", problems[0])
+
     def test_build_needs_the_downloads(self):
         """With --require-downloads (as the workflow builds the site) a missing download stops the build and is
         named with its release; a file whose SHA-256 is not the manifest's stops any build."""
