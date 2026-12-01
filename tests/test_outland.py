@@ -326,7 +326,9 @@ class RvClient:
         end = time.time() + timeout
         while not cond():
             if time.time() > end:
-                raise AssertionError("waited in vain; last commands %r" % [c[:8] for c in self.cmds[-8:]])
+                raise AssertionError("waited in vain; the player list %r, the last talk %r, the messages %r, the last "
+                                     "commands %r" % (self.players, self.talk[-3:], self.messages,
+                                                      [c[:8] for c in self.cmds[-8:]]))
             self.pump(0.2)
 
     # handleCommand
@@ -1470,6 +1472,46 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         self.native_turn(ro, tid, 0, O.REVERSI)
         c.wait(lambda: c.my_move)
         self.assertEqual(self.view(rm, tid)["rows"], c.rows())
+
+
+@slow
+class LiveReversiNewTable(unittest.TestCase):
+    """An invitation to a player who opened a table a moment ago. The extension looks at the core's tables only
+    every so often (--hub), so here that is once a minute, and the table is newer than its last look."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.core, cls.fe, cls.port = free_port(), free_port(), free_port()
+        cls.keys = make_keys("outland")
+        cls.procs = procs.owned(cls)
+        cls.procs.append(spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "none"))
+        cls.procs.append(spawn(*adapter_args("adapters.outland", cls.port, cls.fe, cls.keys, "outland"),
+                               "--poll", "0.15", "--hub", "60"))
+
+    @classmethod
+    def tearDownClass(cls):
+        procs.stop_all(cls.procs)
+
+    native = LiveBase.native
+
+    def reversi(self, name):
+        g = Gateway(self.port)
+        self.addCleanup(g.close)
+        g.login(name, "")
+        self.assertEqual(g.ctl("Y"), Y_BOTH)
+        return RvClient(g).open()
+
+    def test_the_invitation_sits_down_at_the_new_table(self):
+        self.reversi("pia")                     # somebody is in the lobby already, so the next one to come in sees no fresh list
+        req = self.native("vin")
+        tid = req("NEW", "reversi", "standard")[-1].split("\t")[1]
+        req("JOIN", tid, "0")
+        c = self.reversi("ron")
+        c.wait(lambda: "vin" in c.ids())
+        c.send(bytes([0x15, c.ids()["vin"], 1]))
+        c.wait(lambda: c.in_game)
+        tables = [t for t in parse_tables(req("LIST")) if t["key"] == O.REVERSI and "vin" in t["names"]]
+        self.assertEqual([(t["id"], t["names"]) for t in tables], [(tid, ["vin", "ron"])])
 
 
 if __name__ == "__main__":
