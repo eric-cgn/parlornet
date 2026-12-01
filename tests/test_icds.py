@@ -7,6 +7,7 @@ starting "<5>" is a board read by offsets (read_5.c, readPos5). Its squares are 
 swapBoard number them (board.c), and a move is a drag from one cell to another, sent as "%d-%d" only when a
 piece is picked up and dropped on an empty dark square (events.c). So a numbering or orientation that differs
 from the plugin's fails here: the drag would pick up the wrong piece, or none."""
+import asyncio
 import json
 import random
 import re
@@ -276,7 +277,6 @@ class Unit(unittest.TestCase):
         self.assertEqual(A.jump_lines(cells, 6, 18, 0), [])         # not Black's piece
 
     def test_ambiguous_and_single(self):
-        import asyncio
         cells = ["."] * 32
         cells[1] = "x"
         for s in (6, 7, 14, 15):
@@ -517,6 +517,50 @@ class Stack(unittest.TestCase):
         m.req("END", tid)
         c.text("gil now plays with Telnet 1.")
         c.text("gil moves 11-15.")
+
+
+class OneRequestAtATime(unittest.IsolatedAsyncioTestCase):
+    """The session and its poller share one connection to the core, and a second request that starts before the
+    first one's reply has come ends the session (the stream reader allows one reader at a time). The player's own
+    commands that ask the core go through the session's lock, as the poller's requests do."""
+
+    class Core:
+        def __init__(self):
+            self.busy = self.most = 0
+
+        async def hold(self):
+            self.busy += 1
+            self.most = max(self.most, self.busy)
+            await asyncio.sleep(0.05)
+            self.busy -= 1
+
+        async def req(self, *fields):
+            await self.hold()
+            return [], "OK"
+
+        async def save_pref(self, key, value):
+            await self.hold()
+            return True
+
+        async def motd(self):
+            await self.hold()
+            return ["hello"]
+
+    class Writer:
+        def get_extra_info(self, name, default=None):
+            return default
+
+        def is_closing(self):
+            return True
+
+    async def test_set_style_and_motd_wait_for_the_pollers_request(self):
+        from types import SimpleNamespace
+        s = A.Session(A.Hub(), SimpleNamespace(w=self.Writer()), ("127.0.0.1", 1))
+        s.core = self.Core()
+        s.name = "ann"
+        await asyncio.gather(s.core_req("INVITATIONS"), s.command("set style 5"), s.command("motd"),
+                             s.core_req("INVITATIONS"))
+        self.assertEqual(s.core.most, 1)
 
 
 if __name__ == "__main__":
