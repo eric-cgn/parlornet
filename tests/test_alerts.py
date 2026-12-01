@@ -8,25 +8,80 @@ recorder in place of the mailer, and the clock is the test's own.
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 import unittest
 from unittest import mock
 
-from test_allowance import NOV_30, GATEWAY, Public, header
-from test_auth import email_signup, first_sign_in, say, server
+from test_allowance import NOV_30, GATEWAY, header
 from test_core import ROOT
-from test_signup_limits import admin, reach_password, shift_log
-from test_signup_limits import public as public_conn
+from wireclient import Client
 
 import test_plugins
 
 sys.path.insert(0, ROOT)
-from parlord import admin as PA, alerts as AL, allowance, auth, core  # noqa: E402
-from parlord.core import Session  # noqa: E402
+from parlord import admin as PA, alerts as AL, allowance, auth, core, wire  # noqa: E402
+from parlord.core import Server, Session  # noqa: E402
 
 HOUR = 3600
+TERMS_PAGE = "<title>Terms and privacy</title>\n<p>The terms.</p>\n"
+ASK_PASSWORD = wire.join("ASK", "password", "Password from the email", "secret")
+
+
+def server(signin, signup=None, db=":memory:"):
+    srv = Server(os.path.join(ROOT, "plugins"), "test", db, signin, None, signup)
+    srv.settings["email.transport"] = "log"
+    return srv
+
+
+def public_conn(source=None):
+    return Session(None, source=source)
+
+
+async def say(srv, conn, *fields):
+    """The final line of the reply to a request."""
+    return (await srv.dispatch(conn, wire.join(*fields)))[-1]
+
+
+def mail_password(srv):
+    """The temporary password in the last mail."""
+    return re.search(r"Password:\s+(\S+)", srv.auth.mailer.last["body"]).group(1)
+
+
+async def reach_password(srv, name, addr, source=None):
+    """REGISTER name, then the address: (connection, the reply's lines)."""
+    s = public_conn(source)
+    out = await srv.dispatch(s, wire.join("REGISTER", name))
+    if not out[-1].startswith("ASK\temail"):
+        return s, out
+    return s, await srv.dispatch(s, wire.join("ANSWER", "email", addr))
+
+
+async def email_signup(srv, name, addr):
+    """REGISTER name and an address: the pending account and its mailed temporary password. Returns (connection,
+    password)."""
+    s, out = await reach_password(srv, name, addr)
+    assert out[-1] == ASK_PASSWORD, out
+    return s, mail_password(srv)
+
+
+async def first_sign_in(srv, s, pw, new="Fresh-start9"):
+    """At the question for the password: the temporary one, then a password of the player's own."""
+    await say(srv, s, "ANSWER", "password", pw)
+    await say(srv, s, "ANSWER", "password", new)
+    return await say(srv, s, "ANSWER", "confirm", new)
+
+
+def admin(srv):
+    adm, conn = PA.Admin(srv), PA.AdminConn()
+    conn.state = "admin"
+    return adm, conn
+
+
+def shift_log(srv, secs=61):
+    srv.store.db.execute("UPDATE email_log SET at = at - ?", (secs,))   # past the minute between mails
 
 
 class Clock:
@@ -45,8 +100,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
 
     def make(self, *args):
         self.srv = server(*(args or ("password", "email")))
-        self.srv.terms.add(object())            # a terms page is set up, so the summary has no Setup section
-        self.srv.accounts.terms = lambda: (False, "", "")     # and sign-up does not ask about it (tests/test_agreement.py)
+        self.srv.default_terms = TERMS_PAGE      # a terms page is set up, so the summary has no Setup section
+        self.srv.accounts.terms = lambda: (False, "", "", None)     # and sign-up does not ask about it (tests/test_agreement.py)
         self.clock = Clock(time.time())
         self.al = self.srv.alerts
         self.al.clock = self.clock
@@ -206,7 +261,7 @@ class EventsOfAccounts(Base):
         self.srv.settings["signup.max_pending"] = "1"
         await reach_password(self.srv, "ann", "ann@example.org")
         shift_log(self.srv)
-        out = await say(self.srv, public_conn(), "REG bob")
+        out = await say(self.srv, public_conn(), "REGISTER", "bob")
         self.assertIn("Too many sign-ups in progress", out)
         self.assertEqual(self.now_names(), ["signup.limit"])
         _, name, key, subject, sentence, _ = self.al.queue[0]
@@ -229,14 +284,14 @@ class EventsOfAccounts(Base):
             self.srv.settings["email.limit." + setting] = "1"
             await reach_password(self.srv, "ann", "ann@example.org", "203.0.113.1")
             out = await reach_password(self.srv, "bea", "bea@example.org", "203.0.113.2")
-            self.assertEqual(out[1][-1][:7], "ERR BUS", out)
+            self.assertEqual(out[1][-1][:10], "ERROR\tBUSY", out)
             self.assertEqual(self.now_names(), ["signup.limit"], setting)
             self.assertIn("email.limit.%s is 1" % setting, self.al.queue[0][4])
 
     async def test_the_sign_ups_of_one_address(self):
         s = public_conn("203.0.113.9")
         for i in range(auth.SIGNUPS_PER_SOURCE[0] + 1):
-            await self.srv.dispatch(s, "REG n%d" % i)
+            await self.srv.dispatch(s, wire.join("REGISTER", "n%d" % i))
             s = public_conn("203.0.113.9")
         self.assertEqual(self.now_names(), ["signup.limit"])
         self.assertIn("203.0.113.9", self.al.queue[0][4])
@@ -266,8 +321,8 @@ class EventsOfAccounts(Base):
         for i in range(5):
             self.srv.accounts.player("ann").locked_until = 0.0              # the wait is over
             s = public_conn("203.0.113.7")
-            await say(self.srv, s, "USER ann")
-            await say(self.srv, s, "AUT password Wrong-word-%d" % i)
+            await say(self.srv, s, "SIGNIN", "ann")
+            await say(self.srv, s, "ANSWER", "password", "Wrong-word-%d" % i)
             told.append(list(self.now_names()))
         self.assertEqual(self.srv.accounts.player("ann").fails, 5)
         self.assertEqual(told, [[], [], [], [], ["signin.locked"]])      # the waits of a minute are not told
@@ -293,14 +348,14 @@ class EventsOfAccounts(Base):
             return False
         with mock.patch.object(auth.Mailer, "send", refuse):
             out = await reach_password(self.srv, "ann", "gone@example.org")
-        self.assertEqual(out[1][-1][:10], "ERR NOMAIL")
+        self.assertEqual(out[1][-1][:12], "ERROR\tNOMAIL")
         self.assertEqual(self.now_names(), ["mail.blocked"])
         self.assertEqual(self.al.queue[0][3], "mail to gone@example.org was refused")
 
     async def test_mail_that_could_not_be_sent(self):
         self.mail_ok = False
         out = await reach_password(self.srv, "ann", "ann@example.org")
-        self.assertEqual(out[1][-1][:10], "ERR NOMAIL")
+        self.assertEqual(out[1][-1][:12], "ERROR\tNOMAIL")
         self.assertEqual(self.day_names(), ["mail.failed"])
         self.assertIn("could not be sent: the relay is down", self.al.day["events"][0][2])
 
@@ -328,9 +383,9 @@ class EventsOfCalls(Base):
     async def connect(self, first=b""):
         r, w = await asyncio.open_connection("127.0.0.1", self.pub.sockets[0].getsockname()[1])
         w.write(first + b"PARLORNET/1\r\n")
-        c = Public(r, w)
+        c = Client(r, w)
         self.held.append(c)
-        c.greeting = await c.read()
+        c.greeting = await c.line()
         return c
 
     async def ended(self, c):
@@ -346,7 +401,7 @@ class EventsOfCalls(Base):
 
     async def test_a_call_starts_and_ends(self):
         c = await self.connect(header(prior=60))
-        await c.req("HELO ann")
+        await c.signin("ann")
         self.cc.at += 5 * 60
         await self.ended(c)
         self.assertEqual(self.sentences("call.started"), ["A call from 5551 (V.34) came in."])
@@ -371,7 +426,7 @@ class EventsOfCalls(Base):
     async def test_the_pool_is_used_up_when_a_call_comes(self):
         self.srv.allowance.add(allowance.DIALIN, "bob", self.cc.at - 3 * HOUR, self.cc.at - 30 * 60)
         c = await self.connect(header())
-        self.assertTrue((await c.read()).startswith("ERR LIMIT"))
+        self.assertTrue((await c.line()).startswith("ERROR\tLIMIT"))
         await self.ended(c)
         self.assertEqual(self.sentences("call.refused"),
                          ["A call from 5551 (V.34) was refused, because the dial-in pool's 150 minutes for this "
@@ -381,8 +436,8 @@ class EventsOfCalls(Base):
         self.srv.allowance.add(allowance.DIALIN, "ann", self.cc.at - 2 * HOUR, self.cc.at - HOUR)
         c = await self.connect(header())
         with mock.patch.object(allowance, "GRACE_SECS", 0.3):
-            await c.req("HELO ann")
-            self.assertTrue((await c.read()).startswith("ERR LIMIT"))
+            await c.signin("ann")
+            self.assertTrue((await c.line()).startswith("ERROR\tLIMIT"))
         await self.ended(c)
         self.assertEqual(self.sentences("call.refused"),
                          ["A call from 5551 (V.34) was refused, because ann has used up the 60 dial-in minutes of "
@@ -441,22 +496,23 @@ class Problems(Base):
         self.srv.settings["alerts.now"] = "extension.restarted"
         web = Session(None, frontend="web", fingerprint="f")
         first = Session(None, frontend="web", fingerprint="f")
-        self.assertEqual((await self.srv.dispatch(web, "PRO WEB 6500 Web"))[-1], "OK")
-        self.assertEqual((await self.srv.dispatch(first, "PRO WEB 6500 Web"))[-1], "OK")    # a second connection
+        self.assertEqual((await self.srv.dispatch(web, wire.join("SERVICE", "WEB", 6500, "Web")))[-1], "OK")
+        self.assertEqual((await self.srv.dispatch(first, wire.join("SERVICE", "WEB", 6500, "Web")))[-1], "OK")  # a second connection
         self.srv.drop_protocols(web)
         self.assertEqual(self.now_names(), [])                          # the other still declares it
         self.srv.drop_protocols(first)
         self.assertEqual(self.now_names(), [])                          # gone, not back yet
         self.clock.at += 12 * 60
         again = Session(None, frontend="web", fingerprint="f")
-        await self.srv.dispatch(again, "PRO WEB 6500 Web")
+        await self.srv.dispatch(again, wire.join("SERVICE", "WEB", 6500, "Web"))
         self.assertEqual(self.now_names(), ["extension.restarted"])
         self.assertEqual(self.al.queue[0][3], "the server extension web started again")
         self.assertEqual(self.al.queue[0][4], "The server extension web came back after 12 minutes.")
 
     async def test_an_extension_that_declares_first_is_no_restart(self):
         self.srv.settings["alerts.now"] = "extension.restarted"
-        await self.srv.dispatch(Session(None, frontend="play", fingerprint="f"), "PRO PLAY 6513 Play")
+        await self.srv.dispatch(Session(None, frontend="play", fingerprint="f"),
+                                wire.join("SERVICE", "PLAY", 6513, "Play"))
         self.assertEqual(self.now_names(), [])
 
 
@@ -601,7 +657,7 @@ class Cap(Base):
         self.assertEqual(st.email_count(time.time() - 86400, kind="signup")[0], 0)
         for i in range(3):          # the sign-up caps (three a minute, server-wide) are all there
             out = await reach_password(self.srv, "u%d" % i, "u%d@example.org" % i, "203.0.113.%d" % (10 + i))
-            self.assertEqual(out[1][-1], "ASK password Password_from_the_email secret")
+            self.assertEqual(out[1][-1], ASK_PASSWORD)
         self.assertEqual(st.email_count(time.time() - 86400, kind="signup")[0], 3)
 
     async def test_alert_mail_is_logged_with_no_address_or_name_of_a_player(self):
@@ -750,7 +806,7 @@ class Summary(Base):
         body = self.al.summary(self.clock.at)[1]
         self.assertNotIn("Setup", body)
         self.al.signup("bea")
-        self.srv.terms.clear()
+        self.srv.default_terms = ""
         body = self.al.summary(self.clock.at)[1]
         self.assertIn("Setup\n\nNo terms or privacy page is set up. This server keeps sign-up emails, the addresses "
                       "of recent connections and, for dial-in, call details. Add pages/terms.htm to your site "

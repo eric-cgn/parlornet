@@ -88,7 +88,7 @@ class Tutorial(AnsiGame):
                       "The tutorial",
                       "Nothing you do here reaches the parlor. Your partner's moves are",
                       "the same for every player."]
-    EVERY_TABLE = "At a real table, /say, /invite, /note, /time and /leave work too."
+    EVERY_TABLE = "At a real table, /say, /invite, /time and /leave work too."
 
     def __init__(self, sess):
         super().__init__(sess, "tutorial", "tutorial", 0)
@@ -156,10 +156,7 @@ class Tutorial(AnsiGame):
     async def refresh(self):
         return True
 
-    async def pull(self, since=None):
-        return []
-
-    async def notes(self):
+    async def pull(self, backlog=False):
         return []
 
     async def chat(self, text):
@@ -168,7 +165,8 @@ class Tutorial(AnsiGame):
 
     def time_sentence(self):
         """/time as the server says it, from the clock here: the time signed in and the time in UTC."""
-        tim = "TIM %d %s left=unl call=unl month=unl" % (time.time() - self.s.since, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        tim = "\t".join(["TIME", str(int(time.time() - self.s.since)), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                         "left=unl", "call=unl", "month=unl"])
         return " ".join(time_text([tim], "OK", width=COLS - 2))
 
     async def place(self, square, typed=False):

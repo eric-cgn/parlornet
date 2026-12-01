@@ -18,13 +18,26 @@ from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 from test_ios import Eclipse, legal, scanf
 from test_fibs import MacFIBS
 from test_outland import FAST, Gateway
+from test_smoke import Conn
 
 sys.path.insert(0, ROOT)
 from adapters import outland as O  # noqa: E402
 from adapters.common import describe_invite_event, parse_players, uninvite_of  # noqa: E402
 from adapters import botflag  # noqa: E402
-from parlord.core import Limits, Server, Session  # noqa: E402
+from parlord.core import Limits  # noqa: E402
 from speed import slow  # noqa: E402
+from test_join_clients import RigCase, tab  # noqa: E402
+
+
+def who_lines(port, name):
+    """The core's WHO, asked by a connection that signs in as name (a new name registers first)."""
+    c = Conn(port)
+    try:
+        if c.req("SIGNIN", name)[-1].startswith("ERROR\tNOPLAYER"):
+            c.req("REGISTER", name)
+        return c.req("WHO")
+    finally:
+        c.close()
 
 
 class FakeWriter:
@@ -44,30 +57,20 @@ class FakeWriter:
         pass
 
 
-class CoreBase(unittest.IsolatedAsyncioTestCase):
+class CoreBase(RigCase):
     """The core in-process (sign-in none)."""
 
-    async def asyncSetUp(self):
-        self.srv = Server(os.path.join(ROOT, "plugins"), "test", ":memory:", "none")
-        await self.srv.load_plugins()
-
-    async def asyncTearDown(self):
-        for p in self.srv.plugins.values():
-            p.stop()
-            if p.proc:
-                await p.proc.wait()
-
-    async def player(self, name):
-        sess = Session(FakeWriter())
-        r = await self.srv.dispatch(sess, "HELO %s" % name)
-        self.assertEqual(r, ["OK -"])
-        return sess
-
-    async def req(self, sess, line):
-        return await self.srv.dispatch(sess, line)
-
     def kinds(self, tid):
+        """The invitation events a table holds, each as its kind and fields joined by TAB."""
         return [text for _, text in self.srv.tables[tid].events if "INVITE" in text]
+
+    @staticmethod
+    def invitations(lines):
+        return [l for l in lines if l.startswith("INVITATION\t")]
+
+    @staticmethod
+    def players(lines):
+        return [l for l in lines if l.startswith("PLAYER\t")]
 
 
 class CoreModel(CoreBase):
@@ -76,63 +79,73 @@ class CoreModel(CoreBase):
     async def test_who_lists_the_players_connected_and_flags_bots(self):
         amy, bo = await self.player("amy"), await self.player("bo")
         self.srv.players["bo"].bot = True           # as parlord/bots.py flags the bot's accounts
-        self.assertEqual(await self.req(amy, "WHO"), ["PLR amy idle=0", "PLR bo idle=0 bot", "OK"])
-        self.assertEqual(parse_players(["PLR amy idle=0", "PLR bo idle=0 bot", "OK"]), [("amy", False), ("bo", True)])
-        self.assertEqual(botflag.listed([("amy", False), ("bot", True), ("bot1", True)]), ["amy", "bot"])
-        await self.req(bo, "OUT")
-        self.assertEqual(await self.req(amy, "WHO"), ["PLR amy idle=0", "OK"])
-        self.assertEqual((await self.req(Session(FakeWriter()), "WHO"))[0][:9], "ERR NOHEL")
+        self.assertEqual(self.players(await amy.ok("WHO")),
+                         [tab("PLAYER", "amy", "idle=0"), tab("PLAYER", "bo", "idle=0", "bot")])
+        await bo.ok("SIGNOUT")
+        self.assertEqual(self.players(await amy.ok("WHO")), [tab("PLAYER", "amy", "idle=0")])
+        self.assertEqual((await self.anonymous().req("WHO"))[0][:12], "ERROR\tNOHELO")
 
     async def test_every_way_an_invitation_ends_says_why(self):
         amy, bo, cy, di = [await self.player(n) for n in ("amy", "bo", "cy", "di")]
-        tid = (await self.req(amy, "NEW dotsandboxes standard players=3"))[0].split()[1]
-        await self.req(amy, "JON %s" % tid)
-        await self.req(cy, "JON %s" % tid)
-        for line in ("INV %s bo" % tid, "UNV %s bo" % tid,            # withdrawn by the inviter
-                     "INV %s bo" % tid):
-            self.assertEqual(await self.req(amy, line), ["OK"])
-        self.assertEqual(await self.req(bo, "UNV %s bo" % tid), ["OK"])       # declined by bo
-        self.assertEqual(await self.req(amy, "INV %s di" % tid), ["OK"])
-        self.assertEqual(await self.req(cy, "INV %s bo" % tid), ["OK"])
-        await self.req(amy, "LVE %s" % tid)                                   # amy's own invitations end
-        self.assertEqual(await self.req(di, "IVL"), ["OK"])
-        self.assertEqual(len(await self.req(bo, "IVL")), 2)                   # cy's still stands
+        tid = await self.table(amy, "dotsandboxes", "standard", "players=3")
+        await amy.ok("JOIN", tid)
+        await cy.ok("JOIN", tid)
+        for line in (("INVITE", tid, "bo"), ("UNINVITE", tid, "bo"),            # withdrawn by the inviter
+                     ("INVITE", tid, "bo")):
+            self.assertEqual(await amy.req(*line), ["OK"])
+        self.assertEqual(await bo.req("UNINVITE", tid, "bo"), ["OK"])       # declined by bo
+        self.assertEqual(await amy.req("INVITE", tid, "di"), ["OK"])
+        self.assertEqual(await cy.req("INVITE", tid, "bo"), ["OK"])
+        await amy.ok("LEAVE", tid)                                            # amy's own invitations end
+        self.assertEqual(self.invitations(await di.ok("INVITATIONS")), [])
+        self.assertEqual(len(self.invitations(await bo.ok("INVITATIONS"))), 1)   # cy's still stands
         self.srv.tables[tid].invites["bo"]["at"] -= Limits.invite_secs + 1   # an hour passes
         await self.srv.sweep()
-        self.assertEqual(await self.req(bo, "IVL"), ["OK"])
-        self.assertEqual(self.kinds(tid), ["INVITE - bo", "UNINVITE - bo withdrawn", "INVITE - bo",
-                                           "UNINVITE - bo declined", "INVITE - di", "INVITE - bo",
-                                           "UNINVITE - di left", "UNINVITE - bo expired"])
+        self.assertEqual(self.invitations(await bo.ok("INVITATIONS")), [])
+        self.assertEqual(self.kinds(tid), [tab("INVITE", "-", "bo"), tab("UNINVITE", "-", "bo", "withdrawn"),
+                                           tab("INVITE", "-", "bo"), tab("UNINVITE", "-", "bo", "declined"),
+                                           tab("INVITE", "-", "di"), tab("INVITE", "-", "bo"),
+                                           tab("UNINVITE", "-", "di", "left"), tab("UNINVITE", "-", "bo", "expired")])
         # the game starts: the rest end
-        await self.req(cy, "INV %s di" % tid)
-        await self.req(cy, "INV %s amy" % tid)
-        await self.req(bo, "JON %s" % tid)
-        self.assertEqual(await self.req(di, "JON %s" % tid), ["OK 2"])
-        self.assertEqual(self.kinds(tid)[-1], "UNINVITE - amy started")
+        await cy.ok("INVITE", tid, "di")
+        await cy.ok("INVITE", tid, "amy")
+        await bo.ok("JOIN", tid)
+        self.assertEqual(await di.req("JOIN", tid), ["OK\t2"])
+        self.assertEqual(self.kinds(tid)[-1], tab("UNINVITE", "-", "amy", "started"))
         self.assertEqual(self.srv.store.load_invites(tid), {})
-        # the frontends' words for each, and an older core's UNINVITE without a reason
-        self.assertEqual(describe_invite_event("UNINVITE - bo declined"), "bo declined the invitation")
-        self.assertEqual(describe_invite_event("UNINVITE - bo expired"), "bo's invitation expired")
-        self.assertEqual(describe_invite_event("UNINVITE 1 bo"), "bo is no longer invited")
-        self.assertEqual(uninvite_of("UNINVITE 1 bo left"), ("bo", "left"))
-        self.assertIsNone(uninvite_of("JOIN 1 bo"))
-
 
     async def test_invitations_out_are_at_most_twice_the_free_seats(self):
         amy, bo, cy, di = [await self.player(n) for n in ("amy", "bo", "cy", "di")]
-        tid = (await self.req(amy, "NEW reversi standard"))[0].split()[1]
-        await self.req(amy, "JON %s" % tid)                                   # one free seat: two invitations
-        self.assertEqual(await self.req(amy, "INV %s bo" % tid), ["OK"])
-        self.assertEqual(await self.req(amy, "INV %s cy" % tid), ["OK"])
-        self.assertEqual(await self.req(amy, "INV %s di" % tid),
-                         ["ERR LIMIT this table has 2 invitations out, twice its free seats"])
-        self.assertEqual(await self.req(amy, "INV %s bo" % tid), ["OK"])      # renewing one is not a new one
-        await self.req(cy, "UNV %s cy" % tid)                                 # one ends: room for another
-        self.assertEqual(await self.req(amy, "INV %s di" % tid), ["OK"])
-        big = (await self.req(amy, "NEW cannonfire classic players=4"))[0].split()[1]
-        await self.req(amy, "JON %s" % big)                                   # three free seats: six
+        tid = await self.table(amy, "reversi", "standard")
+        await amy.ok("JOIN", tid)                                             # one free seat: two invitations
+        self.assertEqual(await amy.req("INVITE", tid, "bo"), ["OK"])
+        self.assertEqual(await amy.req("INVITE", tid, "cy"), ["OK"])
+        self.assertEqual(await amy.req("INVITE", tid, "di"),
+                         [tab("ERROR", "LIMIT", "this table has 2 invitations out, twice its free seats")])
+        self.assertEqual(await amy.req("INVITE", tid, "bo"), ["OK"])          # renewing one is not a new one
+        await cy.ok("UNINVITE", tid, "cy")                                    # one ends: room for another
+        self.assertEqual(await amy.req("INVITE", tid, "di"), ["OK"])
+        big = await self.table(amy, "cannonfire", "classic", "players=4")
+        await amy.ok("JOIN", big)                                             # three free seats: six
         for name in ("bo", "cy", "di"):
-            self.assertEqual(await self.req(amy, "INV %s %s" % (big, name)), ["OK"])
+            self.assertEqual(await amy.req("INVITE", big, name), ["OK"])
+
+
+class FrontendWords(unittest.TestCase):
+    """The words the frontends make of an invitation and of the player lists (adapters/common.py,
+    adapters/botflag.py). The player lists are the core's PLAYER lines."""
+
+    def test_who_lines_and_bots(self):
+        lines = [tab("PLAYER", "amy", "idle=0"), tab("PLAYER", "bo", "idle=0", "bot"), "OK"]
+        self.assertEqual(parse_players(lines), [("amy", False), ("bo", True)])
+        self.assertEqual(botflag.listed([("amy", False), ("bot", True), ("bot1", True)]), ["amy", "bot"])
+
+    def test_the_words_for_each_ending(self):
+        self.assertEqual(describe_invite_event(["UNINVITE", "-", "bo", "declined"]), "bo declined the invitation")
+        self.assertEqual(describe_invite_event(["UNINVITE", "-", "bo", "expired"]), "bo's invitation expired")
+        self.assertEqual(describe_invite_event(["UNINVITE", "1", "bo"]), "bo is no longer invited")
+        self.assertEqual(uninvite_of(["UNINVITE", "1", "bo", "left"]), ("bo", "left"))
+        self.assertIsNone(uninvite_of(["JOIN", "1", "bo"]))
 
 
 class Presence(CoreBase):
@@ -147,28 +160,30 @@ class Presence(CoreBase):
         self.addCleanup(setattr, core.time, "time", real)
         amy, bo = await self.player("amy"), await self.player("bo")
         self.srv.set_setting("presence.idle", "600")
-        self.assertEqual(await self.req(amy, "WHO"), ["PLR amy idle=0", "PLR bo idle=0", "OK"])
+        self.assertEqual(self.players(await amy.ok("WHO")), [tab("PLAYER", "amy", "idle=0"), tab("PLAYER", "bo", "idle=0")])
         clock[0] += 400
-        for line in ("LST", "IVL", "WHO", "SIN 1", "GAM", "MOTD", "PRF LST"):      # looking: not activity
-            await self.req(bo, line)
-        await self.req(amy, "ACT")
-        self.assertEqual(await self.req(amy, "WHO"), ["PLR amy idle=0", "PLR bo idle=400", "OK"])
+        for line in (("LIST",), ("INVITATIONS",), ("WHO",), ("EVENTS", "1", "0"), ("GAMES",), ("GET", "motd"),
+                     ("PREFS", "LIST")):      # looking: not activity
+            await bo.req(*line)
+        await amy.ok("ACTIVITY")
+        self.assertEqual(self.players(await amy.ok("WHO")),
+                         [tab("PLAYER", "amy", "idle=0"), tab("PLAYER", "bo", "idle=400")])
         clock[0] += 201                                                            # bo: 601 s idle
-        self.assertEqual(await self.req(amy, "WHO"), ["PLR amy idle=201", "OK"])
-        tid = (await self.req(amy, "NEW reversi standard"))[0].split()[1]
-        await self.req(amy, "JON %s" % tid)
-        self.assertEqual(await self.req(amy, "INV %s bo" % tid), ["OK offline"])     # kept: it waits for bo
-        self.assertEqual(len(await self.req(bo, "IVL")), 2)
-        await self.req(bo, "CHT %s hi" % tid)                                       # doing: back online
-        self.assertIn("PLR bo idle=0", await self.req(amy, "WHO"))
-        self.assertEqual(await self.req(amy, "INV %s bo" % tid), ["OK"])
+        self.assertEqual(self.players(await amy.ok("WHO")), [tab("PLAYER", "amy", "idle=201")])
+        tid = await self.table(amy, "reversi", "standard")
+        await amy.ok("JOIN", tid)
+        self.assertEqual(await amy.req("INVITE", tid, "bo"), ["OK\toffline"])     # kept: it waits for bo
+        self.assertEqual(len(self.invitations(await bo.ok("INVITATIONS"))), 1)
+        await bo.ok("ACTIVITY")                                                     # doing: back online
+        self.assertIn(tab("PLAYER", "bo", "idle=0"), await amy.ok("WHO"))
+        self.assertEqual(await amy.req("INVITE", tid, "bo"), ["OK"])
         # a bot: online while connected, whatever it last did
         bot = await self.player("robo")
         self.srv.players["robo"].bot = True       # as parlord/bots.py flags the bot's accounts
         clock[0] += 10000
-        self.assertEqual(await self.req(amy, "WHO"), ["PLR robo idle=0 bot", "OK"])
-        await self.req(bot, "OUT")
-        self.assertEqual(await self.req(amy, "WHO"), ["OK"])
+        self.assertEqual(self.players(await amy.ok("WHO")), [tab("PLAYER", "robo", "idle=0", "bot")])
+        await bot.ok("SIGNOUT")
+        self.assertEqual(self.players(await amy.ok("WHO")), [])
         # the setting: from the admin menus, checked
         from parlord.admin import SETTINGS
         self.assertEqual(SETTINGS["presence.idle"]("30m"), "1800")
@@ -209,19 +224,9 @@ class Stack(WebPlayers, unittest.TestCase):
     @classmethod
     def wait_for_bot(cls):
         """Until the core lists the bot as online (its lobby connection signed in)."""
-        import socket
         end = time.time() + 20
         while time.time() < end:
-            s = socket.create_connection(("127.0.0.1", cls.core), timeout=5)
-            s.sendall(b"PARLORNET/1\r\n")      # the client speaks first: PARLORNET/1, then the greeting
-            f = s.makefile("rb")
-            f.readline()
-            s.sendall(b"HELO botcheck\r\nWHO\r\n")
-            lines = []
-            while not (len(lines) > 1 and lines[-1].startswith("OK")):
-                lines.append(f.readline().decode().strip())
-            s.close()
-            if any(l.startswith("PLR bot ") and l.endswith(" bot") for l in lines):
+            if any(l.startswith("PLAYER\tbot\t") and l.endswith("\tbot") for l in who_lines(cls.core, "botcheck")):
                 return
             time.sleep(0.3)
         raise AssertionError("the bot did not sign in")
@@ -467,18 +472,8 @@ class Idle(WebPlayers, unittest.TestCase):
 
     def who(self):
         """The core's WHO, from a connection that signs in for it (and is online itself)."""
-        import socket
-        s = socket.create_connection(("127.0.0.1", self.core), timeout=5)
-        s.sendall(b"PARLORNET/1\r\n")         # the client speaks first: PARLORNET/1, then the greeting
-        f = s.makefile("rb")
-        f.readline()
-        s.sendall(b"HELO whocheck\r\nWHO\r\n")
-        lines = []
-        while not (len(lines) > 1 and lines[-1].startswith("OK")):
-            lines.append(f.readline().decode().strip())
-        s.close()
-        self.last_who = lines
-        return {l.split()[1] for l in lines if l.startswith("PLR ")}
+        self.last_who = who_lines(self.core, "whocheck")
+        return {l.split("\t")[1] for l in self.last_who if l.startswith("PLAYER\t")}
 
     def test_idle_players_leave_the_lists_and_come_back(self):
         c = Eclipse(self.ios)

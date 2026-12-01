@@ -1,7 +1,7 @@
 """The games' own rules code, for the bot's look-ahead: each game's plugin
 (plugins/NAME/plugin.py) is a set of pure functions of the state, so the bot
 imports it and runs those functions on a state it rebuilds from the view. The
-server stays the judge: every move still goes through MOV (and CHK where the
+server stays the judge: every move still goes through MOVE (and CHECK where the
 game has no move list). A plugin is loaded the first time a game needs it, once
 per process."""
 import importlib.util

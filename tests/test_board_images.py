@@ -9,7 +9,7 @@ import socket
 import time
 import unittest
 
-from game_checks import LONG, MAX_IMAGES, ScreenCore, board_image, session, web_page
+from game_checks import LONG, MAX_IMAGES, ScreenCore, as_fields, board_image, session, web_page
 from test_adapters import Client, FakeIO, Native, Stack
 from test_adapters import query_of  # noqa: E402
 
@@ -18,35 +18,35 @@ import test_gridwords as TG
 import test_navalcombat as TN
 from adapters import board as B, games, web as W
 from adapters.games import cannonfire as CF, gridwords as GW, navalcombat as NC
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 # a view of each game with something to click, as (lines, seat, sel)
 SAMPLES = {
-    "reversi/1": (["V reversi/1 5", "BRD 8", "R 1 ........", "R 2 ........", "R 3 ........", "R 4 ...01...",
+    "reversi/1": (["BRD 8", "R 1 ........", "R 2 ........", "R 3 ........", "R 4 ...01...",
                    "R 5 ...10...", "R 6 ........", "R 7 ........", "R 8 ........", "C 2 2", "W 0", "M d3", "M c4",
                    "M f5", "M e6", "S Black to move"], 0, ""),
-    "backgammon/1": (["V backgammon/1 7", "P 1 -2 0 0 0 0 7 0 3 0 0 0 -5", "P 13 4 0 0 0 -3 0 -4 0 0 0 0 0",
+    "backgammon/1": (["P 1 -2 0 0 0 0 7 0 3 0 0 0 -5", "P 13 4 0 0 0 -3 0 -4 0 0 0 0 0",
                       "B 1 0", "O 0 1", "D 3 5", "C 2 0", "W 0", "Q move", "M bar-22", "M bar-20",
                       "S White to move"], 0, ""),
-    "checkers/1": (["V checkers/1 3", "BRD 8", "B xxxxxxxxxxxX........oooooooooooO", "C 11 1 11 1", "W 0", "Q move",
+    "checkers/1": (["BRD 8", "B xxxxxxxxxxxX........oooooooooooO", "C 11 1 11 1", "W 0", "Q move",
                     "M 9-13", "M 9-14", "M 10-14", "M 10-15", "M 11-15", "M 11-16", "M 12-16", "S Black to move"],
                    0, "10"),
-    "fiveinarow/1": (["V fiveinarow/1 9", "BRD 19", "RUL freestyle", "P 0 h8 i9 j10", "P 1 h9 h10", "C 3 2",
+    "fiveinarow/1": (["BRD 19", "RUL freestyle", "P 0 h8 i9 j10", "P 1 h9 h10", "C 3 2",
                       "L 0 j10", "W 1", "S White to move"], 1, ""),
-    "dotsandboxes/1": (["V dotsandboxes/1 9", "BRD 4 3", "HL 1 --..", "HL 2 --..", "HL 3 ....", "HL 4 ....",
+    "dotsandboxes/1": (["BRD 4 3", "HL 1 --..", "HL 2 --..", "HL 3 ....", "HL 4 ....",
                         "VL 1 |||..", "VL 2 .....", "VL 3 .....", "BX 1 01..", "BX 2 ....", "BX 3 ....", "C 1 1",
                         "LL b1-b2", "W 0", "M c1-d1", "M d1-e1", "M a2-a3", "S A to move"], 0, ""),
-    "mancala/1": (["V mancala/1 4", "B 4 4 0 5 5 5 1 4 4 4 4 4 26 0", "RU kalah 4", "LM 0 3", "W 1", "M 1", "M 2",
+    "mancala/1": (["B 4 4 0 5 5 5 1 4 4 4 4 4 26 0", "RU kalah 4", "LM 0 3", "W 1", "M 1", "M 2",
                    "M 3", "S bob to move"], 1, ""),
 }
 
 
 def samples():
     """Every game with a board image: (module, lines, seat, sel, events)."""
-    out = [(games.get(k), lines, seat, sel, ()) for k, (lines, seat, sel) in SAMPLES.items()]
+    out = [(games.get(k), as_fields(lines), seat, sel, ()) for k, (lines, seat, sel) in SAMPLES.items()]
     st = TN.late_game()
-    out.append((NC, TN.vue(st, 0), 0, "", ()))
-    out.append((NC, TN.vue(TN.placing_view(0, 2), 0), 0, "a5", ()))
+    out.append((NC, TN.view(st, 0), 0, "", ()))
+    out.append((NC, TN.view(TN.placing_view(0, 2), 0), 0, "a5", ()))
     out.append((GW, TG.view_lines(TG.midgame(), 0), 0, "8.10.V", ()))
     st, events = TC.midgame(shots=1)
     assert st["turn"] >= 0
@@ -139,9 +139,9 @@ class Boards(unittest.TestCase):
         self.assertIsNotNone(cache.get(("reversi", "29", 0, "", "d7")))
 
     def test_digest_ignores_the_clock(self):
-        lines = SAMPLES["reversi/1"][0]
-        a = games.get("reversi/1").parse_view(lines + ["CLK 0 100 300"])
-        b = games.get("reversi/1").parse_view(lines + ["CLK 0 99 300"])
+        lines = as_fields(SAMPLES["reversi/1"][0])
+        a = games.get("reversi/1").parse_view(lines + [["CLK", "0", "100", "300"]])
+        b = games.get("reversi/1").parse_view(lines + [["CLK", "0", "99", "300"]])
         self.assertEqual(B.view_digest(a), B.view_digest(b))
         b["check"] = ("d3", None)
         self.assertEqual(B.view_digest(a), B.view_digest(b))
@@ -165,15 +165,15 @@ class Hidden(unittest.TestCase):
     def test_fleets(self):
         st = TN.started()
         for seat in (0, 1):
-            c = board_image(self, NC, TN.vue(st, seat), seat)
+            c = board_image(self, NC, TN.view(st, seat), seat)
             self.assertIn(SHIP, self.grid_pixels(c, 0))           # your own fleet
             self.assertNotIn(SHIP, self.grid_pixels(c, 1))        # nothing of the other's, before any hit
-        c = board_image(self, NC, TN.vue(st, -1), -1)
+        c = board_image(self, NC, TN.view(st, -1), -1)
         self.assertNotIn(SHIP, self.grid_pixels(c, 0) + self.grid_pixels(c, 1))
         # shots fired: the other's grid shows only hit and sunk squares, never a ship that was not hit
         st = TN.late_game()
-        v = NC.parse_view(TN.vue(st, 0))
-        c = board_image(self, NC, TN.vue(st, 0), 0)
+        v = NC.parse_view(TN.view(st, 0))
+        c = board_image(self, NC, TN.view(st, 0), 0)
         hits = {(x, y) for y, row in enumerate(v["boards"][1]) for x, ch in enumerate(row) if ch == "x"}
         for y in range(10):
             for x in range(10):
@@ -276,7 +276,7 @@ class Live(Stack):
         self.addCleanup(nat.close)
 
         def events(tid):
-            return [l.split(" ", 3)[3] for l in nat.req("SIN %s 0" % tid) if l.startswith("EVT ")]
+            return nat.events(tid)
         moved = []
         for how in ("click", "link"):
             tid = self.new_table(ann, bob, "reversi/1")
@@ -307,7 +307,7 @@ class Live(Stack):
             self.assertIn("/table.htm?", loc)
             moved.append([e for e in events(tid) if e not in before])
         self.assertEqual(moved[0], moved[1])
-        self.assertTrue(moved[0][0].startswith("PUT 0 "), moved)
+        self.assertEqual(moved[0][0][:2], ["PUT", "0"], moved)
 
     def test_board_url_shows_only_its_own_seat(self):
         """Naval Combat: one player's board URL, fetched with the other player's or a watcher's session, gives
@@ -390,8 +390,8 @@ class Craters(Stack):
             b.login(name, name + "-Pass-word")
         nat = Native(self.core, "ola", "ola-Pass-word")
         self.addCleanup(nat.close)
-        tid = nat.req("NEW cannonfire classic seed=2026")[-1].split()[1]
-        self.assertEqual(nat.req("JON %s" % tid)[-1], "OK 0")
+        tid = nat.req("NEW", "cannonfire", "classic", "seed=2026")[-1].split("\t")[1]
+        self.assertEqual(nat.req("JOIN", tid)[-1], "OK\t0")
         self.assertEqual(pia.act("/join.htm?t=%s" % tid)[0], 302)
         tel = Client(self.tel_port, display="4")
         self.addCleanup(tel.close)
@@ -411,7 +411,7 @@ class Craters(Stack):
         before_text = self.landscape(tel.until(" +" + "-" * 72 + "+\r\n", timeout=8) and tel.raw.decode("latin-1"))
 
         def heights():
-            z = sorted((int(l.split()[1]), l.split()[2]) for l in nat.req("VUE %s G" % tid) if l.startswith("Z "))
+            z = sorted((int(l[1]), l[2]) for l in nat.board(tid) if l[0] == "Z")
             return [ord(ch) - 0x30 for _, part in z for ch in part]
 
         def boards():
@@ -469,7 +469,7 @@ class Craters(Stack):
 
 
 class TelnetScreenAfterAHit(unittest.TestCase):
-    """The full-screen telnet landscape is drawn from the view it last fetched: after a hit (a new VUE with
+    """The full-screen telnet landscape is drawn from the board it last read: after a hit (a new BOARD with
     the crater) the screen shows the new ground."""
 
     def test_full_screen(self):
@@ -484,7 +484,7 @@ class TelnetScreenAfterAHit(unittest.TestCase):
             g.names, g.turn_secs = [LONG, "bob"], 300
 
             async def go(g=g):
-                await g.refresh()
+                await g.open_view()
                 return g.compose()
             cv = asyncio.run(go())
             screens.append(["".join(row) for row in cv.ch[CF.LAND_TOP:CF.LAND_TOP + CF.LAND_ROWS]])

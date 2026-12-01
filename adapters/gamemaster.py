@@ -121,14 +121,16 @@ extension logs one line for it.
 
 The tunnel. The ParlorNet rulebook connects to this port and opens as a client does on the core's public
 port (docs/protocol.md, Connecting; parlord/native.py): the line PARLORNET/1, within 20 seconds, with up
-to 10 bytes of anything before it. Anything else is answered ERR PROTOCOL wrong protocol (ERR VERSION wrong
+to 10 bytes of anything before it. Anything else is answered ERROR PROTOCOL wrong protocol (ERROR VERSION wrong
 version for another version), with the docs site's page for the protocol when the core names a docs site
-(PRL's DOC), and closed. The tunnel's lines end with CR LF, whatever ending the opening had; a line from
-the Mac may end with CR, LF or both. It then speaks the client protocol's framing: the greeting,
-a sign-in relayed to the core (USER or HELO, ASK and AUT, ending OK -), a few lobby requests relayed as they
-are (WHO, LST, IVL, UNV, MOTD, GAM; IVL's invitations name a game's ruleset by the rulebook's own, as TBL
-does), TBL for the tables the lobby lists (Tunnel.tables), CLI (below), and these lines, which carry the
-GameMaster connections of that Mac inside the one connection:
+(the DOCS line of SERVICES), and closed. The tunnel's lines end with CR LF, whatever ending the opening had; a
+line from the Mac may end with CR, LF or both. Every line in the tunnel, in both directions, is fields
+separated by TAB and has at most as many characters as the core's longest line (native.MAXLINE), as every line
+of the client protocol is. The tunnel then speaks the client protocol's framing: the greeting,
+a sign-in relayed to the core (SIGNIN or REGISTER, ASK and ANSWER, ending OK and a dash), a few lobby requests
+relayed as they are (WHO, LIST, INVITATIONS, UNINVITE, GET, GAMES; the invitations name a game's ruleset by the
+rulebook's own, as TBL does), TBL for the tables the lobby lists (Tunnel.tables), IDENTIFY (below), and these
+lines, which carry the GameMaster connections of that Mac inside the one connection:
 
     GMO c who       a call on connection c (1-8): the call record and the rest follow (The call, above);
                     who is the opponent asked for (bot, anyone or a name), #TABLE for a seat at that open
@@ -139,15 +141,15 @@ GameMaster connections of that Mac inside the one connection:
     GMK c           (to the Mac) the extension took connection c
 
 When the connection ends, its games end (resigned if they were being played, unless resumed) and the sign-in
-with it. A call that cannot go ahead tells the lobby why with an INF line. GameMaster shows only its own words
-when a game starts, so the lobby also hears with an INF line what the opponent plays with (the core's CLIENT,
-docs/protocol.md), when the game starts and when they play on from another program: "INF Table 12: bob plays
-with Netscape Navigator 3.0 on a Macintosh.". The rulebook shows any INF line as the lobby's note.
+with it. A call that cannot go ahead tells the lobby why with an INFO line. GameMaster shows only its own words
+when a game starts, so the lobby also hears with an INFO line what the opponent plays with (the core's CLIENT,
+docs/protocol.md), when the game starts and when they play on from another program: "INFO Table 12: bob plays
+with Netscape Navigator 3.0 on a Macintosh.". The rulebook shows any INFO line as the lobby's note.
 
-What the turns were played with. CLI PROG text and CLI MACH text are taken as the core takes them
-(docs/protocol.md, Clients and machines), at any time, cleaned the same way and answered OK; CLI alone lists
-them. The rulebook from version 0.4 sends both as soon as it is signed in, such as CLI PROG GameMaster 1.0.0 +
-ParlorNet 0.4 and CLI MACH Macintosh SE/30. Each game the tunnel then starts says them to the core on the
+What the turns were played with. IDENTIFY PROGRAM text and IDENTIFY MACHINE text are taken as the core takes
+them (docs/protocol.md, Clients and machines), at any time, cleaned the same way and answered OK; IDENTIFY alone
+lists them. The rulebook from version 0.4 sends both as soon as it is signed in, such as IDENTIFY PROGRAM
+GameMaster 1.0.0 + ParlorNet 0.4 and IDENTIFY MACHINE Macintosh SE/30. Each game the tunnel then starts says them to the core on the
 connection that plays its moves, so its turns are recorded with them. A rulebook that says nothing (before
 0.4) has its turns recorded as GameMaster with the version its call record carries (GameMaster 1.0.0), on a
 Macintosh, and so does the machine of a rulebook that names only its program.
@@ -162,12 +164,13 @@ import sys
 import time
 
 from parlord import native
+from parlord.commands import read_list
 
 from . import botflag, declare
 from .clients import BY_ID
-from .common import (BG_HOME_PREF, BG_HOMES, CoreClient, CoreError, Gate, claim_text, client_change_sentence,
-                     client_sentence, keepalive, err_text, parse_client, parse_invites, parse_tables,
-                     peer_addr)
+from .common import (BG_HOME_PREF, BG_HOMES, BoardReader, CoreClient, CoreError, Gate, LostLine, claim_text,
+                     client_change_sentence, client_sentence, events_final, keepalive, err_text, parse_client,
+                     parse_invites, parse_services, parse_tables, peer_addr, split_line)
 
 # ---- the session layer ----------------------------------------------------------------------------
 
@@ -188,7 +191,7 @@ SWAP, DONT_SWAP = "Swap", "Dont Swap"
 ANSWERS = {"Request to swap": "Dont Swap", "Request to restart": "Dont Restart"}
 
 CALL_SECS = 30.0                # to send the call record after connecting
-DOCS_SECS = 300.0               # the docs site's address (PRL's DOC) is asked for again after this long
+DOCS_SECS = 300.0               # the docs site's address (SERVICES' DOCS line) is asked for again after this long
 GAME_SECS = 30.0                # to open the game connection after the answer
 STATE_SECS = 60.0               # to upload the game
 NAMED_SECS = 180.0              # a named opponent's invitation is waited for this long
@@ -199,15 +202,18 @@ TUNNEL_IDLE = 2 * 3600.0        # a tunnel with no line from the Mac is closed a
 TUNNEL_PORT = 0x504E0000        # the port of a tunneled call's answer, plus the call's number
 TUNNEL_SLOTS = 8                # connections in one tunnel
 TBL_MAX = 8                     # tables of each kind in the answer to TBL
-INF_WIDTH = 74                  # the text of an INF line, so it fits 80 bytes with "INF " and CR LF
-TUNNEL_RELAY = ("WHO", "LST", "IVL", "UNV", "MOTD", "GAM")
+GMD_BYTES = 36                  # the bytes a GMD line carries
+INF_WIDTH = native.MAXLINE - 5  # the text of an INFO line, so it fits the longest line with "INFO" and a TAB
+TUNNEL_LINE = native.MAXLINE    # the longest line in the tunnel, as on the core's ports
+TUNNEL_RELAY = ("WHO", "LIST", "INVITATIONS", "UNINVITE", "GET", "GAMES")
+CORE_KINDS = ("RULES", "BOARD", "TURN")    # the core's own events: not the game's
 # a table of more than two players, which GameMaster cannot play (a call joins two Macs)
 BIGGER = ("Table %s is a game for %d players, and GameMaster plays two. Play it on the web, by telnet or in "
           "ParlorNet Play.")
 POSITIONS = 0x0110              # ParlorNet's game rulebooks take a whole position (POS) from this version
 MAX_CALLS = 40                  # calls and games at once
 PER_ADDR = 4                    # from one address
-CLIENT_NAME = BY_ID["gamemaster"].name      # "GameMaster": what the turns say they were played with (CLI)
+CLIENT_NAME = BY_ID["gamemaster"].name      # "GameMaster": what the turns say they were played with (IDENTIFY)
 MACHINE = "Macintosh"                       # ... and on, when the rulebook does not name the model
 
 ids = itertools.count(1)
@@ -463,7 +469,7 @@ class BattleShips(Game):
     def fleet_text(lines):
         """OF lines -> GameMaster's fleet string, or None if the fleet is not all there."""
         out = ""
-        for l in lines:
+        for l in lines or ():
             f = l.split()
             if len(f) == 3 and f[0] == "OF":
                 a, b = (xy(p) for p in f[2].split("-"))
@@ -502,8 +508,7 @@ class BattleShips(Game):
     async def send_fleet(self):
         if self.fleet_sent:
             return
-        data, final = await self.s.core.req("VUE %s" % self.s.tid)
-        fleet = self.fleet_text(data) if final.startswith("OK") else None
+        fleet = self.fleet_text(await self.s.lines())
         if fleet:
             self.fleet_sent = True
             await self.s.send(fleet)
@@ -514,7 +519,7 @@ class BattleShips(Game):
             await self.send_fleet()
         elif kind == "SHOT" and args and args[0] == other:
             self.incoming.append(xy(args[1]))
-        elif kind == "TURN" and args and args[0] == str(self.s.seat) and self.incoming:
+        elif kind == "NEXT" and args and args[0] == str(self.s.seat) and self.incoming:
             self.salvo_done = True
             await self.flush()
         elif kind == "END" and self.incoming:
@@ -556,10 +561,10 @@ class ParlorGame(Game):
     # ---- the whole position (a resumed table, and whenever the Mac's board is behind) ---------------------
     async def send_position(self, view=None):
         """POS seat turn offer, the game's own lines from the core's view, and POE: the Mac redraws from them
-        (rb.h). view: VUE's lines, or None to ask the core now."""
+        (rb.h). view: the table's lines (Session.lines), or None to ask the core now."""
         if view is None:
-            view, final = await self.s.req("VUE %s" % self.s.tid)
-            if not final.startswith("OK"):
+            view = await self.s.lines()
+            if view is None:
                 return
         turn, offer = 0, 0
         for l in view:
@@ -573,7 +578,7 @@ class ParlorGame(Game):
             await self.s.send(l)
 
     def position(self, view):
-        """The game's own lines of a whole position, from VUE's lines."""
+        """The game's own lines of a whole position, from the table's lines."""
         return []
 
     def stale_after(self, view):
@@ -597,11 +602,11 @@ class ParlorGame(Game):
         if verb == "M" and arg:
             await self.mac_move(arg)
         elif verb == "D" and not arg:
-            await self.core_or_refuse("MOV %s draw" % self.s.tid)
+            await self.core_or_refuse("MOVE", "draw")
         elif verb in ("DY", "DN") and not arg:
-            await self.core_or_refuse("MOV %s %s" % (self.s.tid, "accept" if verb == "DY" else "reject"))
+            await self.core_or_refuse("MOVE", "accept" if verb == "DY" else "reject")
         elif verb == "G" and not arg:
-            await self.core_or_refuse("RES %s" % self.s.tid)
+            await self.core_or_refuse("RESIGN")
         elif verb == "R":
             # the Mac refused a move the core played: the two no longer agree (a resumed table is sent the
             # whole position again; any other game cannot go on)
@@ -614,9 +619,10 @@ class ParlorGame(Game):
         if text.split()[:1] in (["M"], ["D"], ["DY"], ["DN"], ["G"]):
             await self.s.send("R the game is over")
 
-    async def core_or_refuse(self, line):
-        """A request for the Mac's player; R and the core's reason to the Mac when it is refused."""
-        _, final = await self.s.req(line)
+    async def core_or_refuse(self, verb, *tokens):
+        """A request for the Mac's player at the table (MOVE, UNDO, END or RESIGN, and its tokens); R and the
+        core's reason to the Mac when it is refused."""
+        _, final = await self.s.act(verb, *tokens)
         if not final.startswith("OK"):
             await self.s.send("R %s" % err_text(final)[:200])
             return False
@@ -631,17 +637,17 @@ class ParlorGame(Game):
         played = 0              # steps played, to take back if the move is refused
         final = "OK"
         for tok in tokens:
-            _, final = await self.s.req("MOV %s %s" % (self.s.tid, tok))
+            _, final = await self.s.act("MOVE", *tok.split())
             if not final.startswith("OK"):
                 break
             played += self.steps(tok)
-        if final.startswith("OK") and final.split()[1:2] == ["more"]:
-            final = "ERR ILLEGAL the move is not finished"
-        if final.startswith("OK") and final.split()[1:2] == ["done"]:
-            _, final = await self.s.req("END %s" % self.s.tid)
+        if final.startswith("OK") and split_line(final)[1:2] == ["more"]:
+            final = "ERROR\tILLEGAL\tthe move is not finished"
+        if final.startswith("OK") and split_line(final)[1:2] == ["done"]:
+            _, final = await self.s.act("END")
         if not final.startswith("OK"):
             for _ in range(played):
-                await self.s.req("UND %s" % self.s.tid)
+                await self.s.act("UNDO")
             self.s.note("the core refused %s: %s" % (move[:40], err_text(final)))
             await self.s.send("R %s" % self.refusal(move, err_text(final))[:200])
             return
@@ -675,7 +681,7 @@ class ParlorGame(Game):
         other = str(1 - self.s.seat)
         if kind in self.MOVES and args[:1] == [str(self.s.seat)] and not self.s.made_here():
             self.stale = True       # this seat's move, made at the table from somewhere else
-        if kind == "TURN" or kind == "END":
+        if kind == "NEXT" or kind == "END":
             await self.flush()
         if self.DRAWS and kind == "DRAW" and args[:1] == [other]:
             await self.s.send("D")
@@ -845,9 +851,9 @@ GW_SQUARE = {"DL": "d", "TL": "t", "DW": "D", "TW": "T"}
 
 
 def geometry_lines(view):
-    """A Grid Words view's PRM and TIL lines -> [SQ squares, LV values] for the rulebook ([] without them)."""
+    """A Grid Words table's PRM and TIL lines -> [SQ squares, LV values] for the rulebook ([] without them)."""
     squares, values = ["."] * 225, {}
-    for l in view:
+    for l in view or ():
         f = l.split()
         if f[:1] == ["PRM"] and len(f) > 1 and f[1] in GW_SQUARE:
             for i in range(2, len(f) - 1, 2):
@@ -922,15 +928,13 @@ class GridWords(ParlorGame):
         await super().send_position(view)
 
     async def send_geometry(self):
-        """SQ and LV from the table's static geometry (VUE G), when it has one."""
-        data, final = await self.s.req("VUE %s G" % self.s.tid)
-        if final.startswith("OK"):
-            for l in geometry_lines(data):
-                await self.s.send(l)
+        """SQ and LV from the table's static data (the RULES event), when it has them."""
+        for l in geometry_lines(await self.s.lines(rules=True)):
+            await self.s.send(l)
 
     async def after_move(self):
-        data, final = await self.s.req("VUE %s" % self.s.tid)
-        if not final.startswith("OK"):
+        data = await self.s.lines()
+        if data is None:
             return
         rack, scores, bag = "-", {}, 0
         for l in data:
@@ -986,8 +990,8 @@ class RummyTile(ParlorGame):
         if self.to_core(move) is None:
             await self.s.send("R that is not a step")
             return
-        line = "%s %s" % (move, self.s.tid) if move in ("UND", "END") else "MOV %s %s" % (self.s.tid, move)
-        _, final = await self.s.req(line)
+        _, final = await self.s.act({"UND": "UNDO", "END": "END"}[move]) if move in ("UND", "END") \
+            else await self.s.act("MOVE", move)
         if not final.startswith("OK"):
             await self.s.send("R %s" % err_text(final)[:200])
             return
@@ -1011,8 +1015,8 @@ class RummyTile(ParlorGame):
         return self.shown
 
     async def after_move(self):
-        data, final = await self.s.req("VUE %s" % self.s.tid)
-        if not final.startswith("OK"):
+        data = await self.s.lines()
+        if data is None:
             return
         lines = self.state(data)
         if lines == getattr(self, "shown", None):
@@ -1049,7 +1053,7 @@ class CannonFire(ParlorGame):
     answered = None
 
     async def answer(self, move):
-        # A and the state (Z ... W) wait for the TURN, MOVE or END event that follows the Mac's own move (the
+        # A and the state (Z ... W) wait for the NEXT, MOVE or END event that follows the Mac's own move (the
         # session handles the Mac's messages and the table's events one at a time, so that event comes after
         # this). W redraws the arena, so it must come after the shot's F and TRJ, or the Mac draws the new burst
         # with the last shell's path; and A, which ends the Mac's wait, comes after W, or the Mac shows its
@@ -1061,7 +1065,7 @@ class CannonFire(ParlorGame):
             await self.s.send("F %s" % args[0])
         elif kind == "TRJ":
             await self.s.send("TRJ %s" % " ".join(args))
-        elif kind in ("TURN", "MOVE", "END"):
+        elif kind in ("NEXT", "MOVE", "END"):
             await self.after_move()
             if self.answered:
                 await self.s.send("A %s" % self.answered)
@@ -1081,8 +1085,8 @@ class CannonFire(ParlorGame):
         return self.shown
 
     async def after_move(self):
-        data, final = await self.s.req("VUE %s" % self.s.tid)
-        if not final.startswith("OK"):
+        data = await self.s.lines()
+        if data is None:
             return
         lines = self.state(data)
         if lines == getattr(self, "shown", None):
@@ -1113,7 +1117,7 @@ class Backgammon(ParlorGame):
     WORDS = ("roll", "double", "take", "drop", "accept", "reject", "end")
     STEP_RE = re.compile(r"^(bar|1\d|2[0-4]|[1-9])-(1\d|2[0-4]|[1-9]|off)\Z")
     START = bytes(v & 0xFF for v in (-2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2))
-    STATE = ("TURN", "ROLL", "DBL", "TAKE", "DROP", "OFFER", "ACCEPT", "REJECT", "PASS", "END")
+    STATE = ("NEXT", "ROLL", "DBL", "TAKE", "DROP", "OFFER", "ACCEPT", "REJECT", "PASS", "END")
 
     def __init__(self, s):
         super().__init__(s)
@@ -1134,20 +1138,20 @@ class Backgammon(ParlorGame):
 
     async def from_mac(self, text):
         if text in ("H left", "H right"):
-            await self.s.req("PRF SET %s %s" % (BG_HOME_PREF, text[2:]))
+            await self.s.req("PREFS", "SET", BG_HOME_PREF, text[2:])
             return
         await super().from_mac(text)
 
     async def after_end(self, text):
         if text in ("H left", "H right"):
-            await self.s.req("PRF SET %s %s" % (BG_HOME_PREF, text[2:]))
+            await self.s.req("PREFS", "SET", BG_HOME_PREF, text[2:])
             return
         await super().after_end(text)
 
     async def home(self):
         """H and the side of the home board the player keeps (right unless kept as left)."""
-        data, final = await self.s.req("PRF GET %s" % BG_HOME_PREF)
-        got = [l.split()[2].lower() for l in data if len(l.split()) == 3 and l.split()[:2] == ["PRF", BG_HOME_PREF]]
+        data, final = await self.s.req("PREFS", "GET", BG_HOME_PREF)
+        got = [f[2].lower() for f in map(split_line, data) if len(f) == 3 and f[:2] == ["PREF", BG_HOME_PREF]]
         await self.s.send("H %s" % (got[0] if got and got[0] in BG_HOMES else BG_HOMES[0]))
 
     async def on_start(self):
@@ -1161,8 +1165,7 @@ class Backgammon(ParlorGame):
     async def mac_move(self, move):
         tokens = self.to_core(move)
         if tokens == [move] and move in self.WORDS:
-            line = "END %s" % self.s.tid if move == "end" else "MOV %s %s" % (self.s.tid, move)
-            _, final = await self.s.req(line)
+            _, final = await self.s.act("END") if move == "end" else await self.s.act("MOVE", move)
             if not final.startswith("OK"):
                 await self.s.send("R %s" % err_text(final)[:200])
                 return
@@ -1183,7 +1186,7 @@ class Backgammon(ParlorGame):
             self.turn[3].pop()
         elif kind == "PASS" and self.turn:
             self.last, self.turn = "LM %s %s %s pass" % tuple(self.turn[:3]), None
-        elif kind in ("TURN", "END") and self.turn and self.turn[3]:
+        elif kind in ("NEXT", "END") and self.turn and self.turn[3]:
             self.last, self.turn = "LM %s %s %s %s" % tuple(self.turn[:3] + [" ".join(self.turn[3])]), None
         elif kind in ("OPEN", "GAME"):
             self.last = self.turn = None
@@ -1225,8 +1228,8 @@ class Backgammon(ParlorGame):
         return self.shown
 
     async def after_move(self):
-        data, final = await self.s.req("VUE %s" % self.s.tid)
-        if not final.startswith("OK"):
+        data = await self.s.lines()
+        if data is None:
             return
         lines = self.state(data)
         if not lines or lines == getattr(self, "shown", None):
@@ -1278,12 +1281,12 @@ class Service:
         self.gate = Gate(MAX_CALLS, per_addr=PER_ADDR)
         self.gate.notice = None                 # GameMaster speaks messages, not text
         self.server_name = "ParlorNet"
-        self.docs = ("", 0.0)                   # the docs site's address from PRL, and when it was asked
+        self.docs = ("", 0.0)                   # the docs site's address from SERVICES, and when it was asked
 
     async def core(self, sid=None, addr=""):
-        """A connection to the core: resumed (SES) when sid is given, else new with the client's address."""
+        """A connection to the core: resumed (SESSION) when sid is given, else new with the client's address."""
         c = await CoreClient.connect(self.args.core_host, self.args.core_port)
-        f = c.greeting.split()
+        f = split_line(c.greeting)
         if len(f) > 1:
             self.server_name = f[1]
         try:
@@ -1336,26 +1339,26 @@ class Service:
                 pass
 
     async def docs_url(self):
-        """The docs site's address as the core's PRL names it (DOC; "" when the operator cleared it or the core
-        cannot be reached), asked for at most every DOCS_SECS."""
+        """The docs site's address as the core's SERVICES names it (its DOCS line; "" when the operator cleared it or
+        the core cannot be reached), asked for at most every DOCS_SECS."""
         url, when = self.docs
         if time.time() - when > DOCS_SECS:
             url = ""
             try:
                 c = await asyncio.wait_for(CoreClient.connect(self.args.core_host, self.args.core_port), 10)
                 try:
-                    data, final = await asyncio.wait_for(c.req("PRL"), 10)
+                    data, final = await asyncio.wait_for(c.req("SERVICES"), 10)
                 finally:
                     c.close()
                 if final.startswith("OK"):
-                    url = next((l.split(" ", 1)[1] for l in data if l.startswith("DOC ")), "")
+                    url = parse_services(data)["docs"]
             except (CoreError, OSError, asyncio.TimeoutError):
                 pass
             self.docs = (url, time.time())
         return url
 
     async def bad_opening(self, writer, code, text):
-        """A tunnel that did not open with PARLORNET/1: the ERR line, as the core's public port sends it."""
+        """A tunnel that did not open with PARLORNET/1: the ERROR line, as the core's public port sends it."""
         writer.write(native.opening_error(code, text, await self.docs_url()))
         await writer.drain()
 
@@ -1443,8 +1446,8 @@ class Session:
         # the Mac's rulebook takes a whole position (POS): ParlorNet's own, from 1.1.0
         self.positions = issubclass(self.rb.game, ParlorGame) and pending.call.rb_version >= POSITIONS
         self.resumed = False        # a table already being played, taken up again: it is never resigned here
-        self.view = None            # a resumed table's view, the position the Mac is sent first
-        self.own = set()            # the numbers of the events this session's own requests made
+        self.view = None            # a resumed table's lines, the position the Mac is sent first
+        self.own = set()            # the numbers of the events this session's own moves made
         self.evt_n = 0              # the number of the event being handled
         self.clients = {}           # seat -> what its player plays with, in words (CLIENT; tell_opponent)
 
@@ -1454,8 +1457,8 @@ class Session:
         return self.evt_n in self.own
 
     def tell(self, text):
-        """A line for the ParlorNet rulebook's lobby: INF and the text."""
-        self.p.tunnel.send_line("INF " + text)
+        """A line for the ParlorNet rulebook's lobby: INFO and the text."""
+        self.p.tunnel.send_line("INFO", text)
 
     def note(self, text):
         log(self.sid, text)
@@ -1500,12 +1503,12 @@ class Session:
         await self.play(start)
 
     async def tell_opponent(self):
-        """The game has started: the lobby hears what the opponent plays with, as an INF line ("Table 12: bob
+        """The game has started: the lobby hears what the opponent plays with, as an INFO line ("Table 12: bob
         plays with Netscape Navigator 3.0 on a Macintosh."), since GameMaster says only its own words when a
         game starts (~Play it Sam). Nothing when the opponent's program said nothing, or from a core older
-        than LST's clients word."""
+        than LIST's clients word."""
         try:
-            data, final = await self.req("LST table=%s clients" % self.tid)
+            data, final = await self.req("LIST", "clients", "table=" + self.tid)
         except CoreError:
             return
         t = next((t for t in parse_tables(data) if t["id"] == self.tid), None) if final.startswith("OK") else None
@@ -1515,7 +1518,7 @@ class Session:
             self.tell(self.client_text(t["seated"][other], t["clients"][other], "plays"))
 
     def client_text(self, name, say, verb):
-        """'Table 12: bob plays with ...' (verb None: 'now plays', a change mid-game), within an INF line."""
+        """'Table 12: bob plays with ...' (verb None: 'now plays', a change mid-game), within an INFO line."""
         head = "Table %s: " % self.tid
         width = INF_WIDTH - len(head)
         return head + (client_change_sentence(name, say, width) if verb is None else
@@ -1526,10 +1529,40 @@ class Session:
         self.playing = self.started = True
 
     # ---- finding a table ------------------------------------------------------------------------------
-    async def req(self, text):
-        data, final = await self.core.req(text)
-        self.own.update(n for n, _, _ in events(data))
-        return data, final
+    async def req(self, *fields):
+        return await self.core.req(*fields)
+
+    async def act(self, verb, *tokens):
+        """MOVE, UNDO, END or RESIGN at the table, with a read word from the table's newest event, so the reply
+        carries the events it made (docs/protocol.md, Moves and the read word). -> (the Events, the final line as
+        the core sends it): a refusal is ([], the ERROR line), and the numbers of the events made are kept in own."""
+        try:
+            _, newest = await self.core.req("EVENTS", self.tid, "0", "kinds=-")
+            n = events_final(newest)[1]
+            word, evs = await BoardReader(self.tid, n, "*", "").move(self.core.req, *tokens, verb=verb)
+        except LostLine:
+            return [], "OK"         # the move was played, and the watcher shows what it made
+        except CoreError as e:
+            return [], "\t".join(("ERROR", e.code or "", str(e)))
+        self.own.update(e.seq for e in evs if not e.placeholder)
+        return evs, "\t".join(["OK"] + ([word] if word else []))
+
+    async def lines(self, rules=False, tid=None):
+        """The table's newest board as the lines the rulebook's messages are made from: each line's fields joined
+        by a space (the form these games' messages read). rules: the static data first. None before the game has
+        begun, or when the table cannot be read."""
+        r = await self.snapshot(tid or self.tid)
+        if r is None:
+            return None
+        return [" ".join(f) for f in (list(r.rules or ()) if rules else []) + list(r.board)]
+
+    async def snapshot(self, tid, flags=""):
+        """A BoardReader that has just read the table's static data and newest board, or None."""
+        try:
+            r = await BoardReader.snapshot(self.core.req, tid, flags)
+        except CoreError:
+            return None
+        return r if r.started else None
 
     async def find_table(self):
         """Seat the GameMaster player at a table of the rulebook's game; -> the event number to play from once
@@ -1561,13 +1594,13 @@ class Session:
                 return None
         invitee = choice
         if choice == "bot":
-            data, _ = await self.req("LST table=%s" % tid)
+            data, _ = await self.req("LIST", "table=" + tid)
             t = next((t for t in parse_tables(data) if t["id"] == tid), None)
             invitee = botflag.next_name(t["names"] if t else [self.name])
-        _, final = await self.req("INV %s %s 1" % (tid, invitee))
+        _, final = await self.req("INVITE", tid, invitee, "1")
         if not final.startswith("OK"):
             self.note("cannot invite %s: %s" % (invitee, err_text(final)))
-            await self.req("LVE %s" % tid)
+            await self.req("LEAVE", tid)
             return None
         self.note("table %s: %s invited" % (tid, invitee))
         return await self.wait_start(tid, BOT_SECS if choice == "bot" else NAMED_SECS, invitee)
@@ -1575,7 +1608,7 @@ class Session:
     async def join_table(self, tid, key, accepts):
         """GMO's #TABLE: a free seat there, seat 0 first, seat 1 for a rulebook that swaps sides. accepts: the
         rulesets the rulebook plays (Rulebook.accepts)."""
-        data, _ = await self.req("LST table=%s" % tid)
+        data, _ = await self.req("LIST", "table=" + tid)
         t = next((t for t in parse_tables(data) if t["id"] == tid), None)
         if t is None or t["key"] != key or t["rules"] not in accepts or t["status"] != "open":
             self.note("table %s is not open for this game" % tid)
@@ -1593,7 +1626,7 @@ class Session:
         view was taken at (the Mac is sent that position first), or None. Nothing at the table changes: no new
         table, no seat taken or left."""
         game = self.rb.rb_id.split(" [")[0]
-        data, _ = await self.req("LST table=%s" % tid)
+        data, _ = await self.req("LIST", "table=" + tid)
         t = next((t for t in parse_tables(data) if t["id"] == tid), None)
         low = [n.lower() for n in t["seated"]] if t else []
         why = None
@@ -1610,9 +1643,10 @@ class Session:
         elif not self.positions:
             why = "This %s rulebook is older than 1.1.0 and cannot take up a game; install the latest ParlorNet " \
                   "Rulebooks." % game
-        view, final = (await self.req("VUE %s" % tid)) if why is None else ([], "")
-        if why is None and not (final.startswith("OK") and view and view[0].startswith("V ")):
+        r = (await self.snapshot(tid)) if why is None else None
+        if why is None and r is None:
             why = "The parlor cannot show table %s just now." % tid
+        view = [" ".join(f) for f in r.board] if r else []
         seat = low.index(self.name.lower()) if why is None else -1
         if why is None and self.rb.game is Checkers and Checkers.half_made(view, seat):
             why = "You are half way through a move at table %s: finish it on the web or by telnet." % tid
@@ -1622,17 +1656,17 @@ class Session:
             return None
         self.tid, self.seat, self.resumed, self.view = tid, seat, True, view
         self.note("resumed table %s as seat %d" % (tid, seat))
-        return int(view[0].split()[2])
+        return r.n
 
     async def existing(self, key, accepts, inviter):
         """Tables of the game the player could take: invitations to them (from inviter only, when one is
         named), then, for anyone, open public tables where someone waits. -> [(table, seat, why)], those
         that leave seat 0 free first; seat 1 ones only for a rulebook that swaps sides."""
-        data, _ = await self.req("LST")
+        data, _ = await self.req("LIST", "all")
         tables = {t["id"]: t for t in parse_tables(data)}
-        data, _ = await self.req("IVL")
+        invites, _ = await read_list(self.req, "INVITATIONS")
         out = []
-        for inv in parse_invites(data):
+        for inv in parse_invites(invites):
             t = tables.get(inv["id"])
             if (t is None or inv["key"] != key or inv["rules"] not in accepts or t["status"] != "open"
                     or (inviter and inv["from"].lower() != inviter.lower())):
@@ -1664,7 +1698,7 @@ class Session:
             if not await self.ask_swap():
                 return None
             self.seat = 1
-        _, final = await self.req("JON %s %d" % (tid, seat))
+        _, final = await self.req("JOIN", tid, str(seat))
         if not final.startswith("OK"):
             self.note("cannot sit at %s: %s" % (why, err_text(final)))
             return None
@@ -1700,12 +1734,12 @@ class Session:
         return False
 
     async def new_table(self, key, rules, vis):
-        _, final = await self.req("NEW %s %s turn=%s vis=%s" % (key, rules, self.svc.args.turn, vis))
+        _, final = await self.req("NEW", key, rules, "turn=" + self.svc.args.turn, "vis=" + vis)
         if not final.startswith("OK"):
             self.note("cannot open a table: %s" % err_text(final))
             return None
-        tid = final.split()[1]
-        _, final = await self.req("JON %s 0" % tid)
+        tid = split_line(final)[1]
+        _, final = await self.req("JOIN", tid, "0")
         if not final.startswith("OK"):
             self.note("cannot sit at table %s: %s" % (tid, err_text(final)))
             return None
@@ -1716,19 +1750,18 @@ class Session:
         """Until the game starts (-> the event number of START), the invitation ends, the Mac hangs up or
         secs pass (-> None; with give_up the GameMaster player stands up)."""
         end = time.monotonic() + secs
-        seq = 0
+        reader = BoardReader(tid, kinds="*", flags="")
         hangup = asyncio.ensure_future(read_message(self.r))
         try:
             while time.monotonic() < end:
-                wat = asyncio.ensure_future(self.watch.req("WAT %s %d %d" % (
-                    tid, seq, max(1, min(20, int(end - time.monotonic()) + 1)))))
+                wat = asyncio.ensure_future(reader.read(self.watch.req, wait=max(1, min(20, int(end - time.monotonic()) + 1))))
                 done, _ = await asyncio.wait({wat, hangup}, return_when=asyncio.FIRST_COMPLETED)
                 if hangup in done:
                     got = hangup.result()
                     if got is None or (got[0] and got[1] == HANG_UP):
                         self.note("the Mac hung up while waiting")
                         await wat
-                        await self.req("LVE %s" % tid)
+                        await self.req("LEAVE", tid)
                         self.closed = True
                         return None
                     if got[0] and got[1] in ANSWERS:
@@ -1738,31 +1771,29 @@ class Session:
                     hangup = asyncio.ensure_future(read_message(self.r))
                     if not wat.done():
                         await wat
-                data, final = wat.result()
-                if not final.startswith("OK"):
-                    raise CoreError(final)
-                for n, kind, args in events(data):
-                    if kind == "START":
-                        return n
-                    if kind == "UNINVITE" and invitee and len(args) > 1 and args[1].lower() == invitee.lower():
-                        self.note("%s's invitation ended (%s)" % (invitee, " ".join(args[2:]) or "?"))
+                for e in wat.result():
+                    if e.placeholder:
+                        continue
+                    if e.kind == "START":
+                        return e.seq
+                    if e.kind == "UNINVITE" and invitee and len(e.fields) > 1 and e.fields[1].lower() == invitee.lower():
+                        self.note("%s's invitation ended (%s)" % (invitee, " ".join(e.fields[2:]) or "?"))
                         end = 0
-                seq = int(final.split()[1]) if len(final.split()) > 1 else seq
         finally:
             if not hangup.done():
                 hangup.cancel()
         if give_up:
-            await self.req("LVE %s" % tid)
+            await self.req("LEAVE", tid)
         return None
 
     # ---- playing ----------------------------------------------------------------------------------------
     async def move(self, token):
         """Play a move for the GameMaster player. Desync if the core refuses it (the session then ends)."""
-        data, final = await self.req("MOV %s %s" % (self.tid, token))
+        evs, final = await self.act("MOVE", *token.split())
         if not final.startswith("OK"):
             self.note("the core refused %s: %s" % (token, err_text(final)))
             raise Desync(token)
-        if any(kind == "END" for _, kind, _ in events(data)):
+        if any(e.kind == "END" for e in evs):
             self.over = True                # the rest of a salvo is not played
 
     async def mac_reader(self):
@@ -1773,16 +1804,14 @@ class Session:
                 return
 
     async def watcher(self, seq):
+        reader = BoardReader(self.tid, seq, "*", "")
         try:
             while True:
-                data, final = await self.watch.req("WAT %s %d 20" % (self.tid, seq))
-                if not final.startswith("OK"):
-                    raise CoreError(final)
-                for n, kind, args in events(data):
-                    if n > seq:
-                        await self.queue.put(("evt", (kind, args, n)))
-                seq = int(final.split()[1])
-                if any(kind == "END" for _, kind, _ in events(data)):
+                got = [e for e in await reader.read(self.watch.req, wait=20)
+                       if not e.placeholder and e.kind not in CORE_KINDS]
+                for e in got:
+                    await self.queue.put(("evt", (e.kind, e.fields, e.seq)))
+                if any(e.kind == "END" for e in got):
                     return
         except (CoreError, OSError, asyncio.TimeoutError, ConnectionError) as e:
             await self.queue.put(("lost", str(e)))
@@ -1810,12 +1839,12 @@ class Session:
                 if what == "evt":
                     kind, args, self.evt_n = data
                     if kind == "CLIENT":    # the opponent plays on from another program: the lobby hears
-                        c = parse_client(" ".join(["CLIENT"] + args))
+                        c = parse_client("\t".join(["CLIENT"] + args))
                         known = self.clients.get(c[0]) if c else None
                         if c:
                             self.clients[c[0]] = c[1]
                         if c and c[0] != self.seat:
-                            data, _ = await self.req("LST table=%s" % self.tid)
+                            data, _ = await self.req("LIST", "table=" + self.tid)
                             t = next((t for t in parse_tables(data) if t["id"] == self.tid), None)
                             if t and c[0] < len(t["seated"]) and t["seated"][c[0]] != "-":
                                 self.tell(self.client_text(t["seated"][c[0]], c[1], None if known else "plays"))
@@ -1834,7 +1863,7 @@ class Session:
                         self.note("the Mac hung up during the game: the table %s plays on" % self.tid)
                     elif not self.over:
                         self.note("the Mac hung up during the game: resigned")
-                        await self.req("RES %s" % self.tid)
+                        await self.act("RESIGN")
                     break
                 is_ctl, text = data
                 if is_ctl:
@@ -1849,7 +1878,7 @@ class Session:
                         if self.resumed and self.positions:
                             await self.game.send_position()
                             continue
-                        await self.req("RES %s" % self.tid)
+                        await self.act("RESIGN")
                         break
         finally:
             for t in tasks:
@@ -1868,16 +1897,6 @@ class Session:
             self.w.close()
         except Exception:
             pass
-
-
-def events(lines):
-    """EVT lines -> [(number, kind, [args])]."""
-    out = []
-    for l in lines:
-        f = l.split()
-        if len(f) >= 4 and f[0] == "EVT" and f[2].isdigit():
-            out.append((int(f[2]), f[3], f[4:]))
-    return out
 
 
 # ---- the games, as the lobby and the calls know them ----------------------------------------------
@@ -1936,7 +1955,7 @@ class TunnelConn:
         """Closed on this side: GMX to the Mac."""
         if not self.closed:
             self.closed = True
-            self.t.send_line("GMX %d" % self.n)
+            self.t.send_line("GMX", str(self.n))
             self.t.forget(self)
 
     def ended(self):
@@ -1961,56 +1980,56 @@ class Tunnel:
         self.name = None
         self.conns = {}             # number -> TunnelConn
         self.pending = {}           # call number -> Pending, until its game connection comes
-        self.prog = self.mach = ""  # what the rulebook said it is and the Mac it runs on (CLI), cleaned
+        self.prog = self.mach = ""  # what the rulebook said it is and the Mac it runs on (IDENTIFY), cleaned
 
     def note(self, text):
         log(self.sid, text)
 
     def claim(self, call):
-        """What the turns of a game on this tunnel say they were played with (CLI on the game's connection to
+        """What the turns of a game on this tunnel say they were played with (IDENTIFY on the game's connection to
         the core): the program and the Mac the rulebook named, else GameMaster with the version its call record
         carries, on a Macintosh."""
         return self.prog or "%s %s" % (CLIENT_NAME, bcd(call.version)), self.mach or MACHINE
 
-    def client(self, f, line):
-        """CLI as the core takes it (docs/protocol.md, Clients and machines), kept for the games the tunnel
-        starts from then on: CLI PROG text, CLI MACH text (nothing after the word forgets it), and CLI alone,
-        which lists what was said."""
+    def client(self, f):
+        """IDENTIFY as the core takes it (docs/protocol.md, Clients and machines), kept for the games the tunnel
+        starts from then on: IDENTIFY PROGRAM text, IDENTIFY MACHINE text (nothing after the word forgets it), and
+        IDENTIFY alone, which lists what was said."""
         if len(f) == 1:
-            for field, text in (("PROG", self.prog), ("MACH", self.mach)):
+            for field, text in (("PROGRAM", self.prog), ("MACHINE", self.mach)):
                 if text:
-                    self.send_line("CLI %s %s" % (field, text))
+                    self.send_line("IDENTIFY", field, text)
             self.send_line("OK")
             return
         field = f[1].upper()
-        if field not in ("PROG", "MACH"):
-            self.send_line("ERR SYNTAX CLI, CLI PROG text or CLI MACH text")
+        if field not in ("PROGRAM", "MACHINE") or len(f) > 3:
+            self.send_line("ERROR", "SYNTAX", "IDENTIFY, IDENTIFY PROGRAM text or IDENTIFY MACHINE text")
             return
-        parts = line.strip().split(None, 2)
-        text = claim_text(parts[2] if len(parts) > 2 else "")
-        if field == "PROG":
+        text = claim_text(f[2] if len(f) > 2 else "")
+        if field == "PROGRAM":
             self.prog = text
         else:
             self.mach = text
         self.send_line("OK")
 
-    def send_line(self, text):
+    def send_line(self, *fields):
+        """A line for the rulebook: its fields joined by TAB, as every line of the protocol is."""
         if not self.w.is_closing():
-            self.w.write(text.encode("ascii", "replace") + b"\r\n")
+            self.w.write("\t".join(fields).encode("ascii", "replace") + b"\r\n")
 
     async def drain(self):
         await self.w.drain()
 
     def send_data(self, n, data):
-        for i in range(0, len(data), 36):
-            self.send_line("GMD %d %s" % (n, data[i:i + 36].hex()))
+        for i in range(0, len(data), GMD_BYTES):
+            self.send_line("GMD", str(n), data[i:i + GMD_BYTES].hex())
 
     def forget(self, conn):
         if self.conns.get(conn.n) is conn:
             del self.conns[conn.n]
 
     async def read_line(self):
-        """A line from the Mac (CR, LF or both end it), at most 82 bytes; None at the end."""
+        """A line from the Mac (CR, LF or both end it), at most TUNNEL_LINE characters; None at the end."""
         buf = b""
         while True:
             if self.rest:
@@ -2025,8 +2044,8 @@ class Tunnel:
                     return buf.decode("ascii", "replace")
                 continue
             buf += ch
-            if len(buf) > 82:
-                self.send_line("ERR TOOLONG line too long")
+            if len(buf) > TUNNEL_LINE:
+                self.send_line("ERROR", "TOOLONG", "line too long")
                 return None
 
     async def run(self):
@@ -2034,7 +2053,7 @@ class Tunnel:
             self.core = await self.svc.core(addr=self.addr)
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             self.note("cannot reach the core: %s" % e)
-            self.send_line("ERR BUSY the parlor cannot be reached just now")
+            self.send_line("ERROR", "BUSY", "the parlor cannot be reached just now")
             await self.drain()
             return
         self.note("tunnel from %s" % self.addr)
@@ -2045,8 +2064,8 @@ class Tunnel:
                 line = await self.read_line()
                 if line is None:
                     return
-                f = line.split()
-                if not f:
+                f = line.split("\t")
+                if not f[0]:
                     continue
                 verb = f[0].upper()
                 if verb == "BYE":
@@ -2054,42 +2073,44 @@ class Tunnel:
                     return
                 if verb.startswith("GM") and len(verb) == 3:
                     await self.gm(verb, f)
-                elif verb == "CLI":
-                    self.client(f, line)
+                elif verb == "IDENTIFY":
+                    self.client(f)
                 elif self.player is None:
-                    await self.sign_in(verb, f, line)
+                    await self.sign_in(verb, f)
                 elif verb in TUNNEL_RELAY:
-                    await self.relay(line)
+                    await self.relay(f)
                 elif verb == "TBL":
                     await self.tables()
-                elif verb == "OUT":
-                    await self.relay(line)
+                elif verb == "SIGNOUT":
+                    await self.relay(f)
                     self.player = None
                     return
                 else:
-                    self.send_line("ERR UNKNOWN %s" % verb[:12])
+                    self.send_line("ERROR", "UNKNOWN", verb[:12])
                 await self.drain()
         finally:
             await self.finish()
 
-    async def relay(self, line):
-        data, final = await self.core.req(line)
+    async def relay(self, f):
+        """A request of the rulebook's lobby, the fields as it sent them, answered with the core's own lines."""
+        data, final = await read_list(self.core.req, *f)        # a long list comes whole: the rulebook asks for no parts
         seats = {}
-        if line.split()[:1] == ["IVL"] and any(l.startswith("IVT ") for l in data):
-            tabs, _ = await self.core.req("LST")
+        if f[0].upper() == "INVITATIONS" and any(l.startswith("INVITATION\t") for l in data):
+            tabs, _ = await self.core.req("LIST", "all")
             seats = {t["id"]: t["seats"] for t in parse_tables(tabs)}
         for l in data:
-            f = l.split()
-            if f[:1] == ["IVT"] and len(f) > 1 and seats.get(f[1], 2) != 2:
+            g = split_line(l)
+            if g[:1] == ["INVITATION"] and len(g) > 1 and seats.get(g[1], 2) != 2:
                 continue        # GameMaster plays two: an invitation to a bigger table is for the web, telnet or Play
-            if f[:1] == ["IVT"] and len(f) > 3 and lobby_rules(f[2], f[3]):
+            if g[:1] == ["INVITATION"] and len(g) > 3 and lobby_rules(g[2], g[3]):
                 # an invitation to a game a rulebook plays, by the ruleset the lobby knows it by (lobby_rules)
-                l = " ".join(f[:3] + [lobby_rules(f[2], f[3])] + f[4:])
+                l = "\t".join(g[:3] + [lobby_rules(g[2], g[3])] + g[4:])
             self.send_line(l)
         self.send_line(final)
 
     async def tables(self):
-        """TBL: the tables the lobby shows, of the games played here, at most TBL_MAX of each kind:
+        """TBL: the tables the lobby shows, of the games played here, at most TBL_MAX of each kind, each line its
+        fields joined by TAB:
             YG table game rules seat turn opponent    the player's own games being played (turn: the seat to
                                                       move, -1 when the core does not say)
             WG table game rules name                  an open public table where name waits for a player
@@ -2097,7 +2118,7 @@ class Tunnel:
         then OK. rules is the rulebook's own ruleset, which the lobby knows the game by, also for a table of
         another ruleset the rulebook plays (Rulebook.accepts: a Grid Words table of any ruleset is listed as
         standard)."""
-        data, final = await self.core.req("LST")
+        data, final = await self.core.req("LIST", "all")
         if not final.startswith("OK"):
             self.send_line(final)
             return
@@ -2107,51 +2128,56 @@ class Tunnel:
             if not game_of(t["key"], t["rules"]) or t["seats"] != 2:
                 continue
             low = [n.lower() for n in t["seated"]]
-            game = "%s %s %s" % (t["id"], t["key"], lobby_rules(t["key"], t["rules"]))
+            game = [t["id"], t["key"], lobby_rules(t["key"], t["rules"])]
             if me in low and t["status"] == "playing" and len(mine) < TBL_MAX:
                 seat = low.index(me)
-                view, ok = await self.core.req("VUE %s" % t["id"])
-                turn = next((int(l.split()[1]) for l in view if l.startswith("CLK ") and l.split()[1].isdigit()), -1) \
-                    if ok.startswith("OK") else -1
-                mine.append("YG %s %d %d %s" % (game, seat, turn, t["seated"][1 - seat]))
+                turn = -1
+                try:
+                    r = await BoardReader.snapshot(self.core.req, t["id"], "")
+                    clock = next((f for f in r.board or () if f[0] == "CLK" and len(f) > 1 and f[1].isdigit()), None)
+                    turn = int(clock[1]) if clock else -1
+                except CoreError:
+                    pass
+                mine.append(["YG"] + game + [str(seat), str(turn), t["seated"][1 - seat]])
             elif (me not in low and t["status"] == "open" and t["vis"] == "public" and t["names"]
                     and t["filled"] < t["seats"]):
-                waiting.append((botflag.bot_waits(t), "WG %s %s" % (game, t["names"][0])))
+                waiting.append((botflag.bot_waits(t), ["WG"] + game + [t["names"][0]]))
             elif me not in low and t["status"] == "playing":
-                playing.append("PG %s %s %s" % (game, t["seated"][0], t["seated"][1]))
+                playing.append(["PG"] + game + [t["seated"][0], t["seated"][1]])
         waiting = [l for _, l in sorted(waiting, key=lambda w: w[0])][:TBL_MAX]   # people's first, then the bot's
         for l in mine + waiting + playing[::-1][:TBL_MAX]:      # the newest games of others
-            self.send_line(l)
+            self.send_line(*l)
         self.send_line("OK")
 
-    async def sign_in(self, verb, f, line):
-        """USER, HELO, AUT, CAN and MOTD relayed to the core until it signs the player in."""
-        if verb not in ("USER", "HELO", "AUT", "CAN", "MOTD"):
-            self.send_line("ERR NOHELO sign in first")
+    async def sign_in(self, verb, f):
+        """SIGNIN, REGISTER, ANSWER and GET relayed to the core until it signs the player in."""
+        if verb not in ("SIGNIN", "REGISTER", "ANSWER", "GET"):
+            self.send_line("ERROR", "NOHELO", "sign in first")
             return
-        if verb in ("USER", "HELO") and len(f) > 1:
+        if verb in ("SIGNIN", "REGISTER") and len(f) > 1:
             self.name = f[1]
         try:
-            data, final = await self.core.req(line)
+            data, final = await self.core.req(*f)
         except CoreError as e:
-            self.send_line("ERR SYNTAX %s" % e)
+            self.send_line("ERROR", "SYNTAX", str(e))
             return
         for l in data:
             self.send_line(l)
-        if final.startswith("OK") and verb in ("USER", "HELO", "AUT") and len(final.split()) > 1 and self.name:
+        ok = split_line(final)
+        if ok[0] == "OK" and verb in ("SIGNIN", "REGISTER", "ANSWER") and len(ok) > 1 and self.name:
             if not self.ticket.sign_in():
-                self.send_line("ERR BUSY the parlor is full")
+                self.send_line("ERROR", "BUSY", "the parlor is full")
                 return
-            self.player = Player(self.name, final.split()[1])
+            self.player = Player(self.name, ok[1])
             self.note("%s signed in by the tunnel" % self.name)
-            self.send_line("OK -")
+            self.send_line("OK", "-")
         else:
             self.send_line(final)
 
     async def gm(self, verb, f):
         n = int(f[1]) if len(f) > 1 and f[1].isdigit() else 0
         if not 1 <= n <= TUNNEL_SLOTS:
-            self.send_line("ERR SYNTAX connection 1 to %d" % TUNNEL_SLOTS)
+            self.send_line("ERROR", "SYNTAX", "connection 1 to %d" % TUNNEL_SLOTS)
             return
         if verb == "GMD":
             conn = self.conns.get(n)
@@ -2172,7 +2198,7 @@ class Tunnel:
                 conn.ended()
         elif verb in ("GMO", "GMS"):
             if n in self.conns or self.player is None:
-                self.send_line("GMX %d" % n)
+                self.send_line("GMX", str(n))
                 return
             conn = TunnelConn(self, n)
             if verb == "GMO":
@@ -2182,20 +2208,20 @@ class Tunnel:
                 else:
                     conn.choice = opponent(who) or "anyone"
                 self.conns[n] = conn
-                self.send_line("GMK %d" % n)
+                self.send_line("GMK", str(n))
                 conn.task = asyncio.ensure_future(self.call(conn))
                 return
             k = int(f[2]) if len(f) > 2 and f[2].isdigit() else 0
             p = self.pending.pop(k, None)
             if p is None:
-                self.send_line("GMX %d" % n)
+                self.send_line("GMX", str(n))
                 return
             p.arrived.set()
             self.conns[n] = conn
-            self.send_line("GMK %d" % n)
+            self.send_line("GMK", str(n))
             conn.task = asyncio.ensure_future(self.game(p, conn))
         else:
-            self.send_line("ERR UNKNOWN %s" % verb)
+            self.send_line("ERROR", "UNKNOWN", verb)
 
     async def call(self, conn):
         try:

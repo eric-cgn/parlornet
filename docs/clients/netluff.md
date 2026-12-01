@@ -24,7 +24,7 @@ The chat box takes the [shared chat commands](../chat-commands.md):
 - `/accept NAME` and `/decline NAME` answer an invitation.
 - `/resign` resigns the game you are playing, after a second `/resign` to confirm.
 - `/list` lists your games and the open tables, and `/close` closes your open table.
-- `/who` lists the players online, `/note` reads or adds a note to the game, `/motd` shows the message of the day, `/help` lists the commands and `/quit` signs out.
+- `/who` lists the players online, `/motd` shows the message of the day, `/help` lists the commands and `/quit` signs out.
 
 Anything else you type is chat with your opponent once you have a table.
 

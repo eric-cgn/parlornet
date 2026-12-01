@@ -8,21 +8,21 @@ the modern client is a PARLORNET/1 client like any other (docs/protocol.md, WebS
 
 What the bridge adds or holds back, and nothing else:
 
-- It tells the core the browser's address (SRC) before anything else, for the per-address limits.
-- The extension channel's own requests (SRC, PRO, PRD, TRM, a table's data TDL, TDS and TDD, the notices NFY, INT,
-  and SES with a session id) are refused here: ERR NOTFRONTEND, as on the public port.
-- A sign-in's OK carries the session id on the extension channel; the browser gets OK - instead, as on
-  the public port, and before it an HND line: a one-time handle (60 seconds) that the page can trade for
+- It tells the core the browser's address (SOURCE) before anything else, for the per-address limits.
+- The extension channel's own requests (SOURCE, SERVICE, TABLEDATA, NOTICES, INTEGRITY, ANALYTICS, and SESSION
+  with a session id) are refused here: ERROR NOTFRONTEND, as on the public port.
+- A sign-in's OK carries the session id on the extension channel. The browser gets OK - instead, as on
+  the public port, and before it a HANDLE line: a one-time handle (60 seconds) that the page can trade for
   the Play extension's session cookie (POST /play/session). The session id itself never reaches a script.
-- SES alone (no id) resumes the session in the cookie that came with the WebSocket's handshake, if any.
+- SESSION alone (no id) resumes the session in the cookie that came with the WebSocket's handshake, if any.
 - Stay signed in (docs/accounts.md): the key KEY NEW gives never reaches a script either. Its OK carries
-  OK - and before it an HND line, a one-time handle the page trades for the key cookie (pnplaykey). When SES
-  alone finds no session to resume and that cookie came with the handshake, the bridge signs in with it
-  itself (USER name, then AUT key) and answers the SES as a resume would, with an HND for the new session;
-  a key the core refuses is answered ERR NOKEY, so the page clears the cookie.
+  OK - and before it a HANDLE line, a one-time handle the page trades for the key cookie (pnplaykey). When
+  SESSION alone finds no session to resume and that cookie came with the handshake, the bridge signs in with
+  it itself (SIGNIN name key=key) and answers the SESSION as a resume would, with a HANDLE for the new
+  session. A key the core refuses is answered ERROR NOKEY, so the page clears the cookie.
 
-The handshake (RFC 6455) and the framing are written here, with limits: one message is at most 125 bytes
-(a line is at most 78 characters), printable ASCII; frames from the browser must be masked; fragments,
+The handshake (RFC 6455) and the framing are written here, with limits: one message is at most 255 bytes
+(a line is at most 127 characters), printable ASCII with TAB between the fields; frames from the browser must be masked; fragments,
 binary frames, extensions and oversized frames close the connection with the code the RFC gives. The
 handshake's Origin must be one the server accepts (origin_ok). A ping goes to the browser every PING_SECS,
 and a browser silent for DEAD_SECS is closed; one that has not signed in after SIGNIN_SECS is closed too.
@@ -43,8 +43,8 @@ WS_PATH = "/play/ws"
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SUBPROTOCOL = "parlornet1"
 
-MAX_MESSAGE = 125           # bytes in one message from the browser (one frame's short length)
-MAX_LINE = 78               # characters in one request line (80 bytes with its CR LF)
+MAX_MESSAGE = 255           # bytes in one message from the browser (a frame's 16-bit length)
+MAX_LINE = 127              # characters in one request line, TABs included
 PING_SECS = 30.0            # a ping to the browser this often
 DEAD_SECS = 75.0            # nothing at all from the browser this long: closed
 SIGNIN_SECS = 600.0         # to sign in after connecting (reading a mailed password included)
@@ -59,9 +59,10 @@ NORMAL, GOING, PROTOCOL, UNSUPPORTED, BAD_DATA, POLICY, TOO_BIG, ERROR = 1000, 1
 
 KEY_RE = re.compile(r"^[A-Za-z0-9+/]{22}==\Z")
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{22}\Z")
-LINE_RE = re.compile(r"^[\x20-\x7e]*\Z")
-EXT_ONLY = ("SRC", "PRO", "PRD", "TRM", "TDL", "TDS", "TDD", "NFY", "INT")
-SIGNIN_VERBS = ("HELO", "USER", "REG", "AUT")
+LINE_RE = re.compile(r"^[\x20-\x7e\t]*\Z")
+EXT_ONLY = ("SOURCE", "SERVICE", "TABLEDATA", "NOTICES", "INTEGRITY", "ANALYTICS")
+SIGNIN_VERBS = ("SIGNIN", "REGISTER", "ANSWER")
+FINALS = ("OK", "ERROR", "ASK", "MORE")     # a reply ends at the first line that starts with one of these fields
 
 
 class Refuse(Exception):
@@ -163,7 +164,11 @@ class FrameReader:
         if not b1 & 0x80:
             raise Closed(PROTOCOL, "frames from a client are masked")
         n = b1 & 0x7F
-        if n > MAX_MESSAGE:                 # 126 and 127: a longer frame than any line
+        if n == 126:                        # the length follows in two bytes
+            n = int.from_bytes(await self.exact(2), "big")
+        elif n == 127:                      # eight bytes: a longer frame than any line
+            raise Closed(TOO_BIG, "a message is at most %d bytes" % MAX_MESSAGE)
+        if n > MAX_MESSAGE:
             raise Closed(TOO_BIG, "a message is at most %d bytes" % MAX_MESSAGE)
         mask = await self.exact(4)
         data = await self.exact(n)
@@ -239,7 +244,7 @@ class Bridge:
         ticket = self.gate.admit(req["peer"], writer)
         out = Sender(writer)
         if ticket is None:
-            await out.text("ERR BUSY server is full")
+            await out.text("ERROR\tBUSY\tserver is full")
             await out.close(POLICY, "busy")
             return
         core = None
@@ -248,7 +253,7 @@ class Bridge:
             try:
                 core = await self.server.connect(req)
             except (OSError, asyncio.TimeoutError, CoreError):
-                await out.text("ERR BUSY the game server isn't answering")
+                await out.text("ERROR\tBUSY\tthe game server isn't answering")
                 await out.close(ERROR, "no core")
                 return
             await out.text(core.greeting)
@@ -312,9 +317,9 @@ class Conn:
         self.born = time.monotonic()
         self.signed = False
         self.name = None            # the player signed in here (lower case), for Bridge.in_use
-        self.asked = None           # the name in the last USER, HELO or REG
+        self.asked = None           # the name in the last SIGNIN or REGISTER
         self.asked_as = None        # the same name as typed, for the key cookie
-        self.key_tried = False      # SES alone tried the Stay signed in cookie's key already
+        self.key_tried = False      # SESSION alone tried the Stay signed in cookie's key already
         self.last = 0.0             # when the browser last sent a line
         self.lock = asyncio.Lock()  # writes to the core: one line at a time
 
@@ -329,21 +334,21 @@ class Conn:
             if not LINE_RE.match(line):
                 raise Closed(BAD_DATA, "lines are printable ASCII")
             if len(line) > MAX_LINE:
-                await self.out.text("ERR TOOLONG lines are 80 bytes at most")
+                await self.out.text("ERROR\tTOOLONG\tlines are %d characters at most" % MAX_LINE)
                 raise Closed(TOO_BIG, "line too long")
             if not line.strip():
                 continue
             self.ticket.touch()
             self.last = time.monotonic()
-            words = line.split()
+            words = line.split("\t")
             verb = words[0].upper()
-            if verb in ("USER", "HELO", "REG") and len(words) > 1:
+            if verb in ("SIGNIN", "REGISTER") and len(words) > 1:
                 self.asked = words[1].lower()
                 self.asked_as = words[1]
-            if verb in EXT_ONLY or (verb == "SES" and len(words) > 1):
-                await self.out.text("ERR NOTFRONTEND %s is not for this connection" % verb)
+            if verb in EXT_ONLY or (verb == "SESSION" and len(words) > 1):
+                await self.out.text("ERROR\tNOTFRONTEND\t%s is not for this connection" % verb)
                 continue
-            if verb == "SES":
+            if verb == "SESSION":
                 await self.resume()
                 continue
             if verb == "KEY" and len(words) > 1 and words[1].upper() == "NEW":
@@ -352,26 +357,26 @@ class Conn:
             await self.to_core(line)
 
     async def resume(self):
-        """SES alone: resume the session of the cookie the handshake carried (the Play extension's own), or,
+        """SESSION alone: resume the session of the cookie the handshake carried (the Play extension's own), or,
         without one, sign in with the Stay signed in cookie's key."""
         sid, addr = self.req.get("sid"), self.req["src"]
         if not sid or not self.bridge.server.resume_allowed(addr, sid):
             if not await self.key_signin():
-                await self.out.text("ERR NOSESSION no session to resume")
+                await self.out.text("ERROR\tNOSESSION\tno session to resume")
             return
-        self.pending.append("SES")
-        await self.to_core("SES %s" % sid)
+        self.pending.append("SESSION")
+        await self.to_core("SESSION\t%s" % sid)
 
     async def key_signin(self):
-        """Sign in with the key cookie (once a WebSocket): USER name now, AUT key when the core asks for the
-        password (from_core). False when there is no key cookie or it was tried."""
+        """Sign in with the key cookie (once a WebSocket): SIGNIN name key=key, whose answer from_core hands to
+        key_step. False when there is no key cookie or it was tried."""
         got = self.req.get("key")
         if not got or self.key_tried:
             return False
         self.key_tried = True
         self.asked, self.asked_as = got[0].lower(), got[0]
-        self.pending.append("KEYUSER")
-        await self.to_core("USER %s" % got[0])
+        self.pending.append("KEYSIGNIN")
+        await self.to_core("SIGNIN\t%s\tkey=%s" % (got[0], got[1]))
         return True
 
     async def from_core(self):
@@ -380,65 +385,60 @@ class Conn:
             if not raw:
                 raise Closed(GOING, "the game server closed the connection")
             line = raw.decode("ascii", "replace").rstrip("\r\n")
-            final = line.startswith(("OK", "ERR", "ASK"))
-            if self.pending and self.pending[0] in ("KEYUSER", "KEYAUT"):
+            f = line.split("\t")
+            final = f[0] in FINALS
+            if self.pending and self.pending[0] == "KEYSIGNIN":
                 if not final:
                     continue                # the sign-in with the key is the bridge's own: the page sees none of it
                 await self.key_step(self.pending.pop(0), line)
                 continue
             verb = self.pending.pop(0) if final and self.pending else None
-            if final and verb == "KEYNEW" and line.startswith("OK"):
-                f = line.split()
+            if final and verb == "KEYNEW" and f[0] == "OK":
                 if len(f) == 2 and SID_RE.match(f[1]) and self.name:
                     name = self.asked_as or self.name
-                    await self.out.text("HND %s" % self.bridge.handoff("%s.%s" % (name, f[1]), "key"))
-                    line = "OK -"
-            if final and verb == "SES" and line.startswith("ERR") and await self.key_signin():
+                    await self.out.text("HANDLE\t%s" % self.bridge.handoff("%s.%s" % (name, f[1]), "key"))
+                    line = "OK\t-"
+            if final and verb == "SESSION" and f[0] == "ERROR" and await self.key_signin():
                 self.bridge.server.note_failed_resume(self.req["src"], self.req.get("sid"))
                 continue
-            if final and line.startswith("OK"):
-                f = line.split()
+            if final and f[0] == "OK":
                 if verb in SIGNIN_VERBS and len(f) == 2 and SID_RE.match(f[1]):
                     self.name = self.asked
                     await self.signed_in(f[1])
-                    line = "OK -"
-                elif verb == "SES" and len(f) == 2:
+                    line = "OK\t-"
+                elif verb == "SESSION" and len(f) == 2:
                     self.name = f[1].lower()
                     self.bridge.server.note_resumed(self.req.get("sid"))
                     if not self.admit():
-                        await self.out.text("ERR BUSY server is full")
+                        await self.out.text("ERROR\tBUSY\tserver is full")
                         raise Closed(POLICY, "busy")
-                elif verb == "OUT":
+                elif verb == "SIGNOUT":
                     self.signed, self.name = False, None
-            elif final and verb == "SES" and line.startswith("ERR"):
+            elif final and verb == "SESSION" and f[0] == "ERROR":
                 self.bridge.server.note_failed_resume(self.req["src"], self.req.get("sid"))
             await self.out.text(line)
 
     async def key_step(self, verb, line):
-        """The bridge's own sign-in with the key cookie, answering the page's SES: the core's question for the
-        password gets the key (AUT key). Its OK becomes a resume's OK name, with the new session's HND first. A
-        refusal becomes the page's ERR, which is NOKEY for the key itself, so the page clears the cookie."""
-        if verb == "KEYUSER" and line.startswith("ASK password"):
-            self.pending.append("KEYAUT")
-            await self.to_core("AUT key %s" % self.req["key"][1])
-            return
-        f = line.split()
-        if line.startswith("OK") and len(f) == 2 and SID_RE.match(f[1]):
+        """The bridge's own sign-in with the key cookie, answering the page's SESSION: its OK becomes a resume's
+        OK name, with the new session's HANDLE first. A refusal becomes the page's ERROR, which is NOKEY for the
+        key itself, so the page clears the cookie."""
+        f = line.split("\t")
+        if f[0] == "OK" and len(f) == 2 and SID_RE.match(f[1]):
             self.name = self.asked
             await self.signed_in(f[1])
             self.bridge.server.note_resumed(f[1])
-            await self.out.text("OK %s" % self.asked_as)
+            await self.out.text("OK\t%s" % self.asked_as)
             return
-        if line.startswith("ERR NOKEY"):
+        if f[:2] == ["ERROR", "NOKEY"]:
             await self.out.text(line)
             return
-        await self.out.text("ERR NOSESSION no session to resume")
+        await self.out.text("ERROR\tNOSESSION\tno session to resume")
 
     async def signed_in(self, sid):
         if not self.admit():
-            await self.out.text("ERR BUSY server is full")
+            await self.out.text("ERROR\tBUSY\tserver is full")
             raise Closed(POLICY, "busy")
-        await self.out.text("HND %s" % self.bridge.handoff(sid))
+        await self.out.text("HANDLE\t%s" % self.bridge.handoff(sid))
 
     def admit(self):
         self.signed = True
@@ -454,7 +454,7 @@ class Conn:
             if now - frames.last > DEAD_SECS:
                 raise Closed(GOING, "no answer")
             if not self.signed and now - self.born > SIGNIN_SECS:
-                await self.out.text("ERR IDLE sign in first")
+                await self.out.text("ERROR\tIDLE\tsign in first")
                 raise Closed(POLICY, "sign in first")
             if now - pinged >= PING_SECS:
                 pinged = now

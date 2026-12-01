@@ -8,17 +8,22 @@
 Each sample block in docs/pnp.md is a fenced block whose first line is ```pnp NAME. For each NAME
 this file has a scenario: how to start the server (a fresh parlord with a fixed random seed, an
 in-memory database and the options below) and a script that plays the session. The script talks to
-the server over the native protocol; every line sent and received is written into the block:
+the server over the native protocol, and every line sent and received is written into the block:
 
     A> PARLORNET/1                                    connection A's opening, the first thing it sends
-    A< PARLORNET/1 parlornet AUTH=none SIGNUP=none      a line from the server to connection A
-    A> HELO ann                                       a line from connection A to the server
+    A< PARLORNET/1^Iparlornet^IAUTH=none^ISIGNUP=none   a line from the server to connection A
+    A> SIGNIN^Iann                                    a line from connection A to the server
     # text                                            a note, not part of the session
 
-Values that differ from run to run are written as placeholders: <secs> (seconds left on a turn
-clock), <sid> (a session id), <key> (a sign-in key), <mailed> (the temporary password in the latest mail),
-<n> (a wait in seconds), <when> (the time of a turn), <date> (a day). tests/test_pnp_doc.py replays every block against a fresh server started the same way and
-fails if a server line differs from the block (a placeholder matches any one word).
+The fields of a line are separated by a TAB on the wire. The docs site is ASCII only, so a block writes each
+TAB as the two characters ^I. This script writes ^I for every TAB it sends or receives, and the replay in
+tests/test_pnp_doc.py reads ^I back as a TAB. A line holds at most 127 characters, each ^I counting as one.
+
+Values that differ from run to run are written as placeholders, and a placeholder stands for one word of a
+field: <secs> (seconds left on a turn clock), <sid> (a session id), <key> (a sign-in key), <mailed> (the
+temporary password in the latest mail), <n> (a wait in seconds), <when> (the time of a turn) and <date> (a
+day). tests/test_pnp_doc.py replays every block against a fresh server started the same way and fails if a
+server line differs from the block.
 
 The server process seeds Python's random generator before it starts and draws the tables' seeds from
 it (serve_seeded below), so the seeds, and with them the dice, tiles and random fleets, are the same
@@ -36,9 +41,27 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC = os.path.join(ROOT, "docs", "pnp.md")
-TERMINATORS = ("OK", "ERR", "ASK", "CNT")     # CNT ends a page of a paged reply (PAG)
+TAB = "\t"
+NOTATION = "^I"      # how a block writes a TAB
+TERMINATORS = ("OK", "ERROR", "ASK", "MORE")     # the first field of the line that ends a reply, or a part of it
+MAXLINE = 127
 OPENING = "PARLORNET/1"         # what a public-port connection sends first
 PLACEHOLDER_RE = re.compile(r"<([a-z][a-z0-9]*)>")
+
+
+def written(line):
+    """A line as a block shows it: each TAB as ^I."""
+    return line.replace(TAB, NOTATION)
+
+
+def unwritten(text):
+    """A line of a block as it goes on the wire: each ^I a TAB."""
+    return text.replace(NOTATION, TAB)
+
+
+def line_length(text):
+    """The length of a line of a block as the protocol counts it: each ^I is one character."""
+    return len(unwritten(text))
 FENCE_RE = re.compile(r"^```pnp ([a-z0-9-]+)\s*$")
 
 
@@ -180,15 +203,22 @@ class Conn:
             raise ConnectionError("the server closed the connection")
         return raw.decode("ascii", "replace").rstrip("\r\n")
 
-    async def req(self, text):
-        self.w.write((text + "\r\n").encode("ascii"))
+    async def send(self, *fields):
+        self.w.write((TAB.join(fields) + "\r\n").encode("ascii"))
         await self.w.drain()
+
+    async def reply(self):
+        """The lines of one reply, up to and including its final line (the first field is OK, ERROR, ASK or MORE)."""
         out = []
         while True:
             l = await self.line()
             out.append(l)
-            if l.split(" ", 1)[0] in TERMINATORS:
+            if l.split(TAB, 1)[0] in TERMINATORS:
                 return out
+
+    async def req(self, *fields):
+        await self.send(*fields)
+        return await self.reply()
 
     def close(self):
         self.w.close()
@@ -196,16 +226,25 @@ class Conn:
 
 # ---- recording a scenario -------------------------------------------------------------------------
 
-CLK_RE = re.compile(r"^CLK (\d+) \d+ (\d+)$")
+CLK_RE = re.compile(r"^CLK\t(\d+)\t\d+\t(\d+)$")
+
+
+def read_word(n, kinds=None, flags=""):
+    """The read word of MOVE, UNDO, END and RESIGN: @n, @n/kinds or @n/kinds/flags."""
+    if kinds is None and not flags:
+        return "@%d" % n
+    return "@%d/%s" % (n, kinds or "*") + ("/" + flags if flags else "")
 
 
 class Recorder:
-    """Plays a script against a server and keeps the transcript. say() sends one request on a
-    connection (opening it first: its greeting is the first line) and returns the reply."""
+    """Plays a script against a server and keeps the transcript. say() sends one request on a connection
+    (opening it first: its greeting is the first line) and returns the reply. The recorder also keeps, for
+    each connection and table, the number n of the last event that connection has read, as a client does:
+    read() and act() send it and take the next one from the OK line."""
 
     def __init__(self, srv, scn):
         self.srv, self.scn = srv, scn
-        self.conns, self.lines, self.vars = {}, [], {}
+        self.conns, self.lines, self.vars, self.n = {}, [], {}, {}
         self.codes = Mailed(srv)
 
     def note(self, text):
@@ -214,13 +253,13 @@ class Recorder:
     def masked(self, line, masks):
         m = CLK_RE.match(line)
         if m:
-            line = "CLK %s <secs> %s" % (m.group(1), m.group(2))
+            line = TAB.join(("CLK", m.group(1), "<secs>", m.group(2)))
         for name, value in self.vars.items():
             if value and value in line:
                 line = re.sub(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(value), "<%s>" % name, line)
         for pat, rep in masks:
             line = re.sub(pat, rep, line)
-        return line
+        return written(line)
 
     async def conn(self, c):
         """Open connection c: on the public port the client's opening (CR LF here) comes first and the
@@ -234,22 +273,62 @@ class Recorder:
             self.lines.append("%s< %s" % (c, self.masked(await self.conns[c].line(), ())))
         return self.conns[c]
 
-    async def say(self, c, text, note=None, masks=(), bind=None):
-        """bind: a placeholder name for the last word of the final reply line (a session id)."""
+    async def send(self, c, *fields, note=None):
+        """Send one request without waiting for its reply (collect() reads it). A field may be a placeholder
+        such as <key>."""
         conn = await self.conn(c)
         if note:
             self.note(note)
-        real = text
-        for name in PLACEHOLDER_RE.findall(text):
-            value = await self.codes.value() if name == "mailed" else self.vars[name]
-            if name == "mailed":
-                self.vars["mailed"] = value
-            real = real.replace("<%s>" % name, value, 1)
-        self.lines.append("%s> %s" % (c, text))
-        reply = await conn.req(real)
+        real = []
+        for f in fields:
+            for name in PLACEHOLDER_RE.findall(f):
+                value = await self.codes.value() if name == "mailed" else self.vars[name]
+                if name == "mailed":
+                    self.vars["mailed"] = value
+                f = f.replace("<%s>" % name, value, 1)
+            real.append(f)
+        self.lines.append("%s> %s" % (c, NOTATION.join(fields)))
+        await conn.send(*real)
+
+    async def collect(self, c, masks=(), bind=None):
+        """The reply to the oldest request sent on connection c and not answered yet. bind: a placeholder name
+        for the last field of the final reply line (a session id or a key)."""
+        reply = await self.conns[c].reply()
         if bind:
-            self.vars[bind] = reply[-1].split()[-1]
+            self.vars[bind] = reply[-1].split(TAB)[-1]
         self.lines += ["%s< %s" % (c, self.masked(l, masks)) for l in reply]
+        return reply
+
+    async def say(self, c, *fields, note=None, masks=(), bind=None):
+        """One request and its reply, the fields as given."""
+        await self.send(c, *fields, note=note)
+        return await self.collect(c, masks, bind)
+
+    def keep(self, c, table, reply):
+        """The next n of a connection at a table, from the OK line of a reply that carried events."""
+        final = reply[-1].split(TAB)
+        if final[0] == "OK" and len(final) > 1 and final[-1].isdigit():
+            self.n[(c, str(table))] = int(final[-1])
+
+    async def read(self, c, table, kinds=None, flags=None, wait=None, **kw):
+        """EVENTS table n [kinds=] [flags=] [wait=], with the n this connection holds (0 at first)."""
+        fields = ["EVENTS", str(table), str(self.n.get((c, str(table)), 0))]
+        for name, value in (("kinds", kinds), ("flags", flags), ("wait", wait)):
+            if value is not None:
+                fields.append("%s=%s" % (name, value))
+        reply = await self.say(c, *fields, **kw)
+        self.keep(c, table, reply)
+        return reply
+
+    async def act(self, c, verb, table, *tokens, kinds=None, flags="", read=True, **kw):
+        """MOVE, UNDO, END or RESIGN with a read word: the reply carries the events after n. read=False sends
+        the request without one, and its reply is the plain OK."""
+        fields = [verb, str(table)]
+        if read:
+            fields.append(read_word(self.n.get((c, str(table)), 0), kinds, flags))
+        reply = await self.say(c, *fields, *tokens, **kw)
+        if read:
+            self.keep(c, table, reply)
         return reply
 
     async def spy(self, name):
@@ -258,7 +337,7 @@ class Recorder:
         conn = await Conn.open(self.srv)
         await conn.opening()
         await conn.line()
-        await conn.req("HELO " + name)
+        await conn.req("SIGNIN", name)
         return conn
 
 
@@ -268,6 +347,9 @@ async def record(name):
     rec = Recorder(srv, scn)
     try:
         await scn["script"](rec)
+    except Exception:
+        print("\n".join(rec.lines), file=sys.stderr)        # how far the script got
+        raise
     finally:
         for c in rec.conns.values():
             c.close()
@@ -278,76 +360,80 @@ async def record(name):
 # ---- replaying a block (tests/test_pnp_doc.py) ------------------------------------------------------
 
 def pattern(expected):
-    """A doc line -> a regex: each placeholder matches one word."""
-    parts = PLACEHOLDER_RE.split(expected)
+    """A line of a block -> a regex for the line on the wire: each placeholder matches one word."""
+    parts = PLACEHOLDER_RE.split(unwritten(expected))
     out = ""
     for i, p in enumerate(parts):
-        out += "(?P<%s_%d>\\S+)" % (p, i) if i % 2 else re.escape(p)
+        out += "(?P<%s_%d>[^\\t ]+)" % (p, i) if i % 2 else re.escape(p)
     return re.compile(out + r"\Z")
 
 
 async def replay(name, lines):
     """Replay a block's client lines against a fresh server; returns a list of differences (empty if
-    every server line matches)."""
+    every server line matches). A server line is read when the block reaches it: the replies of every
+    request the connection sent and has not seen answered, as one run."""
     scn = SCENARIOS[name]
     srv = Server(scn)
-    conns, vars_, codes = {}, {}, Mailed(srv)
+    conns, vars_, codes, pending = {}, {}, Mailed(srv), {}
     problems = []
 
     def check(c, expected, got):
-        for k, (exp, real) in enumerate(zip(expected, got)):
+        for exp, real in zip(expected, got):
             m = pattern(exp).match(real)
             if not m:
-                problems.append("%s: %s< expected %r, got %r" % (name, c, exp, real))
+                problems.append("%s: %s< expected %r, got %r" % (name, c, exp, written(real)))
                 continue
             for key, value in m.groupdict().items():
                 vars_[key.rsplit("_", 1)[0]] = value
         if len(expected) != len(got):
-            problems.append("%s: %s expected %d lines, got %d: %r" % (name, c, len(expected), len(got), got))
+            problems.append("%s: %s expected %d lines, got %d: %r" % (name, c, len(expected), len(got),
+                                                                     [written(g) for g in got]))
     body = [l for l in lines if l.strip() and not l.startswith("#")]
+    ext = scn.get("ext", ())
     try:
         i = 0
         while i < len(body) and not problems:
             c, d, text = body[i][0], body[i][1], body[i][3:]
-            if d == ">" and c not in conns and c not in scn.get("ext", ()):
+            if d == ">" and c not in conns and c not in ext:
                 if text != OPENING:
                     problems.append("%s: connection %s must start with %s" % (name, c, OPENING))
                     break
                 conns[c] = await Conn.open(srv)
                 await conns[c].opening()
-                j = i + 1
-                while j < len(body) and body[j].startswith(c + "<"):
-                    j += 1
-                expected = [l[3:] for l in body[i + 1:j]]
-                check(c, expected, [await conns[c].line() for _ in expected[:1]])
-                i = j
-                continue
-            if d == "<":
-                if c in conns:
-                    problems.append("%s: unexpected server line %r" % (name, body[i]))
-                    break
-                conns[c] = await Conn.open(srv, ext=c in scn.get("ext", ()))
-                check(c, [text], [await conns[c].line()])
+                pending[c] = ["line"]       # the greeting answers the opening
                 i += 1
                 continue
-            j = i + 1
+            if d == ">":
+                real = []
+                for f in text.split(NOTATION):
+                    for ph in PLACEHOLDER_RE.findall(f):
+                        value = await codes.value() if ph == "mailed" else vars_.get(ph)
+                        if value is None:
+                            problems.append("%s: no value for <%s>" % (name, ph))
+                            break
+                        f = f.replace("<%s>" % ph, value, 1)
+                    real.append(f)
+                if problems:
+                    break
+                if c not in conns:
+                    problems.append("%s: connection %s sends before its greeting" % (name, c))
+                    break
+                await conns[c].send(*real)
+                pending[c].append("reply")
+                i += 1
+                continue
+            if c not in conns:      # a connection that speaks first: the extension channel's greeting
+                conns[c] = await Conn.open(srv, ext=c in ext)
+                pending[c] = ["line"]
+            j = i
             while j < len(body) and body[j].startswith(c + "<"):
                 j += 1
-            expected = [l[3:] for l in body[i + 1:j]]
-            real = text
-            for ph in PLACEHOLDER_RE.findall(text):
-                if ph == "mailed":
-                    value = await codes.value()
-                else:
-                    value = vars_.get(ph)
-                if value is None:
-                    problems.append("%s: no value for <%s>" % (name, ph))
-                    break
-                real = real.replace("<%s>" % ph, value, 1)
-            if c not in conns:
-                problems.append("%s: connection %s sends before its greeting" % (name, c))
-                break
-            check(c, expected, await conns[c].req(real))
+            expected = [l[3:] for l in body[i:j]]
+            got = []
+            for kind in pending[c]:
+                got += [await conns[c].line()] if kind == "line" else await conns[c].reply()
+            pending[c] = []
+            check(c, expected, got)
             i = j
     finally:
         for conn in conns.values():
@@ -418,82 +504,112 @@ def game_plugin(game):
     return sys.modules[name]
 
 
+async def board(spy, tid):
+    """The newest BOARD's body lines (each a list of fields) with the legal moves, as a spy connection sees it."""
+    out = await spy.req("EVENTS", str(tid), "0", "kinds=BOARD", "flags=M")
+    return [l.split(TAB) for l in out[:-1] if not l.startswith("EVENT" + TAB)]
+
+
 async def moves(spy, tid):
-    """The legal moves (M lines) a spy connection sees."""
-    return [l[2:] for l in await spy.req("VUE %s M" % tid) if l.startswith("M ")]
+    """The legal moves (the fields after M of each M line) a spy connection sees."""
+    return [l[1:] for l in await board(spy, tid) if l[0] == "M"]
 
 
-async def two_players(r, game, opts="", a="ann", b="bob", note=None):
-    """Sign in a and b, make a table, sit both down: the game starts."""
-    await r.say("A", "HELO " + a)
-    await r.say("B", "HELO " + b)
-    await r.say("A", ("NEW %s %s" % (game, opts)).strip(), note=note)
-    await r.say("A", "JON 1")
-    await r.say("B", "JON 1", note="The second player sits down: the game starts.")
+async def two_players(r, game, opts=(), a="ann", b="bob", note=None):
+    """Sign up a and b, make a table, sit both down: the game starts."""
+    await r.say("A", "REGISTER", a)
+    await r.say("B", "REGISTER", b)
+    await r.say("A", "NEW", game, *opts, note=note)
+    await r.say("A", "JOIN", "1")
+    await r.say("B", "JOIN", "1", note="The second player sits down: the game starts.")
 
-
-# ---- part 1: the server protocol ----
 
 @scenario("greeting", args=NONE, motd="Welcome to this parlor.\nFinished tables are kept for a day.")
 async def _greeting(r):
     await r.conn("A")
-    await r.say("A", "MOTD", note="Allowed before signing in: MOTD and GAM.")
-    await r.say("A", "GAM")
-    await r.say("A", "LST", note="Anything else needs a sign-in first.")
-    await r.say("A", "HELO ann", note="Sign-in none: the name alone.")
-    await r.say("A", "HELO ann")
-    await r.say("A", "LST")
+    await r.say("A", "GET", "motd", note="Allowed before signing in: GET, GAMES and a few more.")
+    await r.say("A", "GAMES")
+    await r.say("A", "LIST", note="Anything else needs a sign-in first.")
+    await r.say("A", "SIGNIN", "ann", note="Sign-in none: the name alone. A name with no account is refused.")
+    await r.say("A", "REGISTER", "ann", note="Sign-up none: a free name is made and signed in.")
+    await r.say("A", "SIGNIN", "ann")
+    await r.say("A", "LIST")
 
 
 @scenario("signup-password", args=["--auth", "password"])
 async def _signup_password(r):
-    await r.say("A", "HELO bo", note="A free name under sign-up password: choose a password.")
-    await r.say("A", "AUT password short", note="Too short: the question comes again, with the reason.")
-    await r.say("A", "AUT password " + PASSWORD)
-    await r.say("A", "AUT confirm swordfish 1996", note="The two do not match: start the choice again.")
-    await r.say("A", "AUT password " + PASSWORD)
-    await r.say("A", "AUT confirm " + PASSWORD)
-    await r.say("A", "PWD", note="Change the password: the current one, a new one, the new one again.")
-    await r.say("A", "AUT current " + PASSWORD)
-    await r.say("A", "AUT password " + NEW_PASSWORD)
-    await r.say("A", "AUT confirm " + NEW_PASSWORD)
-    await r.say("B", "HELO bo", note="Signing in on another connection.")
-    await r.say("B", "AUT password " + NEW_PASSWORD)
-    await r.say("C", "HELO bo", note="A wrong password locks the name for a minute.")
-    await r.say("C", "AUT password " + PASSWORD)
-    await r.say("C", "HELO bo", note="While it is locked (no address on file), nothing is checked.", masks=LOCK_MASK)
-    await r.say("A", "OUT", note="Sign out; the connection can sign in again.")
-    await r.say("D", "CAN text,info", note="A client that cannot hide what is typed says so first.")
-    await r.say("D", "HELO cy")
+    await r.say("A", "REGISTER", "bo", note="A free name under sign-up password: choose a password.")
+    await r.say("A", "ANSWER", "password", "short", note="Too short: the question comes again, with the reason.")
+    await r.say("A", "ANSWER", "password", PASSWORD)
+    await r.say("A", "ANSWER", "confirm", "swordfish 1996", note="The two do not match: start the choice again.")
+    await r.say("A", "ANSWER", "password", PASSWORD)
+    await r.say("A", "ANSWER", "confirm", PASSWORD)
+    await r.say("A", "PASSWORD", note="Change the password: the current one, a new one, the new one again.")
+    await r.say("A", "ANSWER", "current", PASSWORD)
+    await r.say("A", "ANSWER", "password", NEW_PASSWORD)
+    await r.say("A", "ANSWER", "confirm", NEW_PASSWORD)
+    await r.say("B", "SIGNIN", "bo", note="Signing in on another connection.")
+    await r.say("B", "ANSWER", "password", NEW_PASSWORD)
+    await r.say("C", "SIGNIN", "bo", note="Wrong passwords: two are only refused, the third locks the name for a minute.")
+    await r.say("C", "ANSWER", "password", PASSWORD)
+    await r.say("C", "SIGNIN", "bo")
+    await r.say("C", "ANSWER", "password", PASSWORD)
+    await r.say("C", "SIGNIN", "bo")
+    await r.say("C", "ANSWER", "password", PASSWORD)
+    await r.say("C", "SIGNIN", "bo", note="While it is locked (no address on file), nothing is checked.", masks=LOCK_MASK)
+    await r.say("A", "SIGNOUT", note="Sign out; the connection can sign in again.")
+    await r.say("D", "REGISTER", "cy", "caps=ti", note="A client that cannot hide what is typed says so with caps=.")
 
 
 @scenario("signin-signup", args=["--auth", "password"])
 async def _signin_signup(r):
-    await r.say("A", "USER bo", note="Sign in only: a name with no account is refused; nothing is made.")
-    await r.say("A", "REG bo", note="Sign up only: the sign-up method's steps for a new name.")
-    await r.say("A", "AUT password " + PASSWORD)
-    await r.say("A", "AUT confirm " + PASSWORD)
-    await r.say("B", "REG bo", note="A taken name is refused; REG never signs in.")
-    await r.say("B", "USER bo", note="Signing in.")
-    await r.say("B", "AUT password " + PASSWORD)
-    await r.say("C", "REG guest", note="Words some frontends take at their login prompt are reserved.")
+    await r.say("A", "SIGNIN", "bo", note="Sign in only: a name with no account is refused; nothing is made.")
+    await r.say("A", "REGISTER", "bo", note="Sign up only: the sign-up method's steps for a new name.")
+    await r.say("A", "ANSWER", "password", PASSWORD)
+    await r.say("A", "ANSWER", "confirm", PASSWORD)
+    await r.say("B", "REGISTER", "bo", note="A taken name is refused; REGISTER never signs in.")
+    await r.say("B", "SIGNIN", "bo", note="Signing in.")
+    await r.say("B", "ANSWER", "password", PASSWORD)
+    await r.say("C", "REGISTER", "guest", note="Words some frontends take at their login prompt are reserved.")
+
+
+@scenario("signin-one-request", args=["--auth", "password"])
+async def _signin_one_request(r):
+    await r.say("A", "REGISTER", "bo", note="bo makes an account.")
+    await r.say("A", "ANSWER", "password", PASSWORD)
+    await r.say("A", "ANSWER", "confirm", PASSWORD)
+    await r.say("A", "KEY", "NEW", "Apple IIe", bind="key", note="A key for the program to keep in place of the "
+                "password.")
+    await r.say("B", "SIGNIN", "bo", "key=<key>", note="A saved key signs in with one request: nothing is asked.")
+    await r.say("C", "SIGNIN", "bo", "password=" + PASSWORD, note="So does the password, for a program that took it "
+                "at its own login screen.")
+    await r.say("D", "SIGNIN", "bo", "key=nosuchkey", "password=" + PASSWORD,
+                note="With both, the password is tried when the key is refused.")
+    await r.say("E", "SIGNIN", "bo", "password=" + NEW_PASSWORD, note="A wrong password is refused as at the "
+                "question. The sign-in is over, and it starts again with a new SIGNIN.")
+    await r.say("E", "SIGNIN", "bo")
+    await r.say("E", "ANSWER", "password", PASSWORD)
+    await r.say("F", "SIGNIN", "bo", "key=nosuchkey", note="A key the server does not take is refused. Nothing "
+                "is asked, and the refusal counts as a wrong answer.")
+    await r.say("G", "SIGNIN", "bo", "colour=red", note="An option the request does not know is refused. The "
+                "refusal never repeats a value.")
 
 
 @scenario("signup-email-password", args=["--auth", "password", "--signup", "email"], mail=True)
 async def _signup_email_password(r):
-    await r.say("A", "HELO una", note="A free name under sign-up email: confirm, give an address.")
-    await r.say("A", "AUT confirm y")
-    await r.say("A", "AUT email una@example.org")
-    await r.say("A", "AUT password <mailed>", note="The temporary password from the mail. It confirms the account, "
-                "and a password of the player's own comes next.")
-    await r.say("A", "AUT password <mailed>", note="Not the temporary one again.")
-    await r.say("A", "AUT password " + PASSWORD)
-    await r.say("A", "AUT confirm " + PASSWORD)
-    await r.say("B", "USER una", note="Signing in another time.")
-    await r.say("B", "AUT password reset", note="A forgotten password: a temporary one goes to the address on file.")
-    await r.say("B", "AUT password <mailed>")
-    await r.say("B", "AUT password " + NEW_PASSWORD)
-    await r.say("B", "AUT confirm " + NEW_PASSWORD)
+    await r.say("A", "REGISTER", "una", note="A free name under sign-up email: give an address.")
+    await r.say("A", "ANSWER", "email", "una@example.org")
+    await r.say("A", "ANSWER", "password", "<mailed>", note="The temporary password from the mail. It confirms the "
+                "account, and a password of the player's own comes next.")
+    await r.say("A", "ANSWER", "password", "<mailed>", note="Not the temporary one again.")
+    await r.say("A", "ANSWER", "password", PASSWORD)
+    await r.say("A", "ANSWER", "confirm", PASSWORD)
+    await r.say("B", "SIGNIN", "una", note="Signing in another time.")
+    await r.say("B", "ANSWER", "password", "reset", note="A forgotten password: a temporary one goes to the "
+                "address on file.")
+    await r.say("B", "ANSWER", "password", "<mailed>")
+    await r.say("B", "ANSWER", "password", NEW_PASSWORD)
+    await r.say("B", "ANSWER", "confirm", NEW_PASSWORD)
 
 
 DATE_MASK = [(r"\b\d{4}-\d{2}-\d{2}\b", "<date>")]
@@ -501,265 +617,366 @@ DATE_MASK = [(r"\b\d{4}-\d{2}-\d{2}\b", "<date>")]
 
 @scenario("stay-signed-in", args=["--auth", "password"])
 async def _stay_signed_in(r):
-    await r.say("A", "REG bo", note="bo makes an account on his Apple IIe, with Stay signed in on.")
-    await r.say("A", "AUT password " + PASSWORD)
-    await r.say("A", "AUT confirm " + PASSWORD)
-    await r.say("A", "CLI MACH Apple IIe", note="The program names the machine; the key is labeled with it.")
-    await r.say("A", "KEY NEW", bind="key", note="Right after the password, the key for this computer. The "
+    await r.say("A", "REGISTER", "bo", note="bo makes an account on his Apple IIe, with Stay signed in on.")
+    await r.say("A", "ANSWER", "password", PASSWORD)
+    await r.say("A", "ANSWER", "confirm", PASSWORD)
+    await r.say("A", "IDENTIFY", "MACHINE", "Apple IIe", note="The program names the machine; the key is labeled "
+                "with it.")
+    await r.say("A", "KEY", "NEW", bind="key", note="Right after the password, the key for this computer. The "
                 "program keeps it, never the password.")
-    await r.say("A", "KEY LST", masks=DATE_MASK, note="The computers where bo stays signed in.")
-    await r.say("B", "USER bo", note="Another day: the key answers the password question, and nothing is asked.")
-    await r.say("B", "AUT key <key>")
-    await r.say("B", "OUT", note="Signing out forgets the key, on the server and in the program.")
-    await r.say("C", "USER bo", note="A key the server no longer has is refused, and counts as a wrong answer.")
-    await r.say("C", "AUT key <key>")
-    await r.say("C", "USER bo", note="The program forgets it and asks for the password.")
-    await r.say("C", "AUT password " + PASSWORD)
-    await r.say("C", "KEY NEW Apple IIe", bind="key", note="Stay signed in is still on, so this sign-in gets "
+    await r.say("A", "KEY", "LIST", masks=DATE_MASK, note="The computers where bo stays signed in.")
+    await r.say("B", "SIGNIN", "bo", "key=<key>", note="Another day: the key signs in with one request, and "
+                "nothing is asked.")
+    await r.say("B", "SIGNOUT", note="Signing out forgets the key, on the server and in the program.")
+    await r.say("C", "SIGNIN", "bo", "key=<key>", note="A key the server no longer has is refused, and counts as "
+                "a wrong answer.")
+    await r.say("C", "SIGNIN", "bo", note="The program forgets it and asks for the password.")
+    await r.say("C", "ANSWER", "password", PASSWORD)
+    await r.say("C", "KEY", "NEW", "Apple IIe", bind="key", note="Stay signed in is still on, so this sign-in gets "
                 "a new key. A label may come with the request.")
-    await r.say("C", "KEY LST", masks=DATE_MASK)
-    await r.say("C", "KEY DEL all", note="Forget every key: no computer stays signed in as bo.")
-    await r.say("C", "KEY LST")
+    await r.say("C", "KEY", "LIST", masks=DATE_MASK)
+    await r.say("C", "KEY", "DELETE", "all", note="Forget every key: no computer stays signed in as bo.")
+    await r.say("C", "KEY", "LIST")
 
 
 @scenario("sessions", args=NONE, ext=("X", "Y", "Z"))
 async def _sessions(r):
     r.note("X, Y and Z are server extension connections (the extension channel, TLS 1.3 with a key);")
     r.note("the server greets them at once. A is a connection to the public port, which starts with PARLORNET/1.")
-    await r.say("X", "SRC 192.0.2.7", note="A server extension names the client it serves.")
-    await r.say("X", "HELO ann", bind="sid", note="The session id comes back on the OK line.")
-    await r.say("Y", "SES <sid>", note="Another connection of the same server extension resumes it.")
-    await r.say("Y", "LST")
-    await r.say("A", "SES <sid>", note="The public port has no sessions to resume.")
-    await r.say("Y", "OUT", note="Ending the session signs out every connection that holds it.")
-    await r.say("X", "LST")
-    await r.say("Z", "SES <sid>")
+    await r.say("X", "SOURCE", "192.0.2.7", note="A server extension names the client it serves.")
+    await r.say("X", "REGISTER", "ann", bind="sid", note="The session id comes back on the OK line.")
+    await r.say("Y", "SESSION", "<sid>", note="Another connection of the same server extension resumes it.")
+    await r.say("Y", "LIST")
+    await r.say("A", "SESSION", "<sid>", note="The public port has no sessions to resume.")
+    await r.say("Y", "SIGNOUT", note="Ending the session signs out every connection that holds it.")
+    await r.say("X", "LIST")
+    await r.say("Z", "SESSION", "<sid>")
 
 
 @scenario("tables", args=NONE)
 async def _tables(r):
-    await r.say("A", "HELO amy")
-    await r.say("B", "HELO bo")
-    await r.say("C", "HELO cy")
-    await r.say("D", "HELO dan", note="dan signs in and out again: he has an account but is not online.")
-    await r.say("D", "OUT")
+    await r.say("A", "REGISTER", "amy")
+    await r.say("B", "REGISTER", "bo")
+    await r.say("C", "REGISTER", "cy")
+    await r.say("D", "REGISTER", "dan", note="dan signs up and out again: he has an account but is not online.")
+    await r.say("D", "SIGNOUT")
     await r.say("A", "WHO", note="Who is online: the seconds since each one's last activity.",
                 masks=[(r"idle=\d+", "idle=<secs>")])
-    await r.say("A", "NEW reversi standard size=6 turn=1h vis=private",
+    await r.say("A", "NEW", "reversi", "standard", "size=6", "turn=1h", "vis=private",
                 note="A private table: a game option (size), the time per turn, the visibility.")
-    await r.say("A", "JON 1", note="Making a table does not seat its creator.")
-    await r.say("A", "INV 1 bo 1", note="Invite bo and hold seat 1 for him.")
-    await r.say("A", "INV 1 cy", note="Invite cy, with no seat held.")
-    await r.say("A", "INV 1 dan", note="An invitation to a player who is not online waits for them.")
-    await r.say("B", "IVL")
-    await r.say("B", "LST")
-    await r.say("C", "JON 1", note="The only free seat is held for bo.")
-    await r.say("C", "SEE 1", note="An invited player may watch.")
-    await r.say("C", "UNV 1 cy", note="cy declines the invitation.")
-    await r.say("C", "LST", note="The private table is gone from cy's list.")
-    await r.say("B", "JON 1", note="bo sits in the seat held for him; the game starts.")
-    await r.say("A", "SIN 1 0", note="Every event of the table from the start.")
-    await r.say("B", "CHT 1 good luck")
-    await r.say("A", "SIN 1")
-    await r.say("A", "LVE 1", note="Leaving a running game does not resign it: amy keeps her seat.")
-    await r.say("A", "LST")
+    await r.say("A", "JOIN", "1", note="Making a table does not seat its creator.")
+    await r.say("A", "INVITE", "1", "bo", "1", note="Invite bo and hold seat 1 for him.")
+    await r.say("A", "INVITE", "1", "cy", note="Invite cy, with no seat held.")
+    await r.say("B", "INVITATIONS")
+    await r.say("B", "LIST")
+    await r.say("C", "INVITATIONS", note="An invitation with no seat held has no seat field.")
+    await r.say("C", "JOIN", "1", note="The only free seat is held for bo.")
+    await r.say("C", "WATCH", "1", note="An invited player may watch.")
+    await r.say("C", "UNINVITE", "1", "cy", note="cy declines the invitation.")
+    await r.say("C", "LIST", note="The private table is gone from cy's list.")
+    await r.say("A", "INVITE", "1", "dan", note="With cy's invitation gone there is room for another. An invitation "
+                "to a player who is not online waits for them.")
+    await r.say("B", "JOIN", "1", note="bo sits in the seat held for him; the game starts.")
+    await r.say("A", "EVENTS", "1", "0", "kinds=-", note="kinds=- asks for no event, only for the newest number.")
+    await r.read("A", 1, kinds="JOIN,INVITE,UNINVITE,START,NEXT", note="Every event of the table from the start, "
+                 "for the kinds that name who is here.")
+    await r.say("B", "CHAT", "1", "good luck")
+    await r.read("A", 1, kinds="CHAT", note="Then only what came after.")
+    await r.say("A", "LEAVE", "1", note="Leaving a running game does not resign it: amy keeps her seat.")
+    await r.say("A", "LIST")
 
 
-@scenario("sample", args=NONE)
-async def _sample(r):
-    await r.conn("A")
-    await r.say("A", "HELO ann", note="ann signs in (this server's sign-in is none).")
-    await r.say("A", "GAM", note="What this server hosts.")
-    await r.say("A", "NEW reversi standard turn=1h", note="A Reversi table with an hour per turn.")
-    await r.say("A", "JON 1")
-    await r.say("B", "HELO bob", note="bob, on another connection, finds the table and sits down.")
-    await r.say("B", "LST")
-    await r.say("B", "JON 1")
-    await r.say("A", "VUE 1 GTM", note="ann's view: geometry, status text and her legal moves.")
-    await r.say("A", "CHK 1 c4", note="Check a move without playing it.")
-    await r.say("A", "MOV 1 c4", note="Play it: the reply carries the new events.")
-    await r.say("A", "MOV 1 f5", note="Not ann's turn now.")
-    await r.say("B", "SIN 1", note="bob asks what happened since he last looked.")
-    await r.say("B", "MOV 1 c3")
-    await r.say("A", "SIN 1")
-    await r.say("A", "CHT 1 well played")
-    await r.say("B", "RES 1", note="bob resigns: the game ends.")
-    await r.say("A", "SIN 1")
-    await r.say("A", "BYE")
-
-
-@scenario("paging", args=NONE)
+@scenario("paging", args=NONE, motd="Welcome to this parlor.\nFinished tables are kept for a day.")
 async def _paging(r):
-    await r.say("A", "HELO ann")
-    await r.say("A", "PAG 512", note="Pages of at most 512 bytes, each line counted with its CR LF.")
-    await r.say("A", "GAM", note="The list of games is longer than a page: whole lines, then CNT.")
-    await r.say("A", "CNT", note="CNT brings the next page. The last page ends with the reply's own final line.")
-    await r.say("A", "GAM")
-    await r.say("A", "LST", note="Any other request drops the rest of the list and is answered as usual.")
-    await r.say("A", "CNT", note="Nothing waits for CNT now.")
-    await r.say("A", "PAG 300", note="A page holds at least 512 bytes.")
-    await r.say("A", "PAG 0", note="PAG 0 turns paging off.")
+    await r.say("A", "REGISTER", "ann")
+    await r.say("A", "PAGE", "512", note="Parts of at most 512 bytes, each line counted with its CR LF.")
+    await r.say("A", "GAMES", note="The list of games is longer than a part: whole lines, then MORE.")
+    await r.say("A", "MORE", note="MORE brings the next part. The last part ends with the reply's own final line.")
+    await r.say("A", "GAMES")
+    await r.say("A", "LIST", note="Any other request drops the rest of the list and is answered as usual.")
+    await r.say("A", "MORE", note="Nothing waits for MORE now.")
+    await r.say("A", "PAGE", "1", note="Any size from 1 is valid. A part always holds at least one line.")
+    await r.say("A", "GET", "motd")
+    await r.say("A", "MORE")
+    await r.say("A", "MORE")
+    await r.say("A", "PAGE", "70000", note="The largest size is 65535.")
+    await r.say("A", "PAGE", "0", note="PAGE 0 turns paging off.")
 
 
 @scenario("errors", args=NONE)
 async def _errors(r):
-    await r.say("A", "FROB")
-    await r.say("A", "VUE 1")
-    await r.say("A", "HELO ann")
-    await r.say("A", "VUE 9")
-    await r.say("A", "NEW chess standard")
-    await r.say("A", "NEW reversi fancy")
-    await r.say("A", "NEW reversi standard size=7")
-    await r.say("A", "NEW reversi standard turn=10s")
-    await r.say("A", "NEW reversi standard")
-    await r.say("A", "VUE 1")
-    await r.say("A", "MOV 1 d3")
-    await r.say("A", "JON 1")
-    await r.say("A", "RES 1")
-    await r.say("A", "UND 1")
-    await r.say("A", "CHT 1")
-    await r.say("A", "JON 1")
-    await r.say("A", "INV 1 nobody")
-    await r.say("A", "PWD")
-
-
-@scenario("commands", args=NONE)
-async def _commands(r):
-    await r.say("A", "HELO ann")
-    await r.say("B", "HELO bob")
-    await r.say("A", "CMD /open", note="In the lobby, the line goes as typed. Here /open needs a game.")
-    await r.say("A", "CMD /open reversi")
-    await r.say("A", "CMD 1 /invite bob", note="At ann's open table, the command runs there.")
-    await r.say("B", "CMD /accept ann", note="An invitation is answered in its dialog, which sends JON.")
-    await r.say("B", "JON 1")
-    await r.say("A", "CMD 1 /d3", note="A typed move that is played has nothing to say.")
-    await r.say("A", "SIN 1", note="What it did comes as events, as after any request.")
-    await r.say("A", "CMD 1 /f5", note="A refusal is a sentence like any other.")
-    await r.say("B", "CMD 1 /a1")
-    await r.say("B", "CMD 1 /say well played")
-    await r.say("B", "CMD 1 /resign", note="Resigning asks first, with DLG and the dialog's words.")
-    await r.say("B", "CMD 1 YES /resign", note="The dialog's Yes sends the confirmed form.")
-    await r.say("A", "CMD /who")
-    await r.say("A", "CMD who", note="The line starts with its slash.")
-    await r.say("A", "CMD 9 /who")
+    await r.say("A", "FROB", note="A name the server does not have.")
+    await r.say("A", "EVENTS", "1", "0", note="Most requests need a sign-in first.")
+    await r.say("A", "REGISTER", "ann")
+    await r.say("A", "EVENTS", "9", "0", note="No such table.")
+    await r.say("A", "NEW", "chess", "standard")
+    await r.say("A", "NEW", "reversi", "fancy")
+    await r.say("A", "NEW", "reversi", "standard", "size=7", note="An option the game refuses: its reason.")
+    await r.say("A", "NEW", "reversi", "standard", "turn=10s")
+    await r.say("A", "NEW", "reversi", note="Too few fields.")
+    await r.say("A", "NEW", "reversi", "standard", "size=6", "size=8", note="An option twice.")
+    await r.say("A", "LIST", "colour=red", "open", note="An option the request does not know.")
+    await r.say("A", "LIST", "rows=0", note="A value out of its range.")
+    await r.say("A", "NEW", "reversi", "standard")
+    await r.say("A", "EVENTS", "1", "0", note="ann has made a table but is not at it.")
+    await r.say("A", "MOVE", "1", "d3")
+    await r.say("A", "JOIN", "1")
+    await r.say("A", "EVENTS", "1", "99", note="A number after the table's newest event.")
+    await r.say("A", "EVENTS", "1", "x", note="n is a number.")
+    await r.say("A", "EVENTS", "1", "0", "kinds=a b")
+    await r.say("A", "MOVE", "1", "d3", note="Only one player is seated: the game has not started.")
+    await r.say("A", "RESIGN", "1")
+    await r.say("A", "UNDO", "1")
+    await r.say("A", "CHAT", "1")
+    await r.say("A", "JOIN", "1")
+    await r.say("A", "INVITE", "1", "nobody")
+    await r.say("A", "PASSWORD")
 
 
 @scenario("prefs", args=NONE)
 async def _prefs(r):
-    await r.say("A", "HELO ann")
-    await r.say("A", "PRF SET board dark", note="Keep a value for ann: a key, then the rest of the line.")
-    await r.say("A", "PRF SET hello Good game, all")
-    await r.say("A", "PRF GET board")
-    await r.say("A", "PRF GET sound", note="A key that is not set: OK alone.")
-    await r.say("A", "PRF LST")
-    await r.say("A", "PRF DEL hello")
-    await r.say("A", "PRF SET a.b x", note="Keys are letters, digits, - and _.")
-    await r.say("A", "PRF SET note " + "x" * 57, note="Values are at most 56 characters.")
-    await r.say("B", "HELO bob", note="Each player has their own.")
-    await r.say("B", "PRF LST")
+    await r.say("A", "REGISTER", "ann")
+    await r.say("A", "PREFS", "SET", "board", "dark", note="Keep a value for ann: a key, then the value.")
+    await r.say("A", "PREFS", "SET", "hello", "Good game, all")
+    await r.say("A", "PREFS", "GET", "board")
+    await r.say("A", "PREFS", "GET", "sound", note="A key that is not set: OK alone.")
+    await r.say("A", "PREFS", "LIST")
+    await r.say("A", "PREFS", "DELETE", "hello")
+    await r.say("A", "PREFS", "SET", "a.b", "x", note="Keys are letters, digits, - and _.")
+    await r.say("A", "PREFS", "SET", "note", "x" * 57, note="Values are at most 56 characters.")
+    await r.say("B", "REGISTER", "bob", note="Each player has their own.")
+    await r.say("B", "PREFS", "LIST")
 
 
-WHEN = [(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<when>")]     # a turn's time (TRN, FEED)
+WHEN = [(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<when>")]     # a turn's time (TURN, FEED)
 
 
 @scenario("clients", args=NONE)
 async def _clients(r):
     await r.conn("A")
-    await r.say("A", "CLI PROG ParlorNet for the Apple IIe 1.1",
+    await r.say("A", "IDENTIFY", "PROGRAM", "ParlorNet for the Apple IIe 1.1",
                 note="Before signing in (or after): the program and its version, then the machine.")
-    await r.say("A", "CLI MACH Apple IIe (enhanced)")
-    await r.say("A", "CLI")
-    await r.say("A", "HELO ann")
-    await r.say("B", "HELO bob", note="bob's program says nothing about itself.")
-    await r.say("A", "NEW reversi standard")
-    await r.say("A", "JON 1")
-    await r.say("B", "SEE 1", note="bob watches: the table was told what ann plays with, right after her JOIN.")
-    await r.say("B", "SIN 1 0")
-    await r.say("B", "VUE 1 C", note="The view with C: what each seated player plays with.")
-    await r.say("B", "LST clients", note="The same lines after each table's TAB line, for a lobby list.")
-    await r.say("B", "JON 1", note="bob's connection named nothing: no CLIENT follows his JOIN.")
-    await r.say("A", "MOV 1 d3")
-    await r.say("B", "MOV 1 c3")
-    await r.say("B", "TRN 1", note="The table's turns: who, when, the turn in words, and with what.", masks=WHEN)
-    await r.say("A", "TRN 1 7", note="Only the turns after event 7.", masks=WHEN)
-    await r.say("B", "FEED 5", note="The latest turns at public tables, newest first.", masks=WHEN)
-    await r.say("A", "PFL SET PREF Macintosh SE/30", note="ann names the machine she likes best.")
-    await r.say("B", "PFL ann", note="Anyone signed in reads her profile.")
-    await r.say("B", "PFL nobody")
+    await r.say("A", "IDENTIFY", "MACHINE", "Apple IIe (enhanced)")
+    await r.say("A", "IDENTIFY")
+    await r.say("A", "REGISTER", "ann")
+    await r.say("B", "REGISTER", "bob", note="bob's program says nothing about itself.")
+    await r.say("A", "NEW", "reversi", "standard", "size=4")
+    await r.say("A", "JOIN", "1")
+    await r.say("B", "WATCH", "1", note="bob watches: the table was told what ann plays with, right after her JOIN.")
+    await r.read("B", 1, kinds="JOIN,CLIENT")
+    await r.say("B", "LIST", "clients", note="The same lines after each table's TABLE line, for a lobby list.")
+    await r.say("B", "JOIN", "1", note="bob's connection named nothing: no CLIENT follows his JOIN.")
+    await r.read("A", 1, kinds="-", note="ann learns the newest number. Both players read from it.")
+    await r.read("B", 1, kinds="-")
+    await r.say("B", "EVENTS", "1", "0", "kinds=BOARD", "flags=C", note="The board with C: what each seated "
+                "player plays with.")
+    await r.act("A", "MOVE", 1, "d3", kinds="PUT")
+    await r.act("B", "MOVE", 1, "c3", kinds="PUT")
+    await r.say("B", "EVENTS", "1", "0", "kinds=TURN", note="The table's turns: who, when, the turn in words, and "
+                "with what.", masks=WHEN)
+    await r.say("A", "EVENTS", "1", "10", "kinds=TURN", note="Only the turns after event 10.", masks=WHEN)
+    await r.say("B", "FEED", "5", note="The latest turns at public tables, newest first.", masks=WHEN)
+    await r.say("A", "PROFILE", "SET", "machine", "Macintosh SE/30", note="ann names the machine she likes best.")
+    await r.say("B", "PROFILE", "ann", note="Anyone signed in reads her profile.")
+    await r.say("B", "PROFILE", "nobody")
 
 
 @scenario("scores", args=NONE)
 async def _scores(r):
-    await r.say("A", "HELO ann")
-    await r.say("B", "HELO bob")
-    await r.say("A", "NEW reversi standard")
-    await r.say("A", "JON 1")
-    await r.say("B", "JON 1")
-    await r.say("B", "RES 1", note="bob resigns: ann scores a win (4 points), bob a resignation (0).")
-    await r.say("A", "NEW checkers american")
-    await r.say("A", "JON 2")
-    await r.say("B", "JON 2")
-    await r.say("A", "MOV 2 draw", note="A draw by agreement: 2 points each.")
-    await r.say("B", "MOV 2 accept")
+    await r.say("A", "REGISTER", "ann")
+    await r.say("B", "REGISTER", "bob")
+    await r.say("A", "NEW", "reversi", "standard")
+    await r.say("A", "JOIN", "1")
+    await r.say("B", "JOIN", "1")
+    await r.say("B", "RESIGN", "1", note="bob resigns: ann scores a win (4 points), bob a resignation (0).")
+    await r.say("A", "NEW", "checkers", "american")
+    await r.say("A", "JOIN", "2")
+    await r.say("B", "JOIN", "2")
+    await r.say("A", "MOVE", "2", "draw", note="A draw by agreement: 2 points each.")
+    await r.say("B", "MOVE", "2", "accept")
     await r.say("B", "TOP", note="The leaderboard: rank, name, points, wins, draws, losses, resigns.")
-    await r.say("B", "TOP 1 game=reversi", note="One game's points only.")
-    await r.say("A", "PFL bob", note="A profile carries the score and the rank.")
+    await r.say("B", "TOP", "1", "game=reversi", note="One game's points only.")
+    await r.say("A", "PROFILE", "bob", note="A profile carries the score and the rank.")
     await r.conn("C")
-    await r.say("C", "TOP 1", note="No sign-in is needed to read the leaderboard.")
+    await r.say("C", "TOP", "1", note="No sign-in is needed to read the leaderboard.")
+
+
+async def kalah_table(r, watcher=None):
+    """ann and bob at a Mancala (Kalah) table 1, and a watcher when one is named."""
+    await r.say("A", "REGISTER", "ann")
+    await r.say("B", "REGISTER", "bob")
+    if watcher:
+        await r.say("C", "REGISTER", watcher)
+    await r.say("A", "NEW", "mancala", "kalah")
+    await r.say("A", "JOIN", "1")
+    await r.say("B", "JOIN", "1")
+    if watcher:
+        await r.say("C", "WATCH", "1")
+
+
+@scenario("events", args=NONE)
+async def _events(r):
+    await kalah_table(r)
+    await r.read("A", 1, kinds="RULES,BOARD", flags="M", note="ann enters the game. She asks for the table's "
+                 "static data, the board and her legal moves. Her n was 0.")
+    await r.act("A", "MOVE", 1, "3", kinds="SOW,BOARD", flags="M", note="ann plays pit 3. The read word @6 says "
+                "she holds the events up to 6. The last seed falls in her store, so she moves again.")
+    await r.say("B", "CHAT", "1", "nice")
+    await r.act("A", "MOVE", 1, "6", kinds="SOW,BOARD,CHAT", flags="M", note="Her next move brings bob's chat line.")
+    await r.read("B", 1, kinds="BOARD,CHAT", flags="ML3", note="bob joins in late. He asks for the board and "
+                 "the chat, and for at most three events one by one (flag L3).")
+    await r.act("A", "MOVE", 1, "1", kinds="SOW,BOARD,CHAT", flags="M", note="It is bob's turn, so ann's move is "
+                "refused. The reply holds the error and no events.")
+    await r.act("B", "MOVE", 1, "2", kinds="SOW,BOARD,CHAT", flags="M", note="bob plays pit 2.")
+    await r.say("B", "EVENTS", "1", "16", "kinds=SOW,CHAT", note="bob asks again from the same n. A reply that "
+                "was lost costs nothing: the same events come again.")
+    await r.say("B", "EVENTS", "1", "16", "kinds=SOW,CHAT")
+
+
+@scenario("events-follow", args=NONE)
+async def _events_follow(r):
+    await kalah_table(r, "cy")
+    for c in "ABC":
+        await r.read(c, 1, kinds="-", note="Each program learns the newest number first." if c == "A" else None)
+    await r.send("B", "EVENTS", "1", "6", "kinds=BOARD,SOW,CHAT", "flags=M", "wait=20",
+                 note="bob waits for ann's move. Nothing has happened since event 6.")
+    await r.act("A", "MOVE", 1, "3", kinds="-", note="ann plays. She wants no events back: kinds=-.")
+    r.keep("B", 1, await r.collect("B"))
+    await r.say("C", "IGNORE", "ADD", "ann", note="cy ignores ann.")
+    await r.send("C", "EVENTS", "1", "6", "kinds=CHAT", "wait=30", note="cy waits for chat.")
+    await r.say("A", "CHAT", "1", "hello cy")
+    await r.send("C", "STOP", note="ann's line is ignored, so cy's wait goes on. cy stops it.")
+    await r.collect("C")
+    await r.collect("C")
+
+
+@scenario("lists", args=NONE)
+async def _lists(r):
+    for c, name in (("A", "amy"), ("B", "bo"), ("C", "cy")):
+        await r.say(c, "REGISTER", name)
+    await r.say("A", "NEW", "reversi", "standard")
+    await r.say("B", "NEW", "mancala", "kalah")
+    await r.say("C", "NEW", "gridwords", "standard", "players=4")
+    await r.say("C", "LIST", "open", note="Every list ends with a TAG line: the number to send next time.")
+    await r.say("C", "LIST", "open", "tag=1", note="Nothing has changed since: the whole answer is OK =.")
+    await r.say("A", "NEW", "checkers", "american")
+    await r.say("C", "LIST", "open", "tag=1", note="A table has opened, so the list comes again with a new tag.")
+    await r.send("C", "LIST", "open", "tag=2", "wait=20", note="With wait, the server holds the request until "
+                 "the list changes.")
+    await r.say("B", "NEW", "fiveinarow", "standard")
+    await r.collect("C")
+    await r.say("C", "LIST", "open", "rows=2", "fields=id,game,fill", note="A small screen asks for two rows and "
+                "three columns. MORE says how many rows are left.")
+    await r.say("C", "MORE", note="MORE brings the next rows.")
+    await r.say("C", "WHO", "count=1", note="How many players are online.")
+    await r.say("C", "WHO", "prefix=b", note="The players whose names start with b.",
+                masks=[(r"idle=\d+", "idle=<secs>")])
+    await r.say("C", "INVITATIONS", "tag=1")
+
+
+@scenario("rules-services", args=NONE)
+async def _rules_services(r):
+    await r.say("A", "RULES", "reversi", "standard", note="A ruleset's static data without a table: the lines "
+                "that the first event of a table has.")
+    await r.say("A", "RULES", "mancala", "oware")
+    await r.say("A", "RULES", "reversi", "fancy")
+    await r.say("A", "SERVICES", note="The services this server offers. The key DOCS has the port 0.",
+                masks=[(r"^SERVICE\tPARLORNET/1\t\d+", "SERVICE\tPARLORNET/1\t<port>")])
+    await r.say("A", "TIME", note="The server's clock for a client with none.", masks=[(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<when>"),
+                                                                      (r"^TIME\t\d+", "TIME\t<secs>")])
+
+
+@scenario("sample", args=NONE)
+async def _sample(r):
+    await r.conn("A")
+    await r.say("A", "REGISTER", "ann", note="ann signs up and in (this server's sign-in is none).")
+    await r.say("A", "GAMES", note="What this server hosts.")
+    await r.say("A", "NEW", "reversi", "standard", "turn=1h", note="A Reversi table with an hour per turn.")
+    await r.say("A", "JOIN", "1")
+    await r.say("B", "REGISTER", "bob", note="bob, on another connection, finds the table and sits down.")
+    await r.say("B", "LIST")
+    await r.say("B", "JOIN", "1")
+    await r.read("A", 1, kinds="RULES,BOARD", flags="M", note="ann reads the table: the static data, the board "
+                 "as she sees it, and her legal moves.")
+    await r.say("A", "CHECK", "1", "c4", note="Check a move without playing it.")
+    await r.act("A", "MOVE", 1, "c4", kinds="PUT,NEXT", note="Play it. The reply carries the events since her n, "
+                "so she has the new n at once.")
+    await r.act("A", "MOVE", 1, "f5", kinds="PUT,NEXT", note="Not ann's turn now.")
+    await r.read("B", 1, kinds="PUT,NEXT,CHAT", note="bob asks what happened since he last looked. He "
+                 "had not looked yet, so his n is 0.")
+    await r.act("B", "MOVE", 1, "c3", kinds="PUT,NEXT,CHAT")
+    await r.read("A", 1, kinds="PUT,NEXT,CHAT")
+    await r.say("A", "CHAT", "1", "well played")
+    await r.act("B", "RESIGN", 1, kinds="PUT,NEXT,CHAT,END", note="bob resigns: the game ends.")
+    await r.read("A", 1, kinds="END,BOARD", note="ann reads the end, and the board that follows it.")
+    await r.say("A", "BYE")
 
 
 # ---- part 2: the games ----
 
+def ended(reply):
+    """Whether a reply carries the event END."""
+    return any(l.startswith("EVENT" + TAB) and l.split(TAB)[3:4] == ["END"] for l in reply)
+
+
+async def first_reads(r, flags="M", kinds="RULES,BOARD"):
+    """ann reads the table from the start: the static data, the board and her moves. bob only learns the newest number."""
+    await r.read("A", 1, kinds=kinds, flags=flags, note="ann reads the table: the static data, the board and her "
+                 "legal moves.")
+    await r.read("B", 1, kinds="-", note="bob only learns the newest number.")
+
+
 @scenario("reversi", args=NONE, seed=11)
 async def _reversi(r):
-    await two_players(r, "reversi", "standard size=4", note="A 4 by 4 board, for a short game.")
-    await r.say("A", "VUE 1 GTM")
+    await two_players(r, "reversi", ("standard", "size=4"), note="A 4 by 4 board, for a short game.")
+    await first_reads(r)
     spies = {"A": await r.spy("ann"), "B": await r.spy("bob")}
     while True:
         for c in ("A", "B"):
             m = await moves(spies[c], 1)
             if m:
-                reply = await r.say(c, "MOV 1 " + m[0])
+                reply = await r.act(c, "MOVE", 1, *m[0], kinds="PUT,PASS,NEXT,END")
                 break
         else:
             break
-        if any(" END " in l for l in reply):
+        if ended(reply):
             break
-    await r.say("B", "SIN 1")
-    await r.say("A", "VUE 1 T")
+    await r.read("A" if c == "B" else "B", 1, kinds="PUT,END,BOARD", note="The other player reads the end, and the "
+                 "board that follows it.")
 
 
 @scenario("backgammon", args=NONE, seed=3)
 async def _backgammon(r):
-    await two_players(r, "backgammon", "standard cube=0", note="No doubling cube: each turn starts with a roll.")
+    await two_players(r, "backgammon", ("standard", "cube=0"), note="No doubling cube: each turn starts with a roll.")
     spies = {"A": await r.spy("ann"), "B": await r.spy("bob")}
     first = None
     for c in ("A", "B"):
         if await moves(spies[c], 1):
             first = c
     other = "B" if first == "A" else "A"
-    await r.say(first, "SIN 1 0", note="The opening roll: one die each; the higher die starts and plays both.")
-    await r.say(first, "VUE 1 GTM")
+    await r.read(first, 1, kinds="RULES,OPEN,ROLL,BOARD", flags="M", note="The opening roll: one die each. The "
+                 "higher die starts and plays both.")
+    await r.read(other, 1, kinds="-")
     undone = False
     for c in (first, other):
         while True:
             m = await moves(spies[c], 1)
             if not m:
                 break
-            reply = await r.say(c, "MOV 1 " + m[-1])
+            reply = await r.act(c, "MOVE", 1, *m[-1], kinds="STEP,UNDO,NEXT")
             if not undone:
                 undone = True
-                await r.say(c, "UND 1", note="Take the step back, and play it again.")
-                reply = await r.say(c, "MOV 1 " + m[-1])
-            if reply[-1] == "OK done":
+                await r.act(c, "UNDO", 1, kinds="STEP,UNDO,NEXT", note="Take the step back, and play it again.")
+                reply = await r.act(c, "MOVE", 1, *m[-1], kinds="STEP,UNDO,NEXT")
+            if reply[-1].split(TAB)[:2] == ["OK", "done"]:
                 break
-        await r.say(c, "END 1")
-    await r.say(first, "VUE 1 T")
-    await r.say(first, "MOV 1 resign-single", note="Offer to resign a single game.")
-    await r.say(other, "MOV 1 accept")
+        await r.act(c, "END", 1, kinds="STEP,NEXT,ROLL")
+    await r.read(first, 1, kinds="BOARD")
+    await r.act(first, "MOVE", 1, "resign-single", kinds="OFFER,ACCEPT,END", note="Offer to resign a single game.")
+    await r.act(other, "MOVE", 1, "accept", kinds="OFFER,ACCEPT,END")
 
 
-GW_RACK_RE = re.compile(r"^R (\S+)$")
+GW_RACK_RE = re.compile(r"^R\t(\S+)$")
 
 
 def gridwords_words():
@@ -777,19 +994,28 @@ def formable(word, rack):
     return True
 
 
+def rack_of(lines):
+    return next(GW_RACK_RE.match(l).group(1) for l in lines if GW_RACK_RE.match(l))
+
+
+GW_KINDS = "PLAY,DRAW,EXCH,PASS,NEXT,ADJ,END"
+
+
 @scenario("gridwords", args=NONE, seed=5)
 async def _gridwords(r):
     gw, words = gridwords_words()
-    await two_players(r, "gridwords", "standard")
-    view = await r.say("A", "VUE 1 GT", note="The static geometry (flag G) comes first; a client keeps it.")
-    rack = next(GW_RACK_RE.match(l).group(1) for l in view if GW_RACK_RE.match(l))
+    await two_players(r, "gridwords", ("standard",))
+    view = await r.read("A", 1, kinds="RULES,BOARD", note="The RULES body is the static geometry. A program keeps it.")
+    await r.read("B", 1, kinds="-")
+    rack = rack_of(view)
     cands = sorted((w for w in words if 4 <= len(w) <= 5 and formable(w, rack)), key=lambda w: (-len(w), w))
     first = cands[0]
-    await r.say("A", "CHK 1 PLAY 8 8 H %s" % first[::-1], note="Check a play: these letters are not a word.")
-    await r.say("A", "CHK 1 PLAY 8 8 H %s" % first, note="This one is: the points and the words.")
-    await r.say("A", "MOV 1 PLAY 8 8 H %s" % first)
+    await r.say("A", "CHECK", "1", "PLAY", "8", "8", "H", first[::-1], note="Check a play: these letters are not a "
+                "word.")
+    await r.say("A", "CHECK", "1", "PLAY", "8", "8", "H", first, note="This one is: the points and the words.")
+    await r.act("A", "MOVE", 1, "PLAY", "8", "8", "H", first, kinds=GW_KINDS)
     spy = await r.spy("bob")
-    rack_b = next(GW_RACK_RE.match(l).group(1) for l in await spy.req("VUE 1") if GW_RACK_RE.match(l))
+    rack_b = rack_of(["\t".join(l) for l in await board(spy, 1)])
     play = None
     for i, letter in enumerate(first):
         x = 8 + i
@@ -801,32 +1027,38 @@ async def _gridwords(r):
                 continue
             if not formable(w[:k] + w[k + 1:], rack_b):
                 continue
-            mv = "PLAY %d %d V %s" % (x, 8 - k, w)
-            if (await spy.req("CHK 1 " + mv))[-1].startswith("OK"):
+            mv = ["PLAY", str(x), str(8 - k), "V", w]
+            if (await spy.req("CHECK", "1", *mv))[-1].startswith("OK"):
                 play = mv
                 break
         if play:
             break
-    await r.say("B", "VUE 1")
-    await r.say("B", "CHK 1 " + play)
-    await r.say("B", "MOV 1 " + play)
-    view = await r.say("A", "VUE 1")
-    rack = next(GW_RACK_RE.match(l).group(1) for l in view if GW_RACK_RE.match(l))
-    await r.say("A", "MOV 1 EXCH " + rack[:2], note="Two passes or exchanges by each player end the game.")
-    await r.say("B", "MOV 1 PASS")
-    await r.say("A", "MOV 1 PASS")
-    await r.say("B", "MOV 1 PASS")
-    await r.say("A", "VUE 1 T")
+    view = await r.read("B", 1, kinds="BOARD", note="bob reads the board as he sees it: his own rack, and the "
+                        "number of tiles on ann's.")
+    await r.say("B", "CHECK", "1", *play)
+    await r.act("B", "MOVE", 1, *play, kinds=GW_KINDS)
+    view = await r.read("A", 1, kinds="BOARD")
+    rack = rack_of(view)
+    await r.act("A", "MOVE", 1, "EXCH", rack[:2], kinds=GW_KINDS, note="Two passes or exchanges by each player "
+                "end the game.")
+    await r.act("B", "MOVE", 1, "PASS", kinds=GW_KINDS)
+    await r.act("A", "MOVE", 1, "PASS", kinds=GW_KINDS)
+    await r.act("B", "MOVE", 1, "PASS", kinds=GW_KINDS)
+    await r.read("A", 1, kinds="END,BOARD")
+
+
+CF_KINDS = "MOVE,FIRE,HIT,DMG,FALL,DIE,NEXT,END"
 
 
 @scenario("cannonfire", args=NONE, seed=1)
 async def _cannonfire(r):
     cf = game_plugin("cannonfire")
-    await two_players(r, "cannonfire", "classic seed=2026",
+    await two_players(r, "cannonfire", ("classic", "seed=2026"),
                       note="seed=2026: the landscape and wind of the type spec's recorded game.")
-    await r.say("A", "VUE 1 GT")
+    await r.read("A", 1, kinds="RULES,BOARD", note="The RULES body has the arena's size. The board has the terrain, "
+                 "the tanks and the wind.")
+    await r.read("B", 1, kinds="-")
     st = cf.new_state(2, 2026)
-    conns = ("A", "B")
 
     def best_shot(st, seat):
         """The shot that leaves the other tank the fewest hit points (then the least harm to itself)."""
@@ -839,126 +1071,142 @@ async def _cannonfire(r):
                     best = (key, a, p)
         return best[1], best[2]
 
-    await r.say("A", "CHK 1 MOVE L 7", note="CHK previews a move: where the tank would end up, and the path it "
-                "would use of the budget, in tenths of a column (7.2 columns in a 72-column arena).")
-    await r.say("A", "MOV 1 MOVE L 7", note="Up the slope: 4 columns for 5.2 columns of path. No TURN: A still "
-                "has the turn and fires next.")
+    await r.say("A", "CHECK", "1", "MOVE", "L", "7", note="CHECK previews a move: where the tank would end up, and "
+                "the path it would use of the budget, in tenths of a column (7.2 columns in a 72-column arena).")
+    await r.act("A", "MOVE", 1, "MOVE", "L", "7", kinds=CF_KINDS, note="Up the slope: 4 columns for 5.2 columns of "
+                "path. No NEXT: ann still has the turn and fires next.")
     st = cf.drive(st, 0, -1, 7)[0]
-    await r.say("A", "MOV 1 MOVE R 2", note="One move a turn.")
+    await r.act("A", "MOVE", 1, "MOVE", "R", "2", kinds=CF_KINDS, note="One move a turn.")
     a, p = best_shot(st, 0)
-    await r.say("A", "CHK 1 FIRE %d %d" % (a, p), note="CHK checks the shot's numbers only.")
-    await r.say("A", "MOV 1 FIRE %d %d" % (a, p), note="A direct hit takes 20, the most a shot does (less with "
-                "distance, none from 10 away). The crater drops bob's tank 6; it falls with the ground, unharmed.")
+    await r.say("A", "CHECK", "1", "FIRE", str(a), str(p), note="CHECK checks the shot's numbers only.")
+    await r.act("A", "MOVE", 1, "FIRE", str(a), str(p), kinds=CF_KINDS, note="A direct hit takes 20, the most a "
+                "shot does (less with distance, none from 10 away). The crater drops bob's tank 6; it falls with "
+                "the ground, unharmed.")
     st = cf.shoot(st, 0, a, p)[0]
-    await r.say("B", "MOV 1 MOVE R 7", note="The other tank sees the events it missed first. Its move climbs out "
-                "of the crater: 5 columns for 6.2 columns of path.")
+    await r.act("B", "MOVE", 1, "MOVE", "R", "7", kinds=CF_KINDS, note="The other tank sees the events it missed "
+                "first. Its move climbs out of the crater: 5 columns for 6.2 columns of path.")
     st = cf.drive(st, 1, 1, 7)[0]
     a, p = best_shot(st, 1)
-    await r.say("B", "MOV 1 FIRE %d %d" % (a, p))
+    await r.act("B", "MOVE", 1, "FIRE", str(a), str(p), kinds=CF_KINDS)
     st = cf.shoot(st, 1, a, p)[0]
     a, p = best_shot(st, 0)
-    await r.say("A", "MOV 1 FIRE %d %d" % (a, p), note="A fires without moving; it has 3 moves left.")
-    await r.say("B", "VUE 1 T", note="Five direct hits destroy a tank, so a game runs to ten shots or more.")
+    await r.act("A", "MOVE", 1, "FIRE", str(a), str(p), kinds=CF_KINDS, note="ann fires without moving. She has "
+                "3 moves left.")
+    await r.read("B", 1, kinds="BOARD", note="Five direct hits destroy a tank, so a game runs to ten shots or more.")
 
 
 @scenario("dotsandboxes", args=NONE)
 async def _dotsandboxes(r):
-    await r.say("A", "HELO ann")
-    await r.say("B", "HELO bob")
-    await r.say("C", "HELO cy")
-    await r.say("A", "NEW dotsandboxes standard players=3 size=3")
+    for c, n in (("A", "ann"), ("B", "bob"), ("C", "cy")):
+        await r.say(c, "REGISTER", n)
+    await r.say("A", "NEW", "dotsandboxes", "standard", "players=3", "size=3")
     for c in "ABC":
-        await r.say(c, "JON 1")
-    await r.say("A", "MOV 1 a1-b1")
-    await r.say("B", "MOV 1 a1-a2")
-    await r.say("C", "MOV 1 b2b1", note="Either dot first, the dash left out: the event names the line.")
-    await r.say("A", "CHK 1 a2-b2", note="How many boxes would this line close?")
-    await r.say("A", "MOV 1 a2-b2", note="It closes box a1: ann moves again.")
-    await r.say("A", "MOV 1 c3-d3")
-    await r.say("B", "VUE 1 GT")
-    await r.say("C", "RES 1", note="With three playing, cy leaves and the others play on.")
-    await r.say("B", "MOV 1 a4-b4")
-    await r.say("A", "MOV 1 c1-c2")
-    await r.say("B", "RES 1", note="With two left, a resignation ends the game.")
-    await r.say("C", "SIN 1")
+        await r.say(c, "JOIN", "1")
+    await r.read("A", 1, kinds="RULES,BOARD")
+    await r.read("B", 1, kinds="-")
+    await r.read("C", 1, kinds="-")
+    k = "LINE,GONE,END"
+    await r.act("A", "MOVE", 1, "a1-b1", kinds=k)
+    await r.act("B", "MOVE", 1, "a1-a2", kinds=k)
+    await r.act("C", "MOVE", 1, "b2b1", kinds=k, note="Either dot first, the dash left out: the event names the "
+                "line.")
+    await r.say("A", "CHECK", "1", "a2-b2", note="How many boxes would this line close?")
+    await r.act("A", "MOVE", 1, "a2-b2", kinds=k, note="It closes box a1: ann moves again.")
+    await r.act("A", "MOVE", 1, "c3-d3", kinds=k)
+    await r.read("B", 1, kinds="BOARD")
+    await r.act("C", "RESIGN", 1, kinds=k, note="With three playing, cy leaves and the others play on.")
+    await r.act("B", "MOVE", 1, "a4-b4", kinds=k)
+    await r.act("A", "MOVE", 1, "c1-c2", kinds=k)
+    await r.act("B", "RESIGN", 1, kinds=k, note="With two left, a resignation ends the game.")
+    await r.read("C", 1, kinds="GONE,END,BOARD")
 
 
 @scenario("fiveinarow", args=NONE)
 async def _fiveinarow(r):
-    await two_players(r, "fiveinarow", "freestyle size=9")
+    await two_players(r, "fiveinarow", ("freestyle", "size=9"))
+    await first_reads(r, flags="", kinds="RULES,BOARD")
     for a, b in (("e5", "a9"), ("e4", "b9"), ("e3", "c9"), ("e2", "d9")):
-        await r.say("A", "MOV 1 " + a)
-        await r.say("B", "MOV 1 " + b)
-    await r.say("A", "VUE 1 GT")
-    await r.say("A", "CHK 1 f5")
-    await r.say("A", "CHK 1 e6", note="CHK says whether a move wins.")
-    await r.say("A", "MOV 1 e6")
-    await r.say("B", "VUE 1 T")
+        await r.act("A", "MOVE", 1, a, kinds="PUT,NEXT,END")
+        await r.act("B", "MOVE", 1, b, kinds="PUT,NEXT,END")
+    await r.read("A", 1, kinds="BOARD")
+    await r.say("A", "CHECK", "1", "f5")
+    await r.say("A", "CHECK", "1", "e6", note="CHECK says whether a move wins.")
+    await r.act("A", "MOVE", 1, "e6", kinds="PUT,NEXT,END")
+    await r.read("B", 1, kinds="END,BOARD")
 
 
 @scenario("mancala", args=NONE)
 async def _mancala(r):
-    await two_players(r, "mancala", "kalah")
-    await r.say("A", "VUE 1 GTM")
-    await r.say("A", "MOV 1 3", note="The last seed lands in ann's store: she moves again.")
+    await two_players(r, "mancala", ("kalah",))
+    await first_reads(r)
+    await r.act("A", "MOVE", 1, "3", kinds="SOW,CAP,AGAIN,NEXT,END", note="The last seed lands in ann's store: she "
+                "moves again.")
     spies = {"A": await r.spy("ann"), "B": await r.spy("bob")}
     for _ in range(20):
         m = await moves(spies["A"], 1)
         c = "A" if m else "B"
         m = m or await moves(spies["B"], 1)
-        caps = [p for p in m if (await spies[c].req("CHK 1 " + p))[-1] != "OK captures 0"]
+        caps = [p for p in m if (await spies[c].req("CHECK", "1", *p))[-1] != "OK\tcaptures 0"]
         if caps:
-            await r.say(c, "CHK 1 " + caps[0], note="CHK tells how many seeds a move would capture.")
-            await r.say(c, "MOV 1 " + caps[0])
+            await r.say(c, "CHECK", "1", *caps[0], note="CHECK tells how many seeds a move would capture.")
+            await r.act(c, "MOVE", 1, *caps[0], kinds="SOW,CAP,AGAIN,NEXT,END")
             break
-        await r.say(c, "MOV 1 " + m[-1])
-    await r.say("B", "VUE 1 T")
-    await r.say("B", "RES 1")
+        await r.act(c, "MOVE", 1, *m[-1], kinds="SOW,CAP,AGAIN,NEXT,END")
+    await r.read("B", 1, kinds="BOARD")
+    await r.act("B", "RESIGN", 1, kinds="END")
+
+
+CK_KINDS = "STEP,JUMP,CROWN,UNDO,DRAW,ACCEPT,REJECT,NEXT,END"
 
 
 @scenario("checkers", args=NONE)
 async def _checkers(r):
-    await two_players(r, "checkers", "american")
-    await r.say("A", "VUE 1 GTM")
-    await r.say("A", "MOV 1 11-15", note="One step; the turn is complete, so the reply is OK done.")
-    await r.say("A", "UND 1")
-    await r.say("A", "MOV 1 11-15")
-    await r.say("A", "END 1")
-    await r.say("B", "MOV 1 22-18")
-    await r.say("B", "END 1")
-    await r.say("A", "VUE 1 TM", note="A capture is compulsory.")
-    await r.say("A", "MOV 1 15x22")
-    await r.say("A", "END 1")
-    await r.say("B", "MOV 1 26x17")
-    await r.say("B", "END 1")
-    await r.say("A", "MOV 1 draw", note="Offer a draw.")
-    await r.say("B", "MOV 1 accept")
+    await two_players(r, "checkers", ("american",))
+    await first_reads(r)
+    await r.act("A", "MOVE", 1, "11-15", kinds=CK_KINDS, flags="M", note="One step. The turn is complete, so the "
+                "reply is OK done.")
+    await r.act("A", "UNDO", 1, kinds=CK_KINDS)
+    await r.act("A", "MOVE", 1, "11-15", kinds=CK_KINDS)
+    await r.act("A", "END", 1, kinds=CK_KINDS)
+    await r.act("B", "MOVE", 1, "22-18", kinds=CK_KINDS)
+    await r.act("B", "END", 1, kinds=CK_KINDS)
+    await r.read("A", 1, kinds="BOARD", flags="M", note="A capture is compulsory.")
+    await r.act("A", "MOVE", 1, "15x22", kinds=CK_KINDS)
+    await r.act("A", "END", 1, kinds=CK_KINDS)
+    await r.act("B", "MOVE", 1, "26x17", kinds=CK_KINDS)
+    await r.act("B", "END", 1, kinds=CK_KINDS)
+    await r.act("A", "MOVE", 1, "draw", kinds=CK_KINDS, note="Offer a draw.")
+    await r.act("B", "MOVE", 1, "accept", kinds=CK_KINDS)
 
 
 @scenario("navalcombat", args=NONE, seed=4)
 async def _navalcombat(r):
-    await two_players(r, "navalcombat", "classic")
-    await r.say("A", "MOV 1 a1-a4", note="Ships are placed largest first; this one has five squares.")
-    await r.say("A", "MOV 1 a1-e1")
-    await r.say("A", "MOV 1 random", note="The server places the rest.")
-    await r.say("A", "VUE 1 GT")
-    await r.say("A", "MOV 1 ready")
-    await r.say("B", "MOV 1 random")
-    await r.say("B", "MOV 1 ready")
+    await two_players(r, "navalcombat", ("classic",))
+    await first_reads(r, flags="M", kinds="RULES")
+    await r.act("A", "MOVE", 1, "a1-a4", kinds="READY", note="Ships are placed largest first. This one has five "
+                "squares.")
+    await r.act("A", "MOVE", 1, "a1-e1", kinds="READY")
+    await r.act("A", "MOVE", 1, "random", kinds="READY", note="The server places the rest.")
+    await r.say("A", "EVENTS", "1", "0", "kinds=BOARD", note="Placing a ship makes no event of the game's own, "
+                "only a new board. Her own fleet is in her board.")
+    await r.act("A", "MOVE", 1, "ready", kinds="READY,NEXT")
+    await r.act("B", "MOVE", 1, "random", kinds="READY,NEXT")
+    await r.act("B", "MOVE", 1, "ready", kinds="READY,NEXT")
     spy_a, spy_b = await r.spy("ann"), await r.spy("bob")
-    view_b = await spy_b.req("VUE 1")
-    two = next(l.split()[2] for l in view_b if l.startswith("Y 2 "))
+    view_b = await board(spy_b, 1)
+    two = next(l[2] for l in view_b if l[0] == "Y" and l[1] == "2")
     nc = game_plugin("navalcombat")
     targets = [nc.sq_name(*c) for c in nc.ship_cells(nc.parse_place(two))]
-    mine = {nc.sq_name(*c) for l in await spy_a.req("VUE 1") if l.startswith("Y ")
-            for c in nc.ship_cells(nc.parse_place(l.split()[2]))}
+    mine = {nc.sq_name(*c) for l in await board(spy_a, 1) if l[0] == "Y"
+            for c in nc.ship_cells(nc.parse_place(l[2]))}
     misses = [s for s in ("j10", "j9", "i10") if s not in mine]
-    await r.say("A", "CHK 1 " + targets[0], note="CHK never tells hit or miss.")
-    await r.say("A", "MOV 1 " + targets[0])
-    await r.say("B", "MOV 1 " + misses[0])
-    await r.say("A", "MOV 1 " + targets[1])
-    await r.say("B", "VUE 1 T", note="bob's view: his own fleet, and of ann's only the shots.")
-    await r.say("B", "RES 1")
+    sk = "SHOT,NEXT,END"
+    await r.say("A", "CHECK", "1", targets[0], note="CHECK never tells hit or miss.")
+    await r.act("A", "MOVE", 1, targets[0], kinds=sk)
+    await r.act("B", "MOVE", 1, misses[0], kinds=sk)
+    await r.act("A", "MOVE", 1, targets[1], kinds=sk)
+    await r.read("B", 1, kinds="BOARD", note="bob's board: his own fleet, and of ann's only the shots.")
+    await r.act("B", "RESIGN", 1, kinds="END")
 
 
 RUMMY_SEED = 2
@@ -996,24 +1244,25 @@ def rummy_meld(rack):
 
 @scenario("rummytile", args=NONE, seed=RUMMY_SEED)
 async def _rummytile(r):
-    await two_players(r, "rummytile", "standard")
-    view = await r.say("A", "VUE 1 GT")
-    rack = [t for l in view if l.startswith("H ") for t in l.split()[1:]]
+    await two_players(r, "rummytile", ("standard",))
+    view = await r.read("A", 1, kinds="RULES,BOARD", note="ann reads the table. Her rack is the H line of her "
+                        "board.")
+    await r.read("B", 1, kinds="-")
+    rack = [t for l in view if l.startswith("H\t") for t in l.split("\t")[1:]]
     toks, _ = rummy_meld(rack)
+    rk = "PUT,MOVE,BACK,MERGE,SPLIT,DEL,SET,MELD,DONE,UNDONE,DRAW,PASS,NEXT,END"
     for t in toks:
-        await r.say("A", "MOV 1 " + t)
-    await r.say("A", "CHK 1 !end", note="What END would do now.")
-    await r.say("A", "END 1")
-    view = await r.say("B", "VUE 1")
-    tile = next(t for l in view if l.startswith("H ") for t in l.split()[1:])
-    await r.say("B", "MOV 1 %s-n" % tile, note="One tile is not a set; before a first meld the table's sets "
-                "cannot be touched.")
-    await r.say("B", "CHK 1 !end")
-    await r.say("B", "UND 1")
-    await r.say("B", "END 1", note="Nothing played: END draws a tile.")
-    await r.say("A", "RES 1")
-
-
+        await r.act("A", "MOVE", 1, t, kinds="PUT,SET,MELD,NEXT")
+    await r.say("A", "CHECK", "1", "!end", note="What END would do now.")
+    await r.act("A", "END", 1, kinds="MELD,DONE,NEXT")
+    view = await r.read("B", 1, kinds="BOARD")
+    tile = next(t for l in view if l.startswith("H\t") for t in l.split("\t")[1:])
+    await r.act("B", "MOVE", 1, "%s-n" % tile, kinds="PUT,SET,NEXT", note="One tile is not a set. Before a first "
+                "meld the table's sets cannot be touched.")
+    await r.say("B", "CHECK", "1", "!end")
+    await r.act("B", "UNDO", 1, kinds="PUT,SET,UNDO,NEXT")
+    await r.act("B", "END", 1, kinds="DRAW,PASS,NEXT", note="Nothing played: END draws a tile.")
+    await r.act("A", "RESIGN", 1, kinds="END")
 def main(argv):
     if "--list" in argv:
         print("\n".join(SCENARIOS))
@@ -1034,9 +1283,9 @@ def main(argv):
             print("docs/pnp.md has no block for %s" % n, file=sys.stderr)
             continue
         recorded[n] = asyncio.run(record(n))
-        long = [l for l in recorded[n] if not l.startswith("#") and len(l) - 3 > 78]
+        long = [l for l in recorded[n] if not l.startswith("#") and line_length(l[3:]) > MAXLINE]
         if long:
-            sys.exit("%s: a line over 78 characters: %r" % (n, long[0]))
+            sys.exit("%s: a line over 127 characters: %r" % (n, long[0]))
         print("%s: %d lines" % (n, len(recorded[n])))
     with open(DOC, "w") as f:
         f.write(write_blocks(text, recorded))

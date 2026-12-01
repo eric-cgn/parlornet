@@ -10,8 +10,8 @@ import re
 import sys
 import unittest
 
-from game_checks import (ROOT, FakeIO, ScreenCore, T, ansi_screens, module_problems, page_link, plain_screen,
-                         session)
+from game_checks import (ROOT, FakeIO, ScreenCore, T, ansi_screens, as_fields, module_problems, page_link,
+                         plain_screen, session)
 
 from adapters import games  # noqa: E402
 from adapters import web as W  # noqa: E402
@@ -37,21 +37,18 @@ SEL_RE = None
 
 def parse_view(lines):
     v = {"rows": False, "turn": -1, "moves": [], "status": "", "seq": 0, "clock": None}
-    for l in lines:
-        f = l.split()
-        if f and f[0] == "V":
-            v["seq"] = int(f[2])
-        elif f and f[0] == "W":
+    for f in lines:
+        if f[0] == "W":
             v["turn"], v["rows"] = int(f[1]), True
-        elif f and f[0] == "M":
+        elif f[0] == "M":
             v["moves"].append(f[1])
-        elif f and f[0] == "S":
-            v["status"] = l[2:]
+        elif f[0] == "S":
+            v["status"] = f[1] if len(f) > 1 else ""
     return v
 
 
-def describe_event(text, names):
-    return "%s pokes" % names[int(text.split()[1])] if text.startswith("POKE ") else None
+def describe_event(words, names):
+    return "%s pokes" % names[int(words[1])] if words[0] == "POKE" else None
 
 
 def images():
@@ -67,8 +64,8 @@ def web_parts(v, tid, link, seat, names, sel):
 class DummyBase(GameBase):
     parse = staticmethod(parse_view)
 
-    def describe(self, text):
-        return describe_event(text, self.names) or super().describe(text)
+    def describe(self, words):
+        return describe_event(words, self.names) or super().describe(words)
 
     def move_word(self, cmd, words=()):
         return cmd if MOVE_RE.match(cmd) else None
@@ -141,7 +138,7 @@ class Registry(unittest.TestCase):
     def test_every_game_waits_for_an_opponent(self):
         """Before the game starts (a view with no state yet), every screen of every game fits and says so."""
         for m in games.all_games():
-            lines = ["V %s 1" % m.KEY, "S Waiting for players"]
+            lines = as_fields(["S Waiting for players"])
             self.assertFalse(m.parse_view(lines)["rows"], m.KEY)
             for me in (0, -1):
                 for mode, (shown, _) in ansi_screens(self, m, lines, me, keys=["?", "WAIT", "x", "ESC"]).items():
@@ -159,10 +156,11 @@ class Registry(unittest.TestCase):
         self.assertNotIn("reversi/1x", T.RENDERERS)
         # the moved names are still found where they were
         from adapters.common import describe_bg_event, parse_backgammon_view, parse_reversi_view
-        self.assertEqual(parse_reversi_view(["V reversi/1 4", "W 1"])["turn"], 1)
-        self.assertEqual(parse_backgammon_view(["V backgammon/1 4", "D 3 1"])["dice"], [3, 1])
-        self.assertEqual(describe_bg_event("ROLL 0 3 1", ["ann", "bob"]), "ann rolls 3-1")
-        self.assertEqual(W.describe("PUT 1 d3 FLP d4", ["ann", "bob"], "reversi/1"), "bob plays d3 (flips 1)")
+        self.assertEqual(parse_reversi_view([["W", "1"]])["turn"], 1)
+        self.assertEqual(parse_backgammon_view([["D", "3", "1"]])["dice"], [3, 1])
+        self.assertEqual(describe_bg_event(["ROLL", "0", "3", "1"], ["ann", "bob"]), "ann rolls 3-1")
+        self.assertEqual(W.describe(["PUT", "1", "d3", "FLP", "d4"], ["ann", "bob"], "reversi/1"),
+                         "bob plays d3 (flips 1)")
 
 
 class DroppedModule(unittest.TestCase):
@@ -184,8 +182,8 @@ class DroppedModule(unittest.TestCase):
         games.reload()
 
     def hosted(self):
-        return parse_games(["GAM reversi/1 standard Reversi 2 2", "GAM backgammon/1 standard Backgammon 2 2",
-                            "GAM testdummy/1 standard Test_Dummy 2 2"])
+        return parse_games(["GAME\treversi/1\tstandard\tReversi\t2\t2", "GAME\tbackgammon/1\tstandard\tBackgammon\t2\t2",
+                            "GAME\ttestdummy/1\tstandard\tTest Dummy\t2\t2"])
 
     def test_it_shows_up_everywhere(self):
         self.assertEqual(games.load_problems(), {})
@@ -200,10 +198,10 @@ class DroppedModule(unittest.TestCase):
         self.assertEqual(W.GAME_PAGES["testdummy/1"][0], "Test Dummy")
         self.assertIn("/img/testdummy/dot.gif", W.IMAGES)
         self.assertTrue(any(g.MOVE_RE.match("poke") for g in games.all_games()))
-        self.assertEqual(W.describe("POKE 1", ["ann", "bob"], "testdummy/1"), "bob pokes")
+        self.assertEqual(W.describe(["POKE", "1"], ["ann", "bob"], "testdummy/1"), "bob pokes")
         # the telnet lobby: the game picker that N opens lists it, and its screens
         io = FakeIO("pc", ["ESC"])
-        s = session(io, ScreenCore("testdummy/1", ["V testdummy/1 1"]), "pc")
+        s = session(io, ScreenCore("testdummy/1", []), "pc")
         menu = T.AnsiMenu(s)
         asyncio.run(menu.load())
         listed = [g["key"] for g in s.games if g["key"] in T.RENDERERS]
@@ -212,11 +210,11 @@ class DroppedModule(unittest.TestCase):
         asyncio.run(menu.new([]))
         self.assertIn("Test Dummy", "\n".join("\n".join(x) for x in io.screens))
         self.assertEqual(T.RENDERERS["testdummy/1"], (m.AnsiScreen, m.PlainScreen))
-        shown = ansi_screens(self, m, ["V testdummy/1 2", "W 0", "M poke"], 0, keys=["t", "WAIT", "x", "ESC"])
+        poke = as_fields(["W 0", "M poke"])
+        shown = ansi_screens(self, m, poke, 0, keys=["t", "WAIT", "x", "ESC"])
         self.assertIn("Test Dummy", shown["pc"][0])
-        _, reqs = ansi_screens(self, m, ["V testdummy/1 2", "W 0", "M poke"], 0,
-                               keys=["/"] + list("poke") + ["ENTER"])["ansi"]
-        self.assertIn("CMD 3 /poke", reqs)
+        _, reqs = ansi_screens(self, m, poke, 0, keys=["/"] + list("poke") + ["ENTER"])["ansi"]
+        self.assertIn("COMMAND 3 /poke", reqs)
         # the welcome page's Games section and its own page: after the planned games
         plain = lambda h: re.sub(r"</?font[^>]*>", "", h)  # noqa: E731
         table = plain(W.games_html(self.hosted()))
@@ -235,7 +233,7 @@ class DroppedModule(unittest.TestCase):
         self.assertEqual(names[-1], "Test Dummy")
         self.assertIn("Rummy Tile Classic", names)
         self.assertIn('<td align="center">2</td><td>not on this server</td>',
-                      plain(W.games_html(parse_games(["GAM reversi/1 standard R 2 2"]))))
+                      plain(W.games_html(parse_games(["GAME\treversi/1\tstandard\tR\t2\t2"]))))
         index = plain(W.games_html(self.hosted()))
         self.assertIn('<a name="testdummy"></a><a href="/games/testdummy.htm"><b>Test Dummy</b></a>', index)
         self.assertIn("Two players poke each other in turn.", index)

@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from adapters import board, palette as PAL  # noqa: E402
 from adapters.games import gridwords as G  # noqa: E402
+from speed import pending  # noqa: E402
 
 
 class Presets(unittest.TestCase):
@@ -92,9 +93,9 @@ class Values(unittest.TestCase):
 
 class Images(unittest.TestCase):
     def test_board_in_the_players_colours(self):
-        geo = ["BRD 15 15", "CTR 8 8", "PRM TW 1 1", "PRM DL 4 1"]
-        lines = ["V gridwords/1 3"] + geo + ["X 8 8 A 9 8 T", "R ABC", "K 0 3", "K 1 7", "BAG 80", "T 0 2",
-                                             "T 1 0", "W 1"]
+        lines = [["BRD", "15", "15"], ["CTR", "8", "8"], ["PRM", "TW", "1", "1"], ["PRM", "DL", "4", "1"],
+                 ["X", "8", "8", "A", "9", "8", "T"], ["R", "ABC"], ["K", "0", "3"], ["K", "1", "7"], ["BAG", "80"],
+                 ["T", "0", "2"], ["T", "1", "0"], ["W", "1"]]
         for value, pal in (("slate", PAL.PRESETS["slate"]), ("daylight", PAL.PRESETS["daylight"]),
                            ("custom:123456,ff0000,00ff00,0000ff,ffff00,eeeeee,000000", None)):
             pal = pal or PAL.decode(value)
@@ -161,7 +162,7 @@ class Telnet(unittest.TestCase):
                 self.kept[key] = value
                 return True
 
-            async def req(self, text):
+            async def req(self, *fields):
                 return [], "OK"
 
         class Sess:
@@ -209,7 +210,7 @@ class Web(Stack):
         tid = re.search(r"Grid Words - table (\d+)", body).group(1)
         n = Native(self.core, "pal2", "pal2-Pass-word")
         try:
-            self.assertEqual(n.req("JON %s" % tid)[-1], "OK 1")
+            self.assertEqual(n.req("JOIN", tid)[-1], "OK\t1")
             st, _, _, body = b.act("/table.htm?t=%s" % tid)
             self.assertIn("/colours.htm", body)
             src = re.search(r'<img src="(/board.gif\?[^"]+)"', body).group(1).replace("&amp;", "&")

@@ -11,10 +11,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from parlord import core as C  # noqa: E402
 
-GREETING = b"PARLORNET/1 test AUTH=none SIGNUP=none CHAT=open"
+GREETING = b"PARLORNET/1\ttest\tAUTH=none\tSIGNUP=none\tCHAT=open"
 OPEN = b"PARLORNET/1"
-WRONG = b"ERR PROTOCOL wrong protocol; see http://docs.parlornet.org/docs/protocol.html\r\n"
-WRONG_VERSION = b"ERR VERSION wrong version; see http://docs.parlornet.org/docs/protocol.html\r\n"
+# The docs address goes after the text only when the line stays within 127 characters. These tests give the
+# server a short address.
+DOCS = "http://docs.example.org/"
+WRONG = b"ERROR\tPROTOCOL\twrong protocol; see http://docs.example.org/docs/protocol.html\r\n"
+WRONG_VERSION = b"ERROR\tVERSION\twrong version; see http://docs.example.org/docs/protocol.html\r\n"
 
 
 class Start(unittest.IsolatedAsyncioTestCase):
@@ -23,6 +26,7 @@ class Start(unittest.IsolatedAsyncioTestCase):
         self.env = os.environ.pop("PARLOR_DOCS_URL", None)
         self.srv = C.Server(os.path.join(ROOT, "plugins"), name="test", auth="none")
         self.srv.default_motd = "Welcome.\nTwo lines."
+        self.srv.settings["site.docs_url"] = DOCS
         self.server = await asyncio.start_server(self.srv.handle, "127.0.0.1", 0, limit=1024)
         self.port = self.server.sockets[0].getsockname()[1]
         self.open = []
@@ -91,12 +95,12 @@ class Start(unittest.IsolatedAsyncioTestCase):
     async def check_ending(self, first, then, gap, eol):
         r, w, got, secs = await self.start(first, then, gap)
         self.assertEqual(got, GREETING)                         # nothing before the greeting
-        w.write(b"MOTD" + eol)
+        w.write(b"GET\tmotd" + eol)
         out = await self.upto(r, b"lines." + eol + b"OK" + eol)
-        self.assertTrue(out.startswith(eol + b"MOTD Welcome." + eol), out)    # the greeting ends with the client's ending
+        self.assertTrue(out.startswith(eol + b"TEXT\tWelcome." + eol), out)    # the greeting ends with the client's ending
         lines = out[len(eol):].split(eol)
         self.assertEqual(lines[-1], b"")                        # ends with the ending
-        self.assertEqual(lines[1:], [b"MOTD Two lines.", b"OK", b""])
+        self.assertEqual(lines[1:], [b"TEXT\tTwo lines.", b"OK", b""])
         for l in lines[:-1]:
             self.assertNotIn(b"\r", l)
             self.assertNotIn(b"\n", l)
@@ -137,14 +141,14 @@ class Start(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await r.readexactly(1), first)
             await asyncio.sleep(0.1)
             w.write(late + b"BYE" + first)
-            self.assertEqual(await self.closed(r), b"ERR NEWLINE lines end with " + name + b" here" + first
+            self.assertEqual(await self.closed(r), b"ERROR\tNEWLINE\tlines end with " + name + b" here" + first
                              + b"OK" + first)
 
     async def test_a_request_right_after_the_opening_is_the_next_line(self):
-        for first, eol in ((b"PARLORNET/1\rHELO ann\r", b"\r"), (b"PARLORNET/1\nHELO ann\n", b"\n"),
-                           (b"PARLORNET/1\r\nHELO ann\r\n", b"\r\n")):
+        for first, eol in ((b"PARLORNET/1\rREGISTER\tann\r", b"\r"), (b"PARLORNET/1\nREGISTER\tbob\n", b"\n"),
+                           (b"PARLORNET/1\r\nREGISTER\tcy\r\n", b"\r\n")):
             r, w, got, _ = await self.start(first)
-            self.assertEqual(await self.upto(r, b"OK -" + eol), eol + b"OK -" + eol, first)
+            self.assertEqual(await self.upto(r, b"OK\t-" + eol), eol + b"OK\t-" + eol, first)
 
     async def test_empty_lines_after_the_opening_are_ignored(self):
         r, w, got, _ = await self.start(OPEN + b"\r\r")          # CR alone, then an empty CR line
@@ -181,7 +185,7 @@ class Start(unittest.IsolatedAsyncioTestCase):
         out = await self.closed(r)
         self.assertEqual(out, expect, first)
         self.assertLess(time.monotonic() - t0, 0.5, first)     # at once
-        self.assertLessEqual(len(out), 80)
+        self.assertLessEqual(len(out), 129)
         return out
 
     async def test_http_is_refused(self):
@@ -196,7 +200,7 @@ class Start(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(got, GREETING)
 
     async def test_other_text_is_refused(self):
-        for text in (b"hello there, parlor\r\n", b"HELO ann\r\n\r\n\r\n", b"PARLORNET/1 HELO\r\n", b"PARLORNET 1\r\n",
+        for text in (b"hello there, parlor\r\n", b"REGISTER\tann\r\n\r\n\r\n", b"PARLORNET/1 HELO\r\n", b"PARLORNET 1\r\n",
                      b"x" * 200):
             await self.refused(text, WRONG)
 
@@ -217,20 +221,26 @@ class Start(unittest.IsolatedAsyncioTestCase):
     async def test_the_docs_address_is_the_operators(self):
         self.srv.settings["site.docs_url"] = "http://example.org/pn"          # the / is added
         await self.refused(b"GET / HTTP/1.0\r\n\r\n",
-                           b"ERR PROTOCOL wrong protocol; see http://example.org/pn/docs/protocol.html\r\n")
+                           b"ERROR\tPROTOCOL\twrong protocol; see http://example.org/pn/docs/protocol.html\r\n")
 
     async def test_no_docs_address_when_cleared(self):
         self.srv.settings["site.docs_url"] = ""
-        await self.refused(b"GET / HTTP/1.0\r\n\r\n", b"ERR PROTOCOL wrong protocol\r\n")
-        await self.refused(b"PARLORNET/2\r\n", b"ERR VERSION wrong version\r\n")
+        await self.refused(b"GET / HTTP/1.0\r\n\r\n", b"ERROR\tPROTOCOL\twrong protocol\r\n")
+        await self.refused(b"PARLORNET/2\r\n", b"ERROR\tVERSION\twrong version\r\n")
+
+    async def test_the_default_docs_address_fits(self):
+        del self.srv.settings["site.docs_url"]
+        await self.refused(b"GET / HTTP/1.0\r\n\r\n",
+                           b"ERROR\tPROTOCOL\twrong protocol; see http://docs.parlornet.org/docs/protocol.html\r\n")
 
     async def test_no_docs_address_when_it_does_not_fit(self):
-        self.srv.settings["site.docs_url"] = "http://docs.example.org/a-long-path-for-the-parlor-docs/"
-        await self.refused(b"GET / HTTP/1.0\r\n\r\n", b"ERR PROTOCOL wrong protocol\r\n")
-        self.srv.settings["site.docs_url"] = "http://docs.example.org/xxxx/"     # ERR VERSION: 78 bytes, just fits
-        line = await self.refused(b"PARLORNET/9\r\n", b"ERR VERSION wrong version; see "
-                                  b"http://docs.example.org/xxxx/docs/protocol.html\r\n")
-        self.assertEqual(len(line), 80)
+        url = "http://docs.example.org/" + "x" * 51 + "/"                   # 76 characters: ERROR VERSION just fits
+        self.srv.settings["site.docs_url"] = url
+        line = await self.refused(b"PARLORNET/9\r\n", b"ERROR\tVERSION\twrong version; see "
+                                  + url.encode() + b"docs/protocol.html\r\n")
+        self.assertEqual(len(line.rstrip(b"\r\n")), 127)
+        self.srv.settings["site.docs_url"] = "http://docs.example.org/" + "x" * 52 + "/"      # one more: left out
+        await self.refused(b"PARLORNET/9\r\n", b"ERROR\tVERSION\twrong version\r\n")
 
     async def test_a_client_that_closes_first_gets_nothing(self):
         r, w = await self.connect()
@@ -263,26 +273,26 @@ class Start(unittest.IsolatedAsyncioTestCase):
     # ---- after the start: exactly that ending ----
 
     async def test_a_mismatched_ending_is_refused_and_the_connection_stays(self):
-        cases = ((b"\r\n", b"GAM\n", b"CR LF"), (b"\r\n", b"GAM\r\r\n", b"CR LF"), (b"\n", b"GAM\r\n", b"LF"),
-                 (b"\r", b"GAM\n", b"CR"), (b"\n\r", b"GAM\r\n\r", b"LF CR"))
-        for first, bad, name in cases:
+        cases = ((b"\r\n", b"GAMES\n", b"CR LF"), (b"\r\n", b"GAMES\r\r\n", b"CR LF"), (b"\n", b"GAMES\r\n", b"LF"),
+                 (b"\r", b"GAMES\n", b"CR"), (b"\n\r", b"GAMES\r\n\r", b"LF CR"))
+        for i, (first, bad, name) in enumerate(cases):
             r, w, _, _ = await self.start(OPEN + first)
             eol = await r.readexactly(len(first))
             self.assertEqual(eol, first)
-            w.write(bad + b"HELO ann" + eol)
-            out = await self.upto(r, b"OK -" + eol)
-            # refused, not carried out (no GAM lines), and the connection goes on
-            self.assertEqual(out, b"ERR NEWLINE lines end with " + name + b" here" + eol + b"OK -" + eol, (first, bad))
+            w.write(bad + b"REGISTER\tp%d" % i + eol)
+            out = await self.upto(r, b"OK\t-" + eol)
+            # refused, not carried out (no GAME lines), and the connection goes on
+            self.assertEqual(out, b"ERROR\tNEWLINE\tlines end with " + name + b" here" + eol + b"OK\t-" + eol, (first, bad))
 
     async def test_lines_with_the_ending_work_and_empty_lines_are_ignored(self):
         r, w, _, _ = await self.start(OPEN + b"\n\r")
-        w.write(b"\n\rHELO ann\n\r\n\rLST\n\rBYE\n\r")
-        self.assertEqual(await self.closed(r), b"\n\rOK -\n\rOK\n\rOK\n\r")
+        w.write(b"\n\rREGISTER\tann\n\r\n\rLIST\n\rBYE\n\r")
+        self.assertEqual(await self.closed(r), b"\n\rOK\t-\n\rTAG\t1\n\rOK\n\rOK\n\r")
 
     async def test_too_long_still_closes(self):
         r, w, _, _ = await self.start(OPEN + b"\r\n")
-        w.write(b"X" * 200 + b"\r\n")
-        self.assertEqual(await self.closed(r), b"\r\nERR TOOLONG lines are 80 bytes at most\r\n")
+        w.write(b"X" * 300 + b"\r\n")
+        self.assertEqual(await self.closed(r), b"\r\nERROR\tTOOLONG\tlines are 127 characters at most\r\n")
 
 
 if __name__ == "__main__":

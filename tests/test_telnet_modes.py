@@ -11,6 +11,7 @@ from game_checks import FakeIO, ScreenCore, T, session
 from test_movement_keys import live_lines
 
 from adapters import games as G
+from speed import pending  # noqa: E402
 
 
 def board(module, me=0, keys=(), moves="arrows", names=("ann", "bob")):
@@ -105,10 +106,10 @@ class CommandMode(unittest.TestCase):
         g = board(reversi, 0)
         press(g, "/", *"say hi", "ESC")
         self.assertEqual(g.buf, "")
-        self.assertFalse([r for r in g.s.core.reqs if r.startswith("CHT")])
+        self.assertFalse([r for r in g.s.core.reqs if r.startswith("CHAT")])
         press(g, "/", *"say hi", "ENTER")
         self.assertEqual(g.buf, "")
-        self.assertIn("CHT 3 hi", g.s.core.reqs)
+        self.assertIn("CHAT 3 hi", g.s.core.reqs)
         press(g, "/", "x", "BS", "BS")                  # Backspace past the slash closes the line
         self.assertEqual(g.buf, "")
         press(g, "/", *"nosuch", "ENTER")                # the server's words, as on every frontend
@@ -134,7 +135,7 @@ class CommandMode(unittest.TestCase):
             for k in "aiqwy":
                 press(g, k)
                 self.assertEqual(g.buf, "", (module.KEY, k))
-            self.assertFalse([r for r in g.s.core.reqs if r.split()[0] in ("MOV", "CHT", "RES")], module.KEY)
+            self.assertFalse([r for r in g.s.core.reqs if r.split()[0] in ("MOVE", "CHAT", "RESIGN")], module.KEY)
 
     def test_typed_moves_need_the_slash(self):
         from adapters.games import reversi
@@ -142,9 +143,9 @@ class CommandMode(unittest.TestCase):
         sq = g.v["moves"][0]
         press(g, *sq)                                   # a letter and a digit, as keys: nothing types or plays
         self.assertEqual(g.buf, "")
-        self.assertFalse([r for r in g.s.core.reqs if r.startswith("MOV")])
+        self.assertFalse([r for r in g.s.core.reqs if r.startswith("MOVE")])
         press(g, "/", *sq, "ENTER")                     # a typed move runs on the server, as every command
-        self.assertIn("CMD 3 /%s" % sq, g.s.core.reqs)
+        self.assertIn("COMMAND 3 /%s" % sq, g.s.core.reqs)
 
 
 class OneMeaningPerLetter(unittest.TestCase):
@@ -174,7 +175,7 @@ class Confirmations(unittest.TestCase):
                            (["r", "y"], True), (["r", "LEFT", "ENTER"], True), (["/"] + list("resign") + ["ENTER", "y"], True)):
             g = board(reversi, 0)
             press(g, *keys)
-            self.assertEqual("RES 3" in g.s.core.reqs, sent, keys)
+            self.assertEqual("RESIGN 3" in g.s.core.reqs, sent, keys)
         self.assertIn("Resign this game? bob wins.", screens_text(g))
         self.assertIn("Leaving the table never resigns.", screens_text(g))
         g = board(reversi, 0, keys=["n"])
@@ -190,10 +191,10 @@ class Confirmations(unittest.TestCase):
             return {"move": ["PASS"], "ask": "pass"} if words == ["pass"] else {}
         g.s.core.typed = typed
         press(g, "p", "ESC")
-        self.assertNotIn("MOV 3 PASS", g.s.core.reqs)
+        self.assertNotIn("MOVE 3 PASS", g.s.core.reqs)
         self.assertIn("Pass your turn? You play nothing this turn.", screens_text(g))
         press(g, "p", "y")
-        self.assertIn("MOV 3 PASS", g.s.core.reqs)
+        self.assertIn("MOVE 3 PASS", g.s.core.reqs)
 
     def test_sign_out_asks(self):
         from adapters.games import reversi
@@ -215,11 +216,11 @@ class ChatScreen(unittest.TestCase):
             self.assertEqual(r[1], " Chat at table 3. It is your turn on the board.")
             self.assertEqual(r[23], " Enter send  Tab report  / command  Esc board")
             press(g, *"is it?", "ENTER")             # ? types once the line has words
-            self.assertIn("CHT 3 is it?", g.s.core.reqs)
+            self.assertIn("CHAT 3 is it?", g.s.core.reqs)
             press(g, "?", "ESC")                         # on an empty line ? opens help
             self.assertIn("help, page 1 of 2", screens_text(g))
             press(g, *"/time", "ENTER")
-            self.assertIn("CMD 3 /time", g.s.core.reqs)
+            self.assertIn("COMMAND 3 /time", g.s.core.reqs)
             press(g, "ESC")
             self.assertFalse(g.chatting)
 
@@ -237,7 +238,7 @@ class ReportKey(unittest.TestCase):
         self.assertEqual(r[22].rstrip(), " /report")
         self.assertIn("/report tells the operator", r[21])
         press(g, *"bob rude", "ENTER")
-        self.assertIn("CMD 3 /report bob rude", g.s.core.reqs)
+        self.assertIn("COMMAND 3 /report bob rude", g.s.core.reqs)
         self.assertEqual(g.buf, "")
 
     def test_the_key_is_a_slot_on_a_line_with_room_and_never_a_move(self):
@@ -255,7 +256,7 @@ class ReportKey(unittest.TestCase):
         press(g, "t", "TAB")
         self.assertEqual(g.chat_buf, "/report ")
         press(g, *"ann too loud", "ENTER")
-        self.assertIn("CMD 3 /report ann too loud", g.s.core.reqs)
+        self.assertIn("COMMAND 3 /report ann too loud", g.s.core.reqs)
 
 
 class HelpAndEsc(unittest.TestCase):
@@ -312,12 +313,12 @@ class PlainLines(unittest.TestCase):
         g, core = self.plain()
         sq = g.v["moves"][0]
         asyncio.run(g.line_in(sq))
-        self.assertFalse([r for r in core.reqs if r.startswith(("MOV", "CHT"))])
+        self.assertFalse([r for r in core.reqs if r.startswith(("MOVE", "CHAT"))])
         self.assertIn("To play %s, type /%s. To say it, type /say %s.\n" % (sq, sq, sq), "".join(g.io.out))
         asyncio.run(g.line_in("hello all"))
-        self.assertIn("CHT 3 hello all", core.reqs)
+        self.assertIn("CHAT 3 hello all", core.reqs)
         asyncio.run(g.line_in("/" + sq))
-        self.assertIn("CMD 3 /%s" % sq, core.reqs)
+        self.assertIn("COMMAND 3 /%s" % sq, core.reqs)
 
 
 if __name__ == "__main__":
@@ -345,13 +346,13 @@ class LastMove(unittest.TestCase):
             events, want = self.CASES[module.KEY]
             g = board(module, 0)
             for e in events:
-                said = g.last_move(e)
+                said = g.last_move(e.split())
                 g.last = said if said is not None else g.last
             self.assertEqual(g.last, want, module.KEY)
             self.assertIn(want.split()[1], "\n".join(rows(g)), module.KEY)        # in the panel
         from adapters.games import reversi
         g = board(reversi, 1)
-        self.assertEqual(g.last_move("PUT 1 d3 x d4"), "You placed a disc on d3 and flipped 1.")
+        self.assertEqual(g.last_move(["PUT", "1", "d3", "x", "d4"]), "You placed a disc on d3 and flipped 1.")
 
     def test_the_board_marks_it(self):
         from adapters.games import backgammon, checkers, reversi
@@ -381,7 +382,7 @@ class Help(unittest.TestCase):
             heads = [l for l in one if l in ("Moving", "Keys for %s" % module.NAME, "Commands", "Every game")]
             self.assertEqual(heads, ["Moving", "Keys for %s" % module.NAME, "Commands", "Every game"], module.KEY)
             self.assertEqual(one[-2:], g.EVERY_GAME)
-            self.assertEqual(two[-2:], ["Every table also takes /say, /invite, /note, /time, /report, /leave.",
+            self.assertEqual(two[-2:], ["Every table also takes /say, /invite, /time, /report, /leave.",
                                         "Type /tutorial for a short lesson on these keys."])
             for page in (one, two):
                 self.assertLessEqual(len(page), T.HELP_ROWS, module.KEY)
@@ -443,19 +444,19 @@ class GridWordsModes(unittest.TestCase):
 
     def test_the_score_as_you_type(self):
         g = self.screen()
-        replies = {"CHK": "OK 32 QUIZ"}
+        replies = {"CHECK": "OK\t32\tQUIZ"}
         req = g.s.core.req
 
-        async def scored(text):
-            if text.startswith("CHK"):
-                g.s.core.reqs.append(text)
-                return [], replies["CHK"]
-            return await req(text)
+        async def scored(*fields):
+            if fields[0] == "CHECK":
+                g.s.core.reqs.append(" ".join(str(f) for f in fields))
+                return [], replies["CHECK"]
+            return await req(*fields)
         g.s.core.req = scored
         press(g, "ENTER", *"quiz")
         self.assertEqual(rows(g)[21], " QUIZ scores 32. Press Enter to play it, or keep typing letters.")
         press(g, "ENTER")
-        self.assertIn("MOV 3 PLAY 8 8 H QUIZ", g.s.core.reqs)
+        self.assertIn("MOVE 3 PLAY 8 8 H QUIZ", g.s.core.reqs)
 
 
 class Lobby(unittest.TestCase):
@@ -468,13 +469,13 @@ class Lobby(unittest.TestCase):
         class Core(FakeCore):
             reqs = []
 
-            async def req(self, text):
-                self.reqs.append(text)
-                if text == "IVL":
+            async def req(self, *fields):
+                self.reqs.append(" ".join(str(f) for f in fields))
+                if fields[0] == "INVITATIONS":
                     return list(invites), "OK"
-                if text == "JON 40":                    # walt's table: sitting down there seats me
+                if fields == ("JOIN", "40"):            # walt's table: sitting down there seats me
                     self.tabs = [t.replace("walt,-", "walt,abcdefghijkl") for t in self.tabs]
-                return await FakeCore.req(self, text)
+                return await FakeCore.req(self, *fields)
         io = FakeIO("ansi", list(keys))
         s = T.Session(io, Core(TABS), "ansi", "abcdefghijkl")
         s.enter = self.entered
@@ -498,7 +499,7 @@ class Lobby(unittest.TestCase):
     def test_commands(self):
         m = self.lobby()
         asyncio.run(m.command("/join walt"))                # the open table where walt waits, sat down at there
-        self.assertIn("JON 40", m.s.core.reqs)
+        self.assertIn("JOIN 40", m.s.core.reqs)
         self.assertEqual(self.went[-1], ("40", False, False))
         asyncio.run(m.command("/watch 10"))
         self.assertEqual(self.went[-1], ("10", True, False))
@@ -513,7 +514,7 @@ class Lobby(unittest.TestCase):
         self.assertIn("An invitation or an offer is answered in its own", screens_text(m))
 
     def test_an_invitation_is_a_dialog(self):
-        inv = ["IVT 12 reversi/1 standard ann waiting"]
+        inv = ["INVITATION\t12\treversi/1\tstandard\tann\twaiting"]
         m = self.lobby(["y"], invites=inv)
         m.sel = next(i for i, it in enumerate(m.items) if it[0] == "invite")
         asyncio.run(m.open_selected())
@@ -553,7 +554,7 @@ class PlainMode(unittest.TestCase):
     def test_esc_clears_the_line_first(self):
         g, core = self.plain(["h", "i", "ESC", "ESC"])
         self.assertIsNone(asyncio.run(g.run()))
-        self.assertFalse([r for r in core.reqs if r.startswith("CHT")])
+        self.assertFalse([r for r in core.reqs if r.startswith("CHAT")])
 
     def test_help_in_two_pages(self):
         g, _ = self.plain()

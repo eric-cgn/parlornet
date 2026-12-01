@@ -5,7 +5,7 @@ who a connection is. It owns the players, runs the sign-in method
 The core calls it through a connection object `conn` with these attributes:
     frontend      the frontend's key name on the frontend channel, else None
     fingerprint   the fingerprint of the key it connected with (sessions are bound to it)
-    source        the client's address where known (the public port; SRC from a
+    source        the client's address where known (the public port; SOURCE from a
                   server extension), for per-address limits; else None
     pending       the method's dialog state (the method owns it)
     signin        the connection's SessionRec once signed in, else None
@@ -35,7 +35,7 @@ TOUCH_WRITE_SECS = 60       # write a session's last use at most this often
 LOCK_STRIPES = 64
 # Sign-in keys (docs/accounts.md, Staying signed in): a computer where a player stays signed in keeps one,
 # never the password. 128 random bits, 22 characters, stored only as SHA-256 like session ids.
-KEYS_MAX = 20               # keys one player may hold at once (ERR LIMIT past it)
+KEYS_MAX = 20               # keys one player may hold at once (ERROR LIMIT past it)
 KEY_IDLE_SECS = 90 * 86400  # the default of keys.idle_secs: a key unused this long is forgotten
 KEY_LABEL_LEN = 32          # a key's label (KEY NEW label): printable ASCII, cleaned by the core
 
@@ -78,8 +78,8 @@ class Player:
 class SessionRec:
     """One sign-in. hash is None for a connection-bound session (public port).
     fp: the fingerprint of the server extension's key it was issued under. since: created on the
-    monotonic clock (time.monotonic), so the seconds since it (TIM) never run backward with the wall clock."""
-    __slots__ = ("hash", "key", "frontend", "method", "created", "used", "written", "ended", "fp", "since", "devkey")
+    monotonic clock (time.monotonic), so the seconds since it (TIME) never run backward with the wall clock."""
+    __slots__ = ("hash", "key", "frontend", "method", "created", "used", "written", "ended", "fp", "since", "devkey", "list_records")
 
     def __init__(self, h, key, frontend, method, created, used, fp="", devkey=0):
         self.hash, self.key, self.frontend, self.method = h, key, frontend, method
@@ -87,6 +87,7 @@ class SessionRec:
         self.fp = fp or ""
         self.devkey = devkey or 0       # the number of the sign-in key it signed in with or was given (0: none)
         self.since = time.monotonic() - max(0.0, time.time() - created)
+        self.list_records = {}          # the tag of each list query the session made (Server.tagged), in memory only
 
 
 def source_key(addr):
@@ -345,8 +346,8 @@ class Accounts:
         h = hashlib.sha256((name or "").lower().encode("ascii", "replace")).digest()
         return self.locks[h[0] % LOCK_STRIPES]
 
-    async def begin(self, conn, name, given, mode="any"):
-        """HELO (mode "any"), USER ("signin") or REG ("signup"). The method runs in a worker thread (it may
+    async def begin(self, conn, name, mode="signin"):
+        """SIGNIN (mode "signin") or REGISTER ("signup"). The method runs in a worker thread (it may
         send mail or hash), one sign-in per name at a time; the session is made on the event loop."""
         if conn.signin is not None:
             return ("err", "STATE", "already signed in")
@@ -359,9 +360,9 @@ class Accounts:
 
         def run():
             with self.lock_for(name):
-                return method.begin(conn, name, given, mode)
+                return method.begin(conn, name, mode)
         return self.signin_event(conn, name, existed, self.finish(conn, await asyncio.to_thread(run), method),
-                                 method.signin.name, signup=mode == "signup" or (mode == "any" and not existed))
+                                 method.signin.name, signup=mode == "signup")
 
     async def answer(self, conn, field, value):
         """AUT: the next step of a sign-in, a sign-up, or (signed in) a password change."""
@@ -475,11 +476,11 @@ class Accounts:
         """SES sid: frontend connections only, for sessions that frontend was
         issued under the key it holds now (a rotated or removed key ends them)."""
         if not conn.frontend:
-            return ("err", "NOTFRONTEND", "SES is only for frontends")
+            return ("err", "NOTFRONTEND", "SESSION is only for server extensions")
         if conn.signin is not None:
             return ("err", "STATE", "already signed in")
         if conn.ses_fails >= SES_TRIES:
-            return ("err", "RATE", "too many failed SES on this connection")
+            return ("err", "RATE", "too many failed SESSION on this connection")
         rec = self.sessions.get(sid_hash(sid)) if SID_RE.match(sid or "") else None
         stale = rec is not None and (not self.valid(rec, idle=True) or (
             rec.frontend == conn.frontend and not hmac.compare_digest(rec.fp or "", getattr(conn, "fingerprint", "") or "")))
@@ -489,7 +490,7 @@ class Accounts:
             conn.ses_fails += 1
             n = self.ses_failed[conn.frontend] = self.ses_failed.get(conn.frontend, 0) + 1
             if n in (10, 100, 1000) or n % 10000 == 0:
-                print("accounts: %d failed SES from frontend %s" % (n, conn.frontend), file=sys.stderr, flush=True)
+                print("accounts: %d failed SESSION from frontend %s" % (n, conn.frontend), file=sys.stderr, flush=True)
             return ("err", "NOSESSION", "no such session; sign in again")
         p = self.players[rec.key]
         self.touch(rec)
@@ -549,8 +550,8 @@ class Accounts:
         return n
 
     def sign_out(self, conn, everywhere=False):
-        """OUT (this session) or OUT all (every session of the player). Signing out always forgets the
-        sign-in key the session signed in with or was given. OUT all forgets every key of the player."""
+        """SIGNOUT (this session) or SIGNOUT all (every session of the player). Signing out always forgets the
+        sign-in key the session signed in with or was given. SIGNOUT all forgets every key of the player."""
         rec = conn.signin
         if rec is None:
             return ("err", "NOHELO", "not signed in")
@@ -743,7 +744,7 @@ class Accounts:
         return ("ok", key)
 
     def key_list(self, conn, now=None):
-        """KEY LST: [(n, created, used, here, label)] of the signed-in player's live keys; here: the key this
+        """KEY LIST: [(n, created, used, here, label)] of the signed-in player's live keys; here: the key this
         session signed in with or was given."""
         rec = conn.signin
         return [(n, created, used, n == rec.devkey, label)

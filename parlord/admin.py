@@ -635,7 +635,7 @@ class Admin:
                 "prefs": self.pref_usage(p)}
 
     def pref_usage(self, p):
-        """What each server extension keeps for the player (PRF): {name: [keys, bytes]}, counts only;
+        """What each server extension keeps for the player (PREFS): {name: [keys, bytes]}, counts only;
         the operator never sees the values. The public port's namespace is shown as "native"."""
         from .core import NATIVE_NS
         return {("native" if ns == NATIVE_NS else ns): [n, b]

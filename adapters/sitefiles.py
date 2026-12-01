@@ -7,7 +7,6 @@ written like any other page and served at /terms.htm, and the footer, the new-ac
 Play and the admin menus point to it while it exists. The web extension reads the files once, when it starts, and
 the log says what it found and what it left out.
 """
-import hashlib
 import os
 import re
 import sys
@@ -22,12 +21,6 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 TITLE_RE = sitetext.TITLE_RE
 MOST_BYTES = 32 * 1024      # a file larger than this is left out
 MOST_PAGES = 64
-
-
-def terms_hash(terms):
-    """A short hash (12 hexadecimal digits) of the terms page's text, as (title, body): what the core records
-    with an account that agrees to the page."""
-    return hashlib.sha256(("%s\n%s" % terms).encode("utf-8")).hexdigest()[:12]
 
 
 def say(line):

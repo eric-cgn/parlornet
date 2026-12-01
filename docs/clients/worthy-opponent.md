@@ -23,7 +23,7 @@ Talk takes the [shared chat commands](../chat-commands.md):
 - `/invite bot` plays the bot, and `/invite NAME` invites a player, who may be on the web, by telnet or on any other frontend.
 - `/open` opens a table anyone can join, and `/join TABLE` or `/join NAME` sits you down at an open table; `/accept NAME` and `/decline NAME` answer an invitation.
 - `/resign` resigns the game, after a second `/resign` to confirm; `/draw` offers or accepts a draw in Checkers, and `/nodraw` declines one.
-- `/list`, `/close`, `/who`, `/note`, `/motd`, `/help` and `/quit` (which hangs up) do what they say.
+- `/list`, `/close`, `/who`, `/motd`, `/help` and `/quit` (which hangs up) do what they say.
 
 Anything else you type is chat with your opponent once you have a table.
 

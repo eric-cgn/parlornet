@@ -1,6 +1,7 @@
 """The agreement question in every client this repository serves, against a live server that has a terms page and
 an age (docs/accounts.md, The agreement step, Which clients can sign up with it). For each one, a real sign-up:
-the explanation lines come before the question, y does not make the account, and yes does.
+the explanation lines come before the question, y does not make the account, and yes does. The public port
+needs only the core and runs in the fast tests. The other clients need their extensions and run in the slow ones.
 
     python3 -m unittest discover -s tests -p "test_agreement_clients.py"
 """
@@ -65,6 +66,10 @@ class Line:
     def send(self, line):
         self.s.sendall(line.encode("latin-1") + b"\r\n")
 
+    def req(self, *fields):
+        """A request of the public port: its fields, joined with TAB."""
+        self.send("\t".join(fields))
+
     def close(self):
         self.s.close()
 
@@ -75,8 +80,132 @@ def lines_of(text):
             if l.strip()]
 
 
+FINAL = r"(?m)^(OK|ERROR|ASK|MORE)(\t[^\n]*)?\r?\n"      # the last line of a reply
+
+
+class OnTheCore:
+    """What a test of a client needs from a core that has a terms page and an age: a request on the public
+    port, whether an account exists, and the check of the lines a client showed before its question."""
+
+    @classmethod
+    def native(cls, *requests):
+        """Requests on the core's public port, each a tuple of fields; all the replies up to the last one's
+        final line."""
+        c = Line(cls.core, b"PARLORNET/1\r\n")
+        try:
+            c.until(r"PARLORNET/1\t[^\n]*\n")
+            for r in requests:
+                c.req(*r)
+                c.until(FINAL)
+            return c.text
+        finally:
+            c.close()
+
+    def account(self, name):
+        """Whether the server has an account for name: SIGNIN answers OK for one that exists and ERROR NOPLAYER
+        for a free name."""
+        return "OK\t-" in self.native(("SIGNIN", name))
+
+    def explained(self, text, label=LABEL):
+        """The lines a client showed before its question: the explanation, the address on a line of its own, and
+        then the question, in that order."""
+        got = lines_of(text)
+        want = agreement.Agreement(13, True, self.address).lines
+        i = next(n for n, l in enumerate(got) if l.endswith(want[0]))      # telnet starts it after a prompt
+        got[i] = want[0]
+        self.assertEqual(got[i:i + len(want)], want, got)
+        self.assertTrue(all(len(l) <= 38 for l in got[i:i + len(want) - 1]))
+        self.assertTrue(got[i + len(want)].startswith(label), got[i:])
+
+    def check_name(self, name):
+        self.assertFalse(self.account(name), name)
+
+
+class PublicPort(OnTheCore, unittest.TestCase):
+    """A core alone, with sign-in none, a terms page, the age 13 and a web address: what the 8-bit clients
+    speak."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.site = tempfile.mkdtemp(prefix="pnagree")
+        cls.addClassCleanup(shutil.rmtree, cls.site, True)
+        with open(os.path.join(cls.site, "terms.htm"), "w") as f:
+            f.write(TERMS)
+        with open(os.path.join(cls.site, "settings.conf"), "w") as f:
+            f.write("signup.min_age=13\nweb.public_url=https://games.example.org/\n")
+        cls.core = free_port()
+        cls.procs = owned(cls)
+        cls.procs.append(spawn("parlord", "--port", cls.core, "--frontend-port", "0", "--auth", "none",
+                               "--rate", "1000", "--burst", "1000",
+                               "--settings-file", os.path.join(cls.site, "settings.conf"),
+                               "--terms", os.path.join(cls.site, "terms.htm")))
+        cls.address = "https://games.example.org/terms.htm"
+
+    def test_the_public_port(self):
+        """Without PAGE: the explanation as INFO lines, then the plain question. y asks again, yes makes the
+        account."""
+        c = Line(self.core, b"PARLORNET/1\r\n")
+        question = "ASK\tagree\tType yes to agree"
+        try:
+            c.until(r"PARLORNET/1\t[^\n]*\n")
+            c.req("SIGNIN", "nat")
+            self.assertIn("ERROR\tNOPLAYER", c.until(FINAL))
+            c.req("REGISTER", "nat")
+            out = c.until(r"ASK\tagree\t[^\n]*\n")
+            self.explained("\n".join(l[5:] for l in out.splitlines() if l.startswith("INFO\t")) + "\nType yes to agree")
+            self.assertTrue(out.rstrip().endswith(question), out)
+            self.assertNotIn("TEXT", out)
+            c.req("ANSWER", "agree", "y")
+            self.assertTrue(c.until(r"ASK\tagree\t[^\n]*\n").rstrip().endswith(question))
+            self.assertFalse(self.account("nat"))
+            c.req("ANSWER", "agree", "show")        # no PAGE: no text, the explanation with the address again
+            out = c.until(r"ASK\tagree\t[^\n]*\n")
+            self.assertNotIn("TEXT", out)
+            self.assertIn("INFO\t" + self.address, out)
+            c.req("ANSWER", "agree", "yes")
+            c.until(r"OK\t-")
+        finally:
+            c.close()
+        self.assertTrue(self.account("nat"))
+
+    def test_the_public_port_with_pages(self):
+        """After PAGE the label offers show, whose reply is TEXT lines in parts (MORE), then the explanation and
+        the question. y makes nothing."""
+        c = Line(self.core, b"PARLORNET/1\r\n")
+        question = "ASK\tagree\tType yes to agree, or show"
+        try:
+            c.until(r"PARLORNET/1\t[^\n]*\n")
+            c.req("PAGE", "512")
+            c.until(r"OK\r?\n")
+            c.req("REGISTER", "pag")
+            out = c.until(r"ASK\tagree\t[^\n]*\n")
+            self.assertTrue(out.rstrip().endswith(question), out)
+            c.req("ANSWER", "agree", "show")
+            text = []
+            while True:
+                out = c.until(r"(?m)^(MORE(\t[0-9]+)?|ASK\tagree\t[^\n]*)\r?\n")
+                text += [l[5:] for l in out.splitlines() if l.startswith("TEXT")]
+                self.assertTrue(all(len(l) <= 512 for l in out.splitlines()))
+                if out.splitlines()[-1].startswith("MORE"):
+                    c.req("MORE")
+                    continue
+                break
+            self.assertEqual(text[0], "Terms and privacy")
+            self.assertIn("- Example item number 29.", text)
+            self.assertIn("INFO\t" + self.address, out)
+            self.assertTrue(out.rstrip().endswith(question))
+            c.req("ANSWER", "agree", "y")
+            c.until(r"ASK\tagree\t[^\n]*\n")
+            self.assertFalse(self.account("pag"))
+            c.req("ANSWER", "agree", "yes")
+            c.until(r"OK\t-")
+        finally:
+            c.close()
+        self.assertTrue(self.account("pag"))
+
+
 @slow
-class EveryClient(unittest.TestCase):
+class EveryClient(OnTheCore):
     """A server with sign-in none, so that a name is the whole sign-in and the only question is the agreement."""
 
     @classmethod
@@ -106,7 +235,7 @@ class EveryClient(unittest.TestCase):
         cls.procs.append(spawn(*adapter_args("adapters.rscards", cls.rsc, cls.fe, cls.keys, "rscards")))
         cls.address = "http://parlornet:%d/terms.htm" % cls.web
         end = time.time() + 20
-        while time.time() < end and "TRM " not in cls.native("PRL"):
+        while time.time() < end and "SERVICE\tTERMS" not in cls.native(("SERVICES",)):
             time.sleep(0.4)
 
     @classmethod
@@ -114,96 +243,6 @@ class EveryClient(unittest.TestCase):
         procs.stop_all(cls.procs)
         shutil.rmtree(cls.site, True)
 
-    @classmethod
-    def native(cls, *requests):
-        """Requests on the core's public port; all the replies up to the last one's final line."""
-        c = Line(cls.core, b"PARLORNET/1\r\n")
-        try:
-            c.until(r"PARLORNET/1 [^\n]*\n")
-            for r in requests:
-                c.send(r)
-                c.until(r"(?m)^(OK|ERR|ASK)[^\n]*\n")
-            return c.text
-        finally:
-            c.close()
-
-    def account(self, name):
-        """Whether the server has an account for name: HELO answers OK for one that exists, and asks the
-        agreement question for a free name."""
-        out = self.native("HELO " + name)
-        return "OK -" in out and "ASK agree" not in out
-
-    def explained(self, text, label=LABEL):
-        """The lines a client showed before its question: the explanation, the address on a line of its own, and
-        then the question, in that order."""
-        got = lines_of(text)
-        want = agreement.Agreement(13, True, self.address).lines
-        i = next(n for n, l in enumerate(got) if l.endswith(want[0]))      # telnet starts it after a prompt
-        got[i] = want[0]
-        self.assertEqual(got[i:i + len(want)], want, got)
-        self.assertTrue(all(len(l) <= 38 for l in got[i:i + len(want) - 1]))
-        self.assertTrue(got[i + len(want)].startswith(label), got[i:])
-
-    def check_name(self, name):
-        self.assertFalse(self.account(name), name)
-
-    # ---- the public port: what the 8-bit clients speak --------------------------------------------------------
-    def test_the_public_port(self):
-        """Without PAG: the explanation as INF lines, then the plain question. y asks again, yes makes the account."""
-        c = Line(self.core, b"PARLORNET/1\r\n")
-        try:
-            c.until(r"PARLORNET/1 [^\n]*\n")
-            c.send("HELO nat")
-            out = c.until(r"ASK agree [^\n]*\n")
-            self.explained("\n".join(l[4:] for l in out.splitlines() if l.startswith("INF")) + "\nType yes to agree")
-            self.assertTrue(out.rstrip().endswith("ASK agree Type_yes_to_agree"), out)
-            self.assertNotIn("TXT", out)
-            c.send("AUT agree y")
-            self.assertTrue(c.until(r"ASK agree [^\n]*\n").rstrip().endswith("ASK agree Type_yes_to_agree"))
-            self.assertFalse(self.account("nat"))
-            c.send("AUT agree show")            # no PAG: no text, the explanation with the address again
-            out = c.until(r"ASK agree [^\n]*\n")
-            self.assertNotIn("TXT", out)
-            self.assertIn("INF " + self.address, out)
-            c.send("AUT agree yes")
-            c.until(r"OK -")
-        finally:
-            c.close()
-        self.assertTrue(self.account("nat"))
-
-    def test_the_public_port_with_pages(self):
-        """After PAG the label offers show, whose reply is TXT lines in pages (CNT), then the explanation and the
-        question. y makes nothing."""
-        c = Line(self.core, b"PARLORNET/1\r\n")
-        try:
-            c.until(r"PARLORNET/1 [^\n]*\n")
-            c.send("PAG 512")
-            c.until(r"OK\r?\n")
-            c.send("HELO pag")
-            out = c.until(r"ASK agree [^\n]*\n")
-            self.assertTrue(out.rstrip().endswith("ASK agree Type_yes_to_agree,_or_show"), out)
-            c.send("AUT agree show")
-            text = []
-            while True:
-                out = c.until(r"(?m)^(CNT|ASK agree [^\n]*)\r?\n")
-                text += [l[4:] for l in out.splitlines() if l.startswith("TXT")]
-                self.assertTrue(all(len(l) <= 512 for l in out.splitlines()))
-                if out.rstrip().endswith("CNT"):
-                    c.send("CNT")
-                    continue
-                break
-            self.assertEqual(text[0], "Terms and privacy")
-            self.assertIn("- Example item number 29.", text)
-            self.assertIn("INF " + self.address, out)
-            self.assertTrue(out.rstrip().endswith("Type_yes_to_agree,_or_show"))
-            c.send("AUT agree y")
-            c.until(r"ASK agree [^\n]*\n")
-            self.assertFalse(self.account("pag"))
-            c.send("AUT agree yes")
-            c.until(r"OK -")
-        finally:
-            c.close()
-        self.assertTrue(self.account("pag"))
 
     # ---- web ---------------------------------------------------------------------------------------------------
     def test_the_web_form(self):

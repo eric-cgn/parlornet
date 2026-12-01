@@ -51,19 +51,15 @@ RULE_NAMES = {"standard": "Standard: every box", "majority": "Majority: 13 by 11
 # ---- the view and the events (docs/types/dotsandboxes-1.md) ----------------------------
 
 def parse_view(lines):
-    """VUE lines for dotsandboxes/1 -> dict. rows is True once there is a board (the game has started);
-    hl, vl and bx are the HL, VL and BX rows, top first."""
+    """The lines of a table (the static data, then the board, each a list of fields) for dotsandboxes/1 -> dict.
+    rows is True once there is a board (the game has started); hl, vl and bx are the HL, VL and BX rows, top
+    first."""
     v = {"rows": False, "w": 5, "h": 5, "hl": [], "vl": [], "bx": [], "counts": [0, 0], "last": "",
          "turn": -1, "moves": [], "status": "", "seq": 0, "clock": None, "gone": []}
     brd = False
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
-        if tag == "V" and len(f) >= 3:
-            v["seq"] = int(f[2])
-        elif tag == "BRD" and len(f) == 3:
+        if tag == "BRD" and len(f) == 3:
             v["w"], v["h"], brd = int(f[1]), int(f[2]), True
         elif tag == "HL" and len(f) == 3:
             v["hl"].append(f[2])
@@ -84,7 +80,7 @@ def parse_view(lines):
         elif tag == "CLK" and len(f) == 4:
             v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     if v["hl"] and not brd:
         v["w"], v["h"] = len(v["hl"][0]), len(v["hl"]) - 1
     v["rows"] = bool(v["hl"])
@@ -100,10 +96,10 @@ def seat_name(names, i):
     return names[i] if 0 <= i < len(names) and names[i] != "-" else "seat %d" % (i + 1)
 
 
-def describe_event(text, names):
-    """Dots and Boxes' own events -> a line for the log (None for the shared ones: TURN, END ...)."""
-    p = text.split()
-    if p and p[0] == "LINE" and len(p) >= 3 and p[1].isdigit():
+def describe_event(words, names):
+    """Dots and Boxes' own events (kind and fields) -> a line for the log (None for the shared ones: NEXT, END ...)."""
+    p = words
+    if p[0] == "LINE" and len(p) >= 3 and p[1].isdigit():
         out = "%s draws %s" % (seat_name(names, int(p[1])), p[2])
         boxes = p[4:] if len(p) > 4 and p[3] == "BOX" else []
         if boxes:
@@ -373,8 +369,8 @@ class DotsBase(GameBase):
     GAME = NAME
     MOVE_EXAMPLE = "/a1-b1"
 
-    def describe(self, text):
-        return describe_event(text, self.names) or describe_common(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names) or describe_common(words, self.names)
 
     def move_word(self, cmd, words=()):
         """a1-b1, a1b1 or a1 b1 (either dot first) -> the line's token."""
@@ -388,9 +384,8 @@ class DotsBase(GameBase):
     def seats(self):
         return max(2, len(self.v["counts"]) if self.v else 0, len(self.names))
 
-    def last_move(self, text):
-        p = text.split()
-        if p and p[0] == "LINE" and len(p) >= 3 and p[1].isdigit():
+    def last_move(self, p):
+        if p[0] == "LINE" and len(p) >= 3 and p[1].isdigit():
             boxes = p[4:] if len(p) > 4 and p[3] == "BOX" else []
             closed = "" if not boxes else " and closed a box" if len(boxes) == 1 else " and closed %d boxes" % len(boxes)
             return "%s drew %s%s." % (self.actor(p[1]), p[2], closed)
@@ -633,8 +628,6 @@ class AnsiDots(DotsBase, AnsiGame):
 
 class PlainDots(DotsBase, PlainGame):
     """Dots and Boxes for plain terminals: the board printed line by line, typed lines at a prompt."""
-
-    BOARD_KINDS = ("LINE", "JOIN", "LEAVE", "START", "END")
 
     def lines(self):
         v = self.v

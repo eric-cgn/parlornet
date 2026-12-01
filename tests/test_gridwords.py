@@ -23,7 +23,9 @@ sys.path.insert(0, ROOT)
 from adapters.common import Refused  # noqa: E402
 from adapters.games import gridwords as G  # noqa: E402
 from parlord.core import Limits, Server  # noqa: E402
-from speed import slow  # noqa: E402
+from parlord import wire  # noqa: E402
+from rig import Rig, board_body  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("gw_plugin", os.path.join(ROOT, "plugins", "gridwords", "plugin.py"))
 P = importlib.util.module_from_spec(_spec)
@@ -105,13 +107,14 @@ def apply(st, seat, *move, check=False):
     return P.op_apply({"state": st, "seat": seat, "move": list(move), "check": check})
 
 
-def view_lines(st, seat, seq=40, clock=True):
-    """What VUE GMT answers for this state (geometry, the view, the clock, the status)."""
+def view_lines(st, seat, clock=True):
+    """The lines of a table for this state, each a list of fields: the geometry, the view, the clock and the
+    status."""
     r = P.op_view({"state": st, "seat": seat})
-    lines = ["V gridwords/1 %d" % seq] + r["geometry"] + r["wire"]
+    lines = r["geometry"] + r["wire"]
     if clock and not st["over"]:
-        lines.append("CLK %d 250 300" % st["turn"])
-    return lines + ["S " + r["status"]]
+        lines.append(["CLK", str(st["turn"]), "250", "300"])
+    return lines + [["S", r["status"]]]
 
 
 # ---- the plugin ------------------------------------------------------------------------
@@ -133,15 +136,16 @@ class Setup(WordList):
         self.assertTrue(rs.symmetric)
         self.assertIsNone(rs.idle)
         geo = P.geometry(rs)
-        self.assertEqual(geo[:2], ["BRD 15 15", "CTR 8 8"])
-        self.assertIn("TIL _ 0 2", geo)
-        self.assertIn("TIL Q %d %d" % rs.tiles["Q"], geo)
-        self.assertTrue(all(len(l) <= 78 for l in geo))
+        self.assertEqual(geo[:2], [["BRD", "15", "15"], ["CTR", "8", "8"]])
+        self.assertIn(["TIL", "_", "0", "2"], geo)
+        self.assertIn(["TIL", "Q", str(rs.tiles["Q"][0]), str(rs.tiles["Q"][1])], geo)
+        self.assertTrue(all(len(" ".join(l)) <= 78 for l in geo))
+        self.assertIn(["PRM", "TW", "1", "1", "8", "1", "15", "1", "1", "8", "15", "8", "1", "15", "8", "15", "15", "15"], geo)
         self.assertEqual(P.op_geometry({"rules": "standard"}), {"geometry": geo})
         self.assertEqual(P.op_geometry({}), {"geometry": geo})
         self.assertIn("error", P.op_geometry({"rules": "klingon"}))
         # the frontend draws what the geometry says, and so does the bot
-        v = G.parse_view(["V gridwords/1 3"] + geo + ["W 0"])
+        v = G.parse_view(geo + [["W", "0"]])
         self.assertEqual((v["prm"], v["til"], v["ctr"]), (rs.premium, rs.tiles, (8, 8)))
         back = P.from_geometry(geo)
         self.assertEqual((back.premium, back.tiles, back.values), (rs.premium, rs.tiles, rs.values))
@@ -150,7 +154,7 @@ class Setup(WordList):
         for n in (2, 3, 4):
             r = P.op_new({"players": n, "options": {}, "seed": 5})
             st = r["state"]
-            self.assertEqual(r["events"], ["TURN 0"])
+            self.assertEqual(r["events"], [["NEXT", "0"]])
             self.assertEqual([len(x) for x in st["racks"]], [7] * n)
             self.assertEqual(len(st["bag"]) + 7 * n, 100)
             self.assertEqual(sorted(st["bag"] + "".join(st["racks"])),
@@ -176,13 +180,14 @@ class Setup(WordList):
     def test_view_hides_racks(self):
         st = new_state(3)
         mine = P.op_view({"state": st, "seat": 1})["wire"]
-        self.assertIn("R " + st["racks"][1], mine)
-        self.assertFalse(any(l == "R " + st["racks"][0] for l in mine))
+        self.assertIn(["R", st["racks"][1]], mine)
+        self.assertFalse(any(l == ["R", st["racks"][0]] for l in mine))
         watcher = P.op_view({"state": st, "seat": -1})["wire"]
-        self.assertFalse(any(l.startswith("R ") for l in watcher))
-        self.assertEqual([l for l in watcher if l[0] in "KTW"], ["K 0 7", "K 1 7", "K 2 7", "T 0 0", "T 1 0",
-                                                                  "T 2 0", "W 0"])
-        self.assertIn("BAG 79", watcher)
+        self.assertFalse(any(l[0] == "R" for l in watcher))
+        self.assertEqual([l for l in watcher if l[0] in "KTW"],
+                         [["K", "0", "7"], ["K", "1", "7"], ["K", "2", "7"], ["T", "0", "0"], ["T", "1", "0"],
+                          ["T", "2", "0"], ["W", "0"]])
+        self.assertIn(["BAG", "79"], watcher)
         self.assertEqual(P.op_moves({"state": st, "seat": 0}), {"check": True})
 
 
@@ -223,7 +228,7 @@ class Rulesets(unittest.TestCase):
                                "ruleset zeta added from %s" % os.path.join(self.dir, "zeta.json")])
         z = rulesets["zeta"]
         self.assertEqual((z.values["Q"], z.premium[(1, 1)], z.premium[(15, 1)], z.idle), (9, "DW", "DW", 6))
-        self.assertIn("TIL Q 9 1", P.geometry(z))
+        self.assertIn(["TIL", "Q", "9", "1"], P.geometry(z))
         rulesets, log = P.load_rulesets(os.path.join(self.dir, "none"))        # no site directory: standard
         self.assertEqual((list(rulesets), log), (["standard"], []))
 
@@ -295,16 +300,17 @@ class Scoring(WordList):
         self.assertEqual(apply(st, 0, "PLAY", "8", "8", "H", "HELLO", check=True), {"info": "18 HELLO"})
         # h (3) on a triple letter (4,8), o on the center (a double word): (9 + 1 + 1 + 1 + 1) * 2
         r = apply(st, 0, "PLAY", "4", "8", "H", "hello")
-        self.assertEqual(r["events"][:3], ["PLAY 0 4 8 H HELLO 26", "X 4 8 H 5 8 E 6 8 L 7 8 L 8 8 O",
-                                           "DRAW 0 5"])
-        self.assertEqual(r["events"][3], "TURN 1")
+        self.assertEqual(r["events"][:3], [["PLAY", "0", "4", "8", "H", "HELLO", "26"],
+                                           ["X", "4", "8", "H", "5", "8", "E", "6", "8", "L", "7", "8", "L", "8", "8", "O"],
+                                           ["DRAW", "0", "5"]])
+        self.assertEqual(r["events"][3], ["NEXT", "1"])
         st2 = r["state"]
         self.assertEqual(st2["scores"], [26, 0])
         self.assertEqual(len(st2["racks"][0]), 7)
         self.assertEqual(st2["racks"][0][:2], "AB")
         self.assertEqual(len(st2["bag"]), 86 - 5)
         self.assertEqual(st2["last"], [0, 4, 8, "H", "HELLO", 26])
-        self.assertIn("LAST 0 4 8 H HELLO 26", P.op_view({"state": st2, "seat": 1})["wire"])
+        self.assertIn(["LAST", "0", "4", "8", "H", "HELLO", "26"], P.op_view({"state": st2, "seat": 1})["wire"])
         self.assertEqual(st["scores"], [0, 0])          # the state handed in is not changed
 
     def test_first_play_covers_the_centre(self):
@@ -361,10 +367,10 @@ class Scoring(WordList):
         st = new_state(racks=["_ATXXXX", "TTTTTTT"])
         r = apply(st, 0, "PLAY", "7", "8", "H", "_CAT")
         # _C A T: a blank as C on g8, A on h8 (the center: double word), T on i8: (0 + 1 + 1) * 2
-        self.assertEqual(r["events"][0], "PLAY 0 7 8 H cAT 4")
-        self.assertEqual(r["events"][1], "X 7 8 c 8 8 A 9 8 T")
+        self.assertEqual(r["events"][0], ["PLAY", "0", "7", "8", "H", "cAT", "4"])
+        self.assertEqual(r["events"][1], ["X", "7", "8", "c", "8", "8", "A", "9", "8", "T"])
         self.assertEqual(P.at(r["state"]["cells"], 7, 8), "c")
-        self.assertIn("X 7 8 c 8 8 A 9 8 T", P.op_view({"state": r["state"], "seat": 0})["wire"])
+        self.assertIn(["X", "7", "8", "c", "8", "8", "A", "9", "8", "T"], P.op_view({"state": r["state"], "seat": 0})["wire"])
         # a blank on a premium square is still worth nothing, but a word premium under it counts
         st = new_state(racks=["_ATXXXX", "TTTTTTT"])
         self.assertEqual(apply(st, 0, "PLAY", "8", "8", "H", "_CAT", check=True), {"info": "4 cAT"})
@@ -400,7 +406,7 @@ class Turns(WordList):
     def test_exchange(self):
         st = new_state(racks=["QVXAEIO", "TTTTTTT"])
         r = apply(st, 0, "EXCH", "qvx")
-        self.assertEqual(r["events"], ["EXCH 0 3", "TURN 1"])
+        self.assertEqual(r["events"], [["EXCH", "0", "3"], ["NEXT", "1"]])
         st2 = r["state"]
         self.assertEqual(st2["racks"][0][:4], "AEIO")
         self.assertEqual(len(st2["racks"][0]), 7)
@@ -421,16 +427,17 @@ class Turns(WordList):
         r = None
         for i in range(3):
             r = apply(st, st["turn"], "PASS")
-            self.assertEqual(r["events"], ["PASS %d" % (i % 2), "TURN %d" % ((i + 1) % 2)])
+            self.assertEqual(r["events"], [["PASS", str(i % 2)], ["NEXT", str((i + 1) % 2)]])
             st = r["state"]
         r = apply(st, 1, "PASS")              # two full rounds without a word: the game ends
-        self.assertEqual(r["events"], ["PASS 1", "ADJ 0 -46 QAXXXXX", "ADJ 1 -7 EEEEEEE"])     # Q 10, A 1, X 7
-        self.assertEqual(r["end"], "win 1 -16/13")
+        self.assertEqual(r["events"], [["PASS", "1"], ["ADJ", "0", "-46", "QAXXXXX"],
+                                       ["ADJ", "1", "-7", "EEEEEEE"]])     # Q 10, A 1, X 7
+        self.assertEqual(r["end"], ["win", "1", "-16/13"])
         self.assertEqual(r["state"]["scores"], [-16, 13])
         self.assertEqual(P.op_result({"state": r["state"]}), {"over": True, "scores": [-16, 13]})
         self.assertEqual(apply(r["state"], 0, "PASS")["error"], "the game is over")
         v = P.op_view({"state": r["state"], "seat": 0})
-        self.assertIn("W -1", v["wire"])
+        self.assertIn(["W", "-1"], v["wire"])
         self.assertEqual(v["status"], "Game over: win 1 -16/13")
 
     def test_a_ruleset_may_end_after_six_scoreless_turns(self):
@@ -449,7 +456,7 @@ class Turns(WordList):
                 events += r["events"]
                 st = r["state"]
                 self.assertEqual("end" in r, i == 5, i)
-            self.assertEqual(events[-3:], ["PASS 1", "ADJ 0 -46 QAXXXXX", "ADJ 1 -7 EEEEEEE"])
+            self.assertEqual(events[-3:], [["PASS", "1"], ["ADJ", "0", "-46", "QAXXXXX"], ["ADJ", "1", "-7", "EEEEEEE"]])
             st = new_state(racks=["QVXAEIO", "TTTTTTT"])
             for i in range(5):                      # exchanges count too
                 st = P.op_apply({"state": st, "seat": st["turn"], "move": ["EXCH", st["racks"][st["turn"]][0]],
@@ -476,20 +483,20 @@ class Turns(WordList):
         st = put(new_state(players=3, racks=["AT", "QZ", "E"], bag=""), 7, 8, "H", "C")
         st["scores"] = [10, 40, 12]
         r = apply(st, 0, "PLAY", "7", "8", "H", "CAT")      # C old, A on the center (double word): (2 + 1 + 1) * 2
-        self.assertEqual(r["events"], ["PLAY 0 7 8 H CAT 8", "X 8 8 A 9 8 T", "ADJ 0 +21 -", "ADJ 1 -20 QZ",
-                                       "ADJ 2 -1 E"])
+        self.assertEqual(r["events"], [["PLAY", "0", "7", "8", "H", "CAT", "8"], ["X", "8", "8", "A", "9", "8", "T"],
+                                       ["ADJ", "0", "+21", "-"], ["ADJ", "1", "-20", "QZ"], ["ADJ", "2", "-1", "E"]])
         self.assertEqual(r["state"]["scores"], [39, 20, 11])
-        self.assertEqual(r["end"], "win 0 39/20/11")
+        self.assertEqual(r["end"], ["win", "0", "39/20/11"])
         # a tie at the top is a draw
         st = put(new_state(players=2, racks=["AT", "E"], bag=""), 7, 8, "H", "C")
         st["scores"] = [2, 12]
         r = apply(st, 0, "PLAY", "7", "8", "H", "CAT")
-        self.assertEqual((r["state"]["scores"], r["end"]), ([11, 11], "draw 11/11"))
+        self.assertEqual((r["state"]["scores"], r["end"]), ([11, 11], ["draw", "11/11"]))
 
     def test_draws_from_the_bag(self):
         st = new_state(racks=["HELLOAB", "TTTTTTT"], bag="XY")
         r = apply(st, 0, "PLAY", "8", "8", "H", "HELLO")
-        self.assertEqual(r["events"][2], "DRAW 0 2")
+        self.assertEqual(r["events"][2], ["DRAW", "0", "2"])
         self.assertEqual(r["state"]["racks"][0], "ABXY")
         self.assertEqual(r["state"]["bag"], "")
         self.assertNotIn("end", r)
@@ -500,8 +507,8 @@ class Turns(WordList):
             put(st, 1, y, "H", "ABCDEFGHIJKLMNO" if y % 2 else "abcdefghijklmno")
         st["last"] = [3, 1, 15, "H", "ABCDEFGHIJKLMNO", 1234]
         r = P.op_view({"state": st, "seat": 2})
-        self.assertTrue(all(len(l) <= 78 for l in r["wire"] + r["geometry"]))
-        self.assertEqual(sum(len(l.split()) - 1 for l in r["wire"] if l.startswith("X ")), 225 * 3)
+        self.assertTrue(all(len(" ".join(l)) <= 78 for l in r["wire"] + r["geometry"]))
+        self.assertEqual(sum(len(l) - 1 for l in r["wire"] if l[0] == "X"), 225 * 3)
         v = G.parse_view(view_lines(st, 2))
         self.assertEqual(len(v["tiles"]), 225)
         self.assertEqual(v["tiles"][(1, 2)], "a")
@@ -517,14 +524,16 @@ class TheBagAndEveryRack(WordList):
     def test_a_seated_view_shows_every_rack_and_the_bag_in_draw_order(self):
         st = P.op_new({"players": 2, "options": {}, "seed": 3, "rules": "standard"})["state"]
         wire = P.op_view({"state": st, "seat": 1, "open": True})["wire"]
-        self.assertIn("RK 0 %s" % st["racks"][0], wire)
-        self.assertIn("RK 1 %s" % st["racks"][1], wire)
-        order = "".join(l[3:] for l in wire if l.startswith("BO "))
+        self.assertIn(["RK", "0", st["racks"][0]], wire)
+        self.assertIn(["RK", "1", st["racks"][1]], wire)
+        bo = [l for l in wire if l[0] == "BO"]
+        self.assertTrue(all(len(l) == 2 for l in bo))          # the letters of a line are one field
+        order = "".join(l[1] for l in bo)
         self.assertEqual(order, st["bag"][::-1])
-        self.assertTrue(all(len(l) <= 78 for l in wire))
-        self.assertFalse(any(l.startswith(("RK", "BO")) for l in P.op_view({"state": st, "seat": 0})["wire"]))
-        self.assertFalse(any(l.startswith(("RK", "BO")) for l in P.op_view({"state": st, "seat": -1,
-                                                                           "open": True})["wire"]))
+        self.assertTrue(all(len(" ".join(l)) <= 78 for l in wire))
+        self.assertFalse(any(l[0] in ("RK", "BO") for l in P.op_view({"state": st, "seat": 0})["wire"]))
+        self.assertFalse(any(l[0] in ("RK", "BO") for l in P.op_view({"state": st, "seat": -1,
+                                                                     "open": True})["wire"]))
         # the next draw takes the first tiles of that order
         st["racks"][0] = "CATSXYZ"
         r = P.op_apply({"state": st, "seat": 0, "move": ["PLAY", "8", "8", "H", "CAT"], "rules": "standard"})
@@ -535,18 +544,271 @@ class TheBagAndEveryRack(WordList):
         self.assertIn("error", P.op_new({"players": 2, "options": {"racks": "open"}, "seed": 3}))
 
 
+class IntegrityMark(WordList, unittest.IsolatedAsyncioTestCase):
+    """A table marked integrity=false (INTEGRITY, extension channel only): the server gave out something it normally
+    keeps. One way, with a reason. LIST, the INTEGRITY event and the body of a BOARD show it, and the game goes on
+    as before. The data kept with a table (TABLEDATA) has the mark as a key of the core's own."""
+    WHY = "a Networdz program receives the bag and all racks"
+
+    async def asyncSetUp(self):
+        from rig import Rig
+        self.rig = await Rig().start()
+        self.addCleanup(self.rig.stop)
+
+    async def table(self, p, *names):
+        """A Grid Words table that the players in names sit at (the first makes it)."""
+        out = await p.req("NEW", "gridwords", "standard", "players=%d" % len(names))
+        tid = out[0].split("\t")[1]
+        for q in names:
+            self.assertEqual((await q.req("JOIN", tid))[-1][:2], "OK")
+        return tid
+
+    @staticmethod
+    def code(lines):
+        return lines[0].split("\t")[:2]
+
+    def lines_of(self, lines, kind):
+        return [l for l in lines if l.startswith("EVENT\t") and l.split("\t")[3] == kind]
+
+    async def test_an_extension_marks_its_players_table(self):
+        nw, bob = await self.rig.player("ann", frontend="networdz"), await self.rig.player("bob")
+        tid = (await bob.req("NEW", "gridwords", "standard"))[0].split("\t")[1]
+        await bob.ok("WATCH", tid)
+        self.assertEqual(self.code(await bob.req("INTEGRITY", tid, "false", "my reasons")), ["ERROR", "NOTFRONTEND"])
+        self.assertEqual(self.code(await nw.req("INTEGRITY", tid, "false", self.WHY)), ["ERROR", "NOTSEATED"])
+        self.assertFalse(any("integrity" in l for l in await bob.ok("LIST")))
+        self.assertEqual(self.lines_of(await bob.ok("EVENTS", tid, "0"), "INTEGRITY"), [])
+        self.assertEqual((await nw.req("JOIN", tid))[-1][:2], "OK")
+        self.assertEqual(await nw.req("INTEGRITY", tid, "false", self.WHY), ["OK"])
+        t = self.rig.srv.tables[tid]
+        lst = [l for l in await bob.ok("LIST") if l.startswith("TABLE\t%s\t" % tid)]
+        self.assertTrue(lst[0].endswith("\tintegrity=false"), lst)
+        self.assertEqual(self.lines_of(await nw.ok("EVENTS", tid, "0"), "INTEGRITY"),
+                         ["EVENT\t%s\t%d\tINTEGRITY\tfalse\t%s" % (tid, t.seq, self.WHY)])
+        # one way, and the first reason stays; the game starts and goes on as at any table
+        self.assertEqual(await nw.req("INTEGRITY", tid, "false", "something else"), ["OK"])
+        self.assertEqual(t.no_integrity, self.WHY)
+        self.assertEqual((await bob.req("JOIN", tid))[-1][:2], "OK")
+        self.assertEqual(t.status, "playing")
+        self.assertEqual(sum(1 for _, e in t.events if e.startswith("INTEGRITY\t")), 1)
+        board = await nw.ok("EVENTS", tid, "0", "kinds=BOARD")
+        self.assertIn("INTEGRITY\tfalse\t" + self.WHY, board)
+        self.assertEqual(self.code(await nw.req("INTEGRITY", tid, "false", "x" * 50)), ["ERROR", "BADVALUE"])
+        self.assertEqual(self.code(await nw.req("INTEGRITY", tid, "true", "why")), ["ERROR", "SYNTAX"])
+        await bob.ok("RESIGN", tid)
+        self.assertEqual(self.code(await nw.req("INTEGRITY", tid, "false", self.WHY)), ["ERROR", "STATE"])
+
+    async def test_a_running_game_may_be_marked(self):
+        nw, robo = await self.rig.player("ann", frontend="networdz"), await self.rig.player("robo")
+        self.rig.srv.players["robo"].bot = True
+        tid = await self.table(nw, nw, robo)
+        self.assertEqual(await nw.req("INTEGRITY", tid, "false", self.WHY), ["OK"])
+        self.assertEqual(self.rig.srv.tables[tid].no_integrity, self.WHY)
+        self.assertIn("INTEGRITY\tfalse\t" + self.WHY, await nw.ok("EVENTS", tid, "0", "kinds=BOARD"))
+
+    async def test_the_open_board_is_for_the_extension_at_a_marked_table(self):
+        """The O flag: every rack and the bag, only for a seated player on an extension's channel at a marked table.
+        Everyone else's board, and the O flag anywhere else, is as before."""
+        nw, bob = await self.rig.player("ann", frontend="networdz"), await self.rig.player("bob")
+        web = await self.rig.player("cy", frontend="web")
+        tid = await self.table(nw, nw, bob)
+        other = await self.table(web, web, await self.rig.player("dee"))
+        rk = lambda lines: [l for l in lines if l.startswith(("RK\t", "BO\t"))]            # noqa: E731
+        self.assertEqual(rk(await nw.ok("EVENTS", tid, "0", "kinds=BOARD", "flags=O")), [])  # not marked yet
+        await nw.ok("INTEGRITY", tid, "false", self.WHY)
+        st = self.rig.srv.tables[tid].state
+        lines = await nw.ok("EVENTS", tid, "0", "kinds=BOARD", "flags=O")
+        self.assertIn("RK\t1\t%s" % st["racks"][1], lines)
+        self.assertEqual("".join(l.split("\t")[1] for l in lines if l.startswith("BO\t")), st["bag"][::-1])
+        self.assertEqual(rk(await nw.ok("EVENTS", tid, "0", "kinds=BOARD")), [])              # only when asked
+        self.assertEqual(rk(await bob.ok("EVENTS", tid, "0", "kinds=BOARD", "flags=O")), [])  # a native player's board
+        self.assertEqual(rk(await web.ok("EVENTS", other, "0", "kinds=BOARD", "flags=O")), [])  # a table not marked
+
+    async def test_the_reasons_fit(self):
+        self.assertLessEqual(len(self.WHY), Limits.integrity_why_len)
+        nw = await self.rig.player("ann", frontend="networdz")
+        tid = (await nw.req("NEW", "gridwords", "standard"))[0].split("\t")[1]
+        t = self.rig.srv.tables[tid]
+        t.id, t.seq = "99999", 999990        # a long table number and event number
+        self.rig.srv.tables["99999"] = t
+        await nw.ok("JOIN", "99999")
+        await nw.ok("INTEGRITY", "99999", "false", "x" * Limits.integrity_why_len)
+        for l in await nw.ok("EVENTS", "99999", "999990"):
+            self.assertLessEqual(len(l), 127, l)
+
+    async def test_the_mark_and_the_data_survive_a_restart(self):
+        import shutil
+        import tempfile
+        from rig import Rig
+        d = tempfile.mkdtemp(prefix="pnintegrity")
+        self.addCleanup(shutil.rmtree, d, True)
+        db = os.path.join(d, "parlor.db")
+        first = await Rig(db=db).start()
+        ann, robo = await first.player("ann", frontend="doom"), await first.player("robo")
+        first.srv.players["robo"].bot = True
+        tid = await self.table(ann, ann, robo)
+        await ann.ok("TABLEDATA", "SET", tid, "client", "doom")
+        await ann.ok("INTEGRITY", tid, "false", self.WHY)
+        old = first.srv.tables[tid]
+        second = await Rig(db=db).start()
+        self.addCleanup(second.stop)
+        self.addCleanup(first.stop)
+        t = second.srv.tables[tid]
+        self.assertEqual(t.data, {"client": "doom", "integrity": "false " + self.WHY})
+        self.assertEqual((t.options, t.state, t.no_integrity), (old.options, old.state, self.WHY))
+        ann2 = await second.player("ann")
+        await ann2.ok("WATCH", tid)
+        self.assertIn("INTEGRITY\tfalse\t" + self.WHY, await ann2.ok("EVENTS", tid, "0", "kinds=BOARD"))
+        # a table that is removed takes its data with it
+        await second.srv.end_table(tid)
+        await second.srv.end_table(tid)
+        self.assertEqual(second.srv.store.db.execute("SELECT COUNT(*) FROM tdata").fetchone()[0], 0)
+
+    async def test_the_data_kept_with_a_table(self):
+        ann, cy = await self.rig.player("ann", frontend="doom"), await self.rig.player("cy")
+        tid = await self.table(ann, ann, cy)
+        self.assertEqual(self.code(await cy.req("TABLEDATA", "LIST", tid)), ["ERROR", "NOTFRONTEND"])
+        self.assertEqual(self.code(await cy.req("TABLEDATA", "SET", tid, "client", "x")), ["ERROR", "NOTFRONTEND"])
+        self.assertEqual(await ann.req("TABLEDATA", "SET", tid, "Client", "doom 1993"), ["OK"])
+        self.assertEqual(await ann.req("TABLEDATA", "LIST", tid), ["TABLEDATA\tclient\tdoom 1993", "OK"])
+        for key in ("abcdefghi", "a.b", "integrity"):                               # too long, bad, the core's own
+            self.assertEqual(self.code(await ann.req("TABLEDATA", "SET", tid, key, "x")), ["ERROR", "BADKEY"])
+        self.assertEqual(self.code(await ann.req("TABLEDATA", "DELETE", tid, "integrity")), ["ERROR", "BADKEY"])
+        self.assertEqual(self.code(await ann.req("TABLEDATA", "SET", tid, "k", "v" * 57)), ["ERROR", "BADVALUE"])
+        for i in range(Limits.tdata_keys - 1):
+            self.assertEqual(await ann.req("TABLEDATA", "SET", tid, "k%d" % i, str(i)), ["OK"])
+        self.assertEqual(self.code(await ann.req("TABLEDATA", "SET", tid, "k99", "x")), ["ERROR", "LIMIT"])
+        self.assertEqual(await ann.req("TABLEDATA", "SET", tid, "k0", "again"), ["OK"])  # a key it has: replaced
+        # the core's own key does not count against the extensions' keys
+        self.assertEqual(await ann.req("INTEGRITY", tid, "false", self.WHY), ["OK"])
+        self.assertEqual(len(self.rig.srv.tables[tid].data), Limits.tdata_keys + 1)
+        self.assertEqual(await ann.req("TABLEDATA", "DELETE", tid, "k0"), ["OK"])
+        self.assertEqual(await ann.req("TABLEDATA", "DELETE", tid, "k0"), ["OK"])
+        self.assertEqual(await ann.req("TABLEDATA", "SET", tid, "k99", "x"), ["OK"])
+        self.assertEqual(len(await ann.req("TABLEDATA", "LIST", tid)), Limits.tdata_keys + 2)
+
+
+class PluginShape(WordList):
+    """Every line, event and end the plugin gives is a list of strings, and a view is pure."""
+
+    def check_strs(self, lines, what):
+        for l in lines:
+            self.assertIsInstance(l, list, (what, l))
+            self.assertTrue(l, (what, l))
+            for f in l:
+                self.assertIsInstance(f, str, (what, l))
+                self.assertNotIn("\t", f, (what, l))
+
+    def check_views(self, st):
+        for seat in list(range(st["np"])) + [-1]:
+            req = {"state": st, "seat": seat}
+            v = P.op_view(req)
+            self.assertEqual(v, P.op_view(req))
+            self.check_strs(v["wire"], "wire")
+            self.check_strs(v["geometry"], "geometry")
+            self.assertIsInstance(v["status"], str)
+            opened = P.op_view(dict(req, open=True))
+            self.check_strs(opened["wire"], "open wire")
+            self.assertEqual(opened, P.op_view(dict(req, open=True)))
+            fields = [f for l in v["wire"] for f in l]
+            mine = st["racks"][seat] if seat >= 0 else None
+            secrets = [r for i, r in enumerate(st["racks"]) if i != seat and r != mine]
+            if len(st["bag"]) > 1:
+                secrets += [st["bag"], st["bag"][::-1]]
+            for secret in secrets:
+                self.assertFalse([f for f in fields if f == secret or (len(secret) > 1 and secret in f)],
+                                 (seat, secret))
+
+    def legal_plays(self, st, seat, rnd, words):
+        """Some legal plays from the rack: words of the test list laid at random squares."""
+        rack = st["racks"][seat]
+        found = []
+        for w in rnd.sample(sorted(words), 60):
+            if any(c not in rack for c in w):
+                continue
+            for _ in range(40):
+                d = rnd.choice("HV")
+                x, y = rnd.randint(1, 15), rnd.randint(1, 15)
+                try:
+                    P.evaluate(st, seat, x, y, d, w, words)
+                except P.Illegal:
+                    continue
+                found.append(["PLAY", str(x), str(y), d, w])
+                break
+            if len(found) >= 3:
+                break
+        return found
+
+    def test_whole_games(self):
+        words = P.load_words()
+        for seed in range(4):
+            players = 2 + seed % 3
+            rnd = random.Random(seed)
+            st = P.op_new({"players": players, "options": {}, "seed": seed})["state"]
+            self.check_views(st)
+            ended, plays = False, 0
+            for turn in range(400):
+                seat = st["turn"]
+                plays_here = self.legal_plays(st, seat, rnd, words) if turn < 40 else []
+                if plays_here:
+                    move = rnd.choice(plays_here)
+                elif rnd.random() < 0.3 and len(st["bag"]) >= P.RACK and turn < 40:
+                    move = ["EXCH", st["racks"][seat][0]]
+                else:
+                    move = ["PASS"]
+                r = P.op_apply({"state": st, "seat": seat, "move": move})
+                self.assertNotIn("error", r, move)
+                plays += move[0] == "PLAY"
+                self.check_strs(r["events"], "events")
+                for e in r["events"]:
+                    self.assertNotIn(e[0], ("RULES", "BOARD", "TURN"))
+                    if e[0] == "NEXT":
+                        self.assertEqual(len(e), 2)
+                    if e[0] not in ("ADJ", "PLAY", "X"):
+                        for i, rack in enumerate(r["state"]["racks"]):
+                            if i != seat and len(rack) > 1:
+                                self.assertFalse([f for f in e if rack in f], (e, rack))
+                say = P.op_say({"state": r["state"], "seat": seat, "events": r["events"]})
+                self.assertIsInstance(say["say"], str)
+                st = r["state"]
+                self.check_views(st)
+                if "end" in r:
+                    ended = True
+                    self.assertTrue(any(e[0] == "ADJ" for e in r["events"]))
+                    self.assertTrue(all(isinstance(x, str) for x in r["end"]))
+                    self.assertEqual(r["end"][0] in ("win", "draw"), True)
+                    break
+                self.assertEqual(r["events"][-1], ["NEXT", str(st["turn"])])
+            self.assertTrue(ended)
+            self.assertGreater(plays, 0)
+
+    def test_new_and_geometry(self):
+        r = P.op_new({"players": 2, "options": {}, "seed": 1})
+        self.check_strs(r["events"], "events")
+        self.assertEqual(r["events"], [["NEXT", "0"]])
+        self.check_strs(P.op_geometry({})["geometry"], "geometry")
+
+    def test_typed_moves_are_strings(self):
+        st = new_state(racks=["HELLOAB", "TTTTTTT"])
+        for words in (["h8", "across", "HELLO"], ["h8", "down", "HELLO"], ["play", "8", "8", "H", "HELLO"],
+                      ["exchange", "ab"], ["pass"]):
+            r = P.op_typed({"state": st, "seat": 0, "words": words})
+            for t in r.get("move", []):
+                self.assertIsInstance(t, str)
+
+
 class Client:
     def __init__(self, r, w):
         self.r, self.w = r, w
 
-    async def req(self, text):
-        self.w.write((text + "\r\n").encode())
+    async def req(self, *fields):
+        self.w.write(("\t".join(str(f) for f in fields) + "\r\n").encode())
         out = []
         while True:
             l = (await asyncio.wait_for(self.r.readline(), 10)).decode().rstrip("\r\n")
             self.assert_short(l)
             out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
+            if l.split("\t")[0] in ("OK", "ERROR", "ASK", "MORE"):
                 return out
 
     @staticmethod
@@ -554,9 +816,26 @@ class Client:
         assert len(line) <= 78, line
 
 
-def best_play(lines, words):
-    """The highest-scoring play from the test list on this view, as (score, move tokens), or None."""
-    v = G.parse_view(lines)
+def body_view(body):
+    """The tiles, the rack and the seat to move of a BOARD body (the plugin's lines, TAB separated)."""
+    v = {"tiles": {}, "rack": "", "turn": -1, "scores": {}}
+    for l in body:
+        f = l.split("\t")
+        if f[0] == "X":
+            for i in range(1, len(f) - 2, 3):
+                v["tiles"][(int(f[i]), int(f[i + 1]))] = f[i + 2]
+        elif f[0] == "R":
+            v["rack"] = f[1] if len(f) > 1 and f[1] != "-" else ""
+        elif f[0] == "W":
+            v["turn"] = int(f[1])
+        elif f[0] == "T":
+            v["scores"][int(f[1])] = int(f[2])
+    return v
+
+
+def best_play(body, words):
+    """The highest-scoring play from the test list on this BOARD body, as (score, move tokens), or None."""
+    v = body_view(body)
     cells = ["."] * 225
     for (x, y), c in v["tiles"].items():
         cells[(y - 1) * 15 + x - 1] = c
@@ -600,8 +879,39 @@ def form_fields(lines, x, y, d, word):
     return "sq=%s&dir=%s&letters=%s" % (G.sq_name(fx, fy), d, letters)
 
 
-class CoreInProcess(WordList, unittest.IsolatedAsyncioTestCase):
-    """A core in this process with the test word list."""
+class RigCore(WordList, unittest.IsolatedAsyncioTestCase):
+    """The core in this process, driven by tests/rig.py, with the test word list."""
+
+    async def asyncSetUp(self):
+        self.rig = await Rig().start()
+        self.addAsyncCleanup(self.rig.stop)
+
+    def seed_tables(self, n):
+        """The seed of the tables made from now on: the first draw of Python's random generator seeded with n
+        (a real core draws each from the system's secure generator, parlord.core.table_seed)."""
+        seed = random.Random(n).getrandbits(32)
+        patch = mock.patch("parlord.core.table_seed", lambda: seed)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    async def sit(self, tid, *players):
+        """Each player takes the next seat at the table."""
+        for p in players:
+            await p.ok("JOIN", tid)
+
+    async def newest(self, p, tid):
+        """The number of the newest event of a table, as player p is told it."""
+        return int((await p.req("EVENTS", tid, "0", "kinds=-"))[-1].split("\t")[1])
+
+    async def board(self, p, tid):
+        """The body of the newest BOARD that player p gets (the lines of the plugin's view, the clock, the status)."""
+        out = await p.req("EVENTS", tid, "0", "kinds=BOARD", "flags=M")
+        self.assertEqual(out[-1].split("\t")[0], "OK", out)
+        return board_body(out)
+
+
+class CoreInProcess(RigCore):
+    """The core on a socket in this process, with the test word list (the web's forms talk to it)."""
     method = "none"         # the sign-in method: a name alone (sign-in is tested in test_auth)
 
     async def asyncSetUp(self):
@@ -622,30 +932,24 @@ class CoreInProcess(WordList, unittest.IsolatedAsyncioTestCase):
             p.stop()
         Limits.rate_per_sec, Limits.rate_burst = self.rate
 
-    def seed_tables(self, n):
-        """The seed of the tables made from now on: the first draw of Python's random generator seeded with n
-        (a real core draws each from the system's secure generator, parlord.core.table_seed)."""
-        seed = random.Random(n).getrandbits(32)
-        patch = mock.patch("parlord.core.table_seed", lambda: seed)
-        patch.start()
-        self.addCleanup(patch.stop)
-
     async def client(self, name):
         c = Client(*await asyncio.open_connection("127.0.0.1", self.port))
         self.clients.append(c)
         c.w.write(b"PARLORNET/1\r\n")       # the opening first, then the greeting
         await c.r.readline()
-        r = await c.req("HELO " + name)
-        if r[-1].startswith("ASK password"):            # sign-in password (WebForms): the name's password
-            r = await c.req("AUT password %s-Pass-word" % name)
-        self.assertEqual(r[-1], "OK -")
+        r = await c.req("SIGNIN", name)
+        if r[-1].startswith("ERROR\tNOPLAYER"):
+            r = await c.req("REGISTER", name)
+        while r[-1].startswith("ASK"):                  # sign-in password (WebForms): the name's password
+            r = await c.req("ANSWER", r[-1].split("\t")[1], "%s-Pass-word" % name)
+        self.assertEqual(r[-1], "OK\t-")
         return c
 
 
-class SiteRulesets(CoreInProcess):
-    """A ruleset in the site directory is a rules id of its own: GAM lists it after standard, NEW makes tables of
-    it, and their geometry is its own, also while the table waits for players (VUE G) and without a table
-    (GEO). The core logs the plugin's lines about the files it read."""
+class SiteRulesets(RigCore):
+    """A ruleset in the site directory is a rules id of its own: GAMES lists it after standard, NEW makes tables
+    of it, and its geometry is its own, in the first event of the table (RULES) and without a table (RULES
+    type rules). The core logs the plugin's lines about the files it read."""
 
     async def asyncSetUp(self):
         self.site = tempfile.mkdtemp()
@@ -670,128 +974,134 @@ class SiteRulesets(CoreInProcess):
             self.site, "rules", "gridwords", "mine.json"), self.log)
         self.assertIn("parlord: plugin gridwords: ruleset %s left out: The file is not JSON" % os.path.join(
             self.site, "rules", "gridwords", "broken.json"), self.log)
-        a, b = await self.client("ann"), await self.client("bob")
-        gam = [l for l in await a.req("GAM") if l.startswith("GAM gridwords/1 ")]
-        self.assertEqual(gam, ["GAM gridwords/1 standard Grid_Words 2 4 nomoves",
-                               "GAM gridwords/1 mine Grid_Words 2 4 nomoves"])
-        geo = await a.req("GEO gridwords mine")
-        self.assertEqual(geo[-1], "OK")
-        self.assertIn("TIL Q 9 1", geo)
-        self.assertIn("TIL Q 10 1", await a.req("GEO gridwords/1 standard"))
-        self.assertEqual((await a.req("GEO gridwords broken"))[-1], "ERR NORULES unknown ruleset")
-        self.assertEqual((await a.req("GEO chess standard"))[-1], "ERR NOGAME this server does not host that game")
-        self.assertEqual(await a.req("GEO reversi standard"), ["OK"])       # a game with no static geometry
-        self.assertEqual((await a.req("GEO gridwords"))[-1], "ERR SYNTAX GEO type/ver rules")
-        tid = (await a.req("NEW gridwords mine turn=1h"))[-1].split()[1]
-        self.assertEqual((await a.req("JON " + tid))[-1], "OK 0")
-        waiting = await a.req("VUE %s G" % tid)             # waiting for a player: the geometry already
-        self.assertEqual(waiting[1:3], ["BRD 15 15", "CTR 8 8"])
-        self.assertIn("TIL Q 9 1", waiting)
-        self.assertEqual(waiting[-2:], ["S Waiting for players", "OK"])
-        self.assertNotIn("TIL Q 9 1", await a.req("VUE %s" % tid))
-        self.assertEqual((await b.req("JON " + tid))[-1], "OK 1")
-        self.assertIn("TIL Q 9 1", await a.req("VUE %s G" % tid))
+        a, b = await self.rig.player("ann"), await self.rig.player("bob")
+        games = [l for l in await a.ok("GAMES") if l.startswith("GAME\tgridwords/1\t")]
+        self.assertEqual(games, [wire.join("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves"),
+                                 wire.join("GAME", "gridwords/1", "mine", "Grid Words", 2, 4, "nomoves")])
+        rules = await a.ok("RULES", "gridwords", "mine")
+        self.assertIn("RULE\tTIL\tQ\t9\t1", rules)
+        self.assertIn("RULE\tTIL\tQ\t10\t1", await a.ok("RULES", "gridwords/1", "standard"))
+        self.assertEqual(await a.req("RULES", "gridwords", "broken"), ["ERROR\tNORULES\tunknown ruleset"])
+        self.assertEqual(await a.req("RULES", "chess", "standard"),
+                         ["ERROR\tNOGAME\tthis server does not host that game"])
+        self.assertEqual(await a.req("RULES", "reversi", "standard"), ["RULE\tBRD\t8\t8", "OK"])    # another game
+        self.assertEqual((await a.req("RULES", "gridwords"))[-1].split("\t")[:2], ["ERROR", "SYNTAX"])
+        out = await a.req("NEW", "gridwords", "mine", "turn=1h")
+        self.assertEqual(out[0].split("\t")[0], "OK", out)
+        tid = out[0].split("\t")[1]
+        self.assertEqual(await a.req("JOIN", tid), ["OK\t0"])
+        waiting = await a.ok("EVENTS", tid, "0", "kinds=RULES")        # waiting for a player: the data already
+        self.assertEqual(waiting[0].split("\t")[3], "RULES")
+        self.assertEqual(waiting[1:3], ["BRD\t15\t15", "CTR\t8\t8"])
+        self.assertIn("TIL\tQ\t9\t1", waiting)
+        self.assertEqual(await b.req("JOIN", tid), ["OK\t1"])
+        self.assertIn("TIL\tQ\t9\t1", await a.ok("EVENTS", tid, "0", "kinds=RULES"))
+        self.assertNotIn("TIL\tQ\t9\t1", await a.ok("EVENTS", tid, "0", "kinds=BOARD"))
         for _ in range(5):                                  # idle 6: six passes end it, not four
-            seat = int(next(l for l in await a.req("VUE %s" % tid) if l.startswith("W ")).split()[1])
-            self.assertEqual((await (a if seat == 0 else b).req("MOV %s PASS" % tid))[-1], "OK")
-        self.assertIn("W 1", await a.req("VUE %s" % tid))
-        self.assertEqual((await b.req("MOV %s PASS" % tid))[-1], "OK")
-        self.assertIn("W -1", await a.req("VUE %s" % tid))
+            seat = int(next(l for l in await self.board(a, tid) if l.startswith("W\t")).split("\t")[1])
+            self.assertEqual((await (a if seat == 0 else b).req("MOVE", tid, "PASS"))[-1].split("\t")[0], "OK")
+        self.assertIn("W\t1", await self.board(a, tid))
+        self.assertEqual((await b.req("MOVE", tid, "PASS"))[-1].split("\t")[0], "OK")
+        self.assertIn("W\t-1", await self.board(a, tid))
 
 
-class OverProtocol(CoreInProcess):
+class OverProtocol(RigCore):
     @slow
     async def test_a_whole_game(self):
         words = P.load_words()
-        a, b = await self.client("ann"), await self.client("bob")
-        self.assertIn("GAM gridwords/1 standard Grid_Words 2 4 nomoves", await a.req("GAM"))
+        a, b = await self.rig.player("ann"), await self.rig.player("bob")
+        self.assertIn(wire.join("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves"),
+                      await a.ok("GAMES"))
         self.seed_tables(2026)                # the table's seed, so the game is the same every time
-        tid = (await a.req("NEW gridwords standard turn=1h"))[-1].split()[1]
-        self.assertEqual((await a.req("JON " + tid))[-1], "OK 0")
-        self.assertEqual((await b.req("JON " + tid))[-1], "OK 1")
+        tid = (await a.req("NEW", "gridwords", "standard", "turn=1h"))[0].split("\t")[1]
+        self.assertEqual(await a.req("JOIN", tid), ["OK\t0"])
+        self.assertEqual(await b.req("JOIN", tid), ["OK\t1"])
         seat = {0: a, 1: b}
-        geo = await a.req("VUE %s G" % tid)
-        self.assertIn("BRD 15 15", geo)
-        self.assertIn("CTR 8 8", geo)
-        self.assertNotIn("M", [l.split()[0] for l in await a.req("VUE %s M" % tid)])     # no move list
+        rules = await a.ok("EVENTS", tid, "0", "kinds=RULES")
+        self.assertIn("BRD\t15\t15", rules)
+        self.assertIn("CTR\t8\t8", rules)
+        out = await a.ok("EVENTS", tid, "0", "kinds=BOARD", "flags=M")
+        self.assertNotIn("M", [l.split("\t")[0] for l in board_body(out + ["OK"])])     # no move list
         plays = turns = 0
         events = []
         while turns < 200:
             turns += 1
-            view = await a.req("VUE %s T" % tid)
-            self.assertEqual(view[-1], "OK", view)
-            w = int(next(l for l in view if l.startswith("W ")).split()[1])
+            view = await self.board(a, tid)
+            w = int(next(l for l in view if l.startswith("W\t")).split("\t")[1])
             if w < 0:
                 break
             c, other = seat[w], seat[1 - w]
-            mine = await c.req("VUE %s T" % tid)
-            self.assertIn("S Your move", mine)
-            other_view = await other.req("VUE %s" % tid)
-            rack_lines = [l for l in other_view if l.startswith("R ")]
+            mine = await self.board(c, tid)
+            self.assertIn("S\tYour move", mine)
+            other_view = await self.board(other, tid)
+            rack_lines = [l for l in other_view if l.startswith("R\t")]
             self.assertEqual(len(rack_lines), 1)                # only one's own rack
             self.assertNotIn(rack_lines[0], mine)
-            found = best_play(mine[:-1], words)
+            n = await self.newest(c, tid)
+            found = best_play(mine, words)
             if found:
                 score, move = found
-                chk = await c.req("CHK %s %s" % (tid, " ".join(move)))
-                self.assertTrue(chk[-1].startswith("OK %d " % score), chk)
-                self.assertIn("ILLEGAL", (await other.req("MOV %s %s" % (tid, " ".join(move))))[-1])
-                r = await c.req("MOV %s %s" % (tid, " ".join(move)))
-                self.assertEqual(r[-1].strip(), "OK", r)
-                self.assertTrue(any(" PLAY %d %s %s %s " % (w, move[1], move[2], move[3]) in l for l in r), r)
+                chk = await c.req("CHECK", tid, *move)
+                self.assertEqual(chk[0].split("\t")[0], "OK", chk)
+                self.assertEqual(chk[0].split("\t")[1].split()[0], str(score), chk)
+                self.assertEqual((await other.req("MOVE", tid, *move))[-1].split("\t")[:2], ["ERROR", "ILLEGAL"])
+                r = await c.req("MOVE", tid, "@%d" % n, *move)
+                self.assertEqual(r[-1].split("\t")[0], "OK", r)
+                self.assertTrue(any(l.split("\t")[3:8] == ["PLAY", str(w), move[1], move[2], move[3]]
+                                    for l in r if l.startswith("EVENT\t")), r)
                 plays += 1
             else:
-                r = await c.req("MOV %s PASS" % tid)
-                self.assertEqual(r[-1].strip(), "OK", r)
+                r = await c.req("MOVE", tid, "@%d" % n, "PASS")
+                self.assertEqual(r[-1].split("\t")[0], "OK", r)
             events += r
         self.assertGreater(plays, 5)
-        log = await a.req("SIN %s 0" % tid)
-        kinds = [l.split()[3] if l.startswith("EVT") else "" for l in log]
-        ends = [l for l, k in zip(log, kinds) if k == "END"]        # (END is a word too: PLAY 1 1 10 H END 6)
+        log = await a.ok("EVENTS", tid, "0", "kinds=*")
+        shown = [l.split("\t") for l in log if l.startswith("EVENT\t")]
+        ends = [f for f in shown if f[3] == "END"]
         self.assertEqual(len(ends), 1, ends)
-        adj = [l.split()[3:] for l, k in zip(log, kinds) if k == "ADJ"]
-        self.assertEqual([x[1] for x in adj], ["0", "1"])
-        final = await b.req("VUE %s T" % tid)
-        scores = [int(l.split()[2]) for l in final if l.startswith("T ")]
-        self.assertIn("W -1", final)
-        result = ends[0].split(" ", 4)[4]
-        self.assertTrue(result.endswith("/".join(map(str, scores))), (result, scores))
-        self.assertTrue(any(l.startswith("S Game over: ") for l in final))
-        self.assertIn("NOGAME", (await a.req("MOV %s PASS" % tid))[-1])
-        # the log reads well on the web and telnet
+        adj = [f[4:] for f in shown if f[3] == "ADJ"]
+        self.assertEqual([x[0] for x in adj], ["0", "1"])
+        final = await self.board(b, tid)
+        scores = [int(l.split("\t")[2]) for l in final if l.startswith("T\t")]
+        self.assertIn("W\t-1", final)
+        result = ends[0][4:]
+        self.assertTrue(result[-1].endswith("/".join(map(str, scores))), (result, scores))
+        self.assertTrue(any(l.startswith("S\tGame over: ") for l in final))
+        self.assertEqual((await a.req("MOVE", tid, "PASS"))[-1].split("\t")[1], "NOGAME")
+        # the log reads well on the web and telnet (the adapter takes an event's words)
         names = ["ann", "bob"]
-        texts = [G.describe_event(l.split(" ", 3)[3], names) for l in log if l.startswith("EVT")]
+        texts = [G.describe_event(f[3:], names) for f in shown]
         self.assertTrue(any(t and t.startswith("ann plays ") for t in texts))
         self.assertTrue(any(t and ": -" in t and "left on the rack" in t for t in texts) or
                         any(t and "goes out" in t for t in texts))
 
-
     async def test_four_seats(self):
         """players=n on NEW sets the seats (2 to 4); the game starts when the last one sits down."""
-        cs = [await self.client(n) for n in ("cy", "di", "ed", "flo")]
-        self.assertIn("BADOPT", (await cs[0].req("NEW gridwords standard players=5"))[-1])
-        tid = (await cs[0].req("NEW gridwords standard players=4"))[-1].split()[1]
+        cs = [await self.rig.player(n) for n in ("cy", "di", "ed", "flo")]
+        self.assertEqual((await cs[0].req("NEW", "gridwords", "standard", "players=5"))[-1].split("\t")[1], "BADOPT")
+        tid = (await cs[0].req("NEW", "gridwords", "standard", "players=4"))[0].split("\t")[1]
         for i, c in enumerate(cs):
-            self.assertEqual((await c.req("JON " + tid))[-1], "OK %d" % i)
-        lst = await cs[0].req("LST")
-        want = "TAB %s gridwords/1 standard 4/4 playing cy,di,ed,flo" % tid
+            self.assertEqual(await c.req("JOIN", tid), ["OK\t%d" % i])
+        lst = await cs[0].ok("LIST")
+        want = wire.join("TABLE", tid, "gridwords/1", "standard", "4/4", "playing", "cy,di,ed,flo")
         self.assertTrue(any(l.startswith(want) for l in lst), lst)
-        view = await cs[2].req("VUE %s T" % tid)
-        self.assertEqual([l for l in view if l.startswith("K ")], ["K 0 7", "K 1 7", "K 2 7", "K 3 7"])
-        self.assertIn("BAG 72", view)
-        self.assertEqual(len([l for l in view if l.startswith("R ")]), 1)
+        view = await self.board(cs[2], tid)
+        self.assertEqual([l for l in view if l.startswith("K\t")], ["K\t0\t7", "K\t1\t7", "K\t2\t7", "K\t3\t7"])
+        self.assertIn("BAG\t72", view)
+        self.assertEqual(len([l for l in view if l.startswith("R\t")]), 1)
         for turn in range(8):                   # everybody passes twice: the game ends
-            r = await cs[turn % 4].req("MOV %s PASS" % tid)
-            self.assertTrue(r[-1].startswith("OK"), r)
-        self.assertEqual(len([l for l in r if " ADJ " in l]), 4)
-        self.assertTrue(any(" END " in l for l in r))
+            n = await self.newest(cs[turn % 4], tid)
+            r = await cs[turn % 4].req("MOVE", tid, "@%d" % n, "PASS")
+            self.assertEqual(r[-1].split("\t")[0], "OK", r)
+        self.assertEqual(len([l for l in r if l.split("\t")[3:4] == ["ADJ"]]), 4)
+        self.assertTrue(any(l.split("\t")[3:4] == ["END"] for l in r))
 
 
 @slow
 class WebForms(CoreInProcess):
     """The web adapter against the core, signed in with sessions (a browser signs up with a password and
     keeps the cookie): /move.htm builds the play from the form's three fields (MOVE_FIELDS), /check.htm
-    sends CHK and shows the core's answer, every field checked strictly, and a whole game on the web.
+    sends CHECK and shows the core's answer, every field checked strictly, and a whole game on the web.
     The core (sign-in password, with its extension channel) and the web adapter run in this process, so
     the table's seed is the test's; the browsers run in threads."""
     method = "password"
@@ -831,8 +1141,8 @@ class WebForms(CoreInProcess):
         ann, bob = await self.browser("ann"), await self.browser("bob")
         a, b = await self.client("ann"), await self.client("bob")
         self.seed_tables(2026)                # the table's seed, so the game is the same every time
-        tid = (await a.req("NEW gridwords standard turn=1h"))[-1].split()[1]
-        await a.req("JON " + tid)
+        tid = (await a.req("NEW", "gridwords", "standard", "turn=1h"))[-1].split("\t")[1]
+        await a.req("JOIN", tid)
         st, _ = await self.get(bob, "/join.htm?t=%s&%s" % (tid, await asyncio.to_thread(bob.keep)))
         self.assertEqual(st, 302)
         return ann, bob, a, b, tid
@@ -845,33 +1155,33 @@ class WebForms(CoreInProcess):
             form = page[page.index('<form action="%s"' % action):]
             self.assertIn('<input type="hidden" name="x" value="', form[:form.index("</form>")])
         me = "&" + ann.keep()
-        found = best_play((await a.req("VUE %s GMT" % tid))[:-1], words)
+        found = best_play(await self.board(a, tid), words)
         self.assertTrue(found)
         score, (_, x, y, d, word) = found
-        fields = form_fields((await a.req("VUE %s GMT" % tid))[:-1], x, y, d, word.lower())
-        chk = await a.req("CHK %s PLAY %s %s %s %s" % (tid, x, y, d, word))
-        self.assertTrue(chk[-1].startswith("OK %d " % score), chk)
+        fields = form_fields([l.split("\t") for l in await self.board(a, tid)], x, y, d, word.lower())
+        chk = await a.req("CHECK", tid, "PLAY", x, y, d, word)
+        self.assertTrue(chk[-1].startswith("OK\t%d" % score), chk)
         # Check score: the core's answer, the forms keep the play, the page stays put
         st, html = await self.get(ann, "/check.htm?t=%s&%s%s" % (tid, fields, me))
         self.assertEqual(st, 200)
-        said = ", ".join(w.upper() for w in chk[-1].split()[2:])
+        said = ", ".join(w.upper() for w in " ".join(chk[-1].split("\t")[1:]).split()[1:])
         self.assertIn("<b>Check:</b> %s scores %d points. " % (said, score), html)
         self.assertNotIn("estimate", html)
         self.assertIn("mv=PLAY%%20%s%%20%s%%20%s%%20%s" % (x, y, d, word), html)        # Play it
         self.assertIn('name="letters" size="16" maxlength="30" value="%s"' % word, html)
         self.assertNotIn('http-equiv="refresh"', html)
-        self.assertIn("T 0 0", await a.req("VUE %s" % tid))                            # nothing played
+        self.assertIn("T\t0\t0", await self.board(a, tid))                             # nothing played
         # /check.htm is an action like /move.htm: without x= it is refused and nothing reaches the core
-        seq = await a.req("SIN %s 999" % tid)
+        seq = await self.newest(a, tid)
         st, html = await self.get(ann, "/check.htm?t=%s&%s" % (tid, fields))
         self.assertIn("That link is out of date.", html)
         self.assertNotIn("<b>Check:</b>", html)
-        self.assertEqual(await a.req("SIN %s 999" % tid), seq)
+        self.assertEqual(await self.newest(a, tid), seq)
         # an illegal play: the core's reason
-        bad = await a.req("CHK %s PLAY 1 1 H %s" % (tid, word))
-        self.assertTrue(bad[-1].startswith("ERR ILLEGAL"), bad)
+        bad = await a.req("CHECK", tid, "PLAY", "1", "1", "H", word)
+        self.assertTrue(bad[-1].startswith("ERROR\tILLEGAL"), bad)
         st, html = await self.get(ann, "/check.htm?t=%s&sq=a1&dir=H&letters=%s%s" % (tid, word, me))
-        self.assertIn("<b>Check:</b> %s." % bad[-1].split(" ", 2)[2], html)
+        self.assertIn("<b>Check:</b> %s." % bad[-1].split("\t")[2], html)
         self.assertNotIn("Play it", html)
         # every field strictly checked, on both pages; nothing reaches the core
         for q in ("sq=h8&dir=H&letters=A%0DB", "sq=h8&dir=H&letters=" + "A" * 33, "sq=h8&sq=h9&dir=H&letters=AT",
@@ -880,28 +1190,28 @@ class WebForms(CoreInProcess):
             for page in ("/move.htm", "/check.htm"):
                 st, html = await self.get(ann, "%s?t=%s&%s%s" % (page, tid, q, me))
                 self.assertIn("That isn&#39;t a move this page can send.", html, (page, q))
-        self.assertEqual(await a.req("SIN %s 999" % tid), seq)
+        self.assertEqual(await self.newest(a, tid), seq)
         # a refused play: the core's reason, with the play named as the board makes it
         st, html = await self.get(ann, "/move.htm?t=%s&sq=a1&dir=H&letters=%s%s" % (tid, word, me))
-        self.assertIn("Can&#39;t play %s across from a1: %s." % (word, bad[-1].split(" ", 2)[2]), html)
-        self.assertEqual(await a.req("SIN %s 999" % tid), seq)
+        self.assertIn("Can&#39;t play %s across from a1: %s." % (word, bad[-1].split("\t")[2]), html)
+        self.assertEqual(await self.newest(a, tid), seq)
         # Play: the same fields to /move.htm
         st, html = await self.get(ann, "/move.htm?t=%s&%s%s" % (tid, fields, me))
         self.assertEqual(st, 302, html[-400:])
-        self.assertIn("T 0 %d" % score, await a.req("VUE %s" % tid))
+        self.assertIn("T\t0\t%d" % score, await self.board(a, tid))
         # a word started on a played square: refused in plain words before anything reaches the core
-        seq = await a.req("SIN %s 999" % tid)
-        sq = G.sq_name(*next(iter(G.parse_view((await b.req("VUE %s GMT" % tid))[:-1])["tiles"])))
+        seq = await self.newest(a, tid)
+        sq = G.sq_name(*next(iter(G.parse_view([l.split("\t") for l in await self.board(b, tid)])["tiles"])))
         for page in ("/move.htm", "/check.htm"):
             st, html = await self.get(bob, "%s?t=%s&sq=%s&dir=H&letters=x&%s" % (page, tid, sq, bob.keep()))
             self.assertIn("There is already a tile on %s: start your word on an empty square." % sq, html)
-        self.assertEqual(await a.req("SIN %s 999" % tid), seq)
+        self.assertEqual(await self.newest(a, tid), seq)
         # mv= links still work (Pass), and a game without a web check refuses /check.htm
         st, _ = await self.get(bob, "/move.htm?t=%s&mv=PASS&%s" % (tid, bob.keep()))
         self.assertEqual(st, 302)
-        rt = (await a.req("NEW reversi standard"))[-1].split()[1]
-        await a.req("JON " + rt)
-        await b.req("JON " + rt)
+        rt = (await a.req("NEW", "reversi", "standard"))[-1].split("\t")[1]
+        await a.req("JOIN", rt)
+        await b.req("JOIN", rt)
         st, html = await self.get(ann, "/check.htm?t=%s&mv=d3%s" % (rt, me))
         self.assertIn("This game has no check on the web.", html)
         # another browser, without the session: x= alone gets nobody in
@@ -912,7 +1222,7 @@ class WebForms(CoreInProcess):
 
     async def test_check_page_is_an_action(self):
         """/check.htm is in the web's ACTIONS: without x= the "out of date" page and nothing reaches the core;
-        with x= the fields reach the core as CHK (the lines the core receives are recorded)."""
+        with x= the fields reach the core as CHECK (the lines the core receives are recorded)."""
         ann, bob, a, b, tid = await self.seated()
         got = []
         dispatch = self.srv.dispatch
@@ -925,17 +1235,17 @@ class WebForms(CoreInProcess):
         st, html = await self.get(ann, "/check.htm?t=%s&%s" % (tid, fields))
         self.assertEqual(st, 200)
         self.assertIn("That link is out of date.", html)
-        self.assertFalse(any(l.startswith("CHK") for l in got), got)
+        self.assertFalse(any(l.startswith("CHECK") for l in got), got)
         st, html = await self.get(ann, "/check.htm?t=%s&%s&x=%s" % (tid, fields, "0" * 16))   # a wrong x=
         self.assertIn("That link is out of date.", html)
-        self.assertFalse(any(l.startswith("CHK") for l in got), got)
+        self.assertFalse(any(l.startswith("CHECK") for l in got), got)
         await self.get(ann, "/table.htm?t=%s" % tid)
         st, html = await self.get(ann, "/check.htm?t=%s&%s&%s" % (tid, fields, ann.keep()))
         self.assertEqual(st, 200)
         self.assertIn("<b>Check:</b>", html)
-        self.assertIn("CHK %s PLAY 8 8 H AT" % tid, got)
-        self.assertEqual(got[0].split()[0], "SRC")        # the web's own requests: SRC, SES, then the page's
-        self.assertIn("SES", [l.split()[0] for l in got])
+        self.assertIn("CHECK\t%s\tPLAY\t8\t8\tH\tAT" % tid, got)
+        self.assertEqual(got[0].split("\t")[0], "SOURCE")   # the web's own requests: SOURCE, SESSION, then the page's
+        self.assertIn("SESSION", [l.split("\t")[0] for l in got])
 
     async def test_a_whole_game_on_the_web(self):
         """Both players play from the web form (the best play from the test list, else Pass) until the
@@ -945,17 +1255,16 @@ class WebForms(CoreInProcess):
         who = {0: (ann, a), 1: (bob, b)}
         plays = 0
         for _ in range(200):
-            view = await a.req("VUE %s T" % tid)
-            w = int(next(l for l in view if l.startswith("W ")).split()[1])
+            w = body_view(await self.board(a, tid))["turn"]
             if w < 0:
                 break
             br, c = who[w]
             await self.get(br, "/table.htm?t=%s&r=0" % tid)
-            view = (await c.req("VUE %s GMT" % tid))[:-1]
+            view = await self.board(c, tid)
             found = best_play(view, words)
             if found:
                 _, (_, x, y, d, word) = found
-                q = form_fields(view, x, y, d, word)          # only the rack's letters, from an empty square
+                q = form_fields([l.split("\t") for l in view], x, y, d, word)          # only the rack's letters, from an empty square
                 plays += 1
             else:
                 q = "mv=PASS"
@@ -982,7 +1291,7 @@ def midgame(players=2, turn=0):
 
 class Web(WordList):
     def test_waiting(self):
-        v = G.parse_view(["V gridwords/1 1", "S Waiting for players"])
+        v = G.parse_view([["S", "Waiting for players"]])
         self.assertFalse(v["rows"])
 
     def test_my_turn(self):
@@ -1082,22 +1391,23 @@ class Web(WordList):
         st = midgame()
         lines = view_lines(st, 0)
         mv = "PLAY 7 11 H TOE"
-        html = web_page(self, G, lines, seat=0, check=(mv, "OK 9 TOE OAtO"))
+        html = web_page(self, G, lines, seat=0, check=(mv, ["OK", "9", "TOE", "OAtO"]))
         self.assertIn("<b>Check:</b> TOE, OATO scores 9 points. <a href=", html)
         self.assertNotIn("estimate", html)
         self.assertIn("mv=PLAY%207%2011%20H%20TOE", html)          # Play it
-        html = web_page(self, G, lines, seat=0, check=("PLAY 7 11 H TOX", "ERR ILLEGAL not in the word list: TOX"))
+        html = web_page(self, G, lines, seat=0,
+                        check=("PLAY 7 11 H TOX", ["ERROR", "ILLEGAL", "not in the word list: TOX"]))
         self.assertIn("<b>Check:</b> not in the word list: TOX.", html)
         self.assertNotIn("Play it", html)
         self.assertNotIn("estimate", html)
-        html = web_page(self, G, lines, seat=0, check=(mv, "ERR ILLEGAL <b>&\"x\"</b>"))
+        html = web_page(self, G, lines, seat=0, check=(mv, ["ERROR", "ILLEGAL", "<b>&\"x\"</b>"]))
         self.assertIn("&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;", html)                   # escaped
         # the web adapter passes the move as sel too, so the forms keep it; no answer: the estimate
         html = web_page(self, G, lines, seat=0, sel=mv, check=(mv, None))
         self.assertIn("(an estimate", html)
         self.assertIn('value="TOE"', html)
-        # not this player's turn: the answer, without Play it (CHK works while waiting)
-        html = web_page(self, G, view_lines(st, 1), seat=1, check=("PLAY 7 11 H QUIZ", "OK 30 QUIZ"))
+        # not this player's turn: the answer, without Play it (CHECK works while waiting)
+        html = web_page(self, G, view_lines(st, 1), seat=1, check=("PLAY 7 11 H QUIZ", ["OK", "30", "QUIZ"]))
         self.assertIn("<b>Check:</b> QUIZ scores 30 points.</p>", html)
         self.assertNotIn("/move.htm", html)
 
@@ -1181,8 +1491,8 @@ class Web(WordList):
         from adapters import web as W
         from adapters.common import parse_games
         mine = P.parse_ruleset("mine", dict(ruleset_data(), tiles=dict(ruleset_data()["tiles"], Q=[9, 1])))
-        hosted = parse_games(["GAM gridwords/1 standard Grid_Words 2 4 nomoves",
-                              "GAM gridwords/1 mine Grid_Words 2 4 nomoves"])
+        hosted = parse_games(["GAME\tgridwords/1\tstandard\tGrid Words\t2\t4\tnomoves",
+                              "GAME\tgridwords/1\tmine\tGrid Words\t2\t4\tnomoves"])
         geo = {("gridwords/1", "standard"): P.geometry(P.RULESETS["standard"]),
                ("gridwords/1", "mine"): P.geometry(mine)}
         page = W.game_page("gridwords", hosted, None, geo).decode("latin-1")
@@ -1213,20 +1523,20 @@ class Events(unittest.TestCase):
     def test_describe(self):
         names = ["ann", "bob", "-"]
         d = G.describe_event
-        self.assertEqual(d("PLAY 0 4 8 H HELLO 24", names), "ann plays HELLO at d8 across for 24")
-        self.assertEqual(d("PLAY 1 8 8 V OAt 13", names), "bob plays OAt at h8 down for 13")
-        self.assertEqual(d("X 4 8 H", names), "")
-        self.assertEqual(d("DRAW 0 5", names), "")
-        self.assertEqual(d("EXCH 1 3", names), "bob exchanges 3 tiles")
-        self.assertEqual(d("EXCH 2 1", names), "seat 3 exchanges 1 tile")
-        self.assertEqual(d("PASS 0", names), "ann passes")
-        self.assertEqual(d("ADJ 0 +21 -", names), "ann goes out: +21 for the tiles left on the other racks")
-        self.assertEqual(d("ADJ 1 -20 QZ", names), "bob: -20 for QZ left on the rack")
-        self.assertIsNone(d("END win 0 35/20/11", names))
-        self.assertIsNone(d("JOIN 0 ann", names))
+        self.assertEqual(d("PLAY 0 4 8 H HELLO 24".split(), names), "ann plays HELLO at d8 across for 24")
+        self.assertEqual(d("PLAY 1 8 8 V OAt 13".split(), names), "bob plays OAt at h8 down for 13")
+        self.assertEqual(d("X 4 8 H".split(), names), "")
+        self.assertEqual(d("DRAW 0 5".split(), names), "")
+        self.assertEqual(d("EXCH 1 3".split(), names), "bob exchanges 3 tiles")
+        self.assertEqual(d("EXCH 2 1".split(), names), "seat 3 exchanges 1 tile")
+        self.assertEqual(d("PASS 0".split(), names), "ann passes")
+        self.assertEqual(d("ADJ 0 +21 -".split(), names), "ann goes out: +21 for the tiles left on the other racks")
+        self.assertEqual(d("ADJ 1 -20 QZ".split(), names), "bob: -20 for QZ left on the rack")
+        self.assertIsNone(d("END win 0 35/20/11".split(), names))
+        self.assertIsNone(d("JOIN 0 ann".split(), names))
         from adapters import web as W
-        self.assertEqual(W.describe("END win 0 35/20", names, G.KEY), "Game over: ann wins 35/20")
-        self.assertEqual(W.describe("PASS 1", names, G.KEY), "bob passes")
+        self.assertEqual(W.describe("END win 0 35/20".split(), names, G.KEY), "Game over: ann wins 35/20")
+        self.assertEqual(W.describe("PASS 1".split(), names, G.KEY), "bob passes")
 
 
 class Screens(WordList):
@@ -1242,7 +1552,7 @@ class Screens(WordList):
                     self.assertIn([" H  E  L  _  O  A  T ", " Q  U  I  Z  J  A  X "][me], shown)       # letters only
                 else:
                     self.assertIn("Watchers can't see them.", shown)
-                self.assertFalse([r for r in reqs if r.startswith(("MOV", "CHK"))], (mode, me))
+                self.assertFalse([r for r in reqs if r.startswith(("MOVE", "CHECK"))], (mode, me))
                 if me == 0:
                     self.assertIn("Your turn", shown)
                     self.assertIn("Your word starts at i8 and goes across.", shown)    # the cursor moved off the O on h8
@@ -1257,14 +1567,14 @@ class Screens(WordList):
         # above joins the word
         keys = [("CLICK", 3 + 3 * 6 + 1, 2 + 9), "DOWN"] + list("eat") + ["ENTER"]
         for mode, (shown, reqs) in ansi_screens(self, G, lines, 0, keys=keys).items():
-            self.assertIn("MOV 3 PLAY 7 8 V LEAT", reqs, mode)
+            self.assertIn("MOVE 3 PLAY 7 8 V LEAT", reqs, mode)
             self.assertIn("Your word starts at g9 and goes down.", shown)
             self.assertIn("[E]", shown)                          # the letters typed show on the board
         # a click on a square starts a word there; Esc clears the start, and then letters are shortcuts
         out = ansi_screens(self, G, lines, 0, keys=[("CLICK", 3 + 3 * 10 + 1, 2 + 6), "ESC"] + list("hi"))
         for mode, (shown, reqs) in out.items():
             self.assertIn("Your word starts at k6 and goes across.", shown)
-            self.assertFalse([r for r in reqs if r.startswith("MOV")], mode)
+            self.assertFalse([r for r in reqs if r.startswith("MOVE")], mode)
             self.assertIn("H does nothing in Grid Words. Press ? to see the keys.", shown)
 
     def test_typed_commands(self):
@@ -1275,11 +1585,11 @@ class Screens(WordList):
         for typed in ("h11 d h", "g9 a _et", "k6 hi", "pass", "exchange ql_", "check g9 d eat", "k6 a pass"):
             keys = ["/"] + list(typed) + ["ENTER"]
             for mode, (shown, reqs) in ansi_screens(self, G, lines, 0, keys=keys).items():
-                self.assertIn("CMD 3 /" + typed, reqs, (typed, mode))
+                self.assertIn("COMMAND 3 /" + typed, reqs, (typed, mode))
         # a watcher's typed play goes nowhere
         for mode, (shown, reqs) in ansi_screens(self, G, view_lines(st, -1), -1,
                                                 keys=["/"] + list("pass") + ["ENTER"]).items():
-            self.assertFalse([r for r in reqs if r.startswith("MOV")])
+            self.assertFalse([r for r in reqs if r.startswith("MOVE")])
         # letters typed from a played square, or off the board: the plugin's reason in plain words, nothing played
         for typed, why in (("h8 a x", "There is already a tile on h8. Start your word on an empty square."),
                            ("check h9 d x", "There is already a tile on h9. Start your word on an empty square."),
@@ -1287,7 +1597,7 @@ class Screens(WordList):
             for mode, (shown, reqs) in ansi_screens(self, G, lines, 0, keys=["/"] + list(typed) + ["ENTER"],
                                                     prepare=reads_typed(P, st, 0)).items():
                 self.assertIn(why, shown, (typed, mode))
-                self.assertFalse([r for r in reqs if r.startswith(("MOV", "CHK"))], (typed, mode))
+                self.assertFalse([r for r in reqs if r.startswith(("MOVE", "CHECK"))], (typed, mode))
 
     def test_a_message_shows_once(self):
         """A message takes the hint's line; the line under it is for typing only (a refusal once showed on
@@ -1322,7 +1632,7 @@ class Screens(WordList):
         for _ in range(3):
             r = apply(r["state"], r["state"]["turn"], "PASS")
         lines = view_lines(r["state"], 0)
-        self.assertIn("W -1", lines)
+        self.assertIn(["W", "-1"], lines)
 
         def ended(screen):          # the screen sets over from the END event; these tests give no events
             screen.over = "Game over: abcdefghijkl wins 15/-26"
@@ -1363,14 +1673,14 @@ class Screens(WordList):
                 await g.command(line)
         asyncio.run(go())
         for line in ("g9 d eat", "check h11 d h", "pass", "exchange zz", "hello"):   # each runs on the server
-            self.assertIn("CMD 3 /" + line, core.reqs)
-        self.assertFalse([r for r in core.reqs if r.startswith(("MOV", "CHK"))])
+            self.assertIn("COMMAND 3 /" + line, core.reqs)
+        self.assertFalse([r for r in core.reqs if r.startswith(("MOVE", "CHECK"))])
 
 
 # ---- the shipped word list -------------------------------------------------------------
 
 @unittest.skipUnless(os.path.isfile(P.DEFAULT_WORDS), "no plugins/gridwords/words.txt")
-class RealWordList(CoreInProcess):
+class RealWordList(RigCore):
     """The shipped list (ENABLE, plugins/gridwords/SOURCES.md), read from its default place: GRIDWORDS_WORDS
     is unset, so the plugin's process finds words.txt itself. A table starts, a common word plays and a
     non-word made of the same rack is refused."""
@@ -1387,17 +1697,17 @@ class RealWordList(CoreInProcess):
         self.assertGreater(len(words), 150000)
         self.assertTrue({"AA", "CAT", "HELLO", "QAT", "QUIZ", "ZYZZYVA"} <= words)
         self.assertTrue(words.isdisjoint({"XQZ", "AAAA", "PARLORNETT"}))
-        a, b = await self.client("ann"), await self.client("bob")
+        a, b = await self.rig.player("ann"), await self.rig.player("bob")
         self.seed_tables(2026)                # the table's seed, so the rack is the same every time
-        r = await a.req("NEW gridwords standard")
-        self.assertTrue(r[-1].startswith("OK "), r)
-        tid = r[-1].split()[1]
-        self.assertEqual((await a.req("JON " + tid))[-1], "OK 0")
-        self.assertEqual((await b.req("JON " + tid))[-1], "OK 1")
-        view = await a.req("VUE %s T" % tid)
-        w = int(next(l for l in view if l.startswith("W ")).split()[1])
+        r = await a.req("NEW", "gridwords", "standard")
+        self.assertEqual(r[-1].split("\t")[0], "OK", r)
+        tid = r[-1].split("\t")[1]
+        self.assertEqual(await a.req("JOIN", tid), ["OK\t0"])
+        self.assertEqual(await b.req("JOIN", tid), ["OK\t1"])
+        view = await self.board(a, tid)
+        w = int(next(l for l in view if l.startswith("W\t")).split("\t")[1])
         c = (a, b)[w]
-        rack = G.parse_view((await c.req("VUE %s T" % tid))[:-1])["rack"]
+        rack = body_view(await self.board(c, tid))["rack"]
 
         def from_rack(word):
             left = list(rack)
@@ -1413,11 +1723,13 @@ class RealWordList(CoreInProcess):
         letters = [ch for ch in rack if ch != "_"]
         bad = next(x for x in ("".join((p, q, s)) for i, p in enumerate(letters) for j, q in enumerate(letters)
                                for k, s in enumerate(letters) if len({i, j, k}) == 3) if x not in words)
-        r = await c.req("MOV %s PLAY 8 8 H %s" % (tid, bad))
-        self.assertEqual(r[-1], "ERR ILLEGAL not in the word list: " + bad)
-        r = await c.req("MOV %s PLAY 8 8 H %s" % (tid, word))
-        self.assertEqual(r[-1].strip(), "OK", r)
-        self.assertTrue(any(" PLAY %d 8 8 H %s " % (w, word) in l for l in r), r)
+        r = await c.req("MOVE", tid, "PLAY", "8", "8", "H", bad)
+        self.assertEqual(r, ["ERROR\tILLEGAL\tnot in the word list: " + bad])
+        n = await self.newest(c, tid)
+        r = await c.req("MOVE", tid, "@%d" % n, "PLAY", "8", "8", "H", word)
+        self.assertEqual(r[-1].split("\t")[0], "OK", r)
+        self.assertTrue(any(l.split("\t")[3:8] == ["PLAY", str(w), "8", "8", "H"] and l.split("\t")[8] == word
+                            for l in r if l.startswith("EVENT\t")), r)
 
 
 if __name__ == "__main__":
@@ -1558,11 +1870,11 @@ class TelnetDrawing(WordList):
         for keys, sent in ((["p", "n"], False), (["p", "y"], True)):
             for mode, (shown, reqs) in ansi_screens(self, G, view_lines(st, 0), 0, keys=keys, prepare=reads).items():
                 self.assertIn("Pass your turn? You play nothing this turn.", shown)
-                self.assertEqual("MOV 3 PASS" in reqs, sent, (keys, mode))
+                self.assertEqual("MOVE 3 PASS" in reqs, sent, (keys, mode))
         for mode, (shown, reqs) in ansi_screens(self, G, view_lines(st, 0), 0, keys=["x"] + list("QL") + ["ENTER"],
                                                 prepare=reads).items():
             self.assertIn("/exchange puts the tiles you name back in the bag and draws new ones.", shown)
-            self.assertIn("MOV 3 EXCH QL", reqs)
+            self.assertIn("MOVE 3 EXCH QL", reqs)
         self.assertIn("Type a play, /pass or /exchange.", plain_screen(self, G, view_lines(st, 0), 0))
         self.assertNotIn("/pass", plain_screen(self, G, view_lines(st, 1), 1))
 
@@ -1575,7 +1887,7 @@ class TelnetDrawing(WordList):
         g.names, g.v = ["ann", "bob"], g.parse(view_lines(st, 0))
         err = asyncio.run(g.play_word("EXCH QZ"))
         self.assertEqual(err, "You can't exchange now. The bag holds 4 tiles, and an exchange needs at least seven.")
-        self.assertFalse([r for r in core.reqs if r.startswith("MOV")])
+        self.assertFalse([r for r in core.reqs if r.startswith("MOVE")])
         self.assertEqual(G.refusal("EXCH QZ", "exchanging needs 7 tiles in the bag"),
                          "You can't exchange now because the bag holds fewer than seven tiles.")
 

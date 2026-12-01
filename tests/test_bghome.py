@@ -1,4 +1,4 @@
-"""The Backgammon home board's side (PRF bghome, adapters/common.py): "right" draws points 1-6 at the bottom right
+"""The Backgammon home board's side (PREFS bghome, adapters/common.py): "right" draws points 1-6 at the bottom right
 as always; "left" draws the mirror image on the web board image and the telnet board. Only the drawing and the
 mapping of clicks to points change: the moves sent and the point numbers shown stay the same."""
 import asyncio
@@ -7,8 +7,9 @@ import re
 import sys
 import unittest
 
-from game_checks import ansi_screens, plain_screen
+from game_checks import ansi_screens, as_fields, plain_screen
 from test_adapters import Browser, Native, Stack
+from speed import pending  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -18,8 +19,8 @@ from adapters.games import backgammon as BG  # noqa: E402
 from adapters.telnet import Canvas  # noqa: E402
 
 # seat 0 to move with a checker on the bar; a stack of 7 on point 6 and one borne off by seat 1
-LINES = ["V backgammon/1 7", "P 1 -2 0 0 0 0 7 0 3 0 0 0 -5", "P 13 4 0 0 0 -3 0 -4 0 0 0 0 0",
-         "B 1 0", "O 0 1", "D 3 5", "C 2 0", "W 0", "Q move", "M bar-22", "M bar-20", "S White to move"]
+LINES = as_fields(["P 1 -2 0 0 0 0 7 0 3 0 0 0 -5", "P 13 4 0 0 0 -3 0 -4 0 0 0 0 0",
+         "B 1 0", "O 0 1", "D 3 5", "C 2 0", "W 0", "Q move", "M bar-22", "M bar-20", "S White to move"])
 TRAY = (60, 44, 28)
 
 
@@ -149,8 +150,8 @@ class Telnet(unittest.TestCase):
         arrows move the cursor the way they point."""
         def left(g):
             g.s.bghome = "left"
-        for keys, sent in (([("CLICK", 26, 12), "WAIT", ("CLICK", 13, 5)], "MOV 3 bar-22"),
-                           (["/", "1", "3", "-", "7", "ENTER"], "CMD 3 /13-7")):
+        for keys, sent in (([("CLICK", 26, 12), "WAIT", ("CLICK", 13, 5)], "MOVE 3 bar-22"),
+                           (["/", "1", "3", "-", "7", "ENTER"], "COMMAND 3 /13-7")):
             out = ansi_screens(self, BG, LINES, 0, keys, prepare=left)
             for mode, (_, reqs) in out.items():
                 self.assertIn(sent, reqs, mode)
@@ -207,7 +208,7 @@ class Telnet(unittest.TestCase):
 
 
 class Web(Stack):
-    """The Backgammon board page: kept with the player (PRF bghome, the web's namespace), and the board image
+    """The Backgammon board page: kept with the player (PREFS bghome, the web's namespace), and the board image
     and the table's switch follow it."""
 
     def test_page_saves_and_the_table_follows(self):
@@ -236,7 +237,7 @@ class Web(Stack):
         tid = re.search(r"Backgammon - table (\d+)", body).group(1)
         n = Native(self.core, "bgh2", "bgh2-Pass-word")
         try:
-            self.assertEqual(n.req("JON %s" % tid)[-1], "OK 1")
+            self.assertEqual(n.req("JOIN", tid)[-1], "OK\t1")
 
             def tray_left():
                 st, _, _, body = b.act("/table.htm?t=%s" % tid)

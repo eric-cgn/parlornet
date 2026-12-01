@@ -11,16 +11,18 @@ import unittest
 from unittest import mock
 
 from test_core import ROOT, make_keys
-from test_review_fixes import SECRET, load_start, password_player, public, say, server
+from test_review_fixes import SECRET, Ext, line, load_start, password_player, public, say, server, signin
 
 sys.path.insert(0, ROOT)
-from adapters.common import CoreClient, CoreError  # noqa: E402
 from parlord import auth, frontends  # noqa: E402
 from parlord.core import Server  # noqa: E402
 
 
 WRONG = "Wrong guess 1"      # never SECRET
-RESET_ASKED = "ASK password Password secret"     # after a reset: the temporary password went by mail
+RESET_ASKED = line("ASK", "password", "Password", "secret")     # after a reset: the temporary password went by mail
+NEW_PASSWORD = line("ASK", "password", "New password", "secret", "new")
+SIGNED_IN = line("OK", "-")
+WRONG_ANSWER = line("ERROR", "WRONG", "Wrong password; try again")
 
 
 class CheapHashes:
@@ -36,8 +38,8 @@ class CheapHashes:
 async def guess(srv, source, name, pw):
     """A sign-in from a client address: the name, then pw at the password question; the last line."""
     s = public(source)
-    await say(srv, s, "HELO %s" % name)
-    return await say(srv, s, "AUT password %s" % pw)
+    await say(srv, s, "SIGNIN", name)
+    return await say(srv, s, "ANSWER", "password", pw)
 
 
 class N1WrongAnswerBudgets(CheapHashes, unittest.IsolatedAsyncioTestCase):
@@ -48,14 +50,14 @@ class N1WrongAnswerBudgets(CheapHashes, unittest.IsolatedAsyncioTestCase):
             await password_player(srv, "p%02d" % i, "p%02d@example.org" % i)
         for i in range(n):
             r = await guess(srv, "198.51.100.7", "p%02d" % i, WRONG)
-            self.assertEqual(r, "ERR WRONG Wrong password; try again")        # each name's first wrong answer
+            self.assertEqual(r, WRONG_ANSWER)                                  # each name's first wrong answer
         r = await guess(srv, "198.51.100.7", "p%02d" % n, WRONG)
-        self.assertTrue(r.startswith("ERR LOCKED wait=") and "from your address" in r, r)
+        self.assertTrue(r.startswith("ERROR\tLOCKED\twait=") and "from your address" in r, r)
         self.assertEqual(srv.players["p%02d" % n].fails, 0)               # not even checked
         r = await guess(srv, "198.51.100.7", "p%02d" % (n + 1), SECRET)
         self.assertIn("from your address", r)                             # the right one is not checked either
         r = await guess(srv, "203.0.113.1", "p%02d" % n, WRONG)
-        self.assertEqual(r, "ERR WRONG Wrong password; try again")            # another address is not held up
+        self.assertEqual(r, WRONG_ANSWER)                                     # another address is not held up
 
     async def test_server_budget_and_trusted_addresses(self):
         srv = server("password", "email")
@@ -65,7 +67,7 @@ class N1WrongAnswerBudgets(CheapHashes, unittest.IsolatedAsyncioTestCase):
         for nm in names:
             await password_player(srv, nm, nm + "@example.org")
         # the owner of q00 signs in from 192.0.2.50: that address is trusted for q00
-        self.assertEqual(await guess(srv, "192.0.2.50", "q00", SECRET), "OK -")
+        self.assertEqual(await guess(srv, "192.0.2.50", "q00", SECRET), SIGNED_IN)
         k = 0
         for src in range(g // per + 1):
             for _ in range(per):
@@ -74,15 +76,15 @@ class N1WrongAnswerBudgets(CheapHashes, unittest.IsolatedAsyncioTestCase):
                 await guess(srv, "203.0.113.%d" % src, names[1 + k], WRONG)
                 k += 1
         r = await guess(srv, "198.51.100.99", names[-1], WRONG)
-        self.assertTrue(r.startswith("ERR BUSY wait=") and "on this server" in r, r)
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=") and "on this server" in r, r)
         # the trusted owner still gets checked (and in)
-        self.assertEqual(await guess(srv, "192.0.2.50", "q00", SECRET), "OK -")
+        self.assertEqual(await guess(srv, "192.0.2.50", "q00", SECRET), SIGNED_IN)
         # and recovery by mail still goes ahead for anyone, and its temporary password signs in
         s = public("198.51.100.99")
-        await say(srv, s, "HELO %s" % names[-1])
-        self.assertEqual(await say(srv, s, "AUT password reset"), RESET_ASKED)
+        await say(srv, s, "SIGNIN", names[-1])
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), RESET_ASKED)
         pw = re.search(r"Password:\s+(\S+)", srv.auth.mailer.last["body"]).group(1)
-        self.assertEqual(await say(srv, s, "AUT password " + pw), "ASK password New_password secret new")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", pw), NEW_PASSWORD)
 
     def test_the_arithmetic(self):
         """docs/security-design.md: the worst case across many names is the server budget, 48 untrusted
@@ -98,8 +100,8 @@ class N1WrongAnswerBudgets(CheapHashes, unittest.IsolatedAsyncioTestCase):
 class N2RecoveryPerRequester(unittest.IsolatedAsyncioTestCase):
     async def reset(self, srv, source, name="alice"):
         s = public(source)
-        await say(srv, s, "HELO %s" % name)
-        r = await say(srv, s, "AUT password reset")
+        await say(srv, s, "SIGNIN", name)
+        r = await say(srv, s, "ANSWER", "password", "reset")
         srv.store.db.execute("UPDATE email_log SET at = at - 61")        # the 60 s spacing
         return r
 
@@ -111,19 +113,19 @@ class N2RecoveryPerRequester(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.reset(srv, "198.51.100.7"), ask)
         self.assertEqual(await self.reset(srv, "198.51.100.7"), ask)
         r = await self.reset(srv, "198.51.100.7")
-        self.assertTrue(r.startswith("ERR BUSY wait=86400 You asked for this name's recovery twice today"), r)
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=86400 You asked for this name's recovery twice today"), r)
         self.assertEqual(await self.reset(srv, "192.0.2.77"), ask)     # one stranger cannot keep out a newcomer
         srv.store.db.execute("UPDATE email_log SET at = at - 3600")    # an hour later (3 an hour to one address)
         self.assertEqual(await self.reset(srv, "198.51.100.8"), ask)    # four for the name: its day
         r = await self.reset(srv, "198.51.100.9")
-        self.assertTrue(r.startswith("ERR BUSY wait=3600 Too many emails for this name"), r)
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=3600 Too many emails for this name"), r)
         # alice, from an address she has signed in from, has her own allowance
         self.assertEqual(await self.reset(srv, "203.0.113.50"), ask)
         rows = srv.store.db.execute("SELECT kind, source FROM email_log WHERE name='alice'").fetchall()
         self.assertIn(("recovery-own", "203.0.113.50"), rows)
         # from yet another new address she shares the name's day with everyone (the trade-off)
         r = await self.reset(srv, "192.0.2.78")
-        self.assertTrue(r.startswith("ERR BUSY"), r)
+        self.assertTrue(r.startswith("ERROR\tBUSY"), r)
 
     async def test_operator_reset_is_not_a_requester(self):
         """The operator's reset gives a temporary password to the operator, not by mail: it is never held
@@ -137,7 +139,7 @@ class N2RecoveryPerRequester(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_sign_in_trusts_the_address(self):
         srv = server("none")
-        await say(srv, public("192.0.2.5"), "HELO cal")
+        await signin(srv, public("192.0.2.5"), "cal")
         self.assertTrue(srv.accounts.is_trusted("cal", "192.0.2.5"))
         self.assertFalse(srv.accounts.is_trusted("cal", "192.0.2.6"))
         self.assertFalse(srv.accounts.is_trusted("cal", None))
@@ -151,8 +153,8 @@ class R21OwnRecoveryBudget(CheapHashes, unittest.IsolatedAsyncioTestCase):
 
     async def reset(self, srv, source, name, field="password"):
         s = public(source)
-        await say(srv, s, "HELO %s" % name)
-        r = await say(srv, s, "AUT %s reset" % field)
+        await say(srv, s, "SIGNIN", name)
+        r = await say(srv, s, "ANSWER", field, "reset")
         srv.store.db.execute("UPDATE email_log SET at = at - 61")
         return s, r
 
@@ -162,14 +164,14 @@ class R21OwnRecoveryBudget(CheapHashes, unittest.IsolatedAsyncioTestCase):
         for i in range(10):
             await password_player(srv, "v%02d" % i, "v%02d@example.org" % i)
         await password_player(srv, "alice", "alice@example.org")
-        self.assertEqual(await guess(srv, "192.0.2.10", "alice", SECRET), "OK -")
+        self.assertEqual(await guess(srv, "192.0.2.10", "alice", SECRET), SIGNED_IN)
         sent = 0
         for k in range(8):
             _, r = await self.reset(srv, "198.18.0.%d" % (k // 4 + 1), "v%02d" % k)
             sent += r.startswith("ASK")
         self.assertEqual(sent, 8)
         _, r = await self.reset(srv, "198.18.0.9", "v09")
-        self.assertTrue(r.startswith("ERR BUSY wait=300 Email is busy"), r)       # strangers' budget spent
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=300 Email is busy"), r)       # strangers' budget spent
         _, r = await self.reset(srv, "192.0.2.10", "alice")
         self.assertEqual(r, RESET_ASKED)                                        # alice at home: her own budget
 
@@ -180,7 +182,7 @@ class R21OwnRecoveryBudget(CheapHashes, unittest.IsolatedAsyncioTestCase):
         pw = re.search(r"Password:\s+(\S+)", srv.auth.mailer.last["body"]).group(1)
         kinds = lambda: [k for (k,) in srv.store.db.execute("SELECT kind FROM email_log")]  # noqa: E731
         self.assertEqual(kinds(), ["recovery"])
-        self.assertEqual(await say(srv, s, "AUT password " + pw), "ASK password New_password secret new")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", pw), NEW_PASSWORD)
         self.assertEqual(kinds(), ["recovery-own"])
 
     async def test_the_operator_sees_and_clears_the_budgets(self):
@@ -197,12 +199,12 @@ class R21OwnRecoveryBudget(CheapHashes, unittest.IsolatedAsyncioTestCase):
         for i in range(48):
             await guess(srv, "203.0.113.%d" % (i // 12), names[i], WRONG)
         r = await guess(srv, "198.51.100.1", names[49], SECRET)
-        self.assertTrue(r.startswith("ERR BUSY"), r)
+        self.assertTrue(r.startswith("ERROR\tBUSY"), r)
         b = (await adm.dispatch(conn, {"op": "status"}))["budgets"]
         self.assertEqual((b["wrong_server"], b["addresses_spent"], b["alarm"]), (48, 4, True))
         b = (await adm.dispatch(conn, {"op": "clear_budgets"}))["budgets"]
         self.assertEqual((b["wrong_server"], b["alarm"]), (0, False))
-        self.assertEqual(await guess(srv, "198.51.100.1", names[49], SECRET), "OK -")
+        self.assertEqual(await guess(srv, "198.51.100.1", names[49], SECRET), SIGNED_IN)
         self.assertEqual(srv.players["w00"].fails, 1)                          # each name's lockout stays
 
     async def test_clearing_frees_the_strangers_recovery_budget(self):
@@ -214,7 +216,7 @@ class R21OwnRecoveryBudget(CheapHashes, unittest.IsolatedAsyncioTestCase):
         await self.reset(srv, "198.18.1.1", "u0")
         await self.reset(srv, "198.18.1.2", "u1")
         _, r = await self.reset(srv, "198.18.1.3", "u2")
-        self.assertTrue(r.startswith("ERR BUSY"), r)
+        self.assertTrue(r.startswith("ERROR\tBUSY"), r)
         adm = PA.Admin(srv)
         conn = PA.AdminConn()
         conn.state = "admin"
@@ -237,9 +239,9 @@ class N3HandshakeSlots(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.2)
             self.assertLessEqual(len(srv.handshakes), srv.handshakes.per_source)
             t = time.time()
-            web = await CoreClient.connect("127.0.0.1", port, os.path.join(keys, "web.key"))
+            web = await Ext.connect(port, os.path.join(keys, "web.key"))
             self.assertLess(time.time() - t, 2)
-            self.assertEqual((await web.req("HELO wes"))[1][:3], "OK ")
+            self.assertEqual((await web.signin("wes"))[-1].split("\t")[0], "OK")
             web.close()
         finally:
             for _, w in idle:
@@ -357,7 +359,7 @@ class R3FutureClearTimes(unittest.IsolatedAsyncioTestCase):
         await R21OwnRecoveryBudget.reset(None, srv, "198.18.2.1", "f0")
         await R21OwnRecoveryBudget.reset(None, srv, "198.18.2.2", "f1")
         _, r = await R21OwnRecoveryBudget.reset(None, srv, "198.18.2.3", "f2")
-        self.assertTrue(r.startswith("ERR BUSY wait=300 Email is busy"), r)    # the hour's 2 are still counted
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=300 Email is busy"), r)    # the hour's 2 are still counted
         srv.settings["budgets.cleared"] = repr(time.time())                       # a real clear frees it
         _, r = await R21OwnRecoveryBudget.reset(None, srv, "198.18.2.3", "f2")
         self.assertEqual(r, RESET_ASKED)
@@ -394,15 +396,15 @@ class N9PasswordChecksPerAddress(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(auth, "CHECKS_PER_SOURCE", (3, 60)):
             for _ in range(3):
                 s = public("192.0.2.8")
-                await say(srv, s, "HELO dot")
-                self.assertEqual(await say(srv, s, "AUT password dot secret 1"), "OK -")
+                await say(srv, s, "SIGNIN", "dot")
+                self.assertEqual(await say(srv, s, "ANSWER", "password", "dot secret 1"), SIGNED_IN)
             s = public("192.0.2.8")
-            await say(srv, s, "HELO dot")
-            r = await say(srv, s, "AUT password dot secret 1")
-            self.assertTrue(r.startswith("ERR BUSY wait=") and "from your address" in r, r)
+            await say(srv, s, "SIGNIN", "dot")
+            r = await say(srv, s, "ANSWER", "password", "dot secret 1")
+            self.assertTrue(r.startswith("ERROR\tBUSY\twait=") and "from your address" in r, r)
             s = public("192.0.2.9")
-            await say(srv, s, "HELO dot")
-            self.assertEqual(await say(srv, s, "AUT password dot secret 1"), "OK -")
+            await say(srv, s, "SIGNIN", "dot")
+            self.assertEqual(await say(srv, s, "ANSWER", "password", "dot secret 1"), SIGNED_IN)
 
 
 class F14WebHosts(unittest.TestCase):
@@ -511,7 +513,7 @@ class InfoKeys(unittest.IsolatedAsyncioTestCase):
         srv.keyring.load()
         from test_review_fixes import frontend
         fp = srv.keyring.fingerprint("web")
-        sid = (await say(srv, frontend("web", fp), "HELO ann")).split()[1]
+        sid = (await signin(srv, frontend("web", fp), "ann")).split("\t")[1]
         path = os.path.join(keys, "web.key")
         with open(path) as f:
             good = f.read()
@@ -523,7 +525,7 @@ class InfoKeys(unittest.IsolatedAsyncioTestCase):
         with open(path, "w") as f:
             f.write(good)
         srv.keyring.load()
-        self.assertEqual(await say(srv, frontend("web", fp), "SES " + sid), "OK ann")
+        self.assertEqual(await say(srv, frontend("web", fp), "SESSION", sid), line("OK", "ann"))
         os.unlink(path)
         await srv.sweep()
         self.assertEqual(srv.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)

@@ -1,4 +1,4 @@
-"""Sign in and New account as separate requests (USER, REG; HELO keeps doing both), reserved names, and the
+"""Sign in and New account as separate requests (SIGNIN, REGISTER), reserved names, and the
 message of the day: deploy/motd.txt's layout and the {contribute} marker (docs/accounts.md, docs/protocol.md).
 Driven through the core's request dispatch, as tests/test_auth.py.
 
@@ -13,7 +13,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from parlord import PROJECT_URL, admin, auth, core as pcore  # noqa: E402
-from test_auth import inf, public, say, server  # noqa: E402
+from test_auth import T, inf, public, req, say, server  # noqa: E402
 
 MOTD_FILE = os.path.join(ROOT, "deploy", "motd.txt")
 TAGLINE = "Turn-based game server for any computer, old or new"
@@ -29,7 +29,7 @@ def motd_server(text=None):
 
 
 def motd(srv):
-    out = asyncio.run(srv.dispatch(public(), "MOTD"))
+    out = asyncio.run(req(srv, public(), "GET", "motd"))
     assert out[-1] == "OK", out
     return [l[5:] for l in out[:-1]]
 
@@ -76,7 +76,7 @@ class MessageOfTheDay(unittest.TestCase):
             want = f.read().rstrip("\n").split("\n")
         got = motd(motd_server())
         self.assertEqual(got, want)         # nothing rewrapped
-        self.assertTrue(all(len("MOTD " + l) + 2 <= pcore.MAXLINE for l in got))
+        self.assertTrue(all(len(T("TEXT", l)) <= pcore.MAXLINE for l in got))
         self.assertTrue(all(len(l) <= 39 for l in got))
 
     def test_marker_set_cleared_and_from_the_environment(self):
@@ -111,51 +111,46 @@ class MessageOfTheDay(unittest.TestCase):
 
 
 class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
-    async def test_user_signs_in_only(self):
+    async def test_signin_signs_in_only(self):
         for signin, signup in (("none", None), ("password", None), ("password", "email")):
             srv = server(signin, signup)
             s = public()
-            self.assertEqual(await say(srv, s, "USER zed"), "ERR NOPLAYER no account named zed here", signin)
+            self.assertEqual(await say(srv, s, "SIGNIN", "zed"), T("ERROR", "NOPLAYER", "no account named zed here"), signin)
             self.assertIsNone(srv.accounts.player("zed"))                       # nothing was made
             self.assertIsNone(s.pending)
 
-    async def test_reg_signs_up_only(self):
+    async def test_register_signs_up_only(self):
         srv = server("password")
         s = public()
-        reply = await srv.dispatch(s, "REG bo")
-        self.assertEqual(reply, ["INF New account bo: choose a password."] + inf(auth.PW_RULE) +
-                         ["ASK password Choose_a_password secret cred new"])
-        await say(srv, s, "AUT password Bo pass word")
-        self.assertEqual(await say(srv, s, "AUT confirm Bo pass word"), "OK -")
+        reply = await req(srv, s, "REGISTER", "bo")
+        self.assertEqual(reply, inf("New account bo: choose a password.") + inf(auth.PW_RULE) +
+                         [T("ASK", "password", "Choose a password", "secret", "cred", "new")])
+        await say(srv, s, "ANSWER", "password", "Bo pass word")
+        self.assertEqual(await say(srv, s, "ANSWER", "confirm", "Bo pass word"), T("OK", "-"))
         t = public()
-        self.assertEqual(await say(srv, t, "REG BO"), "ERR NAMEINUSE the name BO is taken; choose another")
-        self.assertEqual(await say(srv, t, "USER bo"), "ASK password Password secret cred")
-        self.assertEqual(await say(srv, t, "AUT password Bo pass word"), "OK -")
+        self.assertEqual(await say(srv, t, "REGISTER", "BO"), T("ERROR", "NAMEINUSE", "the name BO is taken; choose another"))
+        self.assertEqual(await say(srv, t, "SIGNIN", "bo"), T("ASK", "password", "Password", "secret", "cred"))
+        self.assertEqual(await say(srv, t, "ANSWER", "password", "Bo pass word"), T("OK", "-"))
         u = public()
-        self.assertTrue((await say(srv, u, "REG bo x")).startswith("ERR SYNTAX REG name"))
+        self.assertTrue((await say(srv, u, "REGISTER", "bo", "x")).startswith("ERROR\tSYNTAX"))
+        self.assertTrue((await say(srv, u, "REGISTER", "bo", "password=x")).startswith("ERROR\tBADOPT"))
+        self.assertTrue((await say(srv, u, "REGISTER", "bo", "key=x")).startswith("ERROR\tBADOPT"))
 
-    async def test_reg_under_each_sign_up(self):
+    async def test_register_under_each_sign_up(self):
         srv = server("none")
-        self.assertEqual(await say(srv, public(), "REG nia"), "OK -")
+        self.assertEqual(await say(srv, public(), "REGISTER", "nia"), T("OK", "-"))
         srv = server("password", "email")
-        out = await srv.dispatch(public(), "REG tia")                           # straight to the address
-        self.assertEqual(out, ["INF New account: tia.",
-                               "INF We email you a password to sign in with; then you choose your own.",
-                               "ASK email Email_address"])
-
-    async def test_helo_still_does_both(self):
-        srv = server("password")
-        self.assertEqual(await say(srv, public(), "HELO cy"), "ASK password Choose_a_password secret cred new")
-        srv = server("password", "email")
-        self.assertEqual(await say(srv, public(), "HELO tia"), "ASK confirm Sign_up_as_tia?_(y/n) yn")
+        out = await req(srv, public(), "REGISTER", "tia")                       # straight to the address
+        self.assertEqual(out, [T("INFO", "New account: tia."),
+                               T("INFO", "We email you a password to sign in with; then you choose your own."),
+                               T("ASK", "email", "Email address")])
 
     async def test_reserved_names_are_refused_at_the_core(self):
         for signin, signup in (("none", None), ("password", None), ("password", "email")):
             srv = server(signin, signup)
-            for line in ("REG new", "REG Guest", "HELO guest", "HELO NEW"):
-                word = line.split()[1].lower()
-                self.assertEqual(await say(srv, public(), line),
-                                 "ERR RESERVED %s is a reserved word here; choose another name" % word, line)
+            for name in ("new", "Guest", "NEW"):
+                self.assertEqual(await say(srv, public(), "REGISTER", name),
+                                 T("ERROR", "RESERVED", "%s is a reserved word here; choose another name" % name.lower()), name)
             self.assertIsNone(srv.accounts.player("new"))
             self.assertIsNone(srv.accounts.player("guest"))
             self.assertEqual(auth.create(srv.accounts, "guest")[1], "RESERVED")  # the last check too
@@ -164,48 +159,47 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         srv = server("password")
         srv.accounts.server_name = "elmhall"
         for name in ("ParlorNet", "admin", "SYSOP", "root", "Elmhall"):
-            self.assertEqual(await say(srv, public(), "REG %s" % name),
-                             "ERR RESERVED %s is a reserved word here; choose another name" % name.lower(), name)
+            self.assertEqual(await say(srv, public(), "REGISTER", name),
+                             T("ERROR", "RESERVED", "%s is a reserved word here; choose another name" % name.lower()), name)
         self.assertEqual(auth.create(srv.accounts, "parlornet")[1], "RESERVED")
 
     async def test_new_names_have_a_letter_and_join_with_one_mark(self):
-        rule = "ERR NAMERULE names need a letter; - and _ go between letters or digits"
+        rule = T("ERROR", "NAMERULE", "names need a letter; - and _ go between letters or digits")
         for signin, signup in (("none", None), ("password", None), ("password", "email")):
             srv = server(signin, signup)
             for name in ("1234", "0", "-x", "_amy", "amy-", "amy_", "a--b", "a_-b", "12-34"):
-                for verb in ("REG", "HELO"):
-                    self.assertEqual(await say(srv, public(), "%s %s" % (verb, name)), rule, (verb, name))
+                self.assertEqual(await say(srv, public(), "REGISTER", name), rule, name)
                 self.assertIsNone(srv.accounts.player(name))
             self.assertEqual(auth.create(srv.accounts, "1234")[1], "NAMERULE")        # the last check too
         srv = server("password")
         for name in ("a", "amy", "Amy-Lee", "r2_d2", "abcdefghijkl", "x-1-y-2", "9lives", "1in1e6", "2-fast"):
-            self.assertFalse((await say(srv, public(), "REG %s" % name)).startswith("ERR"), name)
+            self.assertFalse((await say(srv, public(), "REGISTER", name)).startswith("ERROR"), name)
 
     async def test_names_from_before_the_rule_still_sign_in(self):
         srv = server("password")
         srv.accounts.player("1234", create=True)
         srv.accounts.player("admin", create=True)
-        self.assertTrue((await say(srv, public(), "USER 1234")).startswith("ASK password"))
-        self.assertTrue((await say(srv, public(), "USER admin")).startswith("ASK password"))
-        self.assertTrue((await say(srv, public(), "REG 1234")).startswith("ERR "))
+        self.assertTrue((await say(srv, public(), "SIGNIN", "1234")).startswith("ASK\tpassword"))
+        self.assertTrue((await say(srv, public(), "SIGNIN", "admin")).startswith("ASK\tpassword"))
+        self.assertTrue((await say(srv, public(), "REGISTER", "1234")).startswith("ERROR\t"))
 
     async def test_unknown_names_count_like_sign_ups(self):
-        """USER for names with no account is limited per client address as sign-ups are (HELO for a free
-        name starts a sign-up, which tells as much), so it lists names no faster than HELO could."""
+        """SIGNIN for names with no account is limited per client address as sign-ups are, so it lists names
+        no faster than REGISTER could."""
         srv = server("password")
         n, _ = auth.SIGNUPS_PER_SOURCE
         for i in range(n):
-            self.assertTrue((await say(srv, public(), "USER x%d" % i)).startswith("ERR NOPLAYER"))
-        self.assertTrue((await say(srv, public(), "USER y")).startswith("ERR BUSY wait="))
+            self.assertTrue((await say(srv, public(), "SIGNIN", "x%d" % i)).startswith("ERROR\tNOPLAYER"))
+        self.assertTrue((await say(srv, public(), "SIGNIN", "y")).startswith("ERROR\tBUSY\twait="))
         srv.accounts.player("known", create=True)
-        self.assertTrue((await say(srv, public(), "USER known")).startswith("ASK password"))   # still signs in
+        self.assertTrue((await say(srv, public(), "SIGNIN", "known")).startswith("ASK\tpassword"))   # still signs in
 
     async def test_allowed_before_signing_in_and_not_after(self):
         srv = server("none")
         s = public()
-        self.assertEqual(await say(srv, s, "REG ann"), "OK -")
-        self.assertEqual(await say(srv, s, "USER ann"), "ERR STATE already said HELO")
-        self.assertEqual(await say(srv, s, "REG bob"), "ERR STATE already said HELO")
+        self.assertEqual(await say(srv, s, "REGISTER", "ann"), T("OK", "-"))
+        self.assertEqual(await say(srv, s, "SIGNIN", "ann"), T("ERROR", "STATE", "already signed in"))
+        self.assertEqual(await say(srv, s, "REGISTER", "bob"), T("ERROR", "STATE", "already signed in"))
 
 
 class NoPlaceholders(unittest.TestCase):

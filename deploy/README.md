@@ -129,6 +129,8 @@ A dial-in gateway answers modem calls and carries each one to the dial-in extens
 PARLOR_DIALIN_GATEWAYS=172.30.4.1
 ```
 
+A call that goes to the native protocol reaches the core's public port, 6501, with a PROXY header of the extension's own and a one-time token that the core handed out when the extension checked the gateway. The core takes that header from any address, because of the token. In the container that `setup.sh` and `install.sh` start, the extension reaches port 6501 over the container's loopback, so it needs no setting. `install-extensions.sh` can run it in a container of its own, and then it needs `PARLOR_NATIVE`, as [Server extensions on another host](#server-extensions-on-another-host) says.
+
 Without `PARLOR_DIALIN_GATEWAYS` (`dialin.gateways` in the settings file), the parlor trusts no gateway, and a PROXY header from anywhere is refused. Calls have three limits in minutes, whether they go to the native protocol or to telnet. `PARLOR_DIALIN_CALL_MINS` limits one call (75 by default), `PARLOR_DIALIN_USER_MONTH_MINS` one player's calls in a calendar month (60), and `PARLOR_DIALIN_POOL_MONTH_MINS` all calls together in a month (150). 0 means no limit. docs/accounts.md lists these settings with the same limits for other connections, and docs/protocol.md describes the header and what callers are told.
 
 ## A site of your own
@@ -239,7 +241,7 @@ chat.mode=preset
 
 - `open` is the default. Any line goes through, so a closed event or a private server needs no setup.
 - `preset` lets through only phrases from a numbered list. A player types the phrase's number, or the phrase itself, and `/phrases` lists them. Every other line is refused with "Chat here uses set phrases. Type /phrases to see them." `/report` still takes free text.
-- `off` turns chat off. A chat line is refused with "Chat is turned off on this server.", and so is a note at a table. `/report` still takes free text.
+- `off` turns chat off. A chat line is refused with "Chat is turned off on this server.". `/report` still takes free text.
 
 The list is the 20 phrases that come with ParlorNet, or the lines of `phrases.txt` in your site directory. The mode applies to every client, including the chat boxes that the extensions carry themselves, and it takes effect at once when you change it in the admin menus. docs/chat-commands.md, Chat modes, has the details.
 ## Analytics
@@ -304,6 +306,15 @@ sudo PARLOR_CORE=10.0.0.1:6590 PARLOR_PUBLISH_IP=192.0.2.20 \
 ```
 
 Each extension runs in a container of its own, under its own uid, with its own key mounted read-only. The containers have the same limits as those of `install-split.sh`, and they use no host networking. They share a Docker network named `parlor-ext`, with the subnet 172.30.6.0/24, and they cannot reach each other on it. Its gateway, 172.30.6.1, is the address the containers see for a proxy on the front host, so it goes in `PARLOR_WEB_PROXIES` and `PARLOR_PLAY_PROXIES`. ParlorNet Play is published on the front host's `127.0.0.1:6513`, for the TLS proxy, so the nginx configuration above works there for Play. Because of `PARLOR_PUBLISH_IP`, the `location /` for the web site passes to `http://192.0.2.20:6500` instead. Play keeps its push subscriptions and its VAPID key in `/srv/parlornet-extensions/play`. The script takes `PARLOR_WEB_HOSTS` and `PARLOR_PLAY_OPEN` as `install.sh` does. The admin menus' values for the web and Play settings reach only the extensions in the core's container, so give them to this script.
+
+The dial-in extension is the one extension that also needs the core's public port. It sends each call to the native protocol there, so give the script `PARLOR_NATIVE`, the address of port 6501 as the extension's container reaches it. Without it, the extension uses the host of `PARLOR_CORE` and port 6501, which is right only when the core publishes 6501 on that address as well. Enroll its key with `PARLOR_REMOTE_EXTENSIONS=dialin`, leave `dialin` out of `PARLOR_ADAPTERS` on the core's host, and start it like the others:
+
+```sh
+sudo PARLOR_CORE=10.0.0.1:6590 PARLOR_NATIVE=192.0.2.10:6501 \
+    sh deploy/install-extensions.sh parlornet:1 dialin
+```
+
+`PARLOR_DIALIN_GATEWAYS` stays on the core's host, and it lists the gateways as the extension's container sees them. It does not list the extension.
 
 Running `install-extensions.sh` again replaces its containers and keeps the data. It also removes the container of any extension it ran before that you no longer name. The comments at the top of the script list its other settings.
 

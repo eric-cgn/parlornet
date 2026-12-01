@@ -18,9 +18,9 @@ import time
 from . import botflag, chatcmd
 from . import games as registry
 from . import rscwire as R
-from .common import (client_change_sentence, client_sentence, err_text, fit, group_games, parse_client, parse_clients,
-                     parse_games, parse_invites, parse_players, parse_tables)
-from .common import chat_reason
+from .common import (BoardReader, CoreError, LostLine, chat_field, chat_reason, client_change_sentence, client_sentence,
+                     err_text, fit, group_games, parse_client, parse_clients, parse_games, parse_invites,
+                     parse_players, parse_tables, split_line)
 from .rscards import TEXT_MAX, Scene, wrap_lines
 
 FIELD_AT = (8 * 20, 8 * 12)
@@ -75,18 +75,19 @@ def clock_words(secs):
     return "%d s" % (secs // 10 * 10)
 
 
-def describe(key, text, names):
+def describe(key, words, names):
+    """An event (its kind and fields) as a line of words for the message area, or None."""
     from .telnet import describe_event as common
     mod = registry.get(key)
     d = None
     if mod is not None:
         try:
-            d = mod.describe_event(text, names)
+            d = mod.describe_event(words, names)
         except (ValueError, IndexError):
             d = None
     if d is None:
         try:
-            d = common(text, names)
+            d = common(words, names)
         except (ValueError, IndexError):
             d = None
     return d
@@ -138,7 +139,7 @@ class Lobby:
         self.console = None
 
     async def enter(self):
-        data, final = await self.s.req("GAM")
+        data, final = await self.s.req("GAMES")
         got = {g["key"]: g for g in group_games(parse_games(data))} if final.startswith("OK") else {}
         self.games = [(k, got[k]["rules"], got[k]["min"] or 2) for k in LOBBY_GAMES if k in got]
         if self.pick not in got and self.games:
@@ -168,7 +169,7 @@ class Lobby:
         me = (self.s.name or "").lower()
         tables = []
         for words in ("mine", "open", "playing"):   # mine, then the open ones and the games being played (capped)
-            data, final = await self.s.req("LST %s clients" % words)
+            data, final = await self.s.req("LIST", words, "clients")
             got = {t["id"] for t in tables}
             tables += [t for t in parse_tables(data) if t["id"] not in got] if final.startswith("OK") else []
         known = {k for k, _, _ in self.games}
@@ -187,8 +188,7 @@ class Lobby:
         for t in mine[:len(MINE_ROWS)]:
             state = "waiting"
             if t["status"] == "playing":
-                d, f = await self.s.req("VUE %s" % t["id"])
-                turn = next((int(l.split()[1]) for l in d if l.startswith("CLK ") and l.split()[1].isdigit()), -1)
+                turn = await self.turn_of(t["id"])
                 seat = [n.lower() for n in t["seated"]].index(me)
                 state = "your move" if turn == seat else "their move"
             others = [n for n in t["names"] if n.lower() != me]
@@ -202,13 +202,24 @@ class Lobby:
         shown += watch[:len(OPEN_ROWS) - len(shown)]
         self.open = [(t["id"], "%-3s %-13s %s" % (t["id"], GAME_NAMES[t["key"]][:13], self.who(t)), t["status"])
                      for t in shown]
-        data, final = await self.s.req("IVL")
+        data, final = await self.s.req("INVITATIONS")
         invs = [i for i in parse_invites(data) if i["key"] in known] if final.startswith("OK") else []
         self.invs = [(i, "%s: %s" % (i["from"][:12], GAME_NAMES[i["key"]])) for i in invs[:len(INV_ROWS)]]
         if time.monotonic() - self.who_at > 20:
             self.who_at = time.monotonic()
             data, final = await self.s.req("WHO")
             self.online = botflag.listed(parse_players(data)) if final.startswith("OK") else []
+
+    async def turn_of(self, tid):
+        """The seat whose turn it is at a table (the CLK line of its newest board), or -1."""
+        reader = BoardReader(tid, kinds="BOARD", flags="")
+        try:
+            await reader.read(self.s.req)
+        except CoreError as e:
+            if e.code is None:
+                raise
+            return -1
+        return next((int(f[1]) for f in reader.board or () if f[0] == "CLK" and len(f) > 1 and f[1].isdigit()), -1)
 
     @staticmethod
     def who(t):
@@ -320,7 +331,7 @@ class Lobby:
         elif kind == "decline":
             if m[1] < len(self.invs):
                 i = self.invs[m[1]][0]
-                await self.s.req("UNV %s %s" % (i["id"], self.s.name))
+                await self.s.req("UNINVITE", i["id"], self.s.name)
                 self.s.say("You declined %s's invitation." % i["from"])
                 await self.poll()
 
@@ -333,19 +344,18 @@ class Lobby:
         g = next((g for g in self.games if g[0] == key), None)
         if g is None:
             return
-        _, final = await self.s.req("NEW %s %s turn=%s%s" % (key, g[1], self.s.svc.turn,
-                                                              " vis=private" if bot else ""))
+        _, final = await self.s.req("NEW", key, g[1], "turn=%s" % self.s.svc.turn, *(["vis=private"] if bot else []))
         if not final.startswith("OK"):
             self.s.say("Can't start a table: %s" % err_text(final))
             return
-        tid = final.split()[1]
-        _, final = await self.s.req("JON %s 0" % tid)
+        tid = split_line(final)[1]
+        _, final = await self.s.req("JOIN", tid, "0")
         if not final.startswith("OK"):
-            await self.s.req("LVE %s" % tid)
+            await self.s.req("LEAVE", tid)
             self.s.say("Can't sit down: %s" % err_text(final))
             return
         if bot:
-            _, final = await self.s.req("INV %s %s" % (tid, botflag.next_name([self.s.name]) or "bot"))
+            _, final = await self.s.req("INVITE", tid, botflag.next_name([self.s.name]) or "bot")
             self.s.say("You invited the bot to table %s; it sits down in a few seconds." % tid
                        if final.startswith("OK") else "Can't invite the bot: %s" % err_text(final))
         else:
@@ -353,7 +363,7 @@ class Lobby:
         await self.enter_table(tid)
 
     async def sit(self, tid, how):
-        _, final = await self.s.req("JON %s" % tid)
+        _, final = await self.s.req("JOIN", tid)
         if not final.startswith("OK"):
             self.s.say("Can't sit down at table %s: %s" % (tid, err_text(final)))
             await self.poll()
@@ -364,7 +374,7 @@ class Lobby:
         await self.enter_table(tid)
 
     async def enter_table(self, tid):
-        data, final = await self.s.req("LST table=%s clients" % tid)
+        data, final = await self.s.req("LIST", "table=" + tid, "clients")
         t = next((t for t in parse_tables(data) if t["id"] == tid), None) if final.startswith("OK") else None
         if t is None:
             self.s.say("Table %s is gone." % tid)
@@ -390,13 +400,14 @@ class Lobby:
 # ---- a game's screen ---------------------------------------------------------------------------------------
 
 class GameScreen:
-    """One table: the core's view and events, the panel, the buttons and the chat. A game sets KEY, SIDES and
+    """One table: the core's events and board, the panel, the buttons and the chat. A game sets KEY, SIDES and
     the board: board_base(pal) (static packets), board(scene) (items and areas), board_click(meaning) and the
     buttons it offers (buttons(): [(name, label)])."""
 
     KEY = ""
     SIDES = ("Seat 1", "Seat 2")
-    VUE_FLAGS = "M"
+    BOARD_FLAGS = "M"           # the flags of EVENTS: M asks for the legal moves
+    FIRST_EVENTS = 4            # the latest events shown when a screen opens
     SLOTS = 10                  # button slots (two columns, rows 9 to 17); with a board's columns at most 30 areas
     HINT = ""
     PANEL = PANEL               # the panel's first column, its button columns, rows and width (characters)
@@ -411,7 +422,8 @@ class GameScreen:
         self.names = list(t["seated"])
         self.me = self.seat_of(t)
         self.v = None
-        self.seq = 0
+        self.reader = BoardReader(self.tid, kinds="*", flags=self.BOARD_FLAGS + "C")
+        self.board_seq = 0          # the BOARD of the reader that self.v was made from
         self.over = ""
         self.started = t["status"] == "playing"
         self.confirm = None         # (button name, until): a button that waits for its second click
@@ -419,7 +431,7 @@ class GameScreen:
         self.bot_retry = False
         self.status_note = ""
         self.console = chatcmd.Console(self.s.say, self.s.req, lambda: self.s.name,
-                                       ["list", "resign", "invite", "who", "tables", "top", "score", "note", "phrases",
+                                       ["list", "resign", "invite", "who", "tables", "top", "score", "phrases",
                                         "report", "ignore", "unignore", "ignored", "motd", "terms", "help", "quit"],
                                        kinds=[self.KEY], label=GAME_NAMES.get(self.KEY, ""),
                                        handlers={"quit": self.do_quit, "invite": self.do_invite},
@@ -436,52 +448,69 @@ class GameScreen:
     # ---- the core ---------------------------------------------------------------------------------------
     async def enter(self):
         if self.me < 0:             # a watcher: the core counts the table's watchers
-            _, final = await self.s.req("SEE %s" % self.tid)
+            _, final = await self.s.req("WATCH", self.tid)
             self.watching = final.startswith("OK")
             if not self.watching:
                 self.s.say("Can't watch table %s: %s" % (self.tid, err_text(final)))
-        await self.refresh(full=True)
-        data, final = await self.s.req("SIN %s %d" % (self.tid, max(0, self.seq - 4)))
-        self.events(data, quiet=False)
-        if final.startswith("OK") and len(final.split()) > 1:
-            self.seq = max(self.seq, int(final.split()[1]))
+        await self.refresh(full=True, first=True)
         if self.me < 0:
             self.s.say("You are watching table %s." % self.tid)
 
     async def leave(self):
         if getattr(self, "watching", False):
             self.watching = False
-            await self.s.req("LVE %s" % self.tid)
+            await self.s.req("LEAVE", self.tid)
 
-    async def refresh(self, full=False):
-        data, final = await self.s.req("LST table=%s clients" % self.tid)
+    async def refresh(self, full=False, first=False):
+        """The table's line (who sits, whether it plays) and its board. first: read the events too, the latest few
+        of them to say, and say them."""
+        data, final = await self.s.req("LIST", "table=" + self.tid, "clients")
         t = next((t for t in parse_tables(data) if t["id"] == self.tid), None) if final.startswith("OK") else None
         if t is not None:
             self.t, self.names = t, list(t["seated"])
             self.me = self.seat_of(t)
             self.started = t["status"] == "playing"
-        data, final = await self.s.req("VUE %s %s" % (self.tid, self.VUE_FLAGS + "C" + ("G" if full else "")))
-        if final.startswith("OK"):
-            self.clients = parse_clients(data)      # what each seat's player plays with, kept apart from the view
-            data = [l for l in data if not l.startswith("CLIENT ")]
-            mod = registry.get(self.KEY)
-            self.v = mod.parse_view(data)
-            self.raw = data
-            self.got_view(data, full)
-            self.clock_at = time.monotonic()
-            if full and self.seq == 0:
-                self.seq = self.v.get("seq", 0)
-        elif t is None and not self.over:
+        if first:
+            flags = self.reader.flags
+            try:
+                evs = await self.reader.read(self.s.req, flags="%sL%d" % (flags, self.FIRST_EVENTS))
+            except CoreError as e:
+                if e.code is None:
+                    raise
+                evs = []
+            self.reader.flags = flags
+            self.take_board(full)
+            self.events(evs, quiet=False)
+        else:
+            self.take_board(full)
+        if t is None and self.v is None and not self.over:
             self.over = "This table is gone."
 
-    def got_view(self, lines, full):
-        """A game's hook: the view's lines, parsed by the game module (self.v)."""
+    def take_board(self, full=False):
+        """Parse the newest board the reader holds, once. Before the game starts the reader has the static data
+        only, and that parses to a view with no rows."""
+        r = self.reader
+        if r.board is not None and r.board_seq != self.board_seq:
+            self.board_seq = r.board_seq
+        elif not (self.v is None and r.rules is not None):
+            return False
+        lines = [f for f in r.lines if f[0] != "CLIENT"]
+        if r.board is not None:
+            self.clients = parse_clients(["\t".join(f) for f in r.board if f[0] == "CLIENT"])   # kept apart from the view
+        self.v = registry.get(self.KEY).parse_view(lines)
+        self.raw = lines
+        self.got_view(lines, full)
+        self.clock_at = time.monotonic()
+        return True
 
-    def events(self, data, quiet=False):
+    def got_view(self, lines, full):
+        """A game's hook: the lines of the table (each a list of fields), parsed by the game module (self.v)."""
+
+    def events(self, evs, quiet=False):
         """The table's events: each one's words to on_event, its words to the message area. Consecutive steps of
         one player ("bot moves 13 to 10", "bot moves 10 to 8") share one line."""
         lines = []
-        n = self._events(data, quiet, lines)
+        n = self._events(evs, quiet, lines)
         me = self.name(self.me) + " " if self.me >= 0 else None
         out = []
         for d in lines:
@@ -500,21 +529,17 @@ class GameScreen:
             self.s.say([d for _, d in out])
         return n
 
-    def _events(self, data, quiet, lines):
+    def _events(self, evs, quiet, lines):
+        """evs (Events of the reader) -> how many there were that say something; their words go to lines."""
         n = 0
         joined = {}                 # seat -> the index in lines of its JOIN, for the CLIENT right after it
-        for l in data:
-            p = l.split(" ", 3)
-            if len(p) < 4 or p[0] != "EVT" or not p[2].isdigit():
+        for e in evs:
+            if e.placeholder or e.kind in ("RULES", "BOARD", "TURN"):
                 continue
-            seq = int(p[2])
-            if seq <= self.seq and quiet:
-                continue
-            self.seq = max(self.seq, seq)
             n += 1
-            f = p[3].split()
+            f = e.words
             if f[0] == "CLIENT":            # what a seat's player plays with: joins its JOIN's line, or a line
-                c = parse_client(p[3])      # of its own when it changes mid-game; nothing for a hidden one
+                c = parse_client("\t".join(f))     # of its own when it changes mid-game; nothing for a hidden one
                 if c is not None and c[0] != self.me:
                     seat, say = c
                     self.clients[seat] = say
@@ -532,7 +557,7 @@ class GameScreen:
                     and quiet and self.me >= 0):
                 self.bot_declined.add(f[2].lower())     # that bot name plays all the tables it may: ask the next
                 self.bot_retry = True
-            d = describe(self.KEY, p[3], self.names)
+            d = describe(self.KEY, f, self.names)
             self.on_event(f)
             if f[0] == "END":
                 self.over = d or "Game over."
@@ -543,43 +568,58 @@ class GameScreen:
         return n
 
     def on_event(self, f):
-        """A game's hook: one event's words."""
+        """A game's hook: one event's words (its kind, then its fields)."""
 
     async def poll(self):
-        data, final = await self.s.req("SIN %s %d" % (self.tid, self.seq))
-        if not final.startswith("OK"):
+        try:
+            evs = await self.reader.read(self.s.req)
+        except CoreError as e:
+            if e.code is None:
+                raise
             return
-        if self.events(data, quiet=True):
-            await self.refresh()
-        elif self.v is not None and not self.v.get("rows"):
-            await self.refresh()        # waiting for players: the start comes with the next view
+        if self.events(evs, quiet=True) or (self.v is not None and not self.v.get("rows")):
+            await self.refresh()        # a change at the table, or waiting for players: the start comes with a board
+        else:
+            self.take_board()
         if self.bot_retry and not self.playing() and not self.over:
             self.bot_retry = False
             name = botflag.next_name([n for n in self.names if n != "-"] + sorted(self.bot_declined))
             if name is not None:
-                await self.s.req("INV %s %s" % (self.tid, name))
+                await self.s.req("INVITE", self.tid, name)
+
+    async def send(self, verb, *tokens):
+        """MOVE, UNDO, END or RESIGN, with the events it made read along with it, which go to the message area.
+        -> (the word after OK: "", "more" or "done"; or None when the core refused, and the reason)."""
+        try:
+            word, evs = await self.reader.move(self.s.req, *tokens, verb=verb)
+        except LostLine:
+            await self.poll()       # a line of the reply was lost: what happened is in the events
+            return "", ""
+        except CoreError as e:
+            if e.code is None:
+                raise
+            return None, str(e) or e.code
+        self.events(evs, quiet=True)
+        return word, ""
 
     async def move(self, token, end=False):
-        """MOV; the reply's events go to the message area. -> the final line."""
-        data, final = await self.s.req("MOV %s %s" % (self.tid, token))
-        self.events(data, quiet=True)
-        if not final.startswith("OK"):
-            self.s.say(self.refusal(token, err_text(final)))
-        elif final.startswith("OK done") and end:
-            data, final2 = await self.s.req("END %s" % self.tid)
-            self.events(data, quiet=True)
-            if not final2.startswith("OK"):
-                self.s.say("Can't end the turn: %s" % err_text(final2))
+        """MOVE; the events it made go to the message area. -> the word after OK, or None when it was refused."""
+        word, why = await self.send("MOVE", *token.split())
+        if word is None:
+            self.s.say(self.refusal(token, why))
+        elif word == "done" and end:
+            word2, why = await self.send("END")
+            if word2 is None:
+                self.s.say("Can't end the turn: %s" % why)
         await self.refresh()
-        return final
+        return word
 
     async def staged(self, verb):
-        data, final = await self.s.req("%s %s" % (verb, self.tid))
-        self.events(data, quiet=True)
-        if not final.startswith("OK"):
-            self.s.say("Can't: %s" % err_text(final))
+        word, why = await self.send(verb)
+        if word is None:
+            self.s.say("Can't: %s" % why)
         await self.refresh()
-        return final
+        return word
 
     def refusal(self, token, reason):
         return "Can't play %s: %s" % (token, reason)
@@ -760,9 +800,9 @@ class GameScreen:
                 self.s.say("Click Resign again within 10 seconds to resign the game.")
                 return
             self.confirm = None
-            _, final = await self.s.req("RES %s" % self.tid)
-            if not final.startswith("OK"):
-                self.s.say("Can't resign: %s" % err_text(final))
+            word, why = await self.send("RESIGN")
+            if word is None:
+                self.s.say("Can't resign: %s" % why)
             await self.poll()
             return
         if name == "lobby":
@@ -770,7 +810,7 @@ class GameScreen:
             return
         if name == "bot":
             name = botflag.next_name([n for n in self.names if n != "-"]) or "bot"
-            _, final = await self.s.req("INV %s %s" % (self.tid, name))
+            _, final = await self.s.req("INVITE", self.tid, name)
             self.s.say("You invited the bot; it sits down in a few seconds." if final.startswith("OK")
                        else "Can't invite the bot: %s" % err_text(final))
             return
@@ -798,7 +838,10 @@ class GameScreen:
             if token:
                 await self.move(token, end=True)
                 return
-        _, final = await self.s.req("CHT %s %s" % (self.tid, text[:56]))
+        text = chat_field(text, 56)
+        if not text:
+            return
+        _, final = await self.s.req("CHAT", self.tid, text)
         if not final.startswith("OK"):
             self.s.say(chat_reason(final))
         else:
@@ -810,7 +853,7 @@ class GameScreen:
 
     async def do_invite(self, cmd):
         name = cmd.args[0]
-        _, final = await self.s.req("INV %s %s" % (self.tid, name))
+        _, final = await self.s.req("INVITE", self.tid, name)
         self.s.say(("You invited %s." % name) if final.startswith("OK") else "Can't invite %s: %s"
                    % (name, err_text(final)))
 
@@ -954,7 +997,7 @@ class Checkers(GameScreen):
                 self.s.say("Undo takes back a jump of a line of jumps.")
                 return
             self.sel = None
-            await self.staged("UND")
+            await self.staged("UNDO")
 
     async def board_click(self, m):
         from .games.checkers import sq
@@ -972,8 +1015,8 @@ class Checkers(GameScreen):
         sel = self.v["path"][-1] if self.v["path"] else self.sel
         hit = dict(self.targets(sel)) if sel else {}
         if n in hit:
-            final = await self.move(hit[n], end=True)
-            self.sel = n if final.startswith("OK more") else None
+            word = await self.move(hit[n], end=True)
+            self.sel = n if word == "more" else None
         elif n in self.froms():
             self.sel = n
         else:
@@ -1409,7 +1452,7 @@ class Backgammon(GameScreen):
             if phase != "move":
                 self.s.say("Undo takes back a step of this turn.")
             else:
-                await self.staged("UND")
+                await self.staged("UNDO")
         elif name in ("roll", "double") and phase != "roll":
             self.s.say("You have rolled already." if phase == "move" else "Not now.")
         elif name in ("take", "drop") and phase != "take":
@@ -1433,8 +1476,8 @@ class Backgammon(GameScreen):
         sel, targets = self.selection()
         if sel is not None and where in targets:
             token = "%s-%s" % (sel, where)
-            final = await self.move(token)
-            if final.startswith("OK"):
+            word = await self.move(token)
+            if word is not None:
                 still = {a for a, _ in self.steps()}
                 self.sel = where if where in still else None
             return
@@ -2018,7 +2061,7 @@ GW_TILE = 28                    # macro slot 28: a tile's body
 class GridWords(GameScreen):
     KEY = "gridwords/1"
     SIDES = ("Player 1", "Player 2", "Player 3", "Player 4")
-    VUE_FLAGS = ""
+    BOARD_FLAGS = ""
     X0, Y0, CW, CH = 4, 2, 20, 10
 
     def __init__(self, s, t):
@@ -2183,10 +2226,10 @@ class GridWords(GameScreen):
         return None
 
     async def move(self, token, end=False):
-        final = await super().move(token, end)
-        if final.startswith("OK"):
+        word = await super().move(token, end)
+        if word is not None:
             self.start = None
-        return final
+        return word
 
 
 # ---- Rummy Tile Classic -------------------------------------------------------------------------------------
@@ -2221,7 +2264,7 @@ def rt_tiles(text):
 class RummyTile(GameScreen):
     KEY = "rummytile/1"
     SIDES = ("Seat 1", "Seat 2", "Seat 3", "Seat 4")
-    VUE_FLAGS = ""
+    BOARD_FLAGS = ""
     PANEL = 57
     BTN_COLS, BTN_ROWS, BTN_W = (58,), (10, 11, 12, 13, 14, 15, 16, 17, 18), 21
     SLOTS = 9
@@ -2235,8 +2278,7 @@ class RummyTile(GameScreen):
     def got_view(self, lines, full):
         v = self.v
         v["sets"], v["hand"], v["tp"] = [], [], None
-        for l in lines:
-            f = l.split()
+        for f in lines:
             if f[:1] == ["ST"] and len(f) >= 3:
                 v["sets"].append((int(f[1]), f[2], f[3:]))
             elif f[:1] == ["H"]:
@@ -2368,7 +2410,7 @@ class RummyTile(GameScreen):
             await self.staged("END")
         elif name == "undo":
             self.sel, self.tsel = [], None
-            await self.staged("UND")
+            await self.staged("UNDO")
         elif name == "reset":
             await self.step("reset")
 
@@ -2434,7 +2476,7 @@ CF_GROUND, CF_TOP = 152, 24     # the arena's bottom and the top of the sky (y)
 class CannonFire(GameScreen):
     KEY = "cannonfire/1"
     SIDES = ("Tank 1", "Tank 2", "Tank 3", "Tank 4")
-    VUE_FLAGS = ""
+    BOARD_FLAGS = ""
     TANK_COLS = (R.WHITE, R.RED, R.CYAN, R.YELLOW, R.MAGENTA, R.GREEN, R.WHITE, R.RED)
 
     def __init__(self, s, t):

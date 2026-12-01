@@ -14,7 +14,7 @@ from game_checks import ROOT, FakeIO, ScreenCore, T, session
 from test_adapters import LONG, TABS, Client, FakeCore, TelnetBase
 
 from adapters import games as G
-from speed import slow  # noqa: E402
+from speed import slow, pending  # noqa: E402
 
 SETS = ["ijkl", "esdf", "wasd", "hjkl"]
 LETTERS = {m: T.MOVE_SETS[m][1] for m in SETS}         # up, down, left, right
@@ -117,7 +117,7 @@ class Boards(unittest.TestCase):
                     got = record_hotkeys(g)
                     press(g, letter)
                     self.assertEqual((got, g.buf), ([], ""), (module.KEY, moves, letter))
-                    self.assertFalse([r for r in g.s.core.reqs if r.split()[0] in ("MOV", "END", "UND", "RES", "CHT")],
+                    self.assertFalse([r for r in g.s.core.reqs if r.split()[0] in ("MOVE", "END", "UNDO", "RESIGN", "CHAT")],
                                      (module.KEY, moves, letter))
 
     def test_every_hotkey_is_reached(self):
@@ -140,10 +140,10 @@ class Boards(unittest.TestCase):
             for moves in SETS:
                 g = board(module, moves)
                 press(g, "/", *"say hello", "ENTER")
-                self.assertIn("CHT 3 hello", g.s.core.reqs, (module.KEY, moves))
+                self.assertIn("CHAT 3 hello", g.s.core.reqs, (module.KEY, moves))
                 g = board(module, moves, keys=["n"])
                 press(g, "/", *"resign", "ENTER")       # asks first: no
-                self.assertNotIn("RES 3", g.s.core.reqs)
+                self.assertNotIn("RESIGN 3", g.s.core.reqs)
                 self.assertTrue(any("Resign this game?" in "\n".join(scr) for scr in g.io.screens), module.KEY)
 
     def test_status_bar_and_help_show_the_keys(self):
@@ -210,14 +210,14 @@ class GridWords(unittest.TestCase):
                 self.assertEqual(g.cur, (8, 8))                     # nothing moved
                 self.assertEqual("".join(g.pending()[(8 + i, 8)] for i in range(4)), word)
                 press(g, "ENTER")
-                self.assertIn("MOV 3 PLAY 8 8 H %s" % word, g.s.core.reqs, moves)
+                self.assertIn("MOVE 3 PLAY 8 8 H %s" % word, g.s.core.reqs, moves)
             g = board(gridwords, moves)                              # no start: / opens the line
             press(g, "/", *"h8 d %s" % word.lower(), "ENTER")              # typed, it runs on the server
-            self.assertIn("CMD 3 /h8 d %s" % word.lower(), g.s.core.reqs, moves)
+            self.assertIn("COMMAND 3 /h8 d %s" % word.lower(), g.s.core.reqs, moves)
             g = board(gridwords, moves)                              # a start, then the word typed after /
             g.cur = (3, 4)
             press(g, "ENTER", "/", *word, "ENTER")                       # sent with the start it plays from
-            self.assertIn("CMD 3 /c4 across %s" % word, g.s.core.reqs, moves)
+            self.assertIn("COMMAND 3 /c4 across %s" % word, g.s.core.reqs, moves)
 
     def test_start_then_letters_and_status(self):
         from adapters.games import gridwords

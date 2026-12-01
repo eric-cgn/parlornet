@@ -10,10 +10,12 @@ Every free-text channel asks the core's one check (Server.chat_check), so no mod
 import os
 import sys
 
+from . import wire
+
 MODES = ("open", "preset", "off")
 DEFAULT_MODE = "open"
 MAX_PHRASES = 40
-PHRASE_LEN = 56             # the longest chat line, as CHT keeps it
+PHRASE_LEN = 56             # the longest chat line, as CHAT keeps it
 
 DEFAULT = ("Hello!", "Good luck!", "Have fun!", "Thanks for the game!", "Your turn.", "Take your time.",
            "One moment, please.", "Are you still there?", "I have to go now.", "Rematch?", "Nice move!",
@@ -26,14 +28,14 @@ MUTED = "Your chat is turned off."
 
 def load(path, log=lambda text: print(text, file=sys.stderr, flush=True)):
     """The phrases in a file, one a line (blank lines are skipped), as a tuple; the default list when there is
-    no path. A file that cannot be read, or that has more than MAX_PHRASES phrases, a phrase longer than
-    PHRASE_LEN characters, a character that is not printable ASCII, or no phrase at all, is reported with log
-    and leaves the default list."""
+    no path. Each TAB in the file becomes four spaces before the lines are read. A file that cannot be read, or
+    that has more than MAX_PHRASES phrases, a phrase longer than PHRASE_LEN characters, a character that is not
+    printable ASCII, or no phrase at all, is reported with log and leaves the default list."""
     if not path:
         return DEFAULT
     try:
         with open(path, encoding="ascii") as f:
-            lines = [l.rstrip("\r\n").strip() for l in f]
+            lines = [wire.text_in(l.rstrip("\r\n")).strip() for l in f]
     except (OSError, UnicodeDecodeError) as e:
         log("phrases: %s cannot be read as plain ASCII text (%s), so the default phrases are used"
             % (path, type(e).__name__))

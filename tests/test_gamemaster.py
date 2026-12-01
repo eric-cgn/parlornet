@@ -18,6 +18,7 @@ from urllib.parse import quote
 import procs
 from test_adapters import Client, WebPlayers
 from test_adapters import query_of  # noqa: E402
+from native_client import Native as NativeClient
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
 sys.path.insert(0, ROOT)
@@ -26,6 +27,11 @@ from bot.play import LocalGame  # noqa: E402
 from speed import slow  # noqa: E402
 
 TIMEOUT = 20
+
+
+def F(text):
+    """A request written as words -> its fields, for the requests a test sends."""
+    return text.split()
 
 
 # ---- the parts ------------------------------------------------------------------------------------
@@ -228,8 +234,11 @@ class FakeSession:
     async def send(self, text):
         self.sent.append(text)
 
-    async def req(self, text):
-        return self.view, "OK 9"
+    async def req(self, *fields):
+        return self.view, "OK\t9"
+
+    async def lines(self, rules=False, tid=None):
+        return self.view
 
     def made_here(self):
         return self.here
@@ -308,16 +317,16 @@ class Positions(unittest.TestCase):
         run(g.send_position(view))
         self.assertEqual(s.sent, ["H right", "POS 1 1 0", "BD -2 0 0 0 0 4 1 3 0 0 0 -5 4 0 0 0 -3 1 -5 0 0 0 0 2 0 0 0 0",
                                   "CU 1 -", "DI 3 1", "DR 3 1", "N 2", "CA 1 1", "Q move", "W 1", "POE"])
-        s = FakeSession(view=["PRF bghome left"])
+        s = FakeSession(view=["PREF\tbghome\tleft"])
         run(GM.Backgammon(s).home())
         self.assertEqual(s.sent, ["H left"])
         # the last turn played, from its events: the steps taken back are left out, a hit is marked
         g = GM.Backgammon(FakeSession())
         for kind, args in (("ROLL", ["1", "6", "5"]), ("STEP", ["1", "1", "7"]), ("UNDO", ["1", "1", "7"]),
-                           ("STEP", ["1", "12", "18"]), ("STEP", ["1", "1", "6", "HIT"]), ("TURN", ["0"])):
+                           ("STEP", ["1", "12", "18"]), ("STEP", ["1", "1", "6", "HIT"]), ("NEXT", ["0"])):
             g.track(kind, args)
         self.assertEqual(g.last, "LM 1 6 5 12-18 1-6*")
-        for kind, args in (("ROLL", ["0", "6", "6"]), ("PASS", ["0"]), ("TURN", ["1"])):
+        for kind, args in (("ROLL", ["0", "6", "6"]), ("PASS", ["0"]), ("NEXT", ["1"])):
             g.track(kind, args)
         self.assertEqual(g.last, "LM 0 6 6 pass")
 
@@ -330,14 +339,14 @@ class Positions(unittest.TestCase):
         run(g.on_event("PUT", ["0", "a1"]))
         self.assertTrue(g.stale)
         run(g.on_event("PUT", ["1", "o15"]))
-        run(g.on_event("TURN", ["0"]))
+        run(g.on_event("NEXT", ["0"]))
         self.assertEqual(s.sent[0], "POS 0 0 0")
         self.assertFalse(g.stale)
         s = FakeSession(view=view, here=True)
         g = GM.FiveInARow(s)
         run(g.on_event("PUT", ["0", "a1"]))
         run(g.on_event("PUT", ["1", "o15"]))
-        run(g.on_event("TURN", ["0"]))
+        run(g.on_event("NEXT", ["0"]))
         self.assertEqual(s.sent, ["M o15"])
 
 
@@ -457,11 +466,16 @@ def checkers_state(cells=None, turn=0):
     return bytes(rec)
 
 
+def moves_of(g, args):
+    """The moves a plugin lists for a seat, each as its tokens joined by a space (a plugin gives each as a list)."""
+    return [" ".join(m) for m in g.m.op_moves(args)["moves"]]
+
+
 def checkers_turn(g, seat, rnd):
     """A whole turn for seat, chosen at random from the steps the rules allow -> "15x22x31"."""
     st, steps = g.state, []
     while True:
-        moves = g.m.op_moves({"rules": "american", "state": st, "seat": seat})["moves"]
+        moves = moves_of(g, {"rules": "american", "state": st, "seat": seat})
         tok = rnd.choice(moves)
         r = g.m.op_apply({"rules": "american", "state": st, "seat": seat, "move": [tok]})
         steps.append(tok)
@@ -507,7 +521,7 @@ def stock_call(port, rb_id, version, oldest, size=0, machine="Test Mac"):
         s.close()
 
 
-TUNNEL_WRONG = b"ERR PROTOCOL wrong protocol; see http://docs.parlornet.org/docs/protocol.html\r\n"
+TUNNEL_WRONG = b"ERROR\tPROTOCOL\twrong protocol; see http://docs.parlornet.org/docs/protocol.html\r\n"
 
 
 class Tunnel:
@@ -529,7 +543,7 @@ class Tunnel:
         try:
             for raw in self.f:
                 l = raw.decode().rstrip("\r\n")
-                f = l.split()
+                f = l.split("\t")
                 with self.cond:
                     if f and f[0] == "GMD":
                         self.bufs.setdefault(int(f[1]), bytearray()).extend(bytes.fromhex(f[2]))
@@ -546,21 +560,26 @@ class Tunnel:
             self.ended = True
             self.cond.notify_all()
 
-    def line(self, text):
-        self.s.sendall(text.encode() + b"\r\n")
+    def sign_in(self, name):
+        """SIGNIN, and REGISTER for a new name (sign-in none) -> the final line."""
+        r = self.req("SIGNIN", name)[-1]
+        return self.req("REGISTER", name)[-1] if r.startswith("ERROR\tNOPLAYER") else r
 
-    def req(self, text):
-        self.line(text)
+    def line(self, *fields):
+        self.s.sendall("\t".join(str(f) for f in fields).encode() + b"\r\n")
+
+    def req(self, *fields):
+        self.line(*fields)
         out = []
         while True:
             l = self.lines.get(timeout=TIMEOUT)
             out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
+            if l.split("\t")[0] in ("OK", "ERROR", "ASK", "MORE"):
                 return out
 
     def data(self, n, data):
         for i in range(0, len(data), 36):
-            self.line("GMD %d %s" % (n, data[i:i + 36].hex()))
+            self.line("GMD", n, data[i:i + 36].hex())
 
     def wait(self, test, timeout=TIMEOUT):
         end = time.time() + timeout
@@ -604,7 +623,7 @@ class TunnelGame:
     def call(self, rb_id, version, oldest, state=b"", needs=0x0100):
         """-> the answer's text; on ~Send Game Across Port : the game connection is open and the game sent."""
         t = self.t
-        t.line("GMO %d %s" % (self.c, self.who))
+        t.line("GMO", self.c, self.who)
         assert t.wait(lambda: self.c in t.acked or self.c in t.closed), "no GMK"
         t.data(self.c, GM.CallRecord.build(rb_id, version, oldest, len(state), needs=needs, address="10.0.2.15",
                                            machine="Tunnel Mac"))
@@ -613,8 +632,8 @@ class TunnelGame:
         if body != b"~" + GM.SEND_GAME.encode():
             return body.decode("latin-1")
         self.addr = t.recv(self.c, 10)
-        t.line("GMX %d" % self.c)
-        t.line("GMS %d %d" % (self.n, self.c))
+        t.line("GMX", self.c)
+        t.line("GMS", self.n, self.c)
         assert t.wait(lambda: self.n in t.acked or self.n in t.closed), "no GMK for the game"
         t.data(self.n, state)
         return GM.SEND_GAME
@@ -675,43 +694,52 @@ def recv_exactly(s, n):
     return out
 
 
-class Native:
+class Native(NativeClient):
     """The core's public port as a player (sign-in none), for what the core says about a table."""
 
     def __init__(self, port, name):
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT)
-        self.s.sendall(b"PARLORNET/1\r\n")
-        self.f = self.s.makefile("rb")
-        self.f.readline()
-        assert self.req("HELO %s" % name)[-1].startswith("OK")
-
-    def req(self, text):
-        self.s.sendall(text.encode() + b"\r\n")
-        out = []
-        while True:
-            l = self.f.readline().decode().rstrip("\r\n")
-            out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
-                return out
+        super().__init__(port, name)
 
     def tables(self):
         from adapters.common import parse_tables
-        return parse_tables(self.req("LST"))
+        return parse_tables(self.req("LIST"))
+
+    def events(self, tid, n=0):
+        """The events of a table after n, as adapters.common's Events: [Event]."""
+        from adapters.common import parse_events
+        out = self.req("EVENTS", tid, n)
+        assert out[-1].startswith("OK"), out
+        return [e for e in parse_events(out[:-1]) if not e.placeholder and e.kind not in GM.CORE_KINDS]
 
     def until_event(self, tid, pattern, seq=0, timeout=TIMEOUT):
-        """WAT until an event matching pattern; -> (its line, the next seq)."""
+        """EVENTS until an event matching pattern, which is read against the event's words with a space before
+        and after them and a space between them; -> (that text, the event's number)."""
         end = time.time() + timeout
         while time.time() < end:
-            lines = self.req("WAT %s %d 5" % (tid, seq))
-            for l in lines[:-1]:
-                if re.search(pattern, l):
-                    return l, int(l.split()[2])
-            seq = int(lines[-1].split()[1])
+            out = self.req("EVENTS", tid, seq, "wait=5")
+            from adapters.common import parse_events
+            for e in parse_events(out[:-1]):
+                if e.placeholder or e.kind in GM.CORE_KINDS:
+                    continue
+                text = " " + " ".join(e.words) + " "
+                if re.search(pattern, text):
+                    return text, e.seq
+            seq = int(out[-1].split("\t")[1])
         raise AssertionError("no event %r at table %s" % (pattern, tid))
 
-    def close(self):
-        self.f.close()
-        self.s.close()
+    def events_of(self, tid, kinds):
+        """The events of these kinds as the player gets them from the first, bodies included: [Event]."""
+        from adapters.common import parse_events
+        out = self.req("EVENTS", tid, 0, "kinds=" + kinds)
+        assert out[-1].startswith("OK"), out
+        return [e for e in parse_events(out[:-1]) if not e.placeholder]
+
+    def view(self, tid, flags=""):
+        """The lines of the table's newest board, each its fields joined by a space (the old text of a view)."""
+        from adapters.common import parse_events
+        out = self.req("EVENTS", tid, 0, "kinds=BOARD", *(["flags=" + flags] if flags else []))
+        board = [e.body for e in parse_events(out[:-1]) if e.kind == "BOARD" and e.body is not None]
+        return [" ".join(f) for f in board[-1]] if board else []
 
 
 # ---- with a server ---------------------------------------------------------------------------------
@@ -766,9 +794,9 @@ class WithAServer(WebPlayers, unittest.TestCase):
         end = time.time() + 20
         while time.time() < end:
             n = Native(cls.core, "botcheck")
-            lines = n.req("WHO")
+            lines = n.req(*F("WHO"))
             n.close()
-            if any(l.startswith("PLR bot ") and l.endswith(" bot") for l in lines):
+            if any(l.startswith("PLAYER\tbot\t") and l.endswith("\tbot") for l in lines):
                 return
             time.sleep(0.3)
         raise AssertionError("the bot did not sign in")
@@ -799,18 +827,18 @@ class WithAServer(WebPlayers, unittest.TestCase):
         """The Mac gets the hang-up after the game (the linger is a second here); the table ended so."""
         self.assertEqual(m.expect(GM.HANG_UP, 10), [])
         self.assertIsNone(m.read(5))
-        watcher.req("SEE %s" % tid)
-        lines = watcher.req("SIN %s 0" % tid)
-        end = [l for l in lines if " END " in l]
-        self.assertTrue(end and re.search(pattern, end[0]), lines[-5:])
+        watcher.req(*F("WATCH %s" % tid))
+        events = [" ".join(e.words) for e in watcher.events(tid)]
+        end = [l for l in events if l.startswith("END ")]
+        self.assertTrue(end and re.search(pattern, end[0]), events[-5:])
         return end[0]
 
     # ---- the tunnel ----------------------------------------------------------------------------
     def tunnel(self, name):
         t = Tunnel(self.gm)
         self.addCleanup(t.close)
-        self.assertTrue(t.greeting.startswith("PARLORNET/1 "), t.greeting)
-        self.assertEqual(t.req("HELO %s" % name)[-1], "OK -")
+        self.assertTrue(t.greeting.startswith("PARLORNET/1\t"), t.greeting)
+        self.assertEqual(t.sign_in(name), "OK\t-")
         return t
 
     def game(self, name, rb_id, version, oldest, state, who="bot"):
@@ -826,16 +854,16 @@ class WithAServer(WebPlayers, unittest.TestCase):
         closed at once), then the lobby's relayed requests; the session id never reaches the Mac."""
         t = Tunnel(self.gm)
         self.addCleanup(t.close)
-        self.assertTrue(t.greeting.startswith("PARLORNET/1 "))
-        t.line("GMO 1 bot")
+        self.assertTrue(t.greeting.startswith("PARLORNET/1\t"))
+        t.line("GMO", 1, "bot")
         self.assertTrue(t.wait(lambda: 1 in t.closed))
-        self.assertTrue(t.req("WHO")[-1].startswith("ERR NOHELO"))
-        self.assertEqual(t.req("HELO tunlob")[-1], "OK -")
+        self.assertTrue(t.req("WHO")[-1].startswith("ERROR\tNOHELO"))
+        self.assertEqual(t.sign_in("tunlob"), "OK\t-")
         who = t.req("WHO")
-        self.assertTrue(any(l.startswith("PLR bot ") for l in who), who)
-        self.assertTrue(any(l.startswith("PLR tunlob ") for l in who), who)
-        self.assertTrue(t.req("NEW reversi standard")[-1].startswith("ERR UNKNOWN"))
-        self.assertTrue(t.req("GMO 9 bot")[-1].startswith("ERR SYNTAX"))
+        self.assertTrue(any(l.startswith("PLAYER\tbot\t") for l in who), who)
+        self.assertTrue(any(l.startswith("PLAYER\ttunlob\t") for l in who), who)
+        self.assertTrue(t.req("NEW", "reversi", "standard")[-1].startswith("ERROR\tUNKNOWN"))
+        self.assertTrue(t.req("GMO", 9, "bot")[-1].startswith("ERROR\tSYNTAX"))
         self.assertEqual(t.req("BYE"), ["OK"])
 
     def test_tunnel_two_games_against_the_bot(self):
@@ -905,11 +933,11 @@ class WithAServer(WebPlayers, unittest.TestCase):
             self.assertTrue(checkers_play(g, seat, move).startswith("OK"), (seat, move))
             turns += 1
         got = ck.read()
-        self.assertEqual(got, (False, "E " + g.result), got)
+        self.assertEqual(got, (False, "E " + " ".join(g.result)), got)
         self.assertGreater(turns, 10)
         ck.send("M 9-13")                                  # after the end: refused, the game is over
         self.assertEqual(ck.read(), (False, "R the game is over"))
-        self.finished(ck, t["id"], w, r"END %s" % re.escape(g.result))
+        self.finished(ck, t["id"], w, r"END %s" % re.escape(" ".join(g.result)))
 
     def test_checkers_draw_offer_and_resignation(self):
         """D offers a draw: the bot, not ahead, accepts (DY), and the end follows (E draw agreed). In a second
@@ -951,7 +979,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         while not g.result:
             seat = g.state["turn"]
             if seat == 0:
-                move = rnd.choice(g.m.op_moves({"rules": "kalah", "state": g.state, "seat": 0})["moves"])
+                move = rnd.choice(moves_of(g, {"rules": "kalah", "state": g.state, "seat": 0}))
                 mc.send("M " + move)
                 self.assertEqual(mc.read(), (False, "A " + move))
             else:
@@ -961,8 +989,8 @@ class WithAServer(WebPlayers, unittest.TestCase):
                 move = got[1][2:]
                 mc.send("A " + move)
             self.assertTrue(g.apply(seat, [move], False).startswith("OK"), (seat, move))
-        self.assertEqual(mc.read(), (False, "E " + g.result))
-        self.finished(mc, tab["id"], w, r"END %s" % re.escape(g.result))
+        self.assertEqual(mc.read(), (False, "E " + " ".join(g.result)))
+        self.finished(mc, tab["id"], w, r"END %s" % re.escape(" ".join(g.result)))
 
     def test_five_in_a_row_against_the_bot_through_the_tunnel(self):
         """A scripted Five in a Row rulebook plays Black against the bot to the end: a taken point is refused,
@@ -998,8 +1026,8 @@ class WithAServer(WebPlayers, unittest.TestCase):
             self.assertTrue(g.apply(seat, [move], False).startswith("OK"), (seat, move))
             free.remove(move)
             taken.append(move)
-        self.assertEqual(fr.read(), (False, "E " + g.result))
-        self.finished(fr, tab["id"], w, r"END %s" % re.escape(g.result))
+        self.assertEqual(fr.read(), (False, "E " + " ".join(g.result)))
+        self.finished(fr, tab["id"], w, r"END %s" % re.escape(" ".join(g.result)))
 
     def test_grid_words_against_the_bot_through_the_tunnel(self):
         """A scripted Grid Words rulebook against the bot: the parlor deals (K), keeps the scores (S) and the bag
@@ -1337,42 +1365,36 @@ class WithAServer(WebPlayers, unittest.TestCase):
         tid = self.gm_table(w, name, "checkers/1")["id"]
         ck.send("M 11-15")
         self.assertEqual(ck.read(), (False, "A 11-15"))
-        lines = w.req("TRN %s" % tid)
-        self.assertTrue(lines[-1].startswith("OK"), lines)
-        at = next(i for i, l in enumerate(lines) if l.startswith("TRN ") and l.split()[5] == name)
-        out = []
-        for l in lines[at + 1:]:
-            if not l.startswith("TRX "):
-                break
-            out.append(l)
-        return out
+        turns = [e for e in w.events_of(tid, "TURN") if e.fields[1] == name]
+        assert turns, "no turn of %s was recorded" % name
+        return ["\t".join(f) for f in turns[0].body]
 
     def test_the_rulebook_says_what_it_is_and_the_mac(self):
         """The rulebook from 0.4 sends CLI PROG and CLI MACH once signed in; the tunnel answers OK as the core
         does, cleans them as the core does, lists them for CLI alone, and its games' turns are recorded with
         them."""
         t = self.tunnel("tuncli")
-        self.assertEqual(t.req("CLI PROG GameMaster 1.0.0 + ParlorNet 0.4"), ["OK"])
-        self.assertEqual(t.req("CLI MACH  Macintosh\tSE/30 "), ["OK"])
-        self.assertEqual(t.req("CLI"), ["CLI PROG GameMaster 1.0.0 + ParlorNet 0.4", "CLI MACH Macintosh SE/30",
-                                        "OK"])
-        self.assertTrue(t.req("CLI WHAT x")[-1].startswith("ERR SYNTAX"))
+        self.assertEqual(t.req("IDENTIFY", "PROGRAM", "GameMaster 1.0.0 + ParlorNet 0.4"), ["OK"])
+        self.assertEqual(t.req("IDENTIFY", "MACHINE", " Macintosh  SE/30 "), ["OK"])
+        self.assertEqual(t.req("IDENTIFY"), ["IDENTIFY\tPROGRAM\tGameMaster 1.0.0 + ParlorNet 0.4",
+                                             "IDENTIFY\tMACHINE\tMacintosh SE/30", "OK"])
+        self.assertTrue(t.req("IDENTIFY", "WHAT", "x")[-1].startswith("ERROR\tSYNTAX"))
         trx = self.first_turn(t, "tuncli")
-        self.assertIn("TRX PROG GameMaster 1.0.0 + ParlorNet 0.4", trx)
-        self.assertIn("TRX MACH Macintosh SE/30", trx)
+        self.assertIn("PROG\tGameMaster 1.0.0 + ParlorNet 0.4", trx)
+        self.assertIn("MACH\tMacintosh SE/30", trx)
 
     def test_a_rulebook_that_says_nothing_is_gamemaster_on_a_macintosh(self):
         """A rulebook before 0.4 sends no CLI: the turns say GameMaster, with the version its call record
         carries, on a Macintosh. One that names only its program gets the Macintosh too."""
         trx = self.first_turn(self.tunnel("tunold"), "tunold")
-        self.assertIn("TRX PROG %s 1.0.0" % GM.CLIENT_NAME, trx)
+        self.assertIn("PROG\t%s 1.0.0" % GM.CLIENT_NAME, trx)
         self.assertEqual(GM.CLIENT_NAME, "GameMaster")
-        self.assertIn("TRX MACH Macintosh", trx)
+        self.assertIn("MACH\tMacintosh", trx)
         t = self.tunnel("tunprog")
-        self.assertEqual(t.req("CLI PROG GameMaster + ParlorNet 0.4"), ["OK"])
+        self.assertEqual(t.req("IDENTIFY", "PROGRAM", "GameMaster + ParlorNet 0.4"), ["OK"])
         trx = self.first_turn(t, "tunprog")
-        self.assertIn("TRX PROG GameMaster + ParlorNet 0.4", trx)
-        self.assertIn("TRX MACH Macintosh", trx)
+        self.assertIn("PROG\tGameMaster + ParlorNet 0.4", trx)
+        self.assertIn("MACH\tMacintosh", trx)
 
     # ---- resuming a game being played ------------------------------------------------------------------
     def bot_table(self, name, key, rules, seat=0):
@@ -1380,11 +1402,11 @@ class WithAServer(WebPlayers, unittest.TestCase):
         theirs): name at seat, the bot at the other. -> (the player's connection, the table)."""
         w = Native(self.core, name)
         self.addCleanup(w.close)
-        final = w.req("NEW %s %s turn=1h" % (key, rules))[-1]
-        self.assertTrue(final.startswith("OK "), final)
+        final = w.req(*F("NEW %s %s turn=1h" % (key, rules)))[-1]
+        self.assertTrue(final.startswith("OK\t"), final)
         tid = final.split()[1]
-        self.assertTrue(w.req("JON %s %d" % (tid, seat))[-1].startswith("OK"))
-        self.assertTrue(w.req("INV %s bot %d" % (tid, 1 - seat))[-1].startswith("OK"))
+        self.assertTrue(w.req(*F("JOIN %s %d" % (tid, seat)))[-1].startswith("OK"))
+        self.assertTrue(w.req(*F("INVITE %s bot %d" % (tid, 1 - seat)))[-1].startswith("OK"))
         w.until_event(tid, r" START")
         return w, tid
 
@@ -1392,17 +1414,17 @@ class WithAServer(WebPlayers, unittest.TestCase):
         """Until the view says seat moves; -> the view's lines (without OK)."""
         end = time.time() + TIMEOUT
         while time.time() < end:
-            view = w.req("VUE %s" % tid)
+            view = w.view(tid)
             if "W %d" % seat in view:
-                return view[:-1]
+                return view
             time.sleep(0.1)
         raise AssertionError("never seat %d's turn at table %s" % (seat, tid))
 
     @staticmethod
     def record(w, tid):
         """The core's record of a table: its LST line and every event."""
-        tab = [l for l in w.req("LST") if l.startswith("TAB %s " % tid)]
-        return tab, w.req("SIN %s 0" % tid)[:-1]
+        tab = [l for l in w.req("LIST", "table=" + tid) if l.startswith("TABLE\t")]
+        return tab, [e.words for e in w.events(tid)]
 
     def resumed(self, name, rb_id, magic, data, tid, version=0x0110):
         """The lobby's Resume: GMO 1 @TABLE through the tunnel, the call with a new game, ~Play it Sam. -> (the
@@ -1423,7 +1445,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         """SQ and LV of the standard ruleset, as the extension makes them from its geometry."""
         from bot.rules import plugin
         P = plugin("gridwords")
-        return GM.geometry_lines(P.geometry(P.RULESETS["standard"]))
+        return GM.geometry_lines([" ".join(f) for f in P.geometry(P.RULESETS["standard"])])
 
     def position(self, g):
         """POS ... POE, the first thing after ~Play it Sam -> its lines."""
@@ -1510,7 +1532,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         time.sleep(0.5)
         tab = next(x for x in w.tables() if x["id"] == tid)
         self.assertEqual(tab["status"], "playing")
-        self.assertFalse([l for l in w.req("SIN %s 0" % tid) if " END " in l])
+        self.assertFalse([e for e in w.events(tid) if e.kind == "END"])
 
     def test_grid_words_from_telnet_listed_and_resumed(self):
         """A Grid Words game started by telnet against the bot is listed in TBL's Your games under the
@@ -1547,17 +1569,17 @@ class WithAServer(WebPlayers, unittest.TestCase):
         # another player's open Grid Words table, with an invitation to it, and an open oware table
         o = Native(self.core, "gwhost")
         self.addCleanup(o.close)
-        inv = o.req("NEW gridwords standard turn=1h")[-1].split()[1]
-        o.req("JON %s 0" % inv)
-        self.assertTrue(o.req("INV %s gweng 1" % inv)[-1].startswith("OK"))
-        oware = o.req("NEW mancala oware turn=1h")[-1].split()[1]
-        o.req("JON %s 0" % oware)
+        inv = o.req(*F("NEW gridwords standard turn=1h"))[-1].split()[1]
+        o.req(*F("JOIN %s 0" % inv))
+        self.assertTrue(o.req(*F("INVITE %s gweng 1" % inv))[-1].startswith("OK"))
+        oware = o.req(*F("NEW mancala oware turn=1h"))[-1].split()[1]
+        o.req(*F("JOIN %s 0" % oware))
         t = self.tunnel("gweng")
         lines = t.req("TBL")
-        self.assertIn("YG %s gridwords/1 standard 0 0 bot" % tid, lines)
-        self.assertIn("WG %s gridwords/1 standard gwhost" % inv, lines)
+        self.assertIn("YG\t%s\tgridwords/1\tstandard\t0\t0\tbot" % tid, lines)
+        self.assertIn("WG\t%s\tgridwords/1\tstandard\tgwhost" % inv, lines)
         self.assertFalse([l for l in lines if l.split()[1:2] == [oware]], lines)
-        self.assertTrue([l for l in t.req("IVL") if l.startswith("IVT %s gridwords/1 standard gwhost " % inv)])
+        self.assertTrue([l for l in t.req(*F("INVITATIONS")) if l.startswith("INVITATION\t%s\tgridwords/1\tstandard\tgwhost\t" % inv)])
         gw = TunnelGame(t, 1, 2, "@%s" % tid)          # Resume in Your games
         self.assertEqual(gw.call("Grid Words [ParlorNet]", 0x0110, 0x0100, parlor_state(b"PNgw", bytes(260))),
                          GM.SEND_GAME)
@@ -1573,11 +1595,11 @@ class WithAServer(WebPlayers, unittest.TestCase):
         mc = TunnelGame(t, 3, 4, "@%s" % oware)
         mc.call("Mancala [ParlorNet]", 0x0110, 0x0100, kalah)
         self.assertEqual(mc.expect(GM.NOT_INTERESTED), [(True, GM.JUST_A_MOMENT)])
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INF Table %s is not a game of Mancala here." % oware)
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INFO\tTable %s is not a game of Mancala here." % oware)
         mc = TunnelGame(t, 5, 6, "#%s" % oware)
         mc.call("Mancala [ParlorNet]", 0x0110, 0x0100, kalah)
         self.assertEqual(mc.expect(GM.NOT_INTERESTED), [(True, GM.JUST_A_MOMENT)])
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INF Table %s is no longer waiting for a player." % oware)
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INFO\tTable %s is no longer waiting for a player." % oware)
         self.assertEqual(next(x for x in o.tables() if x["id"] == oware)["seated"], ["gwhost", "-"])
 
     def test_checkers_resumed_as_the_second_player(self):
@@ -1604,7 +1626,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         """Mancala's position is its 14 counts and the last move; Five in a Row's the 225 points and the last
         stone. Each is taken up after a move made on the core's port, and plays on."""
         w, tid = self.bot_table("mcback", "mancala/1", "kalah")
-        self.assertTrue(w.req("MOV %s 1" % tid)[-1].startswith("OK"))
+        self.assertTrue(w.req(*F("MOVE %s 1" % tid))[-1].startswith("OK"))
         view = self.my_turn(w, tid, 0)
         t, mc = self.resumed("mcback", "Mancala [ParlorNet]", b"PNmc", bytes([4] * 6 + [0] + [4] * 6 + [0]), tid)
         counts = next(l[2:] for l in view if l.startswith("B "))
@@ -1614,7 +1636,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         mc.send("M " + pit)
         self.assertEqual(mc.read(), (False, "A " + pit))
         w, tid = self.bot_table("frback", "fiveinarow/1", "freestyle")
-        self.assertTrue(w.req("MOV %s h8" % tid)[-1].startswith("OK"))
+        self.assertTrue(w.req(*F("MOVE %s h8" % tid))[-1].startswith("OK"))
         self.my_turn(w, tid, 0)
         t, fr = self.resumed("frback", "Five in a Row [ParlorNet]", b"PNfr", bytes(232), tid)
         pos = self.position(fr)
@@ -1631,7 +1653,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         self.my_turn(w, tid, 0)
         t, fr = self.resumed("frboth", "Five in a Row [ParlorNet]", b"PNfr", bytes(232), tid)
         self.position(fr)
-        self.assertTrue(w.req("MOV %s a1" % tid)[-1].startswith("OK"))     # played elsewhere
+        self.assertTrue(w.req(*F("MOVE %s a1" % tid))[-1].startswith("OK"))     # played elsewhere
         pos = self.position(fr)                         # at the end of that turn: the whole position
         self.assertEqual((pos[0], pos[1][3], pos[1][3 + 7 * 15 + 7], pos[1].count("2")), ("POS 0 1 0", "1", "0", 0))
         got = fr.read(30)                               # then the bot's stone, as a move
@@ -1700,26 +1722,26 @@ class WithAServer(WebPlayers, unittest.TestCase):
         played the GameMaster player cannot take it up; no table changes."""
         w = Native(self.core, "gwthree")
         self.addCleanup(w.close)
-        final = w.req("NEW gridwords/1 standard players=3 turn=1h vis=public")[-1]
-        self.assertTrue(final.startswith("OK "), final)
+        final = w.req(*F("NEW gridwords/1 standard players=3 turn=1h vis=public"))[-1]
+        self.assertTrue(final.startswith("OK\t"), final)
         tid = final.split()[1]
-        self.assertTrue(w.req("JON %s 0" % tid)[-1].startswith("OK"))
+        self.assertTrue(w.req(*F("JOIN %s 0" % tid))[-1].startswith("OK"))
         t = self.tunnel("macthree")
-        self.assertTrue(w.req("INV %s macthree 1" % tid)[-1].startswith("OK"))
+        self.assertTrue(w.req(*F("INVITE %s macthree 1" % tid))[-1].startswith("OK"))
         before = self.record(w, tid)
-        self.assertFalse([l for l in t.req("IVL") if l.startswith("IVT %s " % tid)])
+        self.assertFalse([l for l in t.req(*F("INVITATIONS")) if l.startswith("INVITATION\t%s\t" % tid)])
         g = TunnelGame(t, 1, 2, "gwthree")
         self.assertEqual(g.call("Grid Words [ParlorNet]", 0x0110, 0x0100, parlor_state(b"PNgw", bytes(260))),
                          GM.SEND_GAME)
         line = t.lines.get(timeout=TIMEOUT)
-        self.assertEqual(line, "INF " + GM.BIGGER % (tid, 3))
+        self.assertEqual(line, "INFO\t" + GM.BIGGER % (tid, 3))
         self.assertEqual(self.record(w, tid), before)
         g.ctl(GM.HANG_UP)
         # being played, with the GameMaster player seated: not taken up
-        self.assertTrue(w.req("INV %s bot 2" % tid)[-1].startswith("OK"))
+        self.assertTrue(w.req(*F("INVITE %s bot 2" % tid))[-1].startswith("OK"))
         p = Native(self.core, "macthree")
         self.addCleanup(p.close)
-        self.assertTrue(p.req("JON %s 1" % tid)[-1].startswith("OK"))
+        self.assertTrue(p.req(*F("JOIN %s 1" % tid))[-1].startswith("OK"))
         w.until_event(tid, r" START")
         before = self.record(w, tid)
         t3 = self.tunnel("macthree")
@@ -1727,7 +1749,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         r.call("Grid Words [ParlorNet]", 0x0110, 0x0100, parlor_state(b"PNgw", bytes(260)))
         r.expect(GM.JUST_A_MOMENT)
         self.assertEqual(r.expect(GM.NOT_INTERESTED), [])
-        self.assertEqual(t3.lines.get(timeout=TIMEOUT), "INF " + GM.BIGGER % (tid, 3))
+        self.assertEqual(t3.lines.get(timeout=TIMEOUT), "INFO\t" + GM.BIGGER % (tid, 3))
         self.assertEqual(self.record(w, tid), before)
 
     def test_only_your_own_games_resume(self):
@@ -1743,7 +1765,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
                          GM.SEND_GAME)
         g.expect(GM.JUST_A_MOMENT)
         self.assertEqual(g.expect(GM.NOT_INTERESTED), [])
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INF Table %s is not one of your games." % tid)
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INFO\tTable %s is not one of your games." % tid)
         self.assertEqual(self.record(w, tid), before)
         # the owner, with a 1.0.0 rulebook that takes no position
         t = self.tunnel("ownera")
@@ -1755,23 +1777,23 @@ class WithAServer(WebPlayers, unittest.TestCase):
         # an Othello table of the player's own
         o = Native(self.core, "ownero")
         self.addCleanup(o.close)
-        oid = o.req("NEW reversi standard turn=1h")[-1].split()[1]
-        o.req("JON %s 0" % oid)
-        o.req("INV %s bot 1" % oid)
+        oid = o.req(*F("NEW reversi standard turn=1h"))[-1].split()[1]
+        o.req(*F("JOIN %s 0" % oid))
+        o.req(*F("INVITE %s bot 1" % oid))
         o.until_event(oid, r" START")
         t = self.tunnel("ownero")
         g = TunnelGame(t, 1, 2, "@%s" % oid)
         g.call("Othello [RHS]", 0x0020, 0x0020, othello_state())
         self.assertEqual(g.expect(GM.NOT_INTERESTED), [(True, GM.JUST_A_MOMENT)])
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INF Othello cannot be taken up half way in GameMaster. "
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INFO\tOthello cannot be taken up half way in GameMaster. "
                                                        "Play table %s on the web or by telnet." % oid)
         # an open table, not yet being played
-        oid = o.req("NEW fiveinarow freestyle turn=1h")[-1].split()[1]
-        o.req("JON %s 0" % oid)
+        oid = o.req(*F("NEW fiveinarow freestyle turn=1h"))[-1].split()[1]
+        o.req(*F("JOIN %s 0" % oid))
         g = TunnelGame(t, 3, 4, "@%s" % oid)
         g.call("Five in a Row [ParlorNet]", 0x0110, 0x0100, parlor_state(b"PNfr", bytes(232)))
         self.assertEqual(g.expect(GM.NOT_INTERESTED), [(True, GM.JUST_A_MOMENT)])
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INF The game at table %s is not being played now." % oid)
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INFO\tThe game at table %s is not being played now." % oid)
         self.assertEqual(next(x for x in o.tables() if x["id"] == oid)["seated"], ["ownero", "-"])
 
     def test_the_lobby_lists_and_joins_tables(self):
@@ -1782,14 +1804,14 @@ class WithAServer(WebPlayers, unittest.TestCase):
         o, theirs = self.bot_table("other1", "checkers/1", "american")
         wt = Native(self.core, "waiter")
         self.addCleanup(wt.close)
-        waiting = wt.req("NEW checkers american turn=1h")[-1].split()[1]
-        wt.req("JON %s 0" % waiting)
+        waiting = wt.req(*F("NEW checkers american turn=1h"))[-1].split()[1]
+        wt.req(*F("JOIN %s 0" % waiting))
         t = self.tunnel("lister")
         lines = t.req("TBL")
         self.assertEqual(lines[-1], "OK")
-        self.assertEqual(lines[0], "YG %s mancala/1 kalah 0 0 bot" % mine)
-        self.assertIn("WG %s checkers/1 american waiter" % waiting, lines)
-        self.assertIn("PG %s checkers/1 american other1 bot" % theirs, lines)
+        self.assertEqual(lines[0], "YG\t%s\tmancala/1\tkalah\t0\t0\tbot" % mine)
+        self.assertIn("WG\t%s\tcheckers/1\tamerican\twaiter" % waiting, lines)
+        self.assertIn("PG\t%s\tcheckers/1\tamerican\tother1\tbot" % theirs, lines)
         ck = TunnelGame(t, 1, 2, "#%s" % waiting)
         ck.call("Checkers [ParlorNet]", 0x0100, 0x0100, checkers_state())
         ck.expect(GM.PLAY_IT_SAM)
@@ -1817,7 +1839,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         self.assertRegex(lines[0], r"^gamemaster\[\d+\] a GameMaster call from 127\.0\.0\.1 without the ParlorNet "
                                    r"rulebook \(Othello \[RHS\]\): refused$")
         self.assertFalse(any("Send Code Please" in l for l in self.gm_out))
-        # a connection that sends neither PARLORNET/1 nor a call record: ERR PROTOCOL, and closed
+        # a connection that sends neither PARLORNET/1 nor a call record: ERROR PROTOCOL, and closed
         self.assertEqual(self.opening(b"GET / HTTP/1.0\r\n\r\n"), TUNNEL_WRONG)
 
     def opening(self, first):
@@ -1836,20 +1858,20 @@ class WithAServer(WebPlayers, unittest.TestCase):
 
     def test_the_tunnels_opening(self):
         """The tunnel opens as the core's public port does: PARLORNET/1 in any case, any of the four endings,
-        up to 10 bytes before it; otherwise ERR PROTOCOL or ERR VERSION, and the close."""
+        up to 10 bytes before it; otherwise ERROR PROTOCOL or ERROR VERSION, and the close."""
         for first in (b"PARLORNET/1\r\n", b"PARLORNET/1\r", b"parlornet/1\n", b"PARLORNET/1\n\r",
                       b"\r\n0123456PARLORNET/1\r\n"):
             t = Tunnel(self.gm, first)
-            self.assertTrue(t.greeting.startswith("PARLORNET/1 "), (first, t.greeting))
+            self.assertTrue(t.greeting.startswith("PARLORNET/1\t"), (first, t.greeting))
             t.close()
-        t = Tunnel(self.gm, b"PARLORNET/1\r\nHELO macopen\r\n")        # a line straight after the opening
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "OK -")
+        t = Tunnel(self.gm, b"PARLORNET/1\r\nREGISTER\tmacopen\r\n")        # a line straight after the opening
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "OK\t-")
         t.close()
         for first in (b"01234567890PARLORNET/1\r\n", b"PARLORNET/1 \r\n", b"\xff\xfd\x03\xff\xfb\x18\xff\xfb\x1f\xff\xfb",
                       b"hello there, parlor\r\n"):
             self.assertEqual(self.opening(first), TUNNEL_WRONG, first)
         self.assertEqual(self.opening(b"PARLORNET/2\r\n"),
-                         b"ERR VERSION wrong version; see http://docs.parlornet.org/docs/protocol.html\r\n")
+                         b"ERROR\tVERSION\twrong version; see http://docs.parlornet.org/docs/protocol.html\r\n")
 
     def test_the_tunnels_time_limit(self):
         s = socket.create_connection(("127.0.0.1", self.gm), timeout=TIMEOUT)
@@ -1887,7 +1909,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         rnd = random.Random(1)
         while not g.result:
             seat = g.state["turn"]
-            moves = g.m.op_moves({"rules": "standard", "state": g.state, "seat": seat})["moves"]
+            moves = moves_of(g, {"rules": "standard", "state": g.state, "seat": seat})
             if seat == me:
                 tok = rnd.choice(moves)
                 m.send("%d%d" % (ord(tok[0]) - 97, int(tok[1:]) - 1))
@@ -1904,7 +1926,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
                 if sent:
                     self.assertEqual(tok, sent)
             self.assertTrue(g.apply(seat, [tok], False).startswith("OK"), (seat, tok))
-        return g.result
+        return " ".join(g.result)
 
     def web_othello_table(self, name, invite):
         """A web player's Othello table (they sit at seat 0), with the GameMaster player invited."""
@@ -1934,7 +1956,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         seen = [0]
 
         def opponent(tok):
-            _, seen[0] = w.until_event(tid, r" TURN 0\b", seen[0])
+            _, seen[0] = w.until_event(tid, r" NEXT 0\b", seen[0])
             st, _, body = self.web_get("/move.htm?t=%s&mv=%s&n=webswp" % (tid, tok))
             self.assertEqual(st, 302, body[-300:])
         result = self.play_othello(m, opponent, me=1)
@@ -1965,7 +1987,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         end = time.time() + TIMEOUT
         inv = []
         while not inv and time.time() < end:
-            inv = [l for l in w.req("IVL") if l.startswith("IVT ") and " macwo " in l]
+            inv = [l for l in w.req(*F("INVITATIONS")) if l.startswith("INVITATION\t") and "\tmacwo\t" in l]
             time.sleep(0.1)
         self.assertTrue(inv)
         tid = inv[0].split()[1]
@@ -1985,7 +2007,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
 
         def opponent(tok):
             # the Mac's last move must be in before the web player's
-            _, seen[0] = w.until_event(tid, r" TURN 1\b", seen[0])
+            _, seen[0] = w.until_event(tid, r" NEXT 1\b", seen[0])
             web_move(tok)
         result = self.play_othello(m, opponent)
         self.finished(m, tid, w, re.escape(result))
@@ -1998,7 +2020,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         plies = 0
         while not g.result:
             seat = g.state["turn"]
-            moves = g.m.op_moves({"rules": "majority", "state": g.state, "seat": seat})["moves"]
+            moves = moves_of(g, {"rules": "majority", "state": g.state, "seat": seat})
             if seat == 0:
                 closing = [t for t in moves if "BOX" in g.m.op_apply({"rules": "majority", "state": g.state,
                                                                      "seat": 0, "move": [t]})["events"][0]]
@@ -2015,7 +2037,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
             self.assertTrue(g.apply(seat, [tok], False).startswith("OK"), (seat, tok))
             plies += 1
         self.assertLess(g.state["bx"].count("."), 143)
-        return g.result
+        return " ".join(g.result)
 
     def test_dots_against_a_web_player(self):
         """Wait for opponent (anyone): a public table, which a web player joins."""
@@ -2032,7 +2054,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         seen = [0]
 
         def opponent(tok):
-            _, seen[0] = w.until_event(t["id"], r" TURN 1\b", seen[0])
+            _, seen[0] = w.until_event(t["id"], r" NEXT 1\b", seen[0])
             st, _, body = self.web_get("/move.htm?t=%s&mv=%s&n=webdot" % (t["id"], tok))
             self.assertEqual(st, 302, body[-300:])
         result = self.play_dots(m, opponent)
@@ -2043,13 +2065,13 @@ class WithAServer(WebPlayers, unittest.TestCase):
         table that is not open is answered on the lobby's INF line."""
         w = Native(self.core, "webjn")
         self.addCleanup(w.close)
-        tid = w.req("NEW dotsandboxes/1 majority")[-1].split()[1]
-        self.assertTrue(w.req("JON %s 1" % tid)[-1].startswith("OK"))            # seat 0 left for GameMaster
+        tid = w.req(*F("NEW dotsandboxes/1 majority"))[-1].split()[1]
+        self.assertTrue(w.req(*F("JOIN %s 1" % tid))[-1].startswith("OK"))            # seat 0 left for GameMaster
         t = self.tunnel("macjn")
         gone = TunnelGame(t, 3, 4, "#99999")
         self.assertEqual(gone.call("Dots&Boxes [PNL]", 0x0100, 0x0100, dots_state()), GM.SEND_GAME)
         self.assertEqual(gone.expect(GM.NOT_INTERESTED), [(True, GM.JUST_A_MOMENT)])
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INF Table 99999 is no longer waiting for a player.")
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INFO\tTable 99999 is no longer waiting for a player.")
         m = TunnelGame(t, 1, 2, "#%s" % tid)
         m.call("Dots&Boxes [PNL]", 0x0100, 0x0100, dots_state())
         m.expect(GM.JUST_A_MOMENT)
@@ -2063,22 +2085,22 @@ class WithAServer(WebPlayers, unittest.TestCase):
         opponent plays with, and another when they play on from another program (docs/protocol.md, CLIENT)."""
         w = Native(self.core, "webcl")
         self.addCleanup(w.close)
-        w.req("CLI PROG Netscape Navigator 3.0")
-        w.req("CLI MACH Macintosh")
-        tid = w.req("NEW dotsandboxes/1 majority")[-1].split()[1]
-        self.assertTrue(w.req("JON %s 1" % tid)[-1].startswith("OK"))
+        w.req("IDENTIFY", "PROGRAM", "Netscape Navigator 3.0")
+        w.req("IDENTIFY", "MACHINE", "Macintosh")
+        tid = w.req(*F("NEW dotsandboxes/1 majority"))[-1].split()[1]
+        self.assertTrue(w.req(*F("JOIN %s 1" % tid))[-1].startswith("OK"))
         t = self.tunnel("maccl")
         m = TunnelGame(t, 1, 2, "#%s" % tid)
         m.call("Dots&Boxes [PNL]", 0x0100, 0x0100, dots_state())
         m.expect(GM.JUST_A_MOMENT)
         m.expect(GM.PLAY_IT_SAM)
         self.assertEqual(t.lines.get(timeout=TIMEOUT),
-                         "INF Table %s: webcl plays with Netscape Navigator 3.0 on a Macintosh." % tid)
+                         "INFO\tTable %s: webcl plays with Netscape Navigator 3.0 on a Macintosh." % tid)
         w2 = Native(self.core, "webcl")
         self.addCleanup(w2.close)
-        w2.req("CLI PROG Lynx 2.8")
-        w2.req("CHT %s hello" % tid)
-        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INF Table %s: webcl now plays with Lynx 2.8." % tid)
+        w2.req("IDENTIFY", "PROGRAM", "Lynx 2.8")
+        w2.req(*F("CHAT %s hello" % tid))
+        self.assertEqual(t.lines.get(timeout=TIMEOUT), "INFO\tTable %s: webcl now plays with Lynx 2.8." % tid)
         m.ctl(GM.HANG_UP)
 
     def test_dots_against_the_bot_when_nobody_comes(self):
@@ -2153,7 +2175,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
                     self.assertTrue(g.apply(1, ["%s%d" % (chr(97 + int(s_[0])), int(s_[1]) + 1)], False)
                                     .startswith("OK"))
         self.assertEqual(salvos, 3)         # 17 squares in three salvos
-        return g.result
+        return " ".join(g.result)
 
     def test_battleships_against_a_web_player(self):
         self.web_login("webbat")
@@ -2163,7 +2185,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         end = time.time() + TIMEOUT
         inv = []
         while not inv and time.time() < end:
-            inv = [l for l in w.req("IVL") if l.startswith("IVT ") and " macweb " in l]
+            inv = [l for l in w.req(*F("INVITATIONS")) if l.startswith("INVITATION\t") and "\tmacweb\t" in l]
             time.sleep(0.1)
         tid = inv[0].split()[1]
         self.assertEqual(self.web_get("/join.htm?t=%s&n=webbat" % tid)[0], 302)
@@ -2181,8 +2203,8 @@ class WithAServer(WebPlayers, unittest.TestCase):
                 return
             # the turn after the Mac's salvo (a TURN 1 also comes while seat 1 is still placing its fleet)
             _, seen[0] = w.until_event(tid, r" SHOT 0 ", seen[0])
-            _, seen[0] = w.until_event(tid, r" TURN 1\b", seen[0])
-            for tok in rnd.sample(g.m.op_moves({"rules": "salvo", "state": g.state, "seat": 1})["moves"], 6):
+            _, seen[0] = w.until_event(tid, r" NEXT 1\b", seen[0])
+            for tok in rnd.sample(moves_of(g, {"rules": "salvo", "state": g.state, "seat": 1}), 6):
                 web_move(tok)
                 # the local copy follows when the salvo reaches the Mac
                 _, seen[0] = w.until_event(tid, r" SHOT 1 ", seen[0])

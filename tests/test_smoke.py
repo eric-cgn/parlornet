@@ -1,6 +1,7 @@
-"""The fast set's end-to-end smoke test (tests/speed.py): the core with password sign-in and the bot, as
-processes. A player signs up and signs in over the native protocol, opens a Reversi table on the 4 by 4
-board, invites the bot and plays to the end. The slow tests play every game through every extension."""
+"""The fast set's end-to-end smoke test (tests/speed.py): the core with password sign-in, as a process. A
+player signs up and signs in over the native protocol, opens a Reversi table on the 4 by 4 board and plays
+to the end, against a second player (Smoke) and against the bot (SmokeBot). The slow tests play every game
+through every extension."""
 import os
 import socket
 import subprocess
@@ -23,15 +24,15 @@ class Conn:
         self.f = self.s.makefile("rb")
         self.greeting = self.f.readline().decode("latin-1").rstrip("\r\n")
 
-    def req(self, text):
-        self.s.sendall(text.encode() + b"\r\n")
+    def req(self, *fields):
+        self.s.sendall("\t".join(str(f) for f in fields).encode() + b"\r\n")
         out = []
         while True:
             l = self.f.readline().decode("latin-1").rstrip("\r\n")
             if not l:
-                raise EOFError("connection closed after %r" % text)
+                raise EOFError("connection closed after %r" % (fields,))
             out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
+            if l.split("\t")[0] in ("OK", "ERROR", "ASK", "MORE"):
                 return out
 
     def close(self):
@@ -53,15 +54,49 @@ def until(pred, what, timeout=WAIT, step=0.05):
         time.sleep(step)
 
 
-class Smoke(unittest.TestCase):
+def board(lines):
+    """The body of the newest BOARD in a reply, or None."""
+    body = None
+    for i, l in enumerate(lines):
+        f = l.split("\t")
+        if f[0] == "EVENT" and len(f) == 5 and f[3] == "BOARD":
+            body = lines[i + 1:i + 1 + int(f[4])]
+    return body
+
+
+def ended(lines):
+    return [l for l in lines if l.startswith("EVENT\t") and l.split("\t")[3] == "END"]
+
+
+def sign_up(core, name):
+    """A new player on the password core: SIGNIN is refused, REGISTER asks for a password and its
+    confirmation. Then the same player signs in again with the password. -> the signed-in connection."""
+    a = Conn(core)
+    assert a.greeting.startswith("PARLORNET/1\t"), a.greeting
+    assert "AUTH=password" in a.greeting.split("\t"), a.greeting
+    assert a.req("SIGNIN", name)[-1].startswith("ERROR\tNOPLAYER")
+    assert a.req("REGISTER", name)[-1] == "ASK\tpassword\tChoose a password\tsecret\tcred\tnew"
+    assert a.req("ANSWER", "password", PASSWORD)[-1] == "ASK\tconfirm\tType it again\tsecret\tcred\tnew"
+    assert a.req("ANSWER", "confirm", PASSWORD)[-1] == "OK\t-"
+    a.close()
+    c = Conn(core)                                  # signs in again with the password chosen
+    assert c.req("SIGNIN", name)[-1] == "ASK\tpassword\tPassword\tsecret\tcred"
+    assert c.req("ANSWER", "password", PASSWORD)[-1] == "OK\t-"
+    return c
+
+
+class Stack(unittest.TestCase):
+    bot = False
+
     @classmethod
     def setUpClass(cls):
         cls.core, cls.fe = free_port(), free_port()
         cls.keys = make_keys("bot")
         cls.procs = procs.owned(cls)
         cls.spawn(*stack_args(cls.core, cls.fe, cls.keys), "--auth", "password")
-        cls.spawn("bot", "--core", "127.0.0.1:%d" % cls.fe, "--key", os.path.join(cls.keys, "bot.key"),
-                  "--think", "0,0", "--pace", "0", "--poll", "0.2")
+        if cls.bot:
+            cls.spawn("bot", "--core", "127.0.0.1:%d" % cls.fe, "--key", os.path.join(cls.keys, "bot.key"),
+                      "--think", "0,0", "--pace", "0", "--poll", "0.2")
 
     @classmethod
     def spawn(cls, *args):
@@ -73,42 +108,64 @@ class Smoke(unittest.TestCase):
     def tearDownClass(cls):
         procs.stop_all(cls.procs)
 
-    def test_sign_up_sign_in_and_a_game_against_the_bot(self):
-        a = Conn(self.core)
-        self.assertTrue(a.greeting.startswith("PARLORNET/1 "), a.greeting)
-        self.assertIn("AUTH=password", a.greeting)
-        self.assertEqual(a.req("HELO smoky")[-1], "ASK password Choose_a_password secret cred new")
-        self.assertEqual(a.req("AUT password " + PASSWORD)[-1], "ASK confirm Type_it_again secret cred new")
-        self.assertEqual(a.req("AUT confirm " + PASSWORD)[-1], "OK -")
-        a.close()
-        c = Conn(self.core)                             # signs in again with the password chosen
-        self.assertEqual(c.req("HELO smoky")[-1], "ASK password Password secret cred")
-        self.assertEqual(c.req("AUT password " + PASSWORD)[-1], "OK -")
-        try:
-            final = c.req("NEW reversi standard size=4 turn=1h")[-1]
-            self.assertTrue(final.startswith("OK "), final)
-            tid = final.split()[1]
-            self.assertEqual(c.req("JON %s 0" % tid)[-1], "OK 0")
-            self.assertEqual(c.req("INV %s bot" % tid)[-1], "OK")
-            until(lambda: any(l.startswith("TAB %s " % tid) and " playing smoky,bot" in l.lower()
-                              for l in c.req("LST")), "the bot to sit down")
 
-            def ended():
-                return [l for l in c.req("SIN %s 0" % tid) if l.startswith("EVT ") and " END " in l]
+class Smoke(Stack):
+    def test_sign_up_sign_in_and_a_game_with_a_second_player(self):
+        a, b = sign_up(self.core, "smoky"), sign_up(self.core, "sparky")
+        try:
+            final = a.req("NEW", "reversi", "standard", "size=4", "turn=1h")[-1]
+            self.assertTrue(final.startswith("OK\t"), final)
+            tid = final.split("\t")[1]
+            self.assertEqual(a.req("JOIN", tid, "0")[-1], "OK\t0")
+            self.assertEqual(b.req("JOIN", tid)[-1], "OK\t1")
+            for _ in range(40):                         # a 4 by 4 board has 12 moves at most
+                done = False
+                for c in (a, b):
+                    out = c.req("EVENTS", tid, "0", "kinds=BOARD,END", "flags=M")
+                    if ended(out):
+                        done = True
+                        break
+                    moves = [l.split("\t")[1:] for l in (board(out) or []) if l.split("\t")[0] == "M"]
+                    if moves:
+                        self.assertEqual(c.req("MOVE", tid, *moves[0])[-1].split("\t")[0], "OK")
+                        break
+                if done:
+                    break
+            end = ended(a.req("EVENTS", tid, "0", "kinds=END"))
+            self.assertRegex(" ".join(end[0].split("\t")[3:]), r"^END (win [01] \d+-\d+|draw \d+-\d+)")
+        finally:
+            a.close()
+            b.close()
+
+
+class SmokeBot(Stack):
+    """The same against the bot, which waits for the stage that moves it to the new protocol."""
+    bot = True
+
+    def test_a_game_against_the_bot(self):
+        c = sign_up(self.core, "smoky")
+        try:
+            final = c.req("NEW", "reversi", "standard", "size=4", "turn=1h")[-1]
+            self.assertTrue(final.startswith("OK\t"), final)
+            tid = final.split("\t")[1]
+            self.assertEqual(c.req("JOIN", tid, "0")[-1], "OK\t0")
+            self.assertEqual(c.req("INVITE", tid, "bot")[-1], "OK")
+            until(lambda: any(l.startswith("TABLE\t%s\t" % tid) and "\tplaying\tsmoky,bot\t" in l.lower()
+                              for l in c.req("LIST")), "the bot to sit down")
 
             def my_turn_or_over():
-                v = c.req("VUE %s M" % tid)
-                moves = [l[2:] for l in v if l.startswith("M ")]
-                return moves or ended()
+                out = c.req("EVENTS", tid, "0", "kinds=BOARD,END", "flags=M")
+                moves = [l.split("\t")[1:] for l in (board(out) or []) if l.split("\t")[0] == "M"]
+                return moves or ended(out)
 
             for _ in range(40):                         # a 4 by 4 board has 12 moves at most
                 got = until(my_turn_or_over, "a move or the end")
-                if isinstance(got[0], str) and got[0].startswith("EVT "):
+                if isinstance(got[0], str):
                     break
-                r = c.req("MOV %s %s" % (tid, got[0]))
-                self.assertTrue(r[-1].startswith("OK"), r)
-            end = until(ended, "the end")
-            self.assertRegex(end[0], r" END (win [01] \d+-\d+|draw \d+-\d+)")
+                r = c.req("MOVE", tid, *got[0])
+                self.assertEqual(r[-1].split("\t")[0], "OK", r)
+            end = until(lambda: ended(c.req("EVENTS", tid, "0", "kinds=END")), "the end")
+            self.assertRegex(" ".join(end[0].split("\t")[3:]), r"^END (win [01] \d+-\d+|draw \d+-\d+)")
         finally:
             c.close()
 

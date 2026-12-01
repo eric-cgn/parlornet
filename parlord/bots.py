@@ -7,7 +7,7 @@ the name alone, as one of the bot names below and as nothing else; every other
 connection is refused those names, whatever the sign-in method (under sign-in
 none too). So no person can sign in as a bot, and the bot holds no credential
 but its key. The account is made at the bot's first sign-in and flagged as a
-bot (the meta entry bot:<name>), which LST and VUE show.
+bot (the meta entry bot:<name>), which LIST shows.
 
 An account that had one of these names before they were reserved stays its
 owner's: it signs in as before, and the bot does not use that name.
@@ -46,7 +46,7 @@ def load(accounts):
 
 
 def begin(accounts, conn, name):
-    """HELO, USER or REG before the sign-in method sees it: None when the bot
+    """SIGNIN or REGISTER before the sign-in method sees it: None when the bot
     rules have nothing to say (the method goes on as usual), else the result:
     ("ok", player, None) for the bot's own connection signing in as a bot
     name, ("err", ...) for anything else that touches a bot name or comes
@@ -60,7 +60,7 @@ def begin(accounts, conn, name):
         # a person's account from before the names were reserved: theirs, as it was
         return ("err", "RESERVED", "%s is a person's name here" % key) if bot_conn else None
     if not bot_conn:
-        return ("err", "RESERVED", "%s is a bot here; invite it to a table (INV)" % key)
+        return ("err", "RESERVED", "%s is a bot here; invite it to a table (INVITE)" % key)
     if p is None:
         p = accounts.player(key, create=True)
         p.bot = True

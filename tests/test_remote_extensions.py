@@ -172,6 +172,22 @@ class Scripts(unittest.TestCase):
             self.assertEqual(r[r.index("--memory") + 1], "160m")
             self.assertEqual(r[r.index("--memory-swap") + 1], "160m")
 
+    def test_dialin_is_told_where_the_cores_public_port_is(self):
+        self.key("dialin", "web")
+        got, _ = self.extensions(["dialin", "web"])
+        self.assertNotIn("--native", got["parlornet-dialin"])
+        got, _ = self.extensions(["dialin", "web"], PARLOR_NATIVE="192.0.2.10:6501")
+        r = got["parlornet-dialin"]
+        self.assertEqual(r[r.index("--native") + 1], "192.0.2.10:6501")
+        self.assertEqual(r[r.index("--core") + 1], "10.0.0.1:6590")
+        self.assertNotIn("--native", got["parlornet-web"])
+        for bad in ("192.0.2.10", "a b:6501", "x;y:1"):
+            code, err, calls = self.run_script("install-extensions.sh", ["parlornet:test", "dialin"],
+                                               {"PARLOR_CORE": "10.0.0.1:6590", "PARLOR_KEYDIR": self.keys,
+                                                "PARLOR_DATA": self.dir, "PARLOR_NATIVE": bad})
+            self.assertEqual(code, 2, bad)
+            self.assertFalse(self.runs(calls), bad)
+
     def key(self, *names):
         for n in names:
             with open(os.path.join(self.keys, n + ".key"), "w") as f:

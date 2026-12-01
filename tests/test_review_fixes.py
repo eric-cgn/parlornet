@@ -20,16 +20,17 @@ from unittest import mock
 
 import procs
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
+from wireclient import Client as WireClient
 
 sys.path.insert(0, ROOT)
 from adapters import common  # noqa: E402
 from adapters.common import CoreClient, CoreError  # noqa: E402
-from parlord import auth, core as pcore, frontends  # noqa: E402
+from parlord import auth, core as pcore, frontends, wire  # noqa: E402
 from parlord.accounts import source_key  # noqa: E402
 from parlord.core import Limits, Server, Session  # noqa: E402
 from speed import slow  # noqa: E402
 
-SID = r"^OK [A-Za-z0-9_-]{22}$"
+SID = r"^OK\t[A-Za-z0-9_-]{22}$"
 SECRET = "Correct horse 1"          # the password of the players made below (a test value, never printed)
 
 
@@ -37,6 +38,20 @@ def server(signin, signup=None, db=":memory:"):
     srv = Server(os.path.join(ROOT, "plugins"), "test", db, signin, None, signup)
     srv.settings["email.transport"] = "log"
     return srv
+
+
+class Ext(WireClient):
+    """A connection of the extension channel: TLS with the extension's key, no opening, the greeting first. A
+    connection the core closed has the greeting ''."""
+
+    @classmethod
+    async def connect(cls, port, key_file):
+        ident, _, key = frontends.read_key(key_file)
+        r, w = await asyncio.open_connection("127.0.0.1", port, ssl=frontends.client_context(ident, key),
+                                             server_hostname="parlord", limit=4096)
+        c = cls(r, w)
+        c.greeting = await c.line()
+        return c
 
 
 def public(source=None):
@@ -47,8 +62,24 @@ def frontend(name="web", fp="f", source=None):
     return Session(None, frontend=name, fingerprint=fp, source=source)
 
 
-async def say(srv, conn, line):
-    return (await srv.dispatch(conn, line))[-1]
+async def say(srv, conn, *fields):
+    """A request, its fields joined by TAB -> the final line of the reply."""
+    return (await srv.dispatch(conn, wire.join(*fields)))[-1]
+
+
+def line(*fields):
+    return "\t".join(str(f) for f in fields)
+
+
+async def signin(srv, conn, name):
+    """SIGNIN, and REGISTER when the name is new (sign-in none) -> the final line of the reply."""
+    out = await say(srv, conn, "SIGNIN", name)
+    if out.startswith("ERROR\tNOPLAYER"):
+        out = await say(srv, conn, "REGISTER", name)
+    return out
+
+
+signup = signin
 
 
 async def password_player(srv, name, email):
@@ -186,13 +217,16 @@ class F01CoreShares(unittest.IsolatedAsyncioTestCase):
         held = []
         try:
             for _ in range(3):
-                held.append(await CoreClient.connect("127.0.0.1", port, os.path.join(keys, "ios.key")))
-            with self.assertRaises((CoreError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError)):
-                c = await CoreClient.connect("127.0.0.1", port, os.path.join(keys, "ios.key"))
+                held.append(await Ext.connect(port, os.path.join(keys, "ios.key")))
+            try:
+                c = await Ext.connect(port, os.path.join(keys, "ios.key"))
+            except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+                pass
+            else:
                 held.append(c)
-                await c.req("MOTD")             # the core closed it: its share is used up
-            web = await CoreClient.connect("127.0.0.1", port, os.path.join(keys, "web.key"))
-            self.assertEqual((await web.req("HELO wendy"))[1][:3], "OK ")   # another extension still gets in
+                self.assertEqual(c.greeting, "")        # the core closed it: its share is used up
+            web = await Ext.connect(port, os.path.join(keys, "web.key"))
+            self.assertEqual((await web.signin("wendy"))[-1].split("\t")[0], "OK")   # another extension still gets in
             web.close()
         finally:
             Limits.max_conns_per_frontend = old
@@ -417,9 +451,9 @@ class F02SmtpTls(unittest.TestCase):
             async def go():
                 await password_player(srv, "alice", "alice@example.org")
                 s = public()
-                await say(srv, s, "HELO alice")
-                return await say(srv, s, "AUT password reset")
-            self.assertEqual(asyncio.run(go()), "ERR NOMAIL the email could not be sent; try again later")
+                await say(srv, s, "SIGNIN", "alice")
+                return await say(srv, s, "ANSWER", "password", "reset")
+            self.assertEqual(asyncio.run(go()), line("ERROR", "NOMAIL", "the email could not be sent; try again later"))
             self.assertEqual((relay.creds, relay.mails), ([], []))
             self.assertEqual(srv.players["alice"].temp, "")
             self.assertTrue(auth.check_password(SECRET, srv.players["alice"].cred), "the password is as it was")
@@ -441,25 +475,25 @@ class F03EveryCodeCounts(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "email")
         p = await password_player(srv, "dave", "dave@example.org")
         s = public()
-        await say(srv, s, "HELO dave")
-        self.assertEqual(await say(srv, s, "AUT password reset"), "ASK password Password secret")
+        await say(srv, s, "SIGNIN", "dave")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), line("ASK", "password", "Password", "secret"))
         self.assertTrue(re.search(r"Password:\s+[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}\n", body(srv)), "the form")
         pw = mailed_password(srv)
-        self.assertEqual(await say(srv, s, "AUT password abcd-efgh-jkmn"),
-                         "ERR WRONG Wrong password; try again")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "abcd-efgh-jkmn"),
+                         line("ERROR", "WRONG", "Wrong password; try again"))
         self.assertEqual(p.fails, 1)
-        for want in ("ERR WRONG ", "ERR LOCKED wait=60 "):                  # the third wrong answer locks it
+        for want in ("ERROR\tWRONG\t", "ERROR\tLOCKED\twait=60 "):               # the third wrong answer locks it
             s = public()
-            await say(srv, s, "HELO dave")
-            self.assertTrue((await say(srv, s, "AUT password abcd-efgh-jkmp")).startswith(want))
+            await say(srv, s, "SIGNIN", "dave")
+            self.assertTrue((await say(srv, s, "ANSWER", "password", "abcd-efgh-jkmp")).startswith(want))
         self.assertEqual(p.fails, 3)
         s = public()
-        await say(srv, s, "HELO dave")
-        self.assertTrue((await say(srv, s, "AUT password " + SECRET)).startswith("ERR LOCKED"))  # not checked
+        await say(srv, s, "SIGNIN", "dave")
+        self.assertTrue((await say(srv, s, "ANSWER", "password", SECRET)).startswith("ERROR\tLOCKED"))  # not checked
         self.assertEqual(p.fails, 3)
         s = public()
-        await say(srv, s, "HELO dave")
-        self.assertEqual(await say(srv, s, "AUT password " + pw), "ASK password New_password secret new")
+        await say(srv, s, "SIGNIN", "dave")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", pw), line("ASK", "password", "New password", "secret", "new"))
         self.assertEqual((p.fails, p.locked_until), (0, 0.0))
 
     async def test_a_strangers_reset_takes_nothing_from_the_owner(self):
@@ -468,21 +502,21 @@ class F03EveryCodeCounts(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "email")
         p = await password_player(srv, "alice", "alice@example.org")
         s = public(source="203.0.113.7")
-        await say(srv, s, "HELO alice")
-        self.assertEqual(await say(srv, s, "AUT password reset"), "ASK password Password secret")
+        await say(srv, s, "SIGNIN", "alice")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), line("ASK", "password", "Password", "secret"))
         self.assertEqual(srv.auth.mailer.last["to"], "alice@example.org")
         pw = mailed_password(srv)
         self.assertEqual(srv.store.email_count(0, name="alice", kind="recovery")[0], 1)    # a stranger's
         o = public()
-        await say(srv, o, "HELO alice")
-        self.assertEqual(await say(srv, o, "AUT password " + SECRET), "OK -")              # still hers
+        await say(srv, o, "SIGNIN", "alice")
+        self.assertEqual(await say(srv, o, "ANSWER", "password", SECRET), line("OK", "-"))      # still hers
         o = public()
-        await say(srv, o, "HELO alice")
-        self.assertEqual(await say(srv, o, "AUT password " + pw), "ASK password New_password secret new")
+        await say(srv, o, "SIGNIN", "alice")
+        self.assertEqual(await say(srv, o, "ANSWER", "password", pw), line("ASK", "password", "New password", "secret", "new"))
         self.assertEqual(srv.store.email_count(0, name="alice", kind="recovery-own")[0], 1)
         self.assertEqual(srv.store.email_count(0, name="alice", kind="recovery")[0], 0)
-        await say(srv, o, "AUT password Alice's new 2")
-        self.assertEqual(await say(srv, o, "AUT confirm Alice's new 2"), "OK -")
+        await say(srv, o, "ANSWER", "password", "Alice's new 2")
+        self.assertEqual(await say(srv, o, "ANSWER", "confirm", "Alice's new 2"), line("OK", "-"))
         self.assertEqual(p.temp, "")
         self.assertFalse(auth.check_password(SECRET, p.cred), "the old password ended")
 
@@ -513,20 +547,20 @@ class F04LockoutDecayAndRecovery(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "email")
         p = await password_player(srv, "carol", "carol@example.org")
         p.fails, p.missed_at, p.locked_until = 6, time.time(), time.time() + 3600
-        self.assertTrue((await say(srv, public(), "HELO carol whatever")).startswith("ERR LOCKED"))
+        self.assertTrue((await say(srv, public(), "SIGNIN", "carol", "key=whatever")).startswith("ERROR\tNOKEY\twait="))
         s = public()
-        out = await srv.dispatch(s, "HELO carol")
-        self.assertEqual(out[-1], "ASK password Password secret cred")
+        out = await srv.dispatch(s, "SIGNIN\tcarol")
+        self.assertEqual(out[-1], line("ASK", "password", "Password", "secret", "cred"))
         self.assertIn("Answer reset", " ".join(out))
-        self.assertTrue((await say(srv, s, "AUT password " + SECRET)).startswith("ERR LOCKED"))   # not checked
+        self.assertTrue((await say(srv, s, "ANSWER", "password", SECRET)).startswith("ERROR\tLOCKED"))   # not checked
         self.assertEqual(p.fails, 6)
         s = public()
-        await say(srv, s, "HELO carol")
-        self.assertEqual(await say(srv, s, "AUT password reset"), "ASK password Password secret")
-        self.assertEqual(await say(srv, s, "AUT password " + mailed_password(srv)),
-                         "ASK password New_password secret new")
-        await say(srv, s, "AUT password Carol's new 3")
-        self.assertEqual(await say(srv, s, "AUT confirm Carol's new 3"), "OK -")
+        await say(srv, s, "SIGNIN", "carol")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), line("ASK", "password", "Password", "secret"))
+        self.assertEqual(await say(srv, s, "ANSWER", "password", mailed_password(srv)),
+                         line("ASK", "password", "New password", "secret", "new"))
+        await say(srv, s, "ANSWER", "password", "Carol's new 3")
+        self.assertEqual(await say(srv, s, "ANSWER", "confirm", "Carol's new 3"), line("OK", "-"))
         self.assertEqual((p.fails, p.locked_until), (0, 0.0))
 
     async def test_the_count_decays(self):
@@ -535,8 +569,8 @@ class F04LockoutDecayAndRecovery(unittest.IsolatedAsyncioTestCase):
         p.cred = auth.hash_password("bo secret 1")
         p.fails, p.missed_at, p.locked_until = 11, time.time() - 2 * auth.DECAY_SECS - 1, 0.0
         s = public()
-        await say(srv, s, "HELO bo")
-        r = await say(srv, s, "AUT password wrong one")
+        await say(srv, s, "SIGNIN", "bo")
+        r = await say(srv, s, "ANSWER", "password", "wrong one")
         self.assertEqual(p.fails, 11 // 4 + 1)                             # halved twice, then one more
         self.assertIn("wait=%d " % auth.lock_secs(p.fails), r)
 
@@ -544,7 +578,7 @@ class F04LockoutDecayAndRecovery(unittest.IsolatedAsyncioTestCase):
         srv = server("password")
         p = srv.accounts.player("ned", create=True)
         p.cred, p.locked_until = auth.hash_password("ned secret 1"), time.time() + 60
-        self.assertTrue((await say(srv, public(), "HELO ned")).startswith("ERR LOCKED"))
+        self.assertTrue((await say(srv, public(), "SIGNIN", "ned")).startswith("ERROR\tLOCKED"))
 
 
 # ---- 5: sign-up never tells who owns an address ---------------------------------------------
@@ -552,9 +586,8 @@ class F04LockoutDecayAndRecovery(unittest.IsolatedAsyncioTestCase):
 class F05NoAddressOwner(unittest.IsolatedAsyncioTestCase):
     async def run_signup(self, srv, name, addr):
         s = public()
-        await say(srv, s, "HELO %s" % name)
-        await say(srv, s, "AUT confirm y")
-        out = await srv.dispatch(s, "AUT email %s" % addr)
+        await say(srv, s, "REGISTER", name)
+        out = await srv.dispatch(s, wire.join("ANSWER", "email", addr))
         return s, [l.replace(addr, "ADDR").replace(name, "NAME") for l in out]
 
     async def test_same_answer_and_a_notice(self):
@@ -582,9 +615,9 @@ class F05NoAddressOwner(unittest.IsolatedAsyncioTestCase):
         for guess in (SECRET, "abcd-efgh-jkmn", "reset"):
             srv.players["probe1"].locked_until = 0
             c = public()
-            await say(srv, c, "USER probe1")
-            r = await say(srv, c, "AUT password " + guess)
-            self.assertTrue(r.startswith(("ERR WRONG ", "ERR LOCKED ")) and "Wrong password" in r, r)
+            await say(srv, c, "SIGNIN", "probe1")
+            r = await say(srv, c, "ANSWER", "password", guess)
+            self.assertTrue(r.startswith(("ERROR\tWRONG\t", "ERROR\tLOCKED\t")) and "Wrong password" in r, r)
         self.assertTrue(srv.players["probe1"].pending)
         srv.accounts.expire(time.time() + auth.PENDING_SECS + 1)
         self.assertIsNone(srv.accounts.player("probe1"))                 # and it goes in a day
@@ -670,15 +703,14 @@ class F06WebFlood(WebStack):
 
 # ---- 7: email availability -------------------------------------------------------------------
 
-ASKED = "ASK password Password_from_the_email secret"     # the step after the address, whatever happened
+ASKED = line("ASK", "password", "Password from the email", "secret")     # the step after the address, whatever happened
 
 
 class F07EmailAvailability(unittest.IsolatedAsyncioTestCase):
     async def signup(self, srv, name, addr, source):
         s = frontend(source=source)
-        await say(srv, s, "HELO %s" % name)
-        await say(srv, s, "AUT confirm y")
-        return await say(srv, s, "AUT email %s" % addr)
+        await say(srv, s, "REGISTER", name)
+        return await say(srv, s, "ANSWER", "email", addr)
 
     async def test_per_source_caps(self):
         srv = server("password", "email")
@@ -686,7 +718,7 @@ class F07EmailAvailability(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.signup(srv, "a%d" % i, "a%d@example.org" % i, "203.0.113.5"), ASKED)
             srv.store.db.execute("UPDATE email_log SET at = at - 61")
         r = await self.signup(srv, "a9", "a9@example.org", "203.0.113.5")
-        self.assertTrue(r.startswith("ERR BUSY wait=3600 Too many emails asked from your address"), r)
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=3600 Too many emails asked from your address"), r)
         self.assertEqual(await self.signup(srv, "b1", "b1@example.org", "198.51.100.7"), ASKED)
 
     async def test_recovery_has_its_own_budget(self):
@@ -697,10 +729,10 @@ class F07EmailAvailability(unittest.IsolatedAsyncioTestCase):
         for i in range(3):
             await self.signup(srv, "f%d" % i, "f%d@example.net" % i, "203.0.113.%d" % i)
             srv.store.db.execute("UPDATE email_log SET at = at - 61")
-        self.assertTrue((await self.signup(srv, "f9", "f9@example.net", "203.0.113.99")).startswith("ERR BUSY"))
+        self.assertTrue((await self.signup(srv, "f9", "f9@example.net", "203.0.113.99")).startswith("ERROR\tBUSY"))
         s = public()
-        await say(srv, s, "HELO alice")
-        self.assertEqual(await say(srv, s, "AUT password reset"), "ASK password Password secret")
+        await say(srv, s, "SIGNIN", "alice")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), line("ASK", "password", "Password", "secret"))
 
     async def test_bounces_from_one_source_hold_only_that_source(self):
         srv = server("password", "email")
@@ -713,7 +745,7 @@ class F07EmailAvailability(unittest.IsolatedAsyncioTestCase):
             srv.store.block_email("nobody%d@bounce.example" % i, "listed in the blocked file")
         self.assertFalse(srv.new_signups_held())
         r = await self.signup(srv, "bnc9", "nobody9@bounce.example", "203.0.113.66")
-        self.assertTrue(r.startswith("ERR BUSY wait=86400 Mail asked from your address bounced"), r)
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=86400 Mail asked from your address bounced"), r)
         self.assertEqual(await self.signup(srv, "newbie", "newbie@example.org", "198.51.100.1"), ASKED)
         # bounces asked from four different addresses do hold new sign-ups; recovery still goes
         for i in range(4):
@@ -722,10 +754,10 @@ class F07EmailAvailability(unittest.IsolatedAsyncioTestCase):
             srv.store.block_email("m%d@bounce.example" % i, "refused by the mail server")
         self.assertTrue(srv.new_signups_held())
         self.assertEqual(await self.signup(srv, "late", "late@example.org", "198.51.100.2"),
-                         "ERR PAUSED new email sign-ups are paused; try again later")
+                         line("ERROR", "PAUSED", "new email sign-ups are paused; try again later"))
         s = public()
-        await say(srv, s, "HELO alice")
-        self.assertEqual(await say(srv, s, "AUT password reset"), "ASK password Password secret")
+        await say(srv, s, "SIGNIN", "alice")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), line("ASK", "password", "Password", "secret"))
 
     async def test_sign_up_notices_do_not_use_up_recovery(self):
         srv = server("password", "email")
@@ -734,16 +766,16 @@ class F07EmailAvailability(unittest.IsolatedAsyncioTestCase):
             await self.signup(srv, "p%d" % i, "alice@example.org", "203.0.113.%d" % i)
             srv.store.db.execute("UPDATE email_log SET at = at - 61")
         s = public()
-        await say(srv, s, "HELO alice")
-        self.assertEqual(await say(srv, s, "AUT password reset"), "ASK password Password secret")
+        await say(srv, s, "SIGNIN", "alice")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), line("ASK", "password", "Password", "secret"))
 
-    async def test_src_only_on_the_extension_channel(self):
+    async def test_source_only_on_the_extension_channel(self):
         srv = server("none")
-        self.assertTrue((await say(srv, public(), "SRC 192.0.2.1")).startswith("ERR NOTFRONTEND"))
+        self.assertTrue((await say(srv, public(), "SOURCE", "192.0.2.1")).startswith("ERROR\tNOTFRONTEND"))
         f = frontend()
-        self.assertEqual(await say(srv, f, "SRC 2001:db8::1"), "OK")
+        self.assertEqual(await say(srv, f, "SOURCE", "2001:db8::1"), "OK")
         self.assertEqual(f.source, "2001:db8::/48")
-        self.assertTrue((await say(srv, frontend(), "SRC evil\\nSES")).startswith("ERR SYNTAX"))
+        self.assertTrue((await say(srv, frontend(), "SOURCE", "evil\\nSES")).startswith("ERROR\tSYNTAX"))
         self.assertEqual(source_key("::ffff:192.0.2.1"), "192.0.2.1")
 
 
@@ -883,6 +915,17 @@ class F09NoInjection(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(rx.match("bob\n"), rx.pattern)
 
 
+class F09CoreRefuses(unittest.IsolatedAsyncioTestCase):
+    async def test_a_line_with_a_control_character_is_refused_before_it_is_run(self):
+        srv = server("password")
+        s = public()
+        for bad in ("SIGNIN\talice\npassword=longpassword1", "ANSWER\tpassword\tlongpassword1\rSESSION", "ANSWER\tv\ta\x00",
+                    "ANSWER\tv\t\x7f", "ANSWER\tv\tcaf\u00e9"):
+            out = await srv.dispatch(s, bad)
+            self.assertEqual(out[0].split("\t")[:2], ["ERROR", "SYNTAX"], bad)
+        self.assertIsNone(s.player)
+
+
 class F09Web(WebStack):
     def test_a_newline_in_an_answer_is_refused(self):
         from urllib.parse import quote
@@ -953,21 +996,21 @@ class F10KeyRotation(unittest.IsolatedAsyncioTestCase):
         srv.keyring = frontends.Keyring(keys)
         srv.keyring.load()
         fp = srv.keyring.fingerprint("web")
-        sid = (await say(srv, frontend("web", fp), "HELO ann")).split()[1]
-        tsid = (await say(srv, frontend("telnet", srv.keyring.fingerprint("telnet")), "HELO tim")).split()[1]
-        self.assertEqual(await say(srv, frontend("web", fp), "SES " + sid), "OK ann")
+        sid = (await signup(srv, frontend("web", fp), "ann")).split("\t")[1]
+        tsid = (await signup(srv, frontend("telnet", srv.keyring.fingerprint("telnet")), "tim")).split("\t")[1]
+        self.assertEqual(await say(srv, frontend("web", fp), "SESSION", sid), line("OK", "ann"))
         time.sleep(0.01)
         frontends.main(["--keys", keys, "rotate", "web"])
         new = frontends.Keyring(keys)
         new.load()
         # before any sweep: a connection made with the new key cannot resume it
-        self.assertTrue((await say(srv, frontend("web", new.fingerprint("web")), "SES " + sid))
-                        .startswith("ERR NOSESSION"))
-        sid = (await say(srv, frontend("web", fp), "HELO ann")).split()[1]
+        self.assertTrue((await say(srv, frontend("web", new.fingerprint("web")), "SESSION", sid))
+                        .startswith("ERROR\tNOSESSION"))
+        sid = (await signin(srv, frontend("web", fp), "ann")).split("\t")[1]
         await srv.sweep()                                  # the sweep ends it in the database too
         self.assertEqual(srv.store.db.execute("SELECT COUNT(*) FROM sessions WHERE frontend='web'").fetchone()[0], 0)
-        self.assertEqual(await say(srv, frontend("telnet", srv.keyring.fingerprint("telnet")), "SES " + tsid),
-                         "OK tim")
+        self.assertEqual(await say(srv, frontend("telnet", srv.keyring.fingerprint("telnet")), "SESSION", tsid),
+                         line("OK", "tim"))
         frontends.main(["--keys", keys, "remove", "telnet"])
         await srv.sweep()
         self.assertEqual(srv.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
@@ -1012,26 +1055,27 @@ class F12DeletedName(unittest.IsolatedAsyncioTestCase):
         await srv.load_plugins()
         try:
             a, b = public(), public()
-            await say(srv, a, "HELO alice")
-            await say(srv, b, "HELO bob")
-            priv = (await say(srv, a, "NEW reversi/1 standard vis=private")).split()[1]
-            await say(srv, a, "JON %s" % priv)
-            await say(srv, a, "INV %s bob" % priv)
-            await say(srv, b, "JON %s" % priv)                 # playing, private
-            pub = (await say(srv, a, "NEW reversi/1 standard")).split()[1]
-            await say(srv, a, "JON %s" % pub)                  # open, public, alice seated
-            pub2 = (await say(srv, b, "NEW reversi/1 standard")).split()[1]
-            await say(srv, b, "JON %s" % pub2)
-            await say(srv, b, "INV %s alice" % pub2)
+            await signin(srv, a, "alice")
+            await signin(srv, b, "bob")
+            priv = (await say(srv, a, "NEW", "reversi/1", "standard", "vis=private")).split("\t")[1]
+            await say(srv, a, "JOIN", priv)
+            await say(srv, a, "INVITE", priv, "bob")
+            await say(srv, b, "JOIN", priv)                    # playing, private
+            pub = (await say(srv, a, "NEW", "reversi/1", "standard")).split("\t")[1]
+            await say(srv, a, "JOIN", pub)                     # open, public, alice seated
+            pub2 = (await say(srv, b, "NEW", "reversi/1", "standard")).split("\t")[1]
+            await say(srv, b, "JOIN", pub2)
+            await say(srv, b, "INVITE", pub2, "alice")
             await srv.delete_player(srv.players["alice"])
             self.assertNotIn(priv, srv.tables)                 # the game ended (abandoned) and, private, went
             self.assertNotIn(pub, srv.tables)                  # her open table had nobody else
             self.assertEqual(srv.tables[pub2].invites, {})
             m = public()
-            await say(srv, m, "HELO alice")                    # someone new takes the name
-            self.assertEqual(await srv.dispatch(m, "LST"), ["TAB %s reversi/1 standard 1/2 open bob,- turn=86400"
-                                                            % pub2, "OK"])
-            self.assertTrue((await say(srv, m, "RES %s" % priv)).startswith("ERR NOTABLE"))
+            await signin(srv, m, "alice")                      # someone new takes the name
+            out = await srv.dispatch(m, "LIST")
+            self.assertEqual(out[:-2], [line("TABLE", pub2, "reversi/1", "standard", "1/2", "open", "bob,-", "turn=86400")])
+            self.assertEqual(out[-1], "OK")
+            self.assertTrue((await say(srv, m, "RESIGN", priv)).startswith("ERROR\tNOTABLE"))
         finally:
             for p in srv.plugins.values():
                 p.stop()
@@ -1041,17 +1085,18 @@ class F12DeletedName(unittest.IsolatedAsyncioTestCase):
         await srv.load_plugins()
         try:
             a, b = public(), public()
-            await say(srv, a, "HELO amy")
-            await say(srv, b, "HELO ben")
-            tid = (await say(srv, a, "NEW reversi/1 standard")).split()[1]
-            await say(srv, a, "JON %s" % tid)
-            await say(srv, b, "JON %s" % tid)
+            await signin(srv, a, "amy")
+            await signin(srv, b, "ben")
+            tid = (await say(srv, a, "NEW", "reversi/1", "standard")).split("\t")[1]
+            await say(srv, a, "JOIN", tid)
+            await say(srv, b, "JOIN", tid)
             await srv.delete_player(srv.players["amy"])
             t = srv.tables[tid]
-            self.assertEqual((t.status, t.events[-1][1], t.owner), ("done", "END abandoned", ""))
+            ends = [e for _, e in t.events if e.startswith("END")]
+            self.assertEqual((t.status, ends, t.owner), ("done", [line("END", "abandoned")], ""))
             m = public()
-            await say(srv, m, "HELO amy")
-            self.assertTrue((await say(srv, m, "RES %s" % tid)).startswith("ERR NOGAME"))
+            await signin(srv, m, "amy")
+            self.assertTrue((await say(srv, m, "RESIGN", tid)).startswith("ERROR\tNOGAME"))
         finally:
             for p in srv.plugins.values():
                 p.stop()
@@ -1070,20 +1115,20 @@ class F13SignupCost(unittest.IsolatedAsyncioTestCase):
             return real(*a, **kw)
         with mock.patch.object(auth.hashlib, "scrypt", counting):
             s = public(source="203.0.113.9")
-            await say(srv, s, "HELO zz1")
-            await say(srv, s, "AUT password Aaaaaaa1")
-            await say(srv, s, "AUT confirm Bbbbbbb2")
+            await say(srv, s, "REGISTER", "zz1")
+            await say(srv, s, "ANSWER", "password", "Aaaaaaa1")
+            await say(srv, s, "ANSWER", "confirm", "Bbbbbbb2")
             self.assertEqual(calls, [])
-            await say(srv, s, "AUT password Aaaaaaa1")
-            self.assertEqual(await say(srv, s, "AUT confirm Aaaaaaa1"), "OK -")
+            await say(srv, s, "ANSWER", "password", "Aaaaaaa1")
+            self.assertEqual(await say(srv, s, "ANSWER", "confirm", "Aaaaaaa1"), line("OK", "-"))
             self.assertEqual(len(calls), 1)                    # once, after the two matched
         n, secs = auth.SIGNUPS_PER_SOURCE
         for i in range(n - 1):
-            self.assertTrue((await say(srv, public(source="203.0.113.9"), "HELO q%d" % i)).startswith("ASK"))
-        self.assertEqual(await say(srv, public(source="203.0.113.9"), "HELO qq"),
-                         "ERR BUSY wait=600 Too many sign-ups from your address; try again later")
-        self.assertTrue((await say(srv, public(source="198.51.100.9"), "HELO qq")).startswith("ASK"))
-        self.assertTrue((await say(srv, public(source="203.0.113.9"), "HELO zz1")).startswith("ASK password Password"))
+            self.assertTrue((await say(srv, public(source="203.0.113.9"), "REGISTER", "q%d" % i)).startswith("ASK"))
+        self.assertEqual(await say(srv, public(source="203.0.113.9"), "REGISTER", "qq"),
+                         line("ERROR", "BUSY", "wait=600 Too many sign-ups from your address; try again later"))
+        self.assertTrue((await say(srv, public(source="198.51.100.9"), "REGISTER", "qq")).startswith("ASK"))
+        self.assertTrue((await say(srv, public(source="203.0.113.9"), "SIGNIN", "zz1")).startswith("ASK\tpassword\tPassword"))
 
     def test_at_most_two_hashes_at_once(self):
         running, most = [0], [0]
@@ -1118,28 +1163,31 @@ class F15Informational(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "email")
         await password_player(srv, "dave", "dave@example.org")
         s = public()
-        await say(srv, s, "HELO dave")
-        await say(srv, s, "AUT password reset")
-        self.assertEqual(await say(srv, s, "AUT password 1234567\ufffd"),
-                         "ERR WRONG Wrong password; try again")
+        await say(srv, s, "SIGNIN", "dave")
+        await say(srv, s, "ANSWER", "password", "reset")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", "1234567\ufffd"),
+                         line("ERROR", "SYNTAX", "a request is printable ASCII, with TAB between its fields"))
 
-    async def test_lines_fit_80_bytes(self):
+    async def test_lines_fit_the_limit(self):
         srv = server("password")
         srv.set_setting("server.name", "n" * 32)
         srv.set_setting("auth.label", "L" * 40)
         g = srv.greeting()
-        self.assertEqual(g, "PARLORNET/1 " + "n" * 32 + " AUTH=password SIGNUP=password")     # no room: no label
+        self.assertEqual(g, line("PARLORNET/1", "n" * 32, "AUTH=password", "SIGNUP=password", "CHAT=open",
+                                 "LABEL=" + "L" * 36))                      # the label is cut to the room left
+        self.assertEqual(len(g), 127)
         srv.set_setting("server.name", "n" * 20)
         g = srv.greeting()
-        self.assertEqual(g, "PARLORNET/1 " + "n" * 20 + " AUTH=password SIGNUP=password CHAT=open")   # the label has no room
-        srv.set_setting("server.name", "n" * 10)
+        self.assertEqual(g, line("PARLORNET/1", "n" * 20, "AUTH=password", "SIGNUP=password", "CHAT=open",
+                                 "LABEL=" + "L" * 40))                      # the whole label fits
+        srv.set_setting("auth.label", "L" * 80)
         g = srv.greeting()
-        self.assertEqual(len(g), 78)
-        self.assertTrue(g.startswith("PARLORNET/1 " + "n" * 10 + " AUTH=password SIGNUP=password CHAT=open LABEL=LLLL"))
+        self.assertEqual(len(g), 127)
+        self.assertTrue(g.startswith(line("PARLORNET/1", "n" * 20, "AUTH=password", "SIGNUP=password", "CHAT=open", "LABEL=LLLL")))
         srv.set_setting("server.motd", "short line\n" + "x" * 200 + "\n\nwords " * 30)
-        out = await srv.dispatch(public(), "MOTD")
+        out = await srv.dispatch(public(), "GET\tmotd")
         self.assertTrue(all(len(l) <= 78 for l in out), [len(l) for l in out])
-        self.assertIn("MOTD " + "x" * pcore.MOTD_WIDTH, out)
+        self.assertIn(line("TEXT", "x" * pcore.MOTD_WIDTH), out)
 
     def test_logging_leaves_out_chat_and_non_commands(self):
         from adapters import ios
@@ -1164,13 +1212,13 @@ class F15Informational(unittest.IsolatedAsyncioTestCase):
         live = p.temp
         p.temp = "%d$%s" % (int(time.time()) - 1, live.split("$", 1)[1])
         s = public()
-        await say(srv, s, "HELO bo")
-        self.assertEqual(await say(srv, s, "AUT password " + code),
-                         "ERR WRONG Wrong password; try again")    # past its time
+        await say(srv, s, "SIGNIN", "bo")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", code),
+                         line("ERROR", "WRONG", "Wrong password; try again"))    # past its time
         p.temp, p.locked_until = live, 0
         s = public()
-        await say(srv, s, "HELO bo")
-        self.assertEqual(await say(srv, s, "AUT password " + code), "ASK password New_password secret new")
+        await say(srv, s, "SIGNIN", "bo")
+        self.assertEqual(await say(srv, s, "ANSWER", "password", code), line("ASK", "password", "New password", "secret", "new"))
 
     def test_remove_takes_names_only(self):
         d = tempfile.mkdtemp(prefix="pnkeys")

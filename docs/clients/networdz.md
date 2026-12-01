@@ -109,7 +109,7 @@ The Chat window takes the [shared chat commands](../chat-commands.md):
 - `/invite NAME` invites a player, who may be on the web, by telnet or anywhere else, and `/invite bot` invites the bot.
 - `/open` opens a table for two that anyone can join, `/open 3` or `/open 4` one for more players, and `/close` closes it before the game starts. `/join TABLE` or `/join NAME` sits down at an open table, and `/accept NAME` or `/decline NAME` answers an invitation.
 - `/resign` resigns the game, after a second `/resign` to confirm.
-- `/list` lists your games and the open tables, `/who` the players online, `/tables NAME` a player's tables, `/top` the leaderboard and `/score` a score. `/note` reads or adds a note to the game, `/time` shows the time, `/motd` the message of the day, `/help` the commands, and `/quit` signs out.
+- `/list` lists your games and the open tables, `/who` the players online, `/tables NAME` a player's tables, `/top` the leaderboard and `/score` a score. `/time` shows the time, `/motd` the message of the day, `/help` the commands, and `/quit` signs out.
 
 Anything else you type is chat with the other players.
 

@@ -3,46 +3,47 @@
 A chat-style console is a place where a player types lines to the server: a lobby chat (Outland's
 Backgammon lobby, Outland Reversi's public talk), a game's chat box. Every such console takes the same
 commands, with one meaning and one help text each. The commands themselves are parlord/commands.py, the one
-implementation that the core also runs for any frontend with the request CMD (docs/protocol.md, Commands).
+implementation that the core also runs for any frontend with the request COMMAND (docs/protocol.md, Commands).
 Its docstring describes the interface: the command set, parse, help_lines, Console and its hooks. A console
 says which commands it offers and supplies its own way of doing the rest.
 
 This module adds what only the consoles need: the lines that tell a console's player what each player plays
-with (the CLIENT event that follows JOIN, and LST clients; docs/protocol.md, Clients and machines).
+with (the CLIENT event that follows JOIN, and LIST clients; docs/protocol.md, Clients and machines).
 
     join_says(lines), client_of(args), change_of(kind, args, says, mine), parse_clients(lines),
     joined(name, say, verb, width), client_change(name, say, width)
 """
 from parlord.commands import (ALIASES, COMMANDS, IDLE_SECS, NAME_RE, NAMES, NEEDS_NAME, NO_SCORES,  # noqa: F401
                               NOT_HERE, RESIGN_SECS, TABLE_RE, TOP_ROWS, USAGE, Command, Console, clock_text,
-                              commands_line, framed_motd, framed_terms, game_lines, help_lines, names_with, note_lines,
-                              open_lines, parse, time_text, who_plays, wrap)
-from parlord.replies import parse_client, parse_clients, parse_tables  # noqa: F401
+                              commands_line, framed_motd, framed_terms, game_lines, help_lines, names_with,
+                              open_lines, parse, read_list, time_text, who_plays, wrap)
+from parlord.replies import TAB, parse_client, parse_clients, parse_tables  # noqa: F401
 
 from .common import client_change_sentence, client_sentence
 
 
-# ---- what each player plays with (the CLIENT event and LST clients; docs/protocol.md, Clients and machines) --
+# ---- what each player plays with (the CLIENT event and LIST clients; docs/protocol.md, Clients and machines) --
 
 def client_of(args):
-    """The words after an event's kind -> (seat, what its player plays with) for a CLIENT event, or None (a
+    """The fields after an event's kind -> (seat, what its player plays with) for a CLIENT event, or None (a
     bare CLIENT seat, at a private table the reader may not see, says nothing)."""
-    return parse_client("CLIENT " + " ".join(args)) if args else None
+    return parse_client(TAB.join(["CLIENT"] + list(args))) if args else None
 
 
 def join_says(lines):
-    """EVT lines (or their payloads, "JOIN 1 ann") in order -> {seat: text} for each CLIENT that comes right
-    after its seat's JOIN: what the one who sat down plays with, for the line that tells of the JOIN. The
-    core sends the two together, so they are in one reply."""
+    """The events of a reply in order -> {seat: text} for each CLIENT that comes right after its seat's JOIN: what
+    the one who sat down plays with, for the line that tells of the JOIN. The core sends the two together, so
+    they are in one reply. An event is an Event (adapters/common.py), or an EVENT line, or the event's own fields
+    joined by TAB ("JOIN<TAB>1<TAB>ann")."""
     out, last = {}, None
     for l in lines:
-        p = l.split(" ", 3) if l.startswith("EVT ") else ["EVT", "", ""] + [l]
-        if len(p) < 4:
+        f = l.words if hasattr(l, "words") else l.split(TAB)
+        if f[0] == "EVENT":
+            f = f[3:]
+        if not f:
             continue
-        payload = p[3]
-        f = payload.split()
-        if f and f[0] == "CLIENT" and last is not None and f[1:2] == [last]:
-            c = parse_client(payload)
+        if f[0] == "CLIENT" and last is not None and f[1:2] == [last]:
+            c = parse_client(TAB.join(f))
             if c:
                 out[c[0]] = c[1]
         last = f[1] if len(f) > 2 and f[0] == "JOIN" else None

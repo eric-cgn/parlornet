@@ -1,40 +1,56 @@
-"""What a client says it is (CLI), the turns recorded with it (TRN, FEED), players' profiles (PFL), and the
-rule that a private table's programs and machines are seen only by its players (docs/protocol.md)."""
+"""What a client says it is (IDENTIFY), the turns recorded with it (TURN events, FEED), players' profiles (PROFILE),
+and the rule that a private table's programs and machines are seen only by its players (docs/protocol.md)."""
 import os
-import shutil
-import sqlite3
 import sys
-import tempfile
 import unittest
+from unittest import mock
 
-from test_core import ROOT
-from test_table_notes import Notes
+from rig import ROOT
+from test_join_clients import RigCase, tab
 
 sys.path.insert(0, ROOT)
 from parlord.core import Limits, MAXLINE, clean_claim  # noqa: E402
-from parlord.store import Store  # noqa: E402
 
-Base = Notes.__bases__[0]     # the in-process core of test_table_notes (removed from its module)
 APPLE = ("ParlorNet for the Apple IIe 1.1", "Apple IIe (enhanced)")
 OUTLAND = ("Outland Gateway", "Macintosh")
+STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
 
 
-class Claims(Base):
-    async def test_cli_before_and_after_sign_in(self):
+def codes(lines):
+    return lines[-1].split("\t")[:2]
+
+
+def turns(lines):
+    """The TURN events of a reply with the lines after each: [(the EVENT line's fields, [lines])], and nothing
+    for the placeholders."""
+    out = []
+    i = 0
+    while i < len(lines):
+        f = lines[i].split("\t")
+        if f[0] == "EVENT" and len(f) > 4 and f[3] == "TURN":
+            n = int(f[7])
+            out.append((f, lines[i + 1:i + 1 + n]))
+            i += n
+        i += 1
+    return out
+
+
+class Claims(RigCase):
+    async def test_identify_before_and_after_sign_in(self):
         sess = await self.player("ann")
-        from test_invites import FakeWriter
-        from parlord.core import Session
-        fresh = Session(FakeWriter())
-        self.assertEqual(await self.req(fresh, "CLI PROG %s" % APPLE[0]), ["OK"])
-        self.assertEqual(await self.req(fresh, "CLI MACH %s" % APPLE[1]), ["OK"])
-        self.assertEqual(await self.req(fresh, "CLI"), ["CLI PROG " + APPLE[0], "CLI MACH " + APPLE[1], "OK"])
-        self.assertTrue((await self.req(fresh, "HELO bea"))[-1].startswith("OK"))
-        self.assertEqual(await self.req(fresh, "CLI"), ["CLI PROG " + APPLE[0], "CLI MACH " + APPLE[1], "OK"])
-        self.assertEqual(await self.req(sess, "CLI"), ["OK"], "optional: nothing said, nothing listed")
-        self.assertEqual(await self.req(sess, "CLI MACH Macintosh SE/30"), ["OK"])
-        self.assertEqual(await self.req(sess, "CLI MACH"), ["OK"], "nothing after the word forgets it")
-        self.assertEqual(await self.req(sess, "CLI"), ["OK"])
-        self.assertTrue((await self.req(sess, "CLI ROM x"))[-1].startswith("ERR SYNTAX"))
+        fresh = self.anonymous()
+        self.assertEqual(await fresh.req("IDENTIFY", "PROGRAM", APPLE[0]), ["OK"])
+        self.assertEqual(await fresh.req("IDENTIFY", "MACHINE", APPLE[1]), ["OK"])
+        both = [tab("IDENTIFY", "PROGRAM", APPLE[0]), tab("IDENTIFY", "MACHINE", APPLE[1]), "OK"]
+        self.assertEqual(await fresh.req("IDENTIFY"), both)
+        self.assertEqual((await fresh.req("SIGNIN", "bea"))[-1].split("\t")[:2], ["ERROR", "NOPLAYER"])
+        await fresh.ok("REGISTER", "bea")
+        self.assertEqual(await fresh.req("IDENTIFY"), both)
+        self.assertEqual(await sess.req("IDENTIFY"), ["OK"], "optional: nothing said, nothing listed")
+        self.assertEqual(await sess.req("IDENTIFY", "MACHINE", "Macintosh SE/30"), ["OK"])
+        self.assertEqual(await sess.req("IDENTIFY", "MACHINE"), ["OK"], "nothing after the word forgets it")
+        self.assertEqual(await sess.req("IDENTIFY"), ["OK"])
+        self.assertEqual(codes(await sess.req("IDENTIFY", "ROM", "x")), ["ERROR", "SYNTAX"])
 
     async def test_cleaning_and_limits(self):
         self.assertEqual(clean_claim("  Mac\tPlus \x07 "), "Mac Plus")
@@ -43,182 +59,214 @@ class Claims(Base):
         self.assertEqual(clean_claim(("a " * 30)), ("a " * 20).strip())
         self.assertEqual(clean_claim("\x01\x02"), "")
         sess = await self.player("ann")
-        await self.req(sess, "CLI PROG " + "Z" * 70)
-        await self.req(sess, "CLI MACH   Power   Macintosh  ")
-        self.assertEqual(await self.req(sess, "CLI"), ["CLI PROG " + "Z" * 40, "CLI MACH Power Macintosh", "OK"])
-        await self.req(sess, "CLI PROG \x7f\x01")
-        self.assertEqual(await self.req(sess, "CLI"), ["CLI MACH Power Macintosh", "OK"])
+        await sess.req("IDENTIFY", "PROGRAM", "Z" * 70)
+        await sess.req("IDENTIFY", "MACHINE", "  Power   Macintosh  ")
+        self.assertEqual(await sess.req("IDENTIFY"),
+                         [tab("IDENTIFY", "PROGRAM", "Z" * 40), tab("IDENTIFY", "MACHINE", "Power Macintosh"), "OK"])
+        await sess.req("IDENTIFY", "PROGRAM", "   ")
+        self.assertEqual(await sess.req("IDENTIFY"), [tab("IDENTIFY", "MACHINE", "Power Macintosh"), "OK"])
 
 
-class Turns(Base):
-    async def table(self, a, b, vis="public"):
-        tid = (await self.req(a, "NEW reversi standard vis=%s" % vis))[-1].split()[1]
-        await self.req(a, "JON %s" % tid)
+class Turns(RigCase):
+    async def seated(self, a, b, vis="public", watcher=None):
+        """A table of a and b, started. watcher: another player, who watches before the game starts (at a private
+        table, the invitations end with it)."""
+        tid = await self.table(a, "reversi", "standard", "vis=" + vis)
+        await a.ok("JOIN", tid)
         if vis == "private":
-            await self.req(a, "INV %s %s" % (tid, b.player.name))
-        await self.req(b, "JON %s" % tid)
+            await a.ok("INVITE", tid, b.name)
+            if watcher:
+                await a.ok("INVITE", tid, watcher.name)
+        if watcher:
+            await watcher.ok("WATCH", tid)
+        await b.ok("JOIN", tid)
         return tid
 
     async def test_each_turn_with_its_program_and_machine(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        await self.req(ann, "CLI PROG %s" % APPLE[0])
-        await self.req(ann, "CLI MACH %s" % APPLE[1])
-        tid = await self.table(ann, bob)
-        await self.req(ann, "MOV %s d3" % tid)
-        await self.req(bob, "MOV %s c3" % tid)
-        out = await self.req(bob, "TRN %s" % tid)
-        self.assertEqual(out[-1], "OK 2")
-        self.assertRegex(out[0], r"^TRN %s 7 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ 0 ann reversi/1$" % tid)
-        self.assertEqual(out[1:4], ["TRX MOVE played d3, turning 1", "TRX PROG " + APPLE[0], "TRX MACH " + APPLE[1]])
-        self.assertRegex(out[4], r"^TRN %s 9 \S+ 1 bob reversi/1$" % tid)
-        self.assertEqual(out[5:], ["TRX MOVE played c3, turning 1", "OK 2"], "bob said nothing: no PROG or MACH")
-        self.assertEqual((await self.req(ann, "TRN %s 7" % tid))[-1], "OK 1", "after an event number")
+        await ann.ok("IDENTIFY", "PROGRAM", APPLE[0])
+        await ann.ok("IDENTIFY", "MACHINE", APPLE[1])
+        tid = await self.seated(ann, bob)
+        await ann.ok("MOVE", tid, "d3")
+        await bob.ok("MOVE", tid, "c3")
+        out = await bob.req("EVENTS", tid, "0", "kinds=TURN")
+        t = turns(out)
+        self.assertEqual(len(t), 2)
+        self.assertRegex(tab(*t[0][0]), r"^EVENT\t%s\t\d+\tTURN\t0\tann\t%s\t3$" % (tid, STAMP))
+        self.assertEqual(t[0][1], [tab("MOVE", "played d3, turning 1"), tab("PROG", APPLE[0]), tab("MACH", APPLE[1])])
+        self.assertRegex(tab(*t[1][0]), r"^EVENT\t%s\t\d+\tTURN\t1\tbob\t%s\t1$" % (tid, STAMP))
+        self.assertEqual(t[1][1], [tab("MOVE", "played c3, turning 1")], "bob said nothing: no PROG or MACH")
+        self.assertEqual(out[-1], tab("OK", self.srv.tables[tid].seq))
+        first = int(t[0][0][2])
+        self.assertEqual(len(turns(await ann.ok("EVENTS", tid, str(first), "kinds=TURN"))), 1, "after an event number")
         # every event a move made is stored with the player, the program and the machine
         rows = self.srv.store.db.execute("SELECT text, who, client, machine FROM events WHERE table_id=? AND who!=''"
                                          " ORDER BY seq", (tid,)).fetchall()
-        self.assertEqual(rows[0], ("PUT 0 d3 FLP d4", "ann") + APPLE)
+        self.assertEqual(rows[0], (tab("PUT", 0, "d3", "FLP", "d4"), "ann") + APPLE)
         self.assertEqual(rows[-1][1:], ("bob", "", ""))
         for l in out:
-            self.assertLessEqual(len(l) + 2, MAXLINE)
+            self.assertLessEqual(len(l), MAXLINE)
 
     async def test_a_staged_turn_is_one_record(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        await self.req(ann, "CLI PROG MacFIBS 3")
-        await self.req(bob, "CLI PROG MacFIBS 3")
-        tid = (await self.req(ann, "NEW backgammon standard"))[-1].split()[1]
-        await self.req(ann, "JON %s" % tid)
-        await self.req(bob, "JON %s" % tid)
+        await ann.ok("IDENTIFY", "PROGRAM", "MacFIBS 3")
+        await bob.ok("IDENTIFY", "PROGRAM", "MacFIBS 3")
+        tid = await self.table(ann, "backgammon", "standard")
+        await ann.ok("JOIN", tid)
+        await bob.ok("JOIN", tid)
         t = self.srv.tables[tid]
         for _ in range(3):
             s = ann if t.state["turn"] == 0 else bob
             while True:
-                ms = [l[2:] for l in await self.req(s, "VUE %s M" % tid) if l.startswith("M ")]
-                r = await self.req(s, "MOV %s %s" % (tid, ms[0]))
-                if r[-1] != "OK more":
+                r = await s.req("MOVE", tid, *(await self.moves(s, tid))[0])
+                if r[-1] != "OK\tmore":
                     break
-            if r[-1] == "OK done":
-                await self.req(s, "END %s" % tid)
-        out = await self.req(ann, "TRN %s" % tid)
-        self.assertEqual(out[-1], "OK 3")
-        moves = [l for l in out if l.startswith("TRX MOVE ")]
-        self.assertEqual(len(moves), 3)
-        self.assertRegex(moves[1], r"^TRX MOVE rolled \d-\d, moved \S+/\S+")
+            if r[-1] == "OK\tdone":
+                await s.ok("END", tid)
+        got = turns(await ann.ok("EVENTS", tid, "0", "kinds=TURN"))
+        self.assertEqual(len(got), 3)
+        moves = [lines[0] for _, lines in got]
+        self.assertTrue(all(l.startswith("MOVE\t") for l in moves), moves)
+        self.assertRegex(moves[1], r"^MOVE\trolled \d-\d, moved \S+/\S+")
 
     async def test_private_tables_keep_their_clients_to_their_players(self):
         ann, bob, cy = await self.player("ann"), await self.player("bob"), await self.player("cy")
         for s in (ann, bob):
-            await self.req(s, "CLI PROG %s" % OUTLAND[0])
-            await self.req(s, "CLI MACH %s" % OUTLAND[1])
-        tid = await self.table(ann, bob, "private")
-        await self.req(ann, "MOV %s d3" % tid)
-        mine = await self.req(bob, "TRN %s" % tid)
-        self.assertIn("TRX PROG " + OUTLAND[0], mine, "the players at the table see them")
-        self.assertEqual(await self.req(cy, "TRN %s" % tid), ["ERR PRIVATE this table is by invitation only"])
-        feed = await self.req(cy, "FEED 30")
-        self.assertEqual(feed, ["OK 0"], "never in the public feed")
-        self.assertEqual(await self.req(ann, "FEED"), ["OK 0"], "not even for its own players")
-        # an invited player may see the table, and who played what, but not with what
+            await s.ok("IDENTIFY", "PROGRAM", OUTLAND[0])
+            await s.ok("IDENTIFY", "MACHINE", OUTLAND[1])
         dan = await self.player("dan")
-        self.srv.tables[tid].invites["dan"] = {"name": "dan", "from": "ann", "seat": -1, "at": 0}
-        seen = await self.req(dan, "TRN %s" % tid)
-        self.assertTrue(seen[0].startswith("TRN %s " % tid))
-        self.assertFalse([l for l in seen if l.startswith(("TRX PROG", "TRX MACH"))])
+        tid = await self.seated(ann, bob, "private", watcher=dan)
+        await ann.ok("MOVE", tid, "d3")
+        mine = await bob.ok("EVENTS", tid, "0", "kinds=TURN")
+        self.assertIn(tab("PROG", OUTLAND[0]), mine, "the players at the table see them")
+        self.assertEqual(await cy.req("EVENTS", tid, "0", "kinds=TURN"), [tab("ERROR", "NOTAT", "sit or watch first")])
+        self.assertEqual(await cy.req("FEED", "30"), ["OK\t0"], "never in the public feed")
+        self.assertEqual(await ann.req("FEED"), ["OK\t0"], "not even for its own players")
+        # an invited player may watch the table, and see who played what, but not with what
+        seen = await dan.ok("EVENTS", tid, "0", "kinds=TURN")
+        self.assertEqual(len(turns(seen)), 1)
+        self.assertFalse([l for l in seen if l.startswith(("PROG\t", "MACH\t"))])
         # nor counted on a profile (the game is not over: no points either)
-        self.assertEqual(await self.req(cy, "PFL ann"), ["PFL NAME ann", "PFL SCORE 0 0 0 0 0 -", "OK"])
+        self.assertEqual(await cy.req("PROFILE", "ann"), [tab("PROFILE", "NAME", "ann"),
+                                                          tab("PROFILE", "SCORE", 0, 0, 0, 0, 0, "-"), "OK"])
         # once the table is gone, its turns are still the players' alone
         await self.srv.end_table(tid)
         await self.srv.end_table(tid)
         self.assertNotIn(tid, self.srv.tables)
-        self.assertIn("TRX MACH Macintosh", await self.req(ann, "TRN %s" % tid))
-        self.assertEqual(await self.req(cy, "TRN %s" % tid), ["ERR PRIVATE this table is by invitation only"])
-        self.assertEqual((await self.req(cy, "TRN 999"))[-1], "ERR NOTABLE no such table")
+        self.assertIn(tab("MACH", "Macintosh"), await ann.ok("EVENTS", tid, "0", "kinds=TURN"))
+        self.assertEqual(await cy.req("EVENTS", tid, "0", "kinds=TURN"),
+                         [tab("ERROR", "PRIVATE", "this table is by invitation only")])
+        self.assertEqual(codes(await cy.req("EVENTS", "999", "0", "kinds=TURN")), ["ERROR", "NOTABLE"])
 
     async def test_feed_newest_first_and_its_limits(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        await self.req(bob, "CLI PROG Netscape Navigator 3.0")
-        await self.req(bob, "CLI MACH Macintosh")
-        tid = await self.table(ann, bob)
-        await self.req(ann, "MOV %s d3" % tid)
-        await self.req(bob, "MOV %s c3" % tid)
-        feed = await self.req(ann, "FEED")
-        self.assertEqual(feed[-1], "OK 2")
-        self.assertRegex(feed[0], r"^TRN %s 9 \S+ 1 bob reversi/1$" % tid)
-        self.assertEqual(feed[1:4], ["TRX MOVE played c3, turning 1", "TRX PROG Netscape Navigator 3.0",
-                                     "TRX MACH Macintosh"])
-        self.assertEqual((await self.req(ann, "FEED 1"))[-1], "OK 1")
-        self.assertEqual((await self.req(ann, "FEED 0"))[-1], "OK 1", "at least one")
-        mine = await self.req(bob, "FEED 5 ann")
-        self.assertEqual(mine[-1], "OK 1", "one player's turns")
-        self.assertRegex(mine[0], r"^TRN %s 7 \S+ 0 ann reversi/1$" % tid)
-        self.assertEqual(await self.req(bob, "FEED 5 nobody"), ["OK 0"])
-        self.assertTrue((await self.req(ann, "FEED 5 a.b"))[-1].startswith("ERR SYNTAX"))
-        self.assertTrue((await self.req(ann, "FEED x"))[-1].startswith("ERR SYNTAX"))
-        from test_invites import FakeWriter
-        from parlord.core import Session
-        self.assertTrue((await self.req(Session(FakeWriter()), "FEED"))[-1].startswith("ERR NOHELO"))
+        await bob.ok("IDENTIFY", "PROGRAM", "Netscape Navigator 3.0")
+        await bob.ok("IDENTIFY", "MACHINE", "Macintosh")
+        tid = await self.seated(ann, bob)
+        await ann.ok("MOVE", tid, "d3")
+        await bob.ok("MOVE", tid, "c3")
+        feed = await ann.req("FEED")
+        self.assertEqual(feed[-1], "OK\t2")
+        got = turns(feed)
+        self.assertRegex(tab(*got[0][0]), r"^EVENT\t%s\t\d+\tTURN\t1\tbob\t%s\t3$" % (tid, STAMP))
+        self.assertEqual(got[0][1], [tab("MOVE", "played c3, turning 1"), tab("PROG", "Netscape Navigator 3.0"),
+                                     tab("MACH", "Macintosh")])
+        self.assertEqual(got[1][0][5], "ann")
+        self.assertEqual((await ann.req("FEED", "1"))[-1], "OK\t1")
+        self.assertEqual((await ann.req("FEED", "0"))[-1], "OK\t1", "at least one")
+        mine = await bob.req("FEED", "5", "ann")
+        self.assertEqual(mine[-1], "OK\t1", "one player's turns")
+        self.assertEqual(turns(mine)[0][0][5], "ann")
+        self.assertEqual(await bob.req("FEED", "5", "nobody"), ["OK\t0"])
+        self.assertEqual(codes(await ann.req("FEED", "5", "a.b")), ["ERROR", "SYNTAX"])
+        self.assertEqual(codes(await ann.req("FEED", "x")), ["ERROR", "SYNTAX"])
+        self.assertEqual(codes(await self.anonymous().req("FEED")), ["ERROR", "NOHELO"])
 
     async def test_no_move_words_for_a_hidden_move(self):
         """A ship placed is not a turn: nothing public happened, so nothing is recorded."""
         ann, bob = await self.player("ann"), await self.player("bob")
-        tid = (await self.req(ann, "NEW navalcombat classic"))[-1].split()[1]
-        await self.req(ann, "JON %s" % tid)
-        await self.req(bob, "JON %s" % tid)
-        r = await self.req(ann, "MOV %s random" % tid)
-        self.assertTrue(r[-1].startswith("OK"), r)
-        self.assertEqual(await self.req(bob, "TRN %s" % tid), ["OK 0"])
-        await self.req(ann, "MOV %s ready" % tid)
-        self.assertIn("TRX MOVE readied the fleet", await self.req(bob, "TRN %s" % tid))
+        tid = await self.table(ann, "navalcombat", "classic")
+        await ann.ok("JOIN", tid)
+        await bob.ok("JOIN", tid)
+        await ann.ok("MOVE", tid, "random")
+        self.assertEqual(turns(await bob.ok("EVENTS", tid, "0", "kinds=TURN")), [])
+        await ann.ok("MOVE", tid, "ready")
+        self.assertIn(tab("MOVE", "readied the fleet"), await bob.ok("EVENTS", tid, "0", "kinds=TURN"))
 
     async def test_kept_only_up_to_the_limit(self):
-        old = Limits.turns_keep
-        Limits.turns_keep = 1
-        self.addCleanup(setattr, Limits, "turns_keep", old)
+        with mock.patch.object(Limits, "turns_keep", 1):
+            ann, bob = await self.player("ann"), await self.player("bob")
+            tid = await self.seated(ann, bob)
+            await ann.ok("MOVE", tid, "d3")
+            await bob.ok("MOVE", tid, "c3")
+            self.assertEqual((await ann.req("FEED"))[-1], "OK\t1")
+            got = await ann.ok("EVENTS", tid, "0", "kinds=TURN")
+            self.assertEqual(len(turns(got)), 1)
+            self.assertEqual(got[0].split("\t")[3], "-", "the turn that is no longer kept is a range")
+
+    async def test_a_table_that_is_gone_gives_its_kept_turns_and_the_gaps(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        tid = await self.table(ann, bob)
-        await self.req(ann, "MOV %s d3" % tid)
-        await self.req(bob, "MOV %s c3" % tid)
-        self.assertEqual((await self.req(ann, "FEED"))[-1], "OK 1")
+        tid = await self.seated(ann, bob)
+        await ann.ok("MOVE", tid, "d3")
+        await bob.ok("MOVE", tid, "c3")
+        kept = turns(await ann.ok("EVENTS", tid, "0", "kinds=TURN"))
+        seq = int(kept[-1][0][2])       # the newest turn kept: the table's own newest number is not kept
+        await self.srv.end_table(tid)
+        await self.srv.end_table(tid)
+        out = await bob.req("EVENTS", tid, "0", "kinds=TURN")
+        self.assertEqual(out[-1], tab("OK", seq))
+        self.assertEqual(turns(out), kept)
+        ranges = [l.split("\t") for l in out if l.startswith("EVENT\t") and l.split("\t")[-1] == "-"]
+        self.assertEqual([r[2] for r in ranges][0].split("..")[0], "1", "a placeholder for the numbers before the turn")
+        self.assertEqual(await bob.req("EVENTS", tid, str(seq)), [tab("OK", seq)], "nothing after the newest")
+        self.assertEqual(codes(await bob.req("EVENTS", tid, str(seq + 1))), ["ERROR", "RANGE"])
 
 
-class Profiles(Base):
+class Profiles(RigCase):
+    async def own(self, p):
+        """A player's own profile without the lines for the privacy options."""
+        options = set(self.srv.privacy_options())
+        return [l for l in await p.ok("PROFILE") if l.split("\t")[1] not in options]
+
     async def test_profile_over_the_protocol(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        self.assertEqual(await self.req(ann, "PFL"), ["PFL NAME ann", "PFL SCORE 0 0 0 0 0 -", "OK"])
-        self.assertEqual(await self.req(ann, "PFL SET PREF  Macintosh\tSE/30 "), ["OK"])
-        self.assertEqual(await self.req(bob, "PFL ANN"), ["PFL NAME ann", "PFL PREF Macintosh SE/30",
-                                                             "PFL SCORE 0 0 0 0 0 -", "OK"])
-        self.assertEqual(await self.req(ann, "PFL SET PREF " + "m" * 60), ["OK"])
-        self.assertEqual((await self.req(ann, "PFL"))[1], "PFL PREF " + "m" * 40)
-        self.assertEqual(await self.req(ann, "PFL SET PREF"), ["OK"])
-        self.assertEqual(await self.req(ann, "PFL"), ["PFL NAME ann", "PFL SCORE 0 0 0 0 0 -", "OK"])
-        self.assertEqual(await self.req(ann, "PFL nobody"), ["ERR NOPLAYER no player by that name"])
-        self.assertTrue((await self.req(ann, "PFL SET MOOD happy"))[-1].startswith("ERR SYNTAX"))
-        self.assertTrue((await self.req(ann, "PFL a b"))[-1].startswith("ERR SYNTAX"))
+        score = tab("PROFILE", "SCORE", 0, 0, 0, 0, 0, "-")
+        self.assertEqual(await self.own(ann), [tab("PROFILE", "NAME", "ann"), score])
+        self.assertEqual(await ann.req("PROFILE", "SET", "machine", "  Macintosh SE/30 "), ["OK"])
+        self.assertEqual(await bob.req("PROFILE", "ANN"), [tab("PROFILE", "NAME", "ann"),
+                                                          tab("PROFILE", "PREFERRED", "Macintosh SE/30"), score, "OK"])
+        self.assertEqual(await ann.req("PROFILE", "SET", "machine", "m" * 60), ["OK"])
+        self.assertEqual((await self.own(ann))[1], tab("PROFILE", "PREFERRED", "m" * 40))
+        self.assertEqual(await ann.req("PROFILE", "SET", "machine", " "), ["OK"])
+        self.assertEqual(await self.own(ann), [tab("PROFILE", "NAME", "ann"), score])
+        self.assertEqual(await ann.req("PROFILE", "nobody"), [tab("ERROR", "NOPLAYER", "no player by that name")])
+        self.assertEqual(codes(await ann.req("PROFILE", "SET", "mood", "happy")), ["ERROR", "BADKEY"])
+        self.assertEqual(codes(await ann.req("PROFILE", "a", "b")), ["ERROR", "SYNTAX"])
         # what was played at public tables is counted
         for s, (prog, mach) in ((ann, OUTLAND), (bob, APPLE)):
-            await self.req(s, "CLI PROG " + prog)
-            await self.req(s, "CLI MACH " + mach)
-        tid = (await self.req(ann, "NEW reversi standard size=4"))[-1].split()[1]
-        await self.req(ann, "JON %s" % tid)
-        await self.req(bob, "JON %s" % tid)
-        await self.req(ann, "MOV %s b1" % tid)
-        await self.req(bob, "RES %s" % tid)
-        out = await self.req(bob, "PFL ann")
-        self.assertEqual(out, ["PFL NAME ann", "PFL SCORE 4 1 0 0 0 1", "PFL GAME reversi/1 1",
-                               "PFL PROG 1 " + OUTLAND[0],
-                               "PFL MACH 1 " + OUTLAND[1], "OK"])
-        self.assertEqual(await self.req(ann, "PFL bob"), ["PFL NAME bob", "PFL SCORE 0 0 0 0 1 2",
-                                                          "PFL GAME reversi/1 1", "OK"],
-                         "bob resigned before he played a turn")
+            await s.ok("IDENTIFY", "PROGRAM", prog)
+            await s.ok("IDENTIFY", "MACHINE", mach)
+        tid = await self.table(ann, "reversi", "standard", "size=4")
+        await ann.ok("JOIN", tid)
+        await bob.ok("JOIN", tid)
+        await ann.ok("MOVE", tid, "b1")
+        await bob.ok("RESIGN", tid)
+        self.assertEqual(await bob.req("PROFILE", "ann"),
+                         [tab("PROFILE", "NAME", "ann"), tab("PROFILE", "SCORE", 4, 1, 0, 0, 0, 1),
+                          tab("PROFILE", "GAME", "reversi/1", 1), tab("PROFILE", "PROGRAM", 1, OUTLAND[0]),
+                          tab("PROFILE", "MACHINE", 1, OUTLAND[1]), "OK"])
+        self.assertEqual(await ann.req("PROFILE", "bob"),
+                         [tab("PROFILE", "NAME", "bob"), tab("PROFILE", "SCORE", 0, 0, 0, 0, 1, 2),
+                          tab("PROFILE", "GAME", "reversi/1", 1), "OK"], "bob resigned before he played a turn")
 
     async def test_deleting_an_account_deletes_its_profile_and_turns(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        await self.req(ann, "PFL SET PREF Macintosh Plus")
-        await self.req(ann, "CLI PROG Eclipse")
-        tid = (await self.req(ann, "NEW reversi standard"))[-1].split()[1]
-        await self.req(ann, "JON %s" % tid)
-        await self.req(bob, "JON %s" % tid)
-        await self.req(ann, "MOV %s d3" % tid)
+        await ann.ok("PROFILE", "SET", "machine", "Macintosh Plus")
+        await ann.ok("IDENTIFY", "PROGRAM", "Eclipse")
+        tid = await self.table(ann, "reversi", "standard")
+        await ann.ok("JOIN", tid)
+        await bob.ok("JOIN", tid)
+        await ann.ok("MOVE", tid, "d3")
         await self.srv.delete_player(self.srv.players["ann"])
         db = self.srv.store.db
         self.assertEqual(db.execute("SELECT COUNT(*) FROM turns").fetchone()[0], 0)
@@ -227,46 +275,27 @@ class Profiles(Base):
         self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE client!=''").fetchone()[0], 0)
 
 
-class Migration(unittest.TestCase):
-    def test_an_older_database_gains_the_columns_and_keeps_its_events(self):
-        d = tempfile.mkdtemp(prefix="pnturns")
-        self.addCleanup(shutil.rmtree, d, True)
-        path = os.path.join(d, "parlor.db")
-        db = sqlite3.connect(path)             # the events table as it was before CLI
-        db.execute("CREATE TABLE events (table_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL,"
-                   " at REAL NOT NULL, PRIMARY KEY (table_id, seq))")
-        db.execute("INSERT INTO events VALUES ('7', 1, 'JOIN 0 ann', 1.0)")
-        db.commit()
-        db.close()
-        s = Store(path)
-        cols = [r[1] for r in s.db.execute("PRAGMA table_info(events)").fetchall()]
-        self.assertTrue({"who", "client", "machine"} <= set(cols))
-        self.assertEqual(s.load_events("7", 10), [(1, "JOIN 0 ann")])
-        s.add_event("7", 2, "PUT 0 d3", ("ann", "Eclipse", "Macintosh"))
-        self.assertEqual(s.db.execute("SELECT who, client, machine FROM events WHERE seq=2").fetchone(),
-                         ("ann", "Eclipse", "Macintosh"))
-        s.db.close()
-        Store(path).db.close()          # a second start changes nothing
-
-
-class TurnsAcrossRestart(Base):
+class TurnsAcrossRestart(RigCase):
     def setUp(self):
+        import shutil
+        import tempfile
         self.dir = tempfile.mkdtemp(prefix="pnturns")
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.db = os.path.join(self.dir, "parlor.db")
 
     async def test_turns_and_profiles_survive(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        await self.req(ann, "CLI PROG %s" % OUTLAND[0])
-        await self.req(ann, "PFL SET PREF Macintosh LC")
-        tid = (await self.req(ann, "NEW reversi standard"))[-1].split()[1]
-        await self.req(ann, "JON %s" % tid)
-        await self.req(bob, "JON %s" % tid)
-        await self.req(ann, "MOV %s d3" % tid)
-        srv = await self.server(self.db)
-        ann2 = await self.player("ann", srv=srv)
-        self.assertIn("TRX PROG " + OUTLAND[0], await self.req(ann2, "TRN %s" % tid, srv))
-        self.assertIn("PFL PREF Macintosh LC", await self.req(ann2, "PFL", srv))
+        await ann.ok("IDENTIFY", "PROGRAM", OUTLAND[0])
+        await ann.ok("PROFILE", "SET", "machine", "Macintosh LC")
+        tid = await self.table(ann, "reversi", "standard")
+        await ann.ok("JOIN", tid)
+        await bob.ok("JOIN", tid)
+        await ann.ok("MOVE", tid, "d3")
+        rig2 = await self.start(self.db)
+        ann2 = await self.player("ann", rig=rig2)
+        await ann2.ok("WATCH", tid)
+        self.assertIn(tab("PROG", OUTLAND[0]), await ann2.ok("EVENTS", tid, "0", "kinds=TURN"))
+        self.assertIn(tab("PROFILE", "PREFERRED", "Macintosh LC"), await ann2.ok("PROFILE"))
 
 
 class SayOps(unittest.TestCase):
@@ -278,15 +307,15 @@ class SayOps(unittest.TestCase):
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
         self.assertTrue(m.OPS["info"]({}).get("say"))
-        return lambda seat, *evs: m.OPS["say"]({"seat": seat, "events": list(evs)})["say"]
+        return lambda seat, *evs: m.OPS["say"]({"seat": seat, "events": [e.split(" ") for e in evs]})["say"]
 
     def test_every_game(self):
-        self.assertEqual(self.plugin("gridwords")(0, "PLAY 0 8 8 H FRAULEIN 65", "DRAW 0 7", "TURN 1"),
+        self.assertEqual(self.plugin("gridwords")(0, "PLAY 0 8 8 H FRAULEIN 65", "DRAW 0 7", "NEXT 1"),
                          "played FRAULEIN for 65")
         self.assertEqual(self.plugin("gridwords")(1, "EXCH 1 3"), "exchanged 3 tiles")
-        self.assertEqual(self.plugin("reversi")(0, "PUT 0 d3 FLP d4", "TURN 1"), "played d3, turning 1")
+        self.assertEqual(self.plugin("reversi")(0, "PUT 0 d3 FLP d4", "NEXT 1"), "played d3, turning 1")
         self.assertEqual(self.plugin("backgammon")(0, "ROLL 0 6 3", "STEP 0 13 7", "STEP 0 8 5 HIT", "UNDO 0 8 5",
-                                                   "STEP 0 7 4", "TURN 1", "ROLL 1 2 2"),
+                                                   "STEP 0 7 4", "NEXT 1", "ROLL 1 2 2"),
                          "rolled 6-3, moved 13/7 7/4")
         self.assertEqual(self.plugin("checkers")(0, "JUMP 0 15 22 18", "JUMP 0 22 29 25", "CROWN 0 29"),
                          "jumped 15x22x29, crowned")
@@ -301,8 +330,6 @@ class SayOps(unittest.TestCase):
         self.assertEqual(self.plugin("rummytile")(0, "DRAW 0 40"), "drew a tile")
         self.assertEqual(self.plugin("reversi")(1, "PUT 0 d3 FLP d4"), "", "another seat's events say nothing")
 
-
-del Base
 
 if __name__ == "__main__":
     unittest.main()

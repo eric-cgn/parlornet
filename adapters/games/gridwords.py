@@ -2,7 +2,7 @@
 
 A crossword tile game for 2-4 players with a hidden rack each. There is no
 legal-move list (flag nomoves): a play is typed or built as one move,
-PLAY x y H|V letters, and CHK previews it. The board's bonus squares and the
+PLAY x y H|V letters, and CHECK previews it. The board's bonus squares and the
 tiles' values come from the table's static geometry (the view's G lines), so
 every ruleset the server has is drawn as its own.
 """
@@ -16,7 +16,7 @@ from parlord.commands import NAMES as COMMAND_NAMES
 from ..telnet import describe_event as describe_common
 from ..board import Canvas as Picture, decode_gif, encode_gif
 from .. import palette as PAL
-from ..common import Refused
+from ..common import Refused, split_line
 from ..web import a, board_html, esc, hidden_fields
 from ..webstyle import ident, label as field_label
 
@@ -157,7 +157,8 @@ def refusal(move, reason):
 # ---- the view and the events (docs/types/gridwords-1.md) ------------------------------
 
 def parse_view(lines):
-    """VUE lines for gridwords/1 -> dict. rows is True once the game has started (there is a W line)."""
+    """The lines of a table (the static data, then the board, each a list of fields) for gridwords/1 -> dict.
+    rows is True once the game has started (there is a W line)."""
     v = {"seq": 0, "rows": False, "turn": -1, "moves": [], "status": "", "clock": None,
          "w": SIZE, "h": SIZE, "ctr": (8, 8), "prm": {}, "til": {},
          "tiles": {}, "rack": None, "counts": [], "bag": 0, "scores": [], "last": None}
@@ -167,15 +168,10 @@ def parse_view(lines):
         while len(lst) <= i:
             lst.append(0)
         lst[i] = val
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
         try:
-            if tag == "V" and len(f) > 2:
-                v["seq"] = int(f[2])
-            elif tag == "BRD":
+            if tag == "BRD":
                 v["w"], v["h"] = int(f[1]), int(f[2])
             elif tag == "CTR":
                 v["ctr"] = (int(f[1]), int(f[2]))
@@ -206,7 +202,7 @@ def parse_view(lines):
             elif tag == "CLK":
                 v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
             elif tag == "S":
-                v["status"] = l[2:]
+                v["status"] = f[1] if len(f) > 1 else ""
         except (ValueError, IndexError):
             continue
     return v
@@ -218,16 +214,14 @@ def _who(names, i):
     return n if n != "-" else "seat %d" % (i + 1)
 
 
-def describe_event(text, names):
-    """Grid Words' own events -> a line for the log ("" for those the log does not show)."""
-    p = text.split()
-    if not p:
-        return None
+def describe_event(words, names):
+    """Grid Words' own events (kind and fields) -> a line for the log ("" for those the log does not show)."""
+    p = words
     try:
         if p[0] == "PLAY" and len(p) == 7:
             return "%s plays %s at %s %s for %s" % (_who(names, p[1]), p[5], sq_name(int(p[2]), int(p[3])),
                                                     dir_word(p[4]), p[6])
-        if p[0] in ("X", "DRAW", "TURN"):
+        if p[0] in ("X", "DRAW", "NEXT"):
             return ""
         if p[0] == "EXCH" and len(p) == 3:
             return "%s exchanges %s tile%s" % (_who(names, p[1]), p[2], "" if p[2] == "1" else "s")
@@ -524,7 +518,7 @@ def swatch(value):
     return _swatch(pal) if pal else None
 
 
-_by_palette = {}        # PRF value -> its images function (images_for); the most recent few
+_by_palette = {}        # PREFS value -> its images function (images_for); the most recent few
 
 
 def images_for(value):
@@ -698,20 +692,22 @@ def play_forms(v, tid, link, seat, start):
 
 def check_html(v, tid, link, start, my_turn):
     """What Check score found, as paragraphs for the side panel. The server's answer when the page is
-    /check.htm's (v["check"]: the move and the core's reply, OK points words... or ERR ILLEGAL reason); the
+    /check.htm's (v["check"]: the move and the fields of the core's final line, ["OK", "points word ..."] or
+    ["ERROR", "ILLEGAL", reason]); the
     page's own estimate (preview: the words are not looked up) when the server gave none, or for a play
     picked with sel= on /table.htm."""
     mv, reply = v.get("check") or (None, None)
     if mv is None and start and start[3]:
         mv = "PLAY %d %d %s %s" % start
     play_it = " " + a(link("/move.htm", t=tid, mv=mv), "<b>Play it</b>") if mv and my_turn else ""
-    if reply and reply.startswith("OK"):
-        f = reply.split()
-        points = f[1] if len(f) > 1 and f[1].isdigit() else "?"
-        words = ", ".join(w.upper() for w in f[2:]) or "The play"
+    if reply and reply[0] == "OK":
+        info = " ".join(reply[1:]).split()          # the core's answer is one field: the points, then the words
+        points = info[0] if info and info[0].isdigit() else "?"
+        words = ", ".join(w.upper() for w in info[1:]) or "The play"
         return ["<p><b>Check:</b> %s scores %s points.%s</p>" % (esc(words), points, play_it)]
     if reply:
-        return ["<p><b>Check:</b> %s.</p>" % esc(err_text(reply))]
+        why = reply[2] if len(reply) > 2 else reply[1] if len(reply) > 1 else "error"
+        return ["<p><b>Check:</b> %s.</p>" % esc(why)]
     if not (start and start[3]):
         return []
     score, words = preview(v, v["rack"], *start)
@@ -778,7 +774,7 @@ def web_parts(v, tid, link, seat, names, sel):
 
 
 def rules_html(name, lines, board):
-    """A ruleset on the game's own page (adapters/web.py, game_page), from its static geometry (GEO): a table
+    """A ruleset on the game's own page (adapters/web.py, game_page), from its static data (RULES): a table
     of what each letter is worth and how many the bag holds, then board, the HTML of the board's picture
     (board_image of the empty board). "" without geometry."""
     til = parse_view(lines)["til"]
@@ -819,7 +815,7 @@ def gw_glyphs(mode):
 
 
 # The telnet board's colors: the player's palette mapped to the nearest ANSI colors (adapters/palette.py),
-# kept with PRF in telnet's own namespace; these are the default's.
+# kept with PREFS in telnet's own namespace; these are the default's.
 ATTRS = PAL.ansi_attrs(PAL.PRESETS[PAL.DEFAULT])
 CELL_ATTR = {k: ATTRS[k] for k in ("", "ctr", "TW", "DW", "TL", "DL")}
 A_TILE, A_BLANK, A_LASTW, A_PEND, A_MARK = ATTRS["tile"], ATTRS["blank"], ATTRS["last"], ATTRS["pend"], ATTRS["mark"]
@@ -831,8 +827,8 @@ def cursor_attr(attr):
 
 
 async def load_colours(core):
-    """A telnet player's kept Grid Words colors, as the PRF value (the default's name when none is kept, or
-    for a stand-in core without PRF)."""
+    """A telnet player's kept Grid Words colors, as the PREFS value (the default's name when none is kept, or
+    for a stand-in core without PREFS)."""
     get = getattr(core, "pref_get", None)
     value = None
     if get:
@@ -901,11 +897,11 @@ class GridBase(GameBase):
         super().__init__(sess, tid, key, me)
         self.start = None           # (x, y, "H" or "V"), 1-based: where a typed word starts
         self.word = ""              # the letters typed from the start (the full screen's entry mode)
-        self.score = None           # (the word, its score) for the letters laid, from CHK
+        self.score = None           # (the word, its score) for the letters laid, from CHECK
 
-    def describe(self, text):
-        d = describe_event(text, self.names)
-        return d if d is not None else describe_common(text, self.names)
+    def describe(self, words):
+        d = describe_event(words, self.names)
+        return d if d is not None else describe_common(words, self.names)
 
     def my_turn(self):
         return self.me >= 0 and self.playing() and self.v["turn"] == self.me
@@ -973,7 +969,7 @@ class GridBase(GameBase):
             return "EXCH " + words[1].upper()
         if cmd == "check":
             p = self.play_text(words[1:]) if len(words) > 1 else None
-            return p if isinstance(p, Refusal) else "CHK " + p if p else None
+            return p if isinstance(p, Refusal) else "CHECK " + p if p else None
         return self.play_text(words)
 
     def described(self, word):
@@ -984,7 +980,7 @@ class GridBase(GameBase):
         bag = (self.v or {}).get("bag")
         if word.startswith("EXCH ") and isinstance(bag, int) and bag < RACK:
             return exchange_refused(bag)
-        _, final = await self.core.req("MOV %s %s" % (self.tid, word))
+        _, final = await self.core.req("MOVE", self.tid, *word.split())
         if not final.startswith("OK"):
             text = refusal(word, err_text(final))
             if text.startswith("Can't play "):         # the telnet wording: two sentences
@@ -998,12 +994,12 @@ class GridBase(GameBase):
     async def play_word(self, word):
         if isinstance(word, Refusal):              # the shared reason, as sentences
             return " ".join(sentence(part) for part in str(word).split(": "))
-        if word.startswith("CHK "):
-            _, final = await self.core.req("CHK %s %s" % (self.tid, word[4:]))
+        if word.startswith("CHECK "):
+            _, final = await self.core.req("CHECK", self.tid, *word[6:].split())
             if not final.startswith("OK"):
                 return "Check: %s" % err_text(final)
-            f = final.split()
-            return "Check: %s scores %s" % (", ".join(f[2:]) or word.split()[-1], f[1] if len(f) > 1 else "?")
+            info = " ".join(split_line(final)[1:]).split()      # the points, then the words
+            return "Check: %s scores %s" % (", ".join(info[1:]) or word.split()[-1], info[0] if info else "?")
         err = await self.move(word)
         if not err:
             self.start, self.word = None, ""
@@ -1033,8 +1029,7 @@ class GridBase(GameBase):
         """The rack's letters, without their points (help lists them)."""
         return " ".join(self.v["rack"] or "")
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, p):
         try:
             if p[0] == "PLAY" and len(p) == 7:
                 return "%s played %s %s from %s for %s points." % (self.actor(p[1]), p[5], dir_word(p[4]),
@@ -1133,7 +1128,7 @@ class AnsiGrid(GridBase, AnsiGame):
 
     async def choose_colours(self):
         """The colors command: a preset, or the player's own pick for each element from the ANSI colors,
-        kept for the next visit (PRF gwcolors, telnet's own)."""
+        kept for the next visit (PREFS gwcolors, telnet's own)."""
         names = list(PAL.PRESETS)
         cur = names.index(self.s.gwcolors) if getattr(self.s, "gwcolors", None) in names else len(names)
         i = await self.choose("Board colors", ["The colors of the Grid Words board.",
@@ -1317,15 +1312,15 @@ class AnsiGrid(GridBase, AnsiGame):
         await self.score_word()
 
     async def score_word(self):
-        """Ask the server what the word laid so far scores (CHK), for the sentence line."""
+        """Ask the server what the word laid so far scores (CHECK), for the sentence line."""
         self.score = None
         if not self.word or self.word.endswith("_"):
             return
         laid = self.laid_out(self.start[0], self.start[1], self.start[2], self.word)
         if not laid:
             return
-        _, final = await self.core.req("CHK %s PLAY %d %d %s %s" % (self.tid, laid[0], laid[1], self.start[2], laid[2]))
-        f = final.split()
+        _, final = await self.core.req("CHECK", self.tid, "PLAY", laid[0], laid[1], self.start[2], laid[2])
+        f = split_line(final)
         if final.startswith("OK") and len(f) > 1 and f[1].isdigit():
             self.score = (f[2] if len(f) > 2 else laid[2].replace("_", ""), int(f[1]))
 
@@ -1402,8 +1397,6 @@ class AnsiGrid(GridBase, AnsiGame):
 
 class PlainGrid(GridBase, PlainGame):
     """Grid Words for plain terminals: the board printed line by line, plays typed at a prompt."""
-
-    BOARD_KINDS = ("PLAY", "EXCH", "PASS", "JOIN", "LEAVE", "START", "END")
 
     def lines(self):
         v, me = self.v, self.me

@@ -14,7 +14,8 @@
 #               published port, bound to its address there only
 # So a server extension reaches only the core's 6590 and 6599 (which want a
 # key; the admin socket also an admin-role key), not the core's 6501, not the
-# other extensions' ports, and not the internet.
+# other extensions' ports, and not the internet. The dial-in extension must
+# reach 6501, so this script does not run it. install-extensions.sh does.
 #
 #   sudo sh install-split.sh parlornet:VERSION
 #

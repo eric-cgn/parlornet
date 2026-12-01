@@ -11,6 +11,7 @@ from test_adapters import Browser, Stack
 from test_adapters import query_of  # noqa: E402
 from test_core import ROOT  # noqa: F401  (puts the repository on the path)
 from test_site import TERMS_FOOTER, check
+from speed import pending  # noqa: E402
 
 NETSCAPE = "Mozilla/3.0 (Macintosh; I; PPC)"
 PROFILE_BUDGET = 6 * 1024 + TERMS_FOOTER     # a profile page (docs/site.md)
@@ -74,8 +75,8 @@ class JoinLog(unittest.TestCase):
         """CLIENT after a JOIN finishes its line; later it is a line of its own; with no text it says nothing."""
         from adapters.web import event_log
         names = ["ann", "bob"]
-        events = ["JOIN 0 ann", "CLIENT 0 with GameMaster 1.0.0 on a Macintosh Plus", "JOIN 1 bob", "CLIENT 1",
-                  "START", "CLIENT 1 with Lynx 2.8.9", "CLIENT 1"]
+        events = [["JOIN", "0", "ann"], ["CLIENT", "0", "with GameMaster 1.0.0 on a Macintosh Plus"],
+                  ["JOIN", "1", "bob"], ["CLIENT", "1"], ["START"], ["CLIENT", "1", "with Lynx 2.8.9"], ["CLIENT", "1"]]
         log = event_log(events, list(range(1, 8)), names, "reversi/1")
         self.assertEqual([d for _, d in log], ["ann sat down with GameMaster 1.0.0 on a Macintosh Plus",
                                                "bob sat down", "Game started", "bob now plays with Lynx 2.8.9"])

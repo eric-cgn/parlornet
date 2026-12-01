@@ -30,7 +30,7 @@ joiner's slot. The Mac always has slot 0; at the start the other seats take slot
 from the Mac's seat on, so the turns go round as at the table, and the start names the player who moves first.
 The host's player (NetSprocket ID 1) takes slot 1; the players in slots 2 and 3 get IDs 3 and 4.
 
-    a line from the Mac         its dot (PEG) and direction (LINE) -> MOV table line; the Mac says itself
+    a line from the Mac         its dot (PEG) and direction (LINE) -> MOVE table line; the Mac says itself
                                 when its turn passes (PASS)
     a line from another seat    PEG and LINE from that seat's player, then PASS when it closed no box
     a seat leaves a game of 3-4 STEP_OUT for its slot: the Mac skips it, as the server does
@@ -49,11 +49,11 @@ import time
 from . import chatcmd
 from . import netboxeswire as W
 from .clients import BY_ID
-from .common import CoreError, err_text, parse_tables
+from .common import BoardReader, CoreError, err_text, parse_tables
 from .games import dotsandboxes as D
 from .nsphost import HOST_NAME, MY_ID, GameSession, log
 
-# What the core records with every turn the Mac plays (CLI): the program's name in the clients catalog.
+# What the core records with every turn the Mac plays (IDENTIFY): the program's name in the clients catalog.
 CLIENT_NAME = BY_ID["netboxes"].name            # "NetBoxes 1.1"
 PLAYER_TYPE = W.PLAYER_TYPE                     # NetBoxes joins with player type 0
 
@@ -63,6 +63,7 @@ SIZE = "5x5"                # the boxes of a table made here, unless the player 
 CHAT_WIDTH = 250            # one line a message: the chat window wraps it itself
 MAC_SLOT = 0
 SLOT_IDS = {1: 1, 2: 3, 3: 4}   # the NetSprocket ID of the player in each other slot (1: the host's player)
+KINDS = "JOIN,CLIENT,LEAVE,START,CHAT,LINE,GONE,END"       # the events this extension acts on
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
             "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"]
 NOTES = ["/open and /invite NAME take a size, such as 7x5 (boxes across and down; 5x5 if none), and /open "
@@ -189,15 +190,15 @@ class Session(GameSession):
 
     # ---- the table ----------------------------------------------------------------------------------------
     async def seated(self, tid, seat, opp, how):
-        self.tid, self.seat, self.cursor = tid, seat, 0
+        self.tid, self.seat = tid, seat
+        self.watch(tid, KINDS)
         self.started = self.over = False
         log(self.sid, "seated at table %s, seat %d (%s)" % (tid, seat, how))
 
-    async def view(self, flags=""):
-        data, final = await self.req("VUE %s %s" % (self.tid, flags) if flags else "VUE %s" % self.tid)
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final))
-        return D.parse_view(data)
+    async def view(self):
+        """The table's static data and its newest board, read now (CoreError when the core refuses)."""
+        r = await BoardReader.snapshot(self.req, self.tid, flags="")
+        return D.parse_view(r.lines)
 
     async def table_events(self):
         evs = await self.events()
@@ -206,10 +207,9 @@ class Session(GameSession):
                 self.tid = None
                 await self.say("Your table is gone. /open or /invite to start another.")
             return
-        says = chatcmd.join_says(["%s %s" % (kind, rest) for _, kind, rest in evs])
-        for seq, kind, rest in evs:
-            self.cursor = seq
-            a = rest.split()
+        says = chatcmd.join_says(evs)
+        for e in evs:
+            kind, a = e.kind, e.fields
             mine = a[:1] == [str(self.seat)]
             change = chatcmd.change_of(kind, a, says, self.seat)
             if kind == "JOIN" and len(a) >= 2 and not mine and not self.started:
@@ -220,8 +220,8 @@ class Session(GameSession):
                 await self.say("A player stood up.")
             elif kind == "START" and not self.started:
                 await self.start()
-            elif kind == "CHT" and len(a) >= 2 and a[0].isdigit() and not mine:
-                await self.say(rest.split(" ", 1)[1][:200], name=self.name_of(int(a[0]))[:31])
+            elif kind == "CHAT" and len(a) >= 2 and a[0].isdigit() and not mine:
+                await self.say(a[1][:200], name=self.name_of(int(a[0]))[:31])
             elif kind == "LINE" and len(a) >= 2 and a[0].isdigit() and self.started and not self.over:
                 if not mine:
                     await self.other_line(int(a[0]), a[1], "BOX" in a[2:])
@@ -233,9 +233,9 @@ class Session(GameSession):
 
     async def start(self):
         """Every seat taken: show the Mac the other players in their slots, and start NetBoxes' game."""
-        v = await self.view("G")
-        data, final = await self.req("LST table=%s" % self.tid)
-        t = next((t for t in parse_tables(data) if t["id"] == self.tid), None) if final.startswith("OK") else None
+        v = await self.view()
+        data, final = await self.req("LIST", "table=%s" % self.tid)
+        t = next((t for t in parse_tables(data) if t["id"] == self.tid), None) if final.split("\t")[0] == "OK" else None
         self.seat_names = t["seated"] if t else await self.names()
         self.n = len(self.seat_names)
         self.slots = {s: (s - self.seat) % self.n for s in range(self.n)}
@@ -296,16 +296,16 @@ class Session(GameSession):
         x, y = self.peg
         self.peg = None
         token = W.line_token(x, y, direction)
-        _, final = await self.req("MOV %s %s" % (self.tid, token))
-        if final.startswith("OK"):
+        _, final = await self.req("MOVE", self.tid, token)
+        if final.split("\t")[0] == "OK":
             log(self.sid, "from the Mac: %s" % token)
             return
-        log(self.sid, "the server refused %s: %s" % (token, final))
+        log(self.sid, "the server refused %s: %s" % (token, final.replace("\t", " ")))
         await self.say("* The server refused %s: %s. The game on your Mac no longer matches the server's, "
                        "so it ends here." % (token, err_text(final)))
         await self.msg(W.ABORT, W.abort())
         self.window = False
-        await self.req("RES %s" % self.tid)
+        await self.req("RESIGN", self.tid)
 
     async def gone(self, seat, why):
         """A seat left a game of three or four: the Mac skips it from now on."""
@@ -324,9 +324,9 @@ class Session(GameSession):
         if not (self.tid and self.started and not self.over):
             return
         tid = self.tid
-        _, final = await self.req("RES %s" % tid)
-        log(self.sid, "the Mac left its game: RES %s -> %s" % (tid, final))
-        if final.startswith("OK"):
+        _, final = await self.req("RESIGN", tid)
+        log(self.sid, "the Mac left its game: RESIGN %s -> %s" % (tid, final.replace("\t", " ")))
+        if final.split("\t")[0] == "OK":
             await self.say("You left the game at table %s: it counts as resigned." % tid)
         v = None
         try:
@@ -342,7 +342,7 @@ class Session(GameSession):
             return
         self.over, self.over_at = True, time.monotonic()
         try:
-            v = await self.view("T")
+            v = await self.view()
         except CoreError:
             v = None
         if v is not None and self.window and D.boxes_left(v):
@@ -392,8 +392,8 @@ class Console(chatcmd.Console):
 
     async def sit(self, tid, seat, opp, how):
         """Only standard tables: the majority ruleset ends before the board is full, which NetBoxes cannot."""
-        data, final = await self.req("LST table=%s" % tid)
-        t = next((t for t in parse_tables(data) if t["id"] == tid), None) if final.startswith("OK") else None
+        data, final = await self.req("LIST", "table=%s" % tid)
+        t = next((t for t in parse_tables(data) if t["id"] == tid), None) if final.split("\t")[0] == "OK" else None
         if t is not None and t["rules"] != RULES:
             await self.say(["NetBoxes cannot play table %s: its rules are %s." % (tid, t["rules"]),
                             "/invite %s to play them here." % (opp.split()[0] if opp else "NAME")])
@@ -404,15 +404,15 @@ class Console(chatcmd.Console):
         """NEW with the size and players asked for, this extension's time per turn and the standard rules."""
         size, players = self.size, self.players
         self.size, self.players = SIZE, 2
-        _, final = await self.req("NEW %s %s size=%s players=%d turn=%s%s" % (
-            KEY, RULES, size, players, self.s.svc.turn, " vis=private" if vis == "private" else ""))
-        if not final.startswith("OK"):
+        _, final = await self.req("NEW", KEY, RULES, "size=%s" % size, "players=%d" % players,
+                                  "turn=%s" % self.s.svc.turn, *(["vis=private"] if vis == "private" else []))
+        if final.split("\t")[0] != "OK":
             await self.say("Can't open a table: %s" % err_text(final))
             return None
-        tid = final.split()[1]
-        _, final = await self.req("JON %s 0" % tid)
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
+        tid = final.split("\t")[1]
+        _, final = await self.req("JOIN", tid, "0")
+        if final.split("\t")[0] != "OK":
+            await self.req("LEAVE", tid)
             await self.say("Can't open a table: %s" % err_text(final))
             return None
         return tid

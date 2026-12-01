@@ -19,7 +19,7 @@ ap.add_argument("--signup", default=None, choices=["none", "password", "email"],
 ap.add_argument("--auth-label", default=None, help="printable name of what the method asks for")
 ap.add_argument("--motd", default=None, help="file with the message of the day (the admin panel can set it)")
 ap.add_argument("--terms", default=None,
-                help="the terms and privacy page, pages/terms.htm of the site directory, which TXT terms shows as text")
+                help="the terms and privacy page, pages/terms.htm of the site directory, which GET terms shows as text")
 ap.add_argument("--phrases", default=None,
                 help="file with the phrases of chat.mode preset, one a line (the default list is used without it)")
 ap.add_argument("--settings-file", default=None,

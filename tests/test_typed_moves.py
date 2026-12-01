@@ -202,13 +202,13 @@ class Backgammon(Typed):
         """Plays the seat to move's legal steps until none is left, then ends the turn by typing /end."""
         seat = st["turn"]
         while self.legal(st, seat):
-            st = self.plays(st, seat, self.legal(st, seat)[0].replace("-", "/"))
+            st = self.plays(st, seat, self.legal(st, seat)[0][0].replace("-", "/"))
         return self.step(st, seat, "end", "end")
 
     def test_steps(self):
         st = self.new(options={"cube": "0"})
         seat = st["turn"]
-        first = self.legal(st, seat)[0]
+        first = self.legal(st, seat)[0][0]
         self.assertEqual(self.typed(st, seat, first.upper()), {"move": [first]})
         st2 = self.plays(st, seat, first, [first])
         self.step(st2, seat, "undo", "undo")

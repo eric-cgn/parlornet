@@ -12,6 +12,7 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
@@ -162,11 +163,9 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
@@ -333,9 +332,9 @@ class Service(Stack):
         tid = re.search(r"table (\w+) is open", a.said("is open", n)[0]).group(1)
         pw = self.signup("jon")
         nat = self.native("jon", pw)
-        nat.req("CLI PROG Xbn 2")
+        nat.req("IDENTIFY", "PROGRAM", "Xbn 2")
         n = len(a.msgs)
-        self.assertTrue(nat.req("JON %s" % tid)[-1].startswith("OK 1"))
+        self.assertTrue(nat.req("JOIN", tid)[-1].startswith("OK\t1"))
         a.wait_said("jon sits down at table %s with Xbn 2." % tid, n)
 
     def test_two_clients_chat_and_resign(self):
@@ -403,16 +402,16 @@ class Service(Stack):
         c, _ = self.signed_in("fay")
         pw = self.signup("gus")
         n = self.native("gus", pw)
-        tid = n.req("NEW navalcombat/1 classic vis=private")[-1].split()[1]
-        n.req("JON %s 0" % tid)
-        n.req("INV %s fay 1" % tid)
+        tid = n.req("NEW", "navalcombat/1", "classic", "vis=private")[-1].split("\t")[1]
+        n.req("JOIN", tid, "0")
+        n.req("INVITE", tid, "fay", "1")
         c.wait_said("with classic rules")
         k = len(c.msgs)
         c.message("/accept gus")
         c.wait_said("batnav cannot play table %s" % tid, k)
-        tid = n.req("NEW navalcombat/1 batnav vis=private")[-1].split()[1]
-        n.req("JON %s 0" % tid)
-        n.req("INV %s fay 1" % tid)
+        tid = n.req("NEW", "navalcombat/1", "batnav", "vis=private")[-1].split("\t")[1]
+        n.req("JOIN", tid, "0")
+        n.req("INVITE", tid, "fay", "1")
         c.wait_said("gus invites you to Naval Combat (table %s)." % tid)
         k = len(c.msgs)
         c.message("/accept gus")

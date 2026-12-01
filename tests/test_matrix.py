@@ -32,8 +32,8 @@ from adapters import games as G  # noqa: E402
 from adapters.games import gridwords as GW  # noqa: E402
 from adapters import telnet as T  # noqa: E402
 from adapters import web as W  # noqa: E402
-from adapters.common import group_games, parse_games, parse_tables  # noqa: E402
-from speed import slow  # noqa: E402
+from adapters.common import BoardReader, group_games, parse_events, parse_games, parse_tables  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 
 def _plugin(name):
@@ -58,19 +58,38 @@ class Conn:
         self.s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
         self.f = self.s.makefile("rb")
         self.f.readline()
-        r = self.req("HELO %s" % name)
+        r = self.req("SIGNIN", name)
+        if r[-1].startswith("ERROR\tNOPLAYER"):
+            r = self.req("REGISTER", name)
         assert r[-1].startswith("OK"), r
 
-    def req(self, text):
-        self.s.sendall(text.encode() + b"\r\n")
+    def req(self, *fields):
+        self.s.sendall("\t".join(str(f) for f in fields).encode() + b"\r\n")
         out = []
         while True:
             l = self.f.readline().decode("latin-1").rstrip("\r\n")
             if not l:
-                raise EOFError("connection closed after %r" % text)
+                raise EOFError("connection closed after %r" % (fields,))
             out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
+            if l.split("\t")[0] in ("OK", "ERROR", "ASK", "MORE"):
                 return out
+
+    def newest(self, tid):
+        """The number of the newest event of a table."""
+        return int(self.req("EVENTS", tid, 0, "kinds=-")[-1].split("\t")[1])
+
+    def events(self, tid, n=0):
+        """The words of the game's events after n (the kind, then its fields), none of the core's RULES, BOARD
+        and TURN events and no placeholders."""
+        out = self.req("EVENTS", tid, n, "kinds=*")
+        return [e.words for e in parse_events(out[:-1]) if not e.placeholder and e.kind not in ("RULES", "BOARD", "TURN")]
+
+    def board(self, tid):
+        """The static data and the newest board, as lists of fields (with the legal moves for this player)."""
+        r = BoardReader(tid, kinds="RULES,BOARD", flags="M")
+        out = self.req("EVENTS", tid, 0, "kinds=RULES,BOARD", "flags=M")
+        r.take(parse_events(out[:-1]), int(out[-1].split("\t")[1]))
+        return r.lines
 
     def close(self):
         for x in (self.f, self.s):
@@ -81,7 +100,7 @@ class Conn:
 
 
 def table(conn, tid):
-    return next((t for t in parse_tables(conn.req("LST")) if t["id"] == tid), None)
+    return next((t for t in parse_tables(conn.req("LIST")) if t["id"] == tid), None)
 
 
 def until(pred, what, timeout=WAIT, step=0.03):
@@ -138,7 +157,7 @@ def gridwords_play(p, tid, v):
         f = mv.split()
         if not (1 <= int(f[1]) <= 15 and 1 <= int(f[2]) <= 15):
             continue
-        if p.oracle.req("CHK %s %s" % (tid, mv))[-1].startswith("OK"):
+        if p.oracle.req("CHECK", tid, *mv.split())[-1].startswith("OK"):
             return mv
         if len(seen) > 60:
             break
@@ -151,7 +170,7 @@ SPIRAL = sorted(((x, y) for x in range(1, 16) for y in range(1, 16)), key=lambda
 def next_action(key, p, tid, lines, v):
     """-> (token, ends the turn) for the player to move, "END" ending a staged turn; None: nothing to do."""
     game = key.split("/")[0]
-    raw = {l.split()[0]: l.split()[1:] for l in lines if l.split()}
+    raw = {l[0]: l[1:] for l in lines if l}
     if game in ("reversi", "mancala", "dotsandboxes"):
         return v["moves"][0], True
     if game in ("backgammon", "checkers"):
@@ -161,7 +180,7 @@ def next_action(key, p, tid, lines, v):
     if game == "fiveinarow":
         for x, y in SPIRAL:
             pt = "%s%d" % (chr(96 + x), y)
-            if p.oracle.req("CHK %s %s" % (tid, pt))[-1].startswith("OK"):
+            if p.oracle.req("CHECK", tid, pt)[-1].startswith("OK"):
                 return pt, True
         raise AssertionError("no free point")
     if game == "navalcombat":
@@ -176,11 +195,10 @@ def next_action(key, p, tid, lines, v):
         if v["left"][p.seat] == 4 and not v["moved"]:     # each tank's first turn: a move first (the turn stays)
             for d in (-1, 1):
                 tok = p.module.full_move(v, d)
-                if p.oracle.req("CHK %s %s" % (tid, tok))[-1].startswith("OK"):
+                if p.oracle.req("CHECK", tid, *tok.split())[-1].startswith("OK"):
                     return tok, False
         st = {"w": 0, "h": [], "tanks": [], "wind": 0}
-        for l in lines:
-            f = l.split()
+        for f in lines:
             if f[0] == "ARN":
                 st["w"] = int(f[1])
             elif f[0] == "Z":
@@ -203,9 +221,9 @@ def next_action(key, p, tid, lines, v):
         return gridwords_play(p, tid, v), True
     if game == "rummytile":
         if int(raw.get("TP", ["0"])[0]) == 0:
-            rack = [t for l in lines if l.startswith("H ") for t in l.split()[1:]]
+            rack = [t for l in lines if l[0] == "H" for t in l[1:]]
             for t in rack[:6]:
-                if p.oracle.req("CHK %s %s-n" % (tid, t))[-1].startswith("OK"):
+                if p.oracle.req("CHECK", tid, "%s-n" % t)[-1].startswith("OK"):
                     return "%s-n" % t, False
         return "END", True
     raise AssertionError("no move choice for %s" % key)
@@ -239,7 +257,7 @@ def typed(key, tok, tiles=None):
 
 
 def describe_for(fe_kind, module, text, names):
-    """What a frontend shows for an event (None: nothing)."""
+    """What a frontend shows for an event, given as its words (None: nothing)."""
     try:
         if fe_kind == "web":
             return W.describe(text, names, module.KEY)
@@ -260,7 +278,7 @@ def mark_of(desc):
 
 def still(lines):
     """A view without the lines that change by themselves (the clock)."""
-    return [l for l in lines if not l.startswith(("CLK ", "S "))]
+    return [l for l in lines if l[0] not in ("CLK", "S")]
 
 
 class Player:
@@ -269,8 +287,10 @@ class Player:
         self.seat = -1
 
     def view(self, tid):
-        lines = self.oracle.req("VUE %s GMT" % tid)[:-1]
-        return lines, self.module.parse_view(lines)
+        lines = self.oracle.board(tid)
+        v = self.module.parse_view(lines)
+        v["seq"] = self.oracle.newest(tid)
+        return lines, v
 
 
 # ---- telnet ----------------------------------------------------------------------------------------
@@ -823,43 +843,43 @@ class NativeFE:
     def connect(self, p):
         p.n = Conn(self.tc.core_port, p.name)
 
-    def req(self, p, text, ok=True):
-        r = p.n.req(text)
+    def req(self, p, *fields, ok=True):
+        r = p.n.req(*fields)
         if ok:
-            self.tc.assertTrue(r[-1].startswith("OK"), "%s: %s" % (text, r))
+            self.tc.assertTrue(r[-1].startswith("OK"), "%s: %s" % (fields, r))
         return r
 
     def open_table(self, p, g, n, typed_form):
-        r = self.req(p, "NEW %s %s turn=1d%s" % (g["key"], g["rules"], " players=%d" % n if n > 2 else ""))
-        self.req(p, "JON %s" % r[-1].split()[1])
+        r = self.req(p, "NEW", g["key"], g["rules"], "turn=1d", *(["players=%d" % n] if n > 2 else []))
+        self.req(p, "JOIN", r[-1].split("\t")[1])
 
     def join(self, p, tid):
         t = table(p.n, tid)
         self.tc.assertEqual(t["status"], "open")
-        self.req(p, "JON %s" % tid)
+        self.req(p, "JOIN", tid)
 
     def offers(self, p, tid, seated):
         t = table(p.n, tid)
         self.tc.assertEqual((t["status"], p.name in t["names"]), ("playing", seated))
 
     def refused_join(self, p, tid):
-        r = self.req(p, "JON %s" % tid, ok=False)
-        self.tc.assertRegex(r[-1], r"^ERR [A-Z]+ \w", r)
-        self.req(p, "LST")
+        r = self.req(p, "JOIN", tid, ok=False)
+        self.tc.assertRegex(r[-1], r"^ERROR\t[A-Z]+\t\w", r)
+        self.req(p, "LIST")
 
     def watch(self, p, tid):
         self.offers(p, tid, seated=False)
-        self.req(p, "SEE %s" % tid)
-        self.req(p, "VUE %s" % tid)
+        self.req(p, "WATCH", tid)
+        self.req(p, "EVENTS", tid, 0, "kinds=BOARD", "flags=M")
 
     def unwatch(self, p):
-        self.req(p, "LVE %s" % p.tid)
+        self.req(p, "LEAVE", p.tid)
 
     def at_table(self, p, tid):
-        self.req(p, "VUE %s" % tid)
+        self.req(p, "EVENTS", tid, 0, "kinds=BOARD", "flags=M")
 
     def act(self, p, key, tid, tok):
-        self.req(p, "END %s" % tid if tok == "END" else "MOV %s %s" % (tid, tok))
+        self.req(p, *(("END", tid) if tok == "END" else ("MOVE", tid, *tok.split())))
 
     def snapshot(self, p):
         return None
@@ -873,14 +893,14 @@ class NativeFE:
     def resume(self, p, tid):
         self.connect(p)
         self.offers(p, tid, seated=True)
-        self.req(p, "VUE %s" % tid)
+        self.req(p, "EVENTS", tid, 0, "kinds=BOARD", "flags=M")
 
     def resign(self, p):
-        self.req(p, "RES %s" % p.tid)
+        self.req(p, "RESIGN", p.tid)
 
     def after_end(self, p, end_text):
-        r = self.req(p, "VUE %s T" % p.tid)
-        self.tc.assertTrue(any(l.startswith("S Game over") for l in r), r)
+        r = self.req(p, "EVENTS", p.tid, 0, "kinds=BOARD")
+        self.tc.assertTrue(any(l.startswith("S\tGame over") for l in r), r)
 
     def close(self, p):
         p.n.close()
@@ -919,9 +939,9 @@ class Matrix:
     def test_every_game(self):
         self.board_clicks = 0
         c = Conn(self.core_port, self.PREFIX + "admin")
-        gam = c.req("GAM")
+        gam = c.req("GAMES")
         c.close()
-        drops = {l.split()[1] for l in gam if l.startswith("GAM ") and "drop" in (l.split() + [""])[6]}
+        drops = {f[1] for f in (l.split("\t") for l in gam) if f[0] == "GAME" and "drop" in (f + [""] * 7)[6]}
         offered = {g["key"]: g for g in group_games(parse_games(gam))}
         jobs = []
         for gi, m in enumerate(G.all_games()):
@@ -972,7 +992,7 @@ class Matrix:
         a = players[0]
         # open the table; the others sit down from the lobby list; the game starts
         fe.open_table(a, g, n, typed_form=(n + len(a.name)) % 2 == 1)
-        t = until(lambda: next((t for t in parse_tables(a.oracle.req("LST"))
+        t = until(lambda: next((t for t in parse_tables(a.oracle.req("LIST"))
                                 if a.name in t["names"] and t["key"] == key), None), "the new table")
         tid = t["id"]
         self.assertEqual((t["seats"], t["status"]), (n, "open"))
@@ -1025,8 +1045,7 @@ class Matrix:
             if ends or v2["turn"] != p.seat:
                 turns[p.seat] += 1
             if not arrived:
-                evts = [l.split(" ", 3)[3] for l in p.oracle.req("SIN %s %d" % (tid, v["seq"]))
-                        if l.startswith("EVT ")]
+                evts = p.oracle.events(tid, v["seq"])
                 descs = [describe_for(fe.kind, module, e, names) for e in evts]
                 descs = [d for d in descs if d]
                 if descs:
@@ -1049,11 +1068,11 @@ class Matrix:
         resigners = players[:2] if drop and n > 2 else players[:1]
         for p in resigners:
             fe.resign(p)
-            until(lambda p=p: any(l.split()[3:5] in (["END", "resign"], ["GONE", str(p.seat)])
-                                  for l in players[-1].oracle.req("SIN %s 0" % tid) if l.startswith("EVT ")),
+            until(lambda p=p: any(e[:2] in (["END", "resign"], ["GONE", str(p.seat)])
+                                  for e in players[-1].oracle.events(tid)),
                   "%s's resignation" % p.name)
-        evts = [l.split(" ", 3)[3] for l in players[-1].oracle.req("SIN %s 0" % tid) if l.startswith("EVT ")]
-        self.assertTrue(evts[-1].startswith("END resign"), evts[-3:])
+        evts = players[-1].oracle.events(tid)
+        self.assertEqual(evts[-1][:2], ["END", "resign"], evts[-3:])
         end_text = describe_for(fe.kind, module, evts[-1], names)
         self.assertTrue(end_text)
         for p in players:
@@ -1144,8 +1163,8 @@ class TelnetKeepsTheLine(unittest.TestCase):
         core = ScreenCore(reversi.KEY, ["V reversi/1 1", "W 0"], names=("ann", "bob"))
         s = session(FakeIO("plain"), core, "plain", name="zed")
         self.assertEqual(asyncio.run(s.enter("3", sit=True)), "Table 3 is already playing. Type /watch 3 to watch it.")
-        self.assertNotIn("JON 3", core.reqs)
+        self.assertNotIn("JOIN 3", core.reqs)
         with self.assertRaises(EOFError):             # the number alone opens it to watch (FakeIO runs out)
             asyncio.run(s.enter("3"))
-        self.assertIn("SEE 3", core.reqs)
-        self.assertNotIn("JON 3", core.reqs)
+        self.assertIn("WATCH 3", core.reqs)
+        self.assertNotIn("JOIN 3", core.reqs)
