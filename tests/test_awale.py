@@ -85,7 +85,8 @@ class Awale:
 
     def __init__(self, port, name, choose=None):
         self.s = socket.create_connection(("127.0.0.1", port), timeout=WAIT)
-        self.nick = "awpl%04x" % random.randrange(0x10000)
+        self.rng = random.Random(name)          # the same nick and choices in every run
+        self.nick = "awpl%04x" % self.rng.randrange(0x10000)
         self.name = name
         self.buf = b""
         self.lines = []
@@ -218,7 +219,7 @@ class Awale:
         self.choose()
 
     def choose(self):
-        self.mine_choice = self.choices.pop(0) if self.choices else random.randrange(32768)
+        self.mine_choice = self.choices.pop(0) if self.choices else self.rng.randrange(32768)
         self.msg(self.opp, A.CHOOSE, "I choose : (%d)" % self.mine_choice)
 
     def check_end(self):

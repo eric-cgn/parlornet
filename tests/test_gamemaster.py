@@ -1300,8 +1300,8 @@ class WithAServer(WebPlayers, unittest.TestCase):
                 bg.send("M " + word)
                 got, end = until(word)
                 st = got or st
-                if word == "double":
-                    self.assertEqual((st["Q"], st["W"]), ("Q take", "W 1"))
+                if word == "double":        # the bot answers at once, so the state may be the one after its take
+                    self.assertTrue((st["Q"], st["W"]) == ("Q take", "W 1") or st["CU"] == "CU 2 1", st)
             else:
                 self.assertEqual(q, "move")
                 n = int(st["N"].split()[1])
@@ -1408,6 +1408,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         self.assertTrue(w.req(*F("JOIN %s %d" % (tid, seat)))[-1].startswith("OK"))
         self.assertTrue(w.req(*F("INVITE %s bot %d" % (tid, 1 - seat)))[-1].startswith("OK"))
         w.until_event(tid, r" START")
+        w.until_event(tid, r" CHAT \d Hello! I am the bot")      # the bot's greeting comes after the start
         return w, tid
 
     def my_turn(self, w, tid, seat):
@@ -1743,6 +1744,7 @@ class WithAServer(WebPlayers, unittest.TestCase):
         self.addCleanup(p.close)
         self.assertTrue(p.req(*F("JOIN %s 1" % tid))[-1].startswith("OK"))
         w.until_event(tid, r" START")
+        w.until_event(tid, r" CHAT \d Hello! I am the bot")      # the bot's greeting comes after the start
         before = self.record(w, tid)
         t3 = self.tunnel("macthree")
         r = TunnelGame(t3, 1, 2, "@%s" % tid)

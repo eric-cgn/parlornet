@@ -695,6 +695,18 @@ class Hub:
         return next((t for t in self.tables if t["status"] == "open" and t["filled"] == 1
                      and [n.lower() for n in t["names"]] == [k] and not botflag.bot_waits(t)), None)
 
+    async def open_table_now(self, via, name):
+        """name's open table with nobody else at it. The tables come from the last poll, which may be older than
+        a table that name opened a moment ago, so a table that the poll does not show is looked for in the core
+        before the answer is none."""
+        tab = self.open_table_of(name)
+        if tab is None:
+            data, final = await via.core_req("LIST", "all")
+            if final.startswith("OK"):
+                self.keep_tables(data)
+                tab = self.open_table_of(name)
+        return tab
+
     def table(self, tid):
         return next((t for t in self.tables if t["id"] == tid), None)
 
@@ -1204,7 +1216,7 @@ class Session:
             self.hub.offers.add((self.name.lower(), target.lower()))
             other.send_rec(challenge_record(self.pid))
             return
-        tab = self.hub.open_table_of(target)
+        tab = await self.hub.open_table_now(self, target)
         if tab is None:
             await self.invite(target, pid)
             return
@@ -2474,7 +2486,7 @@ class ReversiService:
             other.offered(self.name, first)
             self.hub.sync()
             return
-        tab = self.hub.open_table_of(target)
+        tab = await self.hub.open_table_now(self, target)
         if tab is None:
             await self.invite(target, first)
             return

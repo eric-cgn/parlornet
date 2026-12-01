@@ -5,20 +5,28 @@ it builds the image, and anyone running the parlor from its source runs it once.
     python3 tools/fetch_play.py                   # into build/play (or PARLOR_PLAY_FILES)
     python3 tools/fetch_play.py --out DIR
 
-A file already there with the pinned SHA-256 is kept. A file that cannot be fetched, or whose SHA-256 differs from
-the one pinned, is named with the release and its address, nothing is written for it, and the tool exits with
-status 1. It uses the standard library only, so it runs in a bare Python image.
+A file already there with the pinned SHA-256 is kept. A request that fails for a reason that may pass (any server
+error, an unusual status code, a refused or reset connection, a timeout, a body cut short) is tried again after 1,
+2, 4 and 8 seconds, five attempts in all. A reply that says the file is not there (404 and the other client errors)
+is not tried again. A file that cannot be fetched, or whose SHA-256 differs from the one pinned, is named with the
+release and its address, nothing is written for it, and the tool exits with status 1. A file with the wrong SHA-256
+is never kept and never fetched a second time. The tool uses the standard library only, so it runs in a bare Python
+image.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIMEOUT = 60
+ATTEMPTS = 5            # tries for one file
+FIRST_WAIT = 1.0        # seconds before the second try; each wait after it is twice the one before
 
 
 def manifest_path():
@@ -41,7 +49,35 @@ def url_of(m, name):
     return "https://github.com/%s/releases/download/%s/%s" % (m["repo"], m["tag"], name)
 
 
-def fetch(m, out, opener=urllib.request.urlopen):
+def may_pass(code):
+    """Whether a reply with this HTTP status may come out differently a moment later. The client errors say the
+    request is wrong or the file is not there (404), so they are final, except for "request timeout", "too early"
+    and "too many requests". Everything else is tried again: the 5xx replies and the codes no standard has."""
+    return code in (408, 425, 429) or not 400 <= code < 500
+
+
+def download(url, opener, sleep):
+    """The bytes at url, trying up to ATTEMPTS times with waits of 1, 2, 4 and 8 seconds. Returns (data, None), or
+    (None, why) when the last try failed or the first reply said it would never work."""
+    wait = FIRST_WAIT
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with opener(url, timeout=TIMEOUT) as r:
+                return r.read(), None
+        except urllib.error.HTTPError as err:
+            err.close()
+            why = "HTTP %d" % err.code
+            if not may_pass(err.code):
+                return None, why
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as err:
+            why = str(err) or type(err).__name__
+        if attempt == ATTEMPTS:
+            return None, "%s, after %d attempts" % (why, ATTEMPTS)
+        sleep(wait)
+        wait *= 2
+
+
+def fetch(m, out, opener=urllib.request.urlopen, sleep=time.sleep):
     """Fetch each file into out. Returns the list of problems (empty when every file is there and checked)."""
     os.makedirs(out, exist_ok=True)
     problems = []
@@ -52,16 +88,12 @@ def fetch(m, out, opener=urllib.request.urlopen):
                 if hashlib.sha256(f.read()).hexdigest() == e["sha256"]:
                     continue
         url = url_of(m, e["file"])
-        try:
-            with opener(url, timeout=TIMEOUT) as r:
-                data = r.read()
-        except urllib.error.HTTPError as err:
-            err.close()
-            problems.append("%s: HTTP %d. The release %s of %s may not be published, or it has no file %s"
-                            % (url, err.code, m["tag"], m["repo"], e["file"]))
-            continue
-        except (urllib.error.URLError, OSError) as err:
-            problems.append("%s: %s" % (url, err))
+        data, why = download(url, opener, sleep)
+        if data is None:
+            if why == "HTTP 404":
+                why += (". The release %s of %s may not be published, or it has no file %s"
+                        % (m["tag"], m["repo"], e["file"]))
+            problems.append("%s: %s" % (url, why))
             continue
         got = hashlib.sha256(data).hexdigest()
         if got != e["sha256"]:

@@ -44,7 +44,7 @@ def _plugin(name):
 
 
 cf = _plugin("cannonfire")
-WAIT = 10
+WAIT = 30               # only a guard against a hang: every wait ends as soon as what it waits for has happened
 TABLES_AT_ONCE = 8
 
 
@@ -375,15 +375,28 @@ class TelnetFE:
     def hint(self, c):
         return c.vt.lines()[21]
 
+    def repaint(self, c):
+        """Returns when the server has handled every key sent so far. Ctrl-L is handled in order with the keys and
+        makes the server paint the whole screen again, so the screen then shows the state after the last key, and
+        no key is still on its way to move the cursor."""
+        start = len(c.raw)
+        c.send("\x0c")
+        end = time.time() + WAIT
+        while len(c.raw) - start < 1000:
+            if c.closed or time.time() > end:
+                raise AssertionError("no repaint after Ctrl-L:\n%s" % self.dump(c))
+            c.pump()
+        self.settle(c, 0.05)
+
     def select(self, c, *needles):
-        """The full-screen lobby: reload, then the arrow keys down the rows until the sentence line says it. Each
-        key waits for the sentence line to change before the next one, so a slow server (a loaded machine) never
-        has a row go by unseen. A pass that reaches the last row without finding it reloads and looks again."""
+        """The full-screen lobby: reload, then the arrow keys down the rows until the sentence line says it. After
+        each key the screen is painted again (repaint), so the sentence line is the one of the row the cursor is
+        on, however slow the server is. A pass that reaches the last row without finding it reloads and looks
+        again."""
         for _ in range(3):
             c.send("/list\r")
-            self.settle(c)
             c.send(HOME)
-            self.settle(c)
+            self.repaint(c)
             for _ in range(40):
                 if all(n in self.hint(c) for n in needles):
                     return
@@ -392,16 +405,11 @@ class TelnetFE:
         raise AssertionError("no menu row %r:\n%s" % (needles, self.dump(c)))
 
     def hint_changes(self, c, was):
-        """Presses the down key, then waits up to two seconds for the sentence line to show another row. -> False
-        if it never does."""
+        """Presses the down key and paints the screen again. -> False if the sentence line still shows the same
+        row."""
         c.send(self.down)
-        end = time.time() + 2
-        while self.hint(c) == was:
-            if c.closed or time.time() > end:
-                return False
-            c.pump()
-        self.settle(c, 0.02)
-        return True
+        self.repaint(c)
+        return self.hint(c) != was
 
     def mark(self, c):
         c.mark = len(c.raw)
