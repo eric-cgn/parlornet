@@ -1,6 +1,5 @@
 """rummytile/1 (Rummy Tile Classic): the plugin's rules, a three-player game over the protocol, and the web
 and telnet frontends (adapters/games/rummytile.py)."""
-import asyncio
 import importlib.util
 import os
 import random
@@ -9,9 +8,11 @@ import unittest
 from collections import Counter
 
 from game_checks import LONG, ansi_screens, plain_screen, reads_typed, web_page
-from test_core import ROOT, Client
+from test_core import ROOT
 
 from adapters.games import rummytile as G  # noqa: E402
+from parlord import wire as wire_lines  # noqa: E402
+from rig import Rig, board_body  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("rt_plugin", os.path.join(ROOT, "plugins", "rummytile", "plugin.py"))
 P = importlib.util.module_from_spec(_spec)
@@ -61,7 +62,8 @@ def all_tiles_of(st):
 
 
 def wire(st, seat):
-    return P.op_view({"state": st, "seat": seat})["wire"]
+    """The view lines with the fields of each line joined by spaces, so that a test reads like the spec."""
+    return [" ".join(l) for l in P.op_view({"state": st, "seat": seat})["wire"]]
 
 
 # ---- a simple player, used for whole games -----------------------------------------------
@@ -148,7 +150,7 @@ def random_game(tc, players, seed, mischief=True):
         for s in st["table"]:
             tc.assertNotEqual(P.kind(s), "x", st["table"])       # a committed table is always valid
         if "end" in r:
-            return st, events + ["END " + r["end"]]
+            return st, events + [["END"] + r["end"]]
     tc.fail("game %d did not end" % seed)
 
 
@@ -191,7 +193,7 @@ class Rules(unittest.TestCase):
             self.assertEqual([len(x) for x in st["racks"]], [14] * n)
             self.assertEqual(len(st["pool"]), 106 - 14 * n)
             self.assertEqual(all_tiles_of(st), TILES)
-            self.assertEqual(r["events"], ["DEAL 14 %d" % (106 - 14 * n), "TURN 0"])
+            self.assertEqual(r["events"], [["DEAL", "14", str(106 - 14 * n)], ["NEXT", "0"]])
         self.assertEqual(new(3, 9), new(3, 9))                      # the seed decides everything
         self.assertNotEqual(new(3, 9)["racks"], new(3, 10)["racks"])
         for bad in (1, 5):
@@ -208,29 +210,29 @@ class Rules(unittest.TestCase):
         st = state([["R1", "R2", "R3", "B9"], ["K5", "K6"], ["Y1", "J"]], melded=[True] * 3)
         st = play(st, 0, "R1R2R3-n")["state"]
         r = P.op_drop({"state": st, "seat": 0, "why": "timeout"})
-        self.assertEqual(r["events"], ["UNDONE 0 none", "GONE 0 timeout", "TURN 1"])
+        self.assertEqual(r["events"], [["UNDONE", "0", "none"], ["GONE", "0", "timeout"], ["NEXT", "1"]])
         st = r["state"]
         self.assertEqual(st["table"], [])                 # the staged turn is undone
         self.assertIn("G 1 0 0", wire(st, 1))
         self.assertIn("error", P.op_drop({"state": st, "seat": 0}))
         r = end(st, 1)                                     # seat 1 draws; seat 0 is skipped from now on
-        self.assertEqual(r["events"][-1], "TURN 2")
+        self.assertEqual(r["events"][-1], ["NEXT", "2"])
         st = r["state"]
         r = end(st, 2)
-        self.assertEqual(r["events"][-1], "TURN 1")
+        self.assertEqual(r["events"][-1], ["NEXT", "1"])
         # a seat not on turn leaves: no turn change; the last seat playing wins
         r = P.op_drop({"state": r["state"], "seat": 2})
-        self.assertEqual(r["events"][0], "GONE 2 resign")
+        self.assertEqual(r["events"][0], ["GONE", "2", "resign"])
         self.assertEqual(r["state"]["over"], True)
-        self.assertTrue(r["end"].startswith("win 1 "))
-        scores = [int(x) for x in r["end"].split()[2:]]
+        self.assertEqual(r["end"][:2], ["win", "1"])
+        scores = [int(x) for x in r["end"][2:]]
         self.assertEqual(scores[0], -P.rack_value(["R1", "R2", "R3", "B9"]))     # a seat that left loses its rack
         self.assertEqual(sum(scores), 0)
         # with the pool out, only the seats still playing need to pass
         st = state([["R1"], ["K13"], ["J"]], pool=[], melded=[True] * 3)
         st = P.op_drop({"state": st, "seat": 2})["state"]
         r = end(end(st, 0)["state"], 1)
-        self.assertEqual(r["end"], "win 0 42 -12 -30")
+        self.assertEqual(r["end"], ["win", "0", "42", "-12", "-30"])
         # an old state without the gone list still plays
         st = new(2, 3)
         del st["gone"]
@@ -246,12 +248,12 @@ class Rules(unittest.TestCase):
         # 6 points is not enough: END undoes the turn and draws
         r = play(st, 0, "B1B2B3-n")
         self.assertEqual(r["staged"], "more")
-        self.assertIn("SET 2 r B1 B2 B3", r["events"])
+        self.assertIn(["SET", "2", "r", "B1", "B2", "B3"], r["events"])
         self.assertEqual(wire(r["state"], 0)[-1], "TP 3 6 meld")
         self.assertIn("30 needed", check_end(r["state"], 0)["error"])
         r2 = end(r["state"], 0)
-        self.assertEqual(r2["events"][0], "UNDONE 0 meld")
-        self.assertTrue(r2["events"][1].startswith("DRAW 0 "))
+        self.assertEqual(r2["events"][0], ["UNDONE", "0", "meld"])
+        self.assertEqual(r2["events"][1][:2], ["DRAW", "0"])
         self.assertEqual(len(r2["state"]["racks"][0]), 8)
         self.assertEqual(r2["state"]["table"], [["K1", "K2", "K3"]])
         self.assertFalse(r2["state"]["melded"][0])
@@ -262,7 +264,7 @@ class Rules(unittest.TestCase):
         r = play(r["state"], 0, "B1B2B3-n")
         self.assertEqual(check_end(r["state"], 0), {"info": "ok 6 tiles meld 39"})
         r = end(r["state"], 0)
-        self.assertEqual(r["events"], ["MELD 0 39", "DONE 0 6", "TURN 1"])
+        self.assertEqual(r["events"], [["MELD", "0", "39"], ["DONE", "0", "6"], ["NEXT", "1"]])
         self.assertTrue(r["state"]["melded"][0])
         # the next turn may change the table
         st = r["state"]
@@ -273,7 +275,7 @@ class Rules(unittest.TestCase):
         # a joker counts as the tile it stands for in the first meld
         st = state([["R9", "J", "R11", "K2"], ["Y1"]])
         r = end(play(st, 0, "R9JR11-n")["state"], 0)
-        self.assertEqual(r["events"][0], "MELD 0 30")
+        self.assertEqual(r["events"][0], ["MELD", "0", "30"])
 
     def test_rearranging(self):
         st = state([["R8", "Y8", "K9"], ["B1"]],
@@ -281,30 +283,30 @@ class Rules(unittest.TestCase):
                    melded=[True, True])
         # split a run, take a tile from a group of four, add one from the rack: R3 R4 R5 | R6 R7 R8
         r = play(st, 0, "1/4")
-        self.assertEqual(r["events"], ["SPLIT 0 1 4", "SET 1 r R3 R4 R5", "SET 4 x R6"])
+        self.assertEqual(r["events"], [["SPLIT", "0", "1", "4"], ["SET", "1", "r", "R3", "R4", "R5"], ["SET", "4", "x", "R6"]])
         r = play(r["state"], 0, "2.R7-4")
-        self.assertEqual(r["events"], ["MOVE 0 2 R7 4", "SET 2 g B7 K7 Y7", "SET 4 x R6 R7"])
+        self.assertEqual(r["events"], [["MOVE", "0", "2", "R7", "4"], ["SET", "2", "g", "B7", "K7", "Y7"], ["SET", "4", "x", "R6", "R7"]])
         self.assertIn("nothing was played", check_end(r["state"], 0)["error"])
         r = play(r["state"], 0, "R8-4")
-        self.assertEqual(r["events"], ["PUT 0 R8 4", "SET 4 r R6 R7 R8"])
+        self.assertEqual(r["events"], [["PUT", "0", "R8", "4"], ["SET", "4", "r", "R6", "R7", "R8"]])
         self.assertEqual(r["staged"], "done")
         r = play(r["state"], 0, "Y8-3")
         self.assertEqual(r["state"]["table"][2], ["Y8", "Y9", "Y10", "Y11"])
         r = play(r["state"], 0, "3.Y11-n", "K9-5")   # two tokens, one step
         self.assertEqual(r["state"]["table"][4], ["K9", "Y11"])
-        self.assertEqual(r["events"][0], "MOVE 0 3 Y11 n")
+        self.assertEqual(r["events"][0], ["MOVE", "0", "3", "Y11", "n"])
         self.assertEqual(r["staged"], "more")
         self.assertIn("set 5 is not valid", check_end(r["state"], 0)["error"])
         r = play(r["state"], 0, "!undo")
-        self.assertEqual(r["events"], ["UNDO 0"])
+        self.assertEqual(r["events"], [["UNDO", "0"]])
         self.assertEqual(r["state"]["table"][2], ["Y8", "Y9", "Y10", "Y11"])
         self.assertEqual(len(r["state"]["table"]), 4)
         # a whole set joins another; an emptied set goes away and the later ones move up
         r = play(r["state"], 0, "4-1")
-        self.assertEqual(r["events"], ["MERGE 0 4 1", "DEL 4", "SET 1 r R3 R4 R5 R6 R7 R8"])
+        self.assertEqual(r["events"], [["MERGE", "0", "4", "1"], ["DEL", "4"], ["SET", "1", "r", "R3", "R4", "R5", "R6", "R7", "R8"]])
         self.assertEqual(check_end(r["state"], 0), {"info": "ok 2 tiles"})
         r = end(r["state"], 0)
-        self.assertEqual(r["events"], ["DONE 0 2", "TURN 1"])
+        self.assertEqual(r["events"], [["DONE", "0", "2"], ["NEXT", "1"]])
         self.assertEqual(r["state"]["racks"][0], ["K9"])
         self.assertEqual(r["state"]["table"], [["R3", "R4", "R5", "R6", "R7", "R8"], ["B7", "K7", "Y7"],
                                                ["Y8", "Y9", "Y10", "Y11"]])
@@ -335,13 +337,13 @@ class Rules(unittest.TestCase):
         st = state([["R6", "B9"], ["B1"]], table=[["R3", "R4", "R5"]], melded=[True, True])
         r = play(st, 0, "R6-1")
         r = play(r["state"], 0, "1.R6-r")
-        self.assertEqual(r["events"], ["BACK 0 1 R6", "SET 1 r R3 R4 R5"])
+        self.assertEqual(r["events"], [["BACK", "0", "1", "R6"], ["SET", "1", "r", "R3", "R4", "R5"]])
         self.assertEqual(r["state"]["racks"][0], ["R6", "B9"])
         r = play(r["state"], 0, "R6-1")
         r = play(r["state"], 0, "1/3")
         self.assertIn("rack", refused(self, r["state"], 0, "1.1-r"))      # R3 was on the table already
         r = play(r["state"], 0, "reset")
-        self.assertEqual(r["events"], ["RESET 0"])
+        self.assertEqual(r["events"], [["RESET", "0"]])
         self.assertEqual(r["state"]["table"], st["table"])
         self.assertEqual(r["state"]["racks"][0], st["racks"][0])
         r = play(r["state"], 0, "!undo")              # the reset is a step too
@@ -355,22 +357,22 @@ class Rules(unittest.TestCase):
         r = play(r["state"], 0, "1.J-n", "K9K10-2")
         self.assertEqual(r["state"]["table"], [["R5", "R6", "R7"], ["K9", "K10", "J"]])
         self.assertEqual(check_end(r["state"], 0), {"info": "ok 3 tiles"})
-        self.assertEqual(end(r["state"], 0)["events"][0], "DONE 0 3")
+        self.assertEqual(end(r["state"], 0)["events"][0], ["DONE", "0", "3"])
         # a joker taken out of a run of four without its tile from the rack: undone, and a draw
         st = state([["K9", "K10", "R4"], ["B1"]], table=[["R5", "R6", "R7", "J"]], melded=[True, True])
         r = play(st, 0, "1.J-n", "K9K10-2")
         self.assertEqual(wire(r["state"], 0)[-1], "TP 2 - joker")
         self.assertIn("joker", check_end(r["state"], 0)["error"])
         r2 = end(r["state"], 0)
-        self.assertEqual(r2["events"][0], "UNDONE 0 joker")
+        self.assertEqual(r2["events"][0], ["UNDONE", "0", "joker"])
         self.assertEqual(r2["state"]["table"], [["R5", "R6", "R7", "J"]])
         # ... but R4 (an end the joker could have been) frees it
         r = play(r["state"], 0, "R4-1")
-        self.assertEqual(end(r["state"], 0)["events"][0], "DONE 0 3")
+        self.assertEqual(end(r["state"], 0)["events"][0], ["DONE", "0", "3"])
         # in a group of three, either missing color frees the joker
         st = state([["Y7", "R1", "R2"], ["B1"]], table=[["R7", "B7", "J"]], melded=[True, True])
         r = play(st, 0, "Y7-1", "1.J-n", "R1R2-2")
-        self.assertEqual(end(r["state"], 0)["events"][0], "DONE 0 3")
+        self.assertEqual(end(r["state"], 0)["events"][0], ["DONE", "0", "3"])
         # a joker moved within the table that still stands for the same tile needs nothing
         st = state([["B9"], ["B1"]], table=[["R3", "R4", "J", "R6", "R7"]], melded=[True, True])
         r = play(st, 0, "1/3", "B9-n")
@@ -378,7 +380,7 @@ class Rules(unittest.TestCase):
         r = play(r["state"], 0, "2-1")
         self.assertEqual(r["state"]["table"], [["R3", "R4", "J", "R6", "R7"], ["B9"]])
         r = play(r["state"], 0, "2.B9-r")
-        self.assertEqual(end(r["state"], 0)["events"][0], "UNDONE 0 none")
+        self.assertEqual(end(r["state"], 0)["events"][0], ["UNDONE", "0", "none"])
         # before the first meld a joker on the table cannot be taken
         st = state([["R6", "K9", "K10", "K11"], ["B1"]], table=[["R5", "J", "R7"]])
         self.assertIn("first meld", refused(self, st, 0, "R6-1"))
@@ -392,27 +394,27 @@ class Rules(unittest.TestCase):
         self.assertIn("set 2 is not valid", check_end(r["state"], 0)["error"])
         self.assertIn("set 2 is not valid", P.op_view({"state": r["state"], "seat": 0})["status"])
         r = end(r["state"], 0)
-        self.assertEqual(r["events"], ["UNDONE 0 sets", "DRAW 0 1", "TURN 1"])
+        self.assertEqual(r["events"], [["UNDONE", "0", "sets"], ["DRAW", "0", "1"], ["NEXT", "1"]])
         st2 = r["state"]
         self.assertEqual(st2["table"], st["table"])
         self.assertEqual(st2["racks"][0], ["R6", "B9", "Y12"])
-        self.assertNotIn("Y12", " ".join(r["events"]))              # the drawn tile is never named
+        self.assertNotIn("Y12", [f for e in r["events"] for f in e])              # the drawn tile is never named
         # playing nothing draws; with the pool empty it is a pass
         r = end(st2, 1)
-        self.assertEqual(r["events"], ["DRAW 1 0", "TURN 0"])
+        self.assertEqual(r["events"], [["DRAW", "1", "0"], ["NEXT", "0"]])
         r = end(r["state"], 0)
-        self.assertEqual(r["events"], ["PASS 0", "TURN 1"])
+        self.assertEqual(r["events"], [["PASS", "0"], ["NEXT", "1"]])
         # a rearranged table with nothing from the rack is undone too
         st = state([["B9"], ["B1"]], table=[["R3", "R4", "R5", "R6"]], melded=[True, True])
         r = end(play(st, 0, "1/2")["state"], 0)
-        self.assertEqual(r["events"][0], "UNDONE 0 none")
+        self.assertEqual(r["events"][0], ["UNDONE", "0", "none"])
         self.assertEqual(r["state"]["table"], [["R3", "R4", "R5", "R6"]])
 
     def test_going_out_and_scores(self):
         st = state([["R1", "R2", "R3"], ["B5", "J"], ["K13", "K12"]], melded=[True, True, True], turn=0)
         r = end(play(st, 0, "R1R2R3-n")["state"], 0)
-        self.assertEqual(r["events"], ["DONE 0 3", "OUT 0"])
-        self.assertEqual(r["end"], "win 0 60 -35 -25")
+        self.assertEqual(r["events"], [["DONE", "0", "3"], ["OUT", "0"]])
+        self.assertEqual(r["end"], ["win", "0", "60", "-35", "-25"])
         self.assertEqual(P.op_result({"state": r["state"]}), {"over": True, "scores": [60, -35, -25]})
         v = wire(r["state"], 1)
         self.assertIn("W -", v)
@@ -427,19 +429,19 @@ class Rules(unittest.TestCase):
         r = end(r["state"], 1)
         self.assertNotIn("end", r)
         r = end(r["state"], 2)
-        self.assertEqual(r["events"], ["PASS 2"])
-        self.assertEqual(r["end"], "win 0 33 -8 -25")         # 5 is lowest: 13-5 and 30-5
+        self.assertEqual(r["events"], [["PASS", "2"]])
+        self.assertEqual(r["end"], ["win", "0", "33", "-8", "-25"])         # 5 is lowest: 13-5 and 30-5
         # a play in between starts the count again
         st = state([["R1", "B4"], ["K13", "K11", "K12"], ["J"]], table=[], pool=[], melded=[True] * 3)
         r = end(st, 0)
         r = end(play(r["state"], 1, "K11K12K13-n")["state"], 1)
-        self.assertEqual(r["events"][-1], "OUT 1")
+        self.assertEqual(r["events"][-1], ["OUT", "1"])
         # a tie for the lowest rack is a draw, the winners sharing
         st = state([["R5"], ["B5"], ["K9"]], pool=[], melded=[True] * 3)
         for seat in (0, 1, 2):
             r = end(st, seat)
             st = r["state"]
-        self.assertEqual(r["end"], "draw 2 2 -4")
+        self.assertEqual(r["end"], ["draw", "2", "2", "-4"])
 
     def test_hidden_racks(self):
         st = new(3, 4)
@@ -451,9 +453,10 @@ class Rules(unittest.TestCase):
         self.assertFalse([l for l in wire(st, 7) if l.startswith("H")])
         _, events = random_game(self, 3, 11)
         for e in events:
-            if e.startswith("DRAW ") or e.startswith("DEAL "):
-                self.assertTrue(re.match(r"^(DRAW \d \d+|DEAL 14 \d+)$", e), e)
-            self.assertTrue(len(e) < 64, e)
+            line = " ".join(e)
+            if e[0] in ("DRAW", "DEAL"):
+                self.assertTrue(re.match(r"^(DRAW \d \d+|DEAL 14 \d+)$", line), e)
+            self.assertTrue(len(line) < 64, e)
 
     def test_long_lines(self):
         """A crowded table and a long rack: every view line stays under 80 bytes with its CR LF."""
@@ -476,100 +479,210 @@ class Rules(unittest.TestCase):
             st, events = random_game(self, players, seed)
             self.assertTrue(st["over"])
             self.assertEqual(len(st["scores"]), players)
-            self.assertTrue(re.match(r"^END (win \d|draw)( -?\d+){%d}$" % players, events[-1]), events[-1])
-            ends["out" if "OUT" in " ".join(events[-4:]) else "blocked"] += 1
-            if "draw" in events[-1]:
+            self.assertTrue(re.match(r"^END (win \d|draw)( -?\d+){%d}$" % players, " ".join(events[-1])), events[-1])
+            ends["out" if any(e[0] == "OUT" for e in events[-4:]) else "blocked"] += 1
+            if events[-1][1] == "draw":
                 self.assertLessEqual(sum(st["scores"]), 0)
             else:
                 self.assertEqual(sum(st["scores"]), 0)
         self.assertEqual(sum(ends.values()), 12)
 
 
+class PluginShape(unittest.TestCase):
+    """Every line, event and end the plugin gives is a list of strings, and a view is pure."""
+
+    def check_strs(self, lines, what):
+        for l in lines:
+            self.assertIsInstance(l, list, (what, l))
+            self.assertTrue(l, (what, l))
+            for f in l:
+                self.assertIsInstance(f, str, (what, l))
+                self.assertNotIn("\t", f, (what, l))
+
+    def check_views(self, st):
+        for seat in (0, 1, 2, 3, -1):
+            if seat >= st["n"]:
+                continue
+            req = {"state": st, "seat": seat}
+            v = P.op_view(req)
+            self.assertEqual(v, P.op_view(req))
+            self.check_strs(v["wire"], "wire")
+            self.check_strs(v["geometry"], "geometry")
+            self.assertIsInstance(v["status"], str)
+            racks = [l[1:] for l in v["wire"] if l[0] == "H"]
+            if seat < 0:
+                self.assertEqual(racks, [])
+            else:
+                self.assertEqual(Counter(t for l in racks for t in l), Counter(st["racks"][seat]))
+            fields = [f for l in v["wire"] if l[0] != "H" for f in l]
+            secrets = [st["racks"][o] for o in range(st["n"]) if o != seat] + [st["pool"]]
+            for tiles in secrets:
+                for text in (" ".join(tiles), "".join(tiles)):
+                    if len(tiles) > 1:
+                        self.assertFalse([f for f in fields if text in f], (seat, text))
+
+    def check_reply(self, r):
+        self.check_strs(r.get("events", []), "events")
+        for e in r.get("events", []):
+            self.assertNotIn(e[0], ("RULES", "BOARD", "TURN"))
+            if e[0] == "NEXT":
+                self.assertEqual(len(e), 2)
+        if "end" in r:
+            self.assertIsInstance(r["end"], list)
+            for x in r["end"]:
+                self.assertIsInstance(x, str)
+
+    def test_whole_games(self):
+        for seed in range(6):
+            players = 2 + seed % 3
+            rnd = random.Random(seed)
+            st = new(players, seed)
+            self.check_views(st)
+            nexts, ended = 0, False
+            for _ in range(3000):
+                seat = st["turn"]
+                if rnd.random() < 0.15 and st["table"] and st["melded"][seat] and len(st["table"][0]) > 1:
+                    r = play(st, seat, "1/2")
+                    self.check_reply(r)
+                    st = r["state"]
+                    self.check_views(st)                   # a staged turn is under way
+                    if rnd.random() < 0.5:
+                        r = play(st, seat, "!undo")
+                        self.check_reply(r)
+                        st = r["state"]
+                for step in plan(st["racks"][seat], st["table"], st["melded"][seat]):
+                    r = play(st, seat, step)
+                    self.check_reply(r)
+                    st = r["state"]
+                    self.check_views(st)
+                r = end(st, seat)
+                self.check_reply(r)
+                say = P.op_say({"state": r["state"], "seat": seat, "events": r["events"]})
+                self.assertIsInstance(say["say"], str)
+                st = r["state"]
+                nexts += sum(1 for e in r["events"] if e[0] == "NEXT")
+                self.check_views(st)
+                if "end" in r:
+                    ended = True
+                    break
+            self.assertTrue(ended)
+            self.assertGreater(nexts, 0)
+
+    def test_new_and_drop(self):
+        r = P.op_new({"players": 3, "options": {}, "seed": 5})
+        self.check_reply(r)
+        r = P.op_drop({"state": r["state"], "seat": 0, "why": "timeout"})
+        self.check_reply(r)
+        self.assertEqual(r["events"][-1], ["NEXT", "1"])
+        self.check_views(r["state"])
+        r = P.op_drop({"state": r["state"], "seat": 1})
+        self.check_reply(r)
+        self.assertEqual(r["end"][:2], ["win", "2"])
+
+    def test_typed_moves_are_strings(self):
+        st = new()
+        for words in (["R7-3"], ["R7B7K7-n"], ["3.2-5"], ["3-5"], ["3/4"], ["reset"], ["undo"], ["end"], ["pass"]):
+            r = P.op_typed({"state": st, "seat": 0, "words": words})
+            for t in r.get("move", []):
+                self.assertIsInstance(t, str)
+
+
 # ---- a game over the protocol ----------------------------------------------------------------
+
+def body_view(body):
+    """The lines of a BOARD body (TAB separated) -> the pool, the counts, the sets, the rack and so on."""
+    v = {"pool": 0, "counts": [], "melded": [], "turn": -1, "over": False, "sets": [], "rack": [],
+         "played": None, "scores": {}, "moves": []}
+    for l in body:
+        f = l.split("\t")
+        if f[0] == "P":
+            v["pool"] = int(f[1])
+        elif f[0] == "C":
+            v["counts"] = [int(x) for x in f[1:]]
+        elif f[0] == "I":
+            v["melded"] = [x == "1" for x in f[1:]]
+        elif f[0] == "W":
+            v["turn"] = -1 if f[1] == "-" else int(f[1])
+            v["over"] = f[1] == "-"
+        elif f[0] == "ST":
+            v["sets"].append({"kind": f[2][0], "new": f[2].endswith("*"), "tiles": f[3:]})
+        elif f[0] == "H":
+            v["rack"] += f[1:]
+        elif f[0] == "TP":
+            v["played"] = (int(f[1]), None if f[2] == "-" else int(f[2]), f[3])
+        elif f[0] == "T":
+            v["scores"][int(f[1])] = int(f[2])
+        elif f[0] == "M":
+            v["moves"].append(f[1])
+    return v
+
+
+def events_of(lines, kind=None):
+    """The events of a reply as lists of fields from the kind on, those of one kind when given."""
+    out = [l.split("\t")[3:] for l in lines if l.startswith("EVENT\t") and l.split("\t")[3:4] != ["-"]]
+    return [e for e in out if kind is None or e[0] == kind]
+
 
 class OverProtocol(unittest.IsolatedAsyncioTestCase):
     """Three players over the native protocol (NEW ... players=3)."""
 
     async def asyncSetUp(self):
-        from parlord import core as C
-        self.C = C
-        self.saved = (C.Limits.rate_per_sec, C.Limits.rate_burst)
-        C.Limits.rate_per_sec, C.Limits.rate_burst = 1e6, 10 ** 6
-        self.srv = C.Server(os.path.join(ROOT, "plugins"), name="test", auth="none")      # sign-in: test_auth
-        await self.srv.load_plugins()
-        self.server = await asyncio.start_server(self.srv.handle, "127.0.0.1", 0, limit=1024)
-        self.port = self.server.sockets[0].getsockname()[1]
-        self.clients = []
+        self.rig = await Rig().start()
+        self.addAsyncCleanup(self.rig.stop)
 
-    async def connect(self):
-        c = await Client.connect(self.port)
-        self.clients.append(c)
-        return c
-
-    async def asyncTearDown(self):
-        for c in self.clients:
-            c.w.close()
-        self.server.close()
-        try:
-            await asyncio.wait_for(self.server.wait_closed(), 5)
-        except asyncio.TimeoutError:
-            pass
-        for p in self.srv.plugins.values():
-            p.stop()
-        self.C.Limits.rate_per_sec, self.C.Limits.rate_burst = self.saved
-
-    async def view(self, c, tid):
-        lines = await c.req("VUE %s GMT" % tid)
-        self.assertEqual(lines[-1], "OK")
+    async def view(self, p, tid):
+        lines = await p.req("EVENTS", tid, "0", "kinds=BOARD", "flags=M")
+        self.assertEqual(lines[-1].split("\t")[0], "OK")
         for l in lines:
             self.assertLessEqual(len(l) + 2, 80, l)
-        return lines, G.parse_view(lines[:-1])
+        body = board_body(lines)
+        return body, body_view(body)
 
     async def test_three_player_game(self):
         names = ["ann", "bob", "cy"]
-        cs = [await self.connect() for _ in names]
-        for c, n in zip(cs, names):
-            self.assertTrue((await c.req("HELO " + n))[-1].startswith("OK"))
-        gam = await cs[0].req("GAM")
-        self.assertIn("GAM rummytile/1 standard Rummy_Tile_Classic 2 4 staged,nomoves,drop", gam)
-        self.assertIn("BADOPT", (await cs[0].req("NEW rummytile standard players=5"))[-1])
-        self.assertIn("BADOPT", (await cs[0].req("NEW rummytile standard size=9"))[-1])
-        tid = (await cs[0].req("NEW rummytile standard players=3"))[-1].split()[1]
-        self.assertIn(" 0/3 ", [l for l in await cs[0].req("LST") if l.startswith("TAB %s " % tid)][0])
+        cs = [await self.rig.player(n) for n in names]
+        games = await cs[0].ok("GAMES")
+        self.assertIn(wire_lines.join("GAME", "rummytile/1", "standard", "Rummy Tile Classic", 2, 4, "staged,nomoves,drop"),
+                      games)
+        self.assertEqual((await cs[0].req("NEW", "rummytile", "standard", "players=5"))[-1].split("\t")[1], "BADOPT")
+        self.assertEqual((await cs[0].req("NEW", "rummytile", "standard", "size=9"))[-1].split("\t")[1], "BADOPT")
+        tid = (await cs[0].req("NEW", "rummytile", "standard", "players=3"))[0].split("\t")[1]
+        self.assertEqual([l.split("\t")[4] for l in await cs[0].ok("LIST") if l.startswith("TABLE\t%s\t" % tid)],
+                         ["0/3"])
         for c in cs:
-            self.assertTrue((await c.req("JON %s" % tid))[-1].startswith("OK"))
-        watcher = await self.connect()
-        await watcher.req("HELO dee")
-        self.assertEqual((await watcher.req("SEE %s" % tid))[-1], "OK")
+            await c.ok("JOIN", tid)
+        watcher = await self.rig.player("dee")
+        await watcher.ok("WATCH", tid)
         lines, v = await self.view(watcher, tid)
-        self.assertFalse([l for l in lines if l.startswith("H ")])
+        self.assertFalse([l for l in lines if l.startswith("H\t")])
         self.assertEqual(len(v["counts"]), 3)
         racks = {}
         for i, c in enumerate(cs):
             lines, v = await self.view(c, tid)
             racks[i] = v["rack"]
             self.assertEqual(len(v["rack"]), 14)
-            self.assertFalse([l for l in lines if l.startswith("M ")])
+            self.assertFalse([l for l in lines if l.startswith("M\t")])
         # nobody's view shows another rack
         for i, c in enumerate(cs):
             lines, _ = await self.view(c, tid)
-            shown = Counter(t for l in lines if l.startswith("H ") for t in l.split()[1:])
+            shown = Counter(t for l in lines if l.startswith("H\t") for t in l.split("\t")[1:])
             self.assertEqual(shown, Counter(racks[i]))
         # the staged-turn requests, before the game runs on
         turn = 0
         c = cs[turn]
-        self.assertTrue((await c.req("UND %s" % tid))[0].startswith("ERR ILLEGAL"))
-        self.assertTrue((await cs[1].req("MOV %s %s-n" % (tid, racks[1][0])))[0].startswith("ERR ILLEGAL"))
-        self.assertIn("nothing was played", (await c.req("CHK %s !end" % tid))[0])
-        r = await c.req("MOV %s %s-n" % (tid, racks[0][0]))
-        self.assertEqual(r[-1], "OK more")
-        self.assertTrue(any(" PUT 0 %s n" % racks[0][0] in l for l in r), r)
-        self.assertTrue(any(" SET 1 x %s" % racks[0][0] in l for l in r), r)
+        self.assertEqual((await c.req("UNDO", tid))[0].split("\t")[:2], ["ERROR", "ILLEGAL"])
+        self.assertEqual((await cs[1].req("MOVE", tid, "%s-n" % racks[1][0]))[0].split("\t")[:2], ["ERROR", "ILLEGAL"])
+        self.assertIn("nothing was played", (await c.req("CHECK", tid, "!end"))[0])
+        n = self.rig.srv.tables[tid].seq
+        r = await c.req("MOVE", tid, "@%d" % n, "%s-n" % racks[0][0])
+        self.assertEqual(r[-1].split("\t")[:2], ["OK", "more"])
+        self.assertIn(["PUT", "0", racks[0][0], "n"], events_of(r), r)
+        self.assertIn(["SET", "1", "x", racks[0][0]], events_of(r), r)
         _, v = await self.view(cs[1], tid)
         self.assertEqual(v["sets"][0]["tiles"], [racks[0][0]])          # the staged table is public
-        r = await c.req("UND %s" % tid)
-        self.assertTrue(any(l.endswith(" UNDO 0") for l in r), r)
-        self.assertTrue((await c.req("CHK %s 1-1" % tid))[0].startswith("ERR"))
+        r = await c.req("UNDO", tid, "@%d" % n)
+        self.assertIn(["UNDO", "0"], events_of(r), r)
+        self.assertEqual((await c.req("CHECK", tid, "1-1"))[0].split("\t")[0], "ERROR")
         # now play the game out: simple players, every turn over the protocol
         done = None
         for _ in range(600):
@@ -580,29 +693,30 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
             c = cs[turn]
             table = [s["tiles"] for s in v["sets"]]
             for step in plan(v["rack"], table, v["melded"][turn]):
-                r = await c.req("MOV %s %s" % (tid, step))
-                self.assertIn(r[-1], ("OK more", "OK done"), (step, r))
+                r = await c.req("MOVE", tid, step)
+                self.assertIn(r[-1].split("\t")[:2], (["OK", "more"], ["OK", "done"]), (step, r))
             if v["played"] is not None:
-                chk = await c.req("CHK %s !end" % tid)
+                chk = await c.req("CHECK", tid, "!end")
                 _, after = await self.view(c, tid)
                 self.assertEqual(chk[-1].startswith("OK"), after["played"][2] == "ok", (chk, after["played"]))
-            r = await c.req("END %s" % tid)
-            self.assertEqual(r[-1].rstrip(), "OK")
-            ends = [l for l in r if " END " in l]
+            n = self.rig.srv.tables[tid].seq
+            r = await c.req("END", tid, "@%d" % n)
+            self.assertEqual(r[-1].split("\t")[0], "OK", r)
+            ends = events_of(r, "END")
             if ends:
-                done = ends[0].split(" ", 3)[3]
+                done = ends[0]
                 break
             turn = (turn + 1) % 3
-            self.assertTrue(any(l.endswith(" TURN %d" % turn) for l in r), r)
+            self.assertIn(["NEXT", str(turn)], events_of(r), r)
         self.assertIsNotNone(done)
-        self.assertRegex(done, r"^END (win [012]|draw)( -?\d+){3}$")
+        self.assertRegex("\t".join(done), r"^END\t(win\t[012]|draw)(\t-?\d+){3}$")
         lines, v = await self.view(watcher, tid)
         self.assertTrue(v["over"])
         self.assertEqual(sorted(v["scores"]), [0, 1, 2])
-        self.assertTrue((await cs[0].req("MOV %s reset" % tid))[0].startswith("ERR NOGAME"))
-        # the log texts of the whole game
-        log = await watcher.req("SIN %s 0" % tid)
-        texts = [G.describe_event(l.split(" ", 3)[3], names) for l in log if l.startswith("EVT")]
+        self.assertEqual((await cs[0].req("MOVE", tid, "reset"))[0].split("\t")[:2], ["ERROR", "NOGAME"])
+        # the log texts of the whole game (the adapter takes an event's words)
+        log = await watcher.ok("EVENTS", tid, "0", "kinds=*")
+        texts = [G.describe_event(e, names) for e in events_of(log)]
         self.assertTrue(any(t and t.startswith("Game over: ") for t in texts), texts[-3:])
         for l in log:
             self.assertLessEqual(len(l) + 2, 80, l)
@@ -613,12 +727,13 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
 NAMES4 = (LONG, LONG.upper(), "c" + LONG[1:], "d" + LONG[1:])
 
 
-def view_lines(st, seat, seq=40, clock=True):
+def view_lines(st, seat, clock=True):
+    """The lines of the table for seat (each a list of fields), as the core builds them from the plugin."""
     v = P.op_view({"state": st, "seat": seat})
-    out = ["V rummytile/1 %d" % seq] + v["geometry"] + v["wire"]
+    out = v["geometry"] + v["wire"]
     if clock and not st["over"]:
-        out.append("CLK %d 100 300" % st["turn"])
-    return out + ["S " + v["status"]]
+        out.append(["CLK", str(st["turn"]), "100", "300"])
+    return out + [["S", v["status"]]]
 
 
 def midgame():
@@ -664,28 +779,29 @@ class Frontends(unittest.TestCase):
         self.assertEqual(v["moves"], [])
         self.assertEqual(v["clock"], (0, 100, 300))
         self.assertIn("set 4 is not valid", v["status"])
-        self.assertFalse(G.parse_view(["V rummytile/1 1"])["rows"])
+        self.assertFalse(G.parse_view([])["rows"])
         self.assertEqual(G.parse_view(view_lines(midgame(), 1))["rack"], ["B1", "B2"])
         self.assertEqual(G.parse_view(view_lines(over(), -1))["scores"], {0: 35, 1: -35})
 
     def test_describe(self):
         names = ["ann", "bob", "cy"]
         d = G.describe_event
-        self.assertEqual(d("PUT 0 R7B7K7 n", names), "ann puts R7 B7 K7 into a new set")
-        self.assertEqual(d("PUT 1 J 3", names), "bob puts J into set 3")
-        self.assertEqual(d("MOVE 2 3 R7 5", names), "cy moves R7 from set 3 to set 5")
-        self.assertEqual(d("MERGE 0 4 1", names), "ann joins set 4 onto set 1")
-        self.assertEqual(d("SPLIT 0 1 4", names), "ann splits set 1 before its tile 4")
-        self.assertEqual(d("BACK 0 1 R6", names), "ann takes R6 from set 1 back to the rack")
-        self.assertEqual(d("UNDONE 1 sets", names), "bob's turn is undone: a set was not valid")
-        self.assertEqual(d("DRAW 2 40", names), "cy draws a tile (40 left in the pool)")
-        self.assertEqual(d("MELD 0 32", names), "ann makes the first meld (32 points)")
-        self.assertEqual(d("SET 1 r R1 R2 R3", names), "")
-        self.assertEqual(d("END win 1 -35 60 -25", names), "Game over: bob wins (ann -35, bob +60, cy -25)")
-        self.assertEqual(d("END draw 2 2 -4", names), "Game over: a draw (ann +2, bob +2, cy -4)")
-        self.assertIsNone(d("END resign 1", names))
-        self.assertEqual(d("GONE 2 timeout", names), "cy ran out of time and leaves the game; the others play on")
-        self.assertIsNone(d("JOIN 0 ann", names))
+        self.assertEqual(d("PUT 0 R7B7K7 n".split(), names), "ann puts R7 B7 K7 into a new set")
+        self.assertEqual(d("PUT 1 J 3".split(), names), "bob puts J into set 3")
+        self.assertEqual(d("MOVE 2 3 R7 5".split(), names), "cy moves R7 from set 3 to set 5")
+        self.assertEqual(d("MERGE 0 4 1".split(), names), "ann joins set 4 onto set 1")
+        self.assertEqual(d("SPLIT 0 1 4".split(), names), "ann splits set 1 before its tile 4")
+        self.assertEqual(d("BACK 0 1 R6".split(), names), "ann takes R6 from set 1 back to the rack")
+        self.assertEqual(d("UNDONE 1 sets".split(), names), "bob's turn is undone: a set was not valid")
+        self.assertEqual(d("DRAW 2 40".split(), names), "cy draws a tile (40 left in the pool)")
+        self.assertEqual(d("MELD 0 32".split(), names), "ann makes the first meld (32 points)")
+        self.assertEqual(d("SET 1 r R1 R2 R3".split(), names), "")
+        self.assertEqual(d("END win 1 -35 60 -25".split(), names), "Game over: bob wins (ann -35, bob +60, cy -25)")
+        self.assertEqual(d("END draw 2 2 -4".split(), names), "Game over: a draw (ann +2, bob +2, cy -4)")
+        self.assertIsNone(d("END resign 1".split(), names))
+        self.assertEqual(d("GONE 2 timeout".split(), names),
+                         "cy ran out of time and leaves the game; the others play on")
+        self.assertIsNone(d("JOIN 0 ann".split(), names))
 
     def test_a_seat_that_left(self):
         st = state([["R1", "B4"], ["K13", "K1"], ["J", "Y2"]], melded=[True] * 3)
@@ -745,7 +861,7 @@ class Frontends(unittest.TestCase):
                 for mode, (shown, reqs) in ansi_screens(self, G, view_lines(st, me), me, keys=["RIGHT", "DOWN", "UP"],
                                                         names=names).items():
                     self.assertIn("Rummy Tile Classic", shown)
-                    self.assertFalse([r for r in reqs if r.startswith(("MOV", "END", "UND"))], (mode, me))
+                    self.assertFalse([r for r in reqs if r.startswith(("MOVE", "END", "UNDO"))], (mode, me))
         shown = ansi_screens(self, G, view_lines(crowded(), 0), 0, names=NAMES4)["pc"][0]
         self.assertIn("more below", shown)
         self.assertIn("R13", shown)
@@ -768,15 +884,15 @@ class Frontends(unittest.TestCase):
         self.assertEqual(rack, ["R1", "R7", "B7", "B13", "Y8", "J"])
         # pick R7 and B7 on the rack, M: a new set
         for mode, (_, reqs) in self.keys(["RIGHT", "ENTER", "RIGHT", "ENTER", "m"]).items():
-            self.assertIn("MOV 3 R7B7-n", reqs, mode)
+            self.assertIn("MOVE 3 R7B7-n", reqs, mode)
         # pick Y8, go up to the table (the [new] slot, then set 3's tiles), Enter puts it there
         _, reqs = self.keys(["RIGHT"] * 4 + ["ENTER", "UP", "LEFT", "ENTER"])["pc"]
-        self.assertTrue([r for r in reqs if r.startswith("MOV 3 Y8-")], reqs)
+        self.assertTrue([r for r in reqs if r.startswith("MOVE 3 Y8-")], reqs)
         # a table tile picked up and put on another set; split; back to the rack; undo, reset, end, check
         _, reqs = self.keys(["UP", "ENTER"])["utf8"]
-        self.assertFalse([r for r in reqs if r.startswith("MOV")], reqs)
+        self.assertFalse([r for r in reqs if r.startswith("MOVE")], reqs)
         _, reqs = self.keys(["b"], st=st)["ansi"]
-        for k, want in (("u", "UND 3"), ("z", "MOV 3 reset"), ("c", "CHK 3 !end")):
+        for k, want in (("u", "UNDO 3"), ("z", "MOVE 3 reset"), ("c", "CHECK 3 !end")):
             _, reqs = self.keys([k])["ansi"]
             self.assertIn(want, reqs, k)
         shown, reqs = self.keys(["e", "y"])["ansi"]               # the table is not ready: asks first
@@ -788,14 +904,14 @@ class Frontends(unittest.TestCase):
         self.assertNotIn("END 3", reqs)
         # typed steps, several on a line
         _, reqs = self.keys(["/"] + list("r7-1 b7-n") + ["ENTER"])["ansi"]
-        self.assertIn("MOV 3 R7-1 B7-N", reqs)
+        self.assertIn("MOVE 3 R7-1 B7-N", reqs)
         _, reqs = self.keys(["/"] + list("undo") + ["ENTER"])["ansi"]
-        self.assertIn("UND 3", reqs)
+        self.assertIn("UNDO 3", reqs)
         _, reqs = self.keys(["/"] + list("end") + ["ENTER", "y"])["pc"]
         self.assertIn("END 3", reqs)
         # watchers and players waiting for their turn send nothing
         _, reqs = self.keys(["ENTER", "m", "u"], me=-1)["pc"]
-        self.assertFalse([r for r in reqs if r.split()[0] in ("MOV", "UND", "END", "CHK")], reqs)
+        self.assertFalse([r for r in reqs if r.split()[0] in ("MOVE", "UNDO", "END", "CHECK")], reqs)
 
     def test_pass_and_draw(self):
         """draw always means a drawn game, never ending the turn; pass ends it only when nothing is played."""
@@ -820,14 +936,14 @@ class Frontends(unittest.TestCase):
         xx = shown[x3].index("Y9")
         _, reqs = ansi_screens(self, G, view_lines(midgame(), 0), 0,
                                keys=[("CLICK", x1, y), ("CLICK", xx, x3)])["pc"]
-        self.assertIn("MOV 3 1.2-3", reqs)
+        self.assertIn("MOVE 3 1.2-3", reqs)
         _, reqs = ansi_screens(self, G, view_lines(midgame(), 0), 0,
                                keys=[("CLICK", x1, y), "b"])["pc"]
-        self.assertIn("MOV 3 1/2", reqs)
+        self.assertIn("MOVE 3 1/2", reqs)
         rack = next(i for i, l in enumerate(shown) if " R1 " in l and i > y)      # Enter on the rack: back to it
         _, reqs = ansi_screens(self, G, view_lines(midgame(), 0), 0,
                                keys=[("CLICK", x1, y), ("CLICK", shown[rack].index("R1"), rack)])["pc"]
-        self.assertIn("MOV 3 1.2-r", reqs)
+        self.assertIn("MOVE 3 1.2-r", reqs)
 
     def test_plain_screen(self):
         for st, me in ((midgame(), 0), (midgame(), 1), (midgame(), -1), (crowded(), 0), (over(), 0),
@@ -841,7 +957,7 @@ class Frontends(unittest.TestCase):
         self.assertIn(" 1: R3 R4 R5 R6", text)
         self.assertIn("Your turn. Type a step such as /R1-n, or /end.", text)
         self.assertIn("Set 4 is not valid yet.", text)
-        self.assertIn("Waiting for a second player", plain_screen(self, G, ["V rummytile/1 1"], 0))
+        self.assertIn("Waiting for a second player", plain_screen(self, G, [], 0))
 
 
 class TelnetTileColors(unittest.TestCase):

@@ -10,6 +10,8 @@ Absolute points 1-24. Seat 0 moves from 24 down to 1 and bears off from 1-6; sea
 
 ## View lines
 
+The plugin gives each line as a list of strings. The words of a line shown below are the fields of that list, and on the wire the fields are separated by TAB. For example, the view line `B 0 1` is the list `["B", "0", "1"]` and goes out as `B^I0^I1`, where `^I` is the TAB. The same goes for events and for moves, where a move of one token is a list of one string.
+
 | Line | Meaning |
 |---|---|
 | `P 1 c1 ... c12` | Checkers on points 1-12. Signed: positive = seat 0's, negative = seat 1's, 0 empty. |
@@ -35,23 +37,23 @@ Absolute points 1-24. Seat 0 moves from 24 down to 1 and bears off from 1-6; sea
 - `from-to`: `13-9`, `bar-22`, `6-off`. `from` is a point or `bar`; `to` is a point or `off`.
 - Turn start with the cube available: `roll` or `double`. Answer to a double: `take` or `drop`. (Only when `cube=1`, the default.)
 - `resign-single`, `resign-gammon`, `resign-backgammon`: offer to resign at that level, on either player's turn (not while a double waits for an answer). The other player answers `accept` (the game ends with that result) or `reject` (the game goes on where it was). These are not listed in `M`.
-- `UND` takes back the last step of the turn; `END` commits the turn once no step is left to play.
+- `UNDO` takes back the last step of the turn; `END` commits the turn once no step is left to play.
 
-`M` lists legal single steps given the dice left, including the rule that the maximum possible dice must be played (bearing off the last checker counts as playing every remaining die) and the larger-die rule. When a turn begins, the server rolls and sends the event; a player with no legal step is passed automatically (`PASS`). After the last playable step `MOV` returns `OK done`; the client sends `END` (or `UND` to rethink). `roll` answers `OK more` (the turn goes on with the steps). `CHK` of an accepted step or answer answers `OK` with a word (`ok`, `roll`, `double`, `take`, `drop`, `resign`, `accept`, `reject`, `end`).
+`M` lists legal single steps given the dice left, including the rule that the maximum possible dice must be played (bearing off the last checker counts as playing every remaining die) and the larger-die rule. When a turn begins, the server rolls and sends the event; a player with no legal step is passed automatically (`PASS`). After the last playable step `MOVE` returns `OK done`; the client sends `END` (or `UNDO` to rethink). `roll` answers `OK more` (the turn goes on with the steps). `CHECK` of an accepted step or answer answers `OK` with a word (`ok`, `roll`, `double`, `take`, `drop`, `resign`, `accept`, `reject`, `end`).
 
 ## Events
 
-- `OPEN d0 d1`: a game's opening roll, one die per seat (ties are rolled again unseen). The higher die starts and plays both: `TURN`, `ROLL` and `STEPS` follow.
+- `OPEN d0 d1`: a game's opening roll, one die per seat (ties are rolled again unseen). The higher die starts and plays both: `NEXT`, `ROLL` and `STEPS` follow.
 - `ROLL seat d d` (server roll, doubles are the same event with equal dice)
 - `STEPS seat n`: after a roll, the number of steps the roll requires (`PASS` instead when none can be played)
 - `STEP seat from to [HIT]` (a hit also puts the opposing checker on the bar)
 - `UNDO seat from to` (a step taken back)
 - `DBL seat value`, `TAKE seat value`, `DROP seat`
-- `OFFER seat points kind`, `ACCEPT seat`, `REJECT seat`: a resignation offered and answered. When the offer is made on the offerer's own turn, `TURN` passes to the other player for the answer and comes back after `REJECT`.
+- `OFFER seat points kind`, `ACCEPT seat`, `REJECT seat`: a resignation offered and answered. When the offer is made on the offerer's own turn, `NEXT` passes to the other player for the answer and comes back after `REJECT`.
 - `PASS seat`
-- `TURN seat` (after `END`), `END result` with `result` of the form `win seat points gammon|backgammon|single`
+- `NEXT seat` (after `END`), `END result` with `result` of the form `win seat points gammon|backgammon|single` (the plugin's `end` is the list of those words)
 
-Match play (`match=n`): a won game (by bearing off, a dropped double or an accepted resignation) gives `WON seat points kind` and `SCORE s0 s1`. Unless the match is decided, the next game follows in the same reply: `GAME n [crawford]`, then `OPEN`, `TURN`, `ROLL`, `STEPS`. The table ends (`END`) only when a player reaches n; `END` then repeats the last game's result. The first match starts with `GAME 1`. The Crawford rule applies: no doubling in the game after a player first reaches n-1. Gammons and backgammons count in every game.
+Match play (`match=n`): a won game (by bearing off, a dropped double or an accepted resignation) gives `WON seat points kind` and `SCORE s0 s1`. Unless the match is decided, the next game follows in the same reply: `GAME n [crawford]`, then `OPEN`, `NEXT`, `ROLL`, `STEPS`. The table ends (`END`) only when a player reaches n; `END` then repeats the last game's result. The first match starts with `GAME 1`. The Crawford rule applies: no doubling in the game after a player first reaches n-1. Gammons and backgammons count in every game.
 
 ## Size
 

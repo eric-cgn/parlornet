@@ -1,23 +1,35 @@
 """cannonfire/1: the plugin (terrain, ballistics, craters, falls, damage, the end), a whole game over the
 protocol, and the web and telnet screens (tests/game_checks.py)."""
+import asyncio
 import importlib.util
 import json
 import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from game_checks import LONG, ansi_screens, board_image, plain_screen, web_page
-import procs
+from rig import ROOT, Rig, core, last, tabs, texts
 from test_adapters import Native, Stack
-from test_core import ROOT, Client, free_port
 
 from adapters.games import cannonfire as G  # noqa: E402
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("cf_plugin", os.path.join(ROOT, "plugins", "cannonfire", "plugin.py"))
 cf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cf)
+
+
+
+def E(text):
+    """An event or a view line written as its words: the fields of the list the plugin gives."""
+    return text.split()
+
+
+def fields(lines):
+    return [t if isinstance(t, list) else E(t) for t in lines]
+
 
 EVT_ROOM = 80 - 2 - len("EVT 9999 99999 ")     # what an event may take, with CR LF and a long prefix
 
@@ -27,20 +39,20 @@ VECTOR_VIEW = ["Z 0 QNOMONKMMKKKKLLKLLKJJHFHGFIIIKLMOLKKKJHFFFFEFCCDCCAA?<877878
                "K 0 11 100", "K 1 61 100", "A 0 45 50", "A 1 135 50", "L 0 4", "L 1 4", "N -4", "W 0", "B 72 0",
                "T 0 0", "T 1 0"]
 VECTOR_TURNS = [
-    ((0, "MOVE L 7"), ["MOVE 0 11 7 52 3"]),
+    ((0, "MOVE L 7"), [E("MOVE 0 11 7 52 3")]),
     ((0, "FIRE 45 60"), ["FIRE 0 45 60", "TRJ 10 34 14 36 17 38 21 40 24 41 27 42",
                          "TRJ 31 41 34 41 37 40 40 38 43 36 46 33", "TRJ 49 30 52 26 55 21 58 16 61 11 64 4",
-                         "HIT 64 5 7", "DMG 1 86", "ZCH 57 721000000000125", "FALL 1 61 86", "N -2", "TURN 1"]),
-    ((1, "MOVE R 7"), ["MOVE 1 61 68 70 3"]),
+                         "HIT 64 5 7", "DMG 1 86", "ZCH 57 721000000000125", "FALL 1 61 86", "N -2", "NEXT 1"]),
+    ((1, "MOVE R 7"), [E("MOVE 1 61 68 70 3")]),
     ((1, "FIRE 120 55"), ["FIRE 1 120 55", "TRJ 67 3 66 4 65 6 65 7 64 8 63 9", "TRJ 62 10 61 11 60 12 59 13 58 13 57 14",
                           "TRJ 56 14 55 15 54 15 53 15 53 15 51 15", "HIT 51 17 7", "ZCH 44 E>=<;;;:;;", "N -3",
-                          "TURN 0"]),
+                          "NEXT 0"]),
     ((0, "FIRE 50 66"), ["FIRE 0 50 66", "TRJ 11 35 15 38 18 41 22 44 26 45 30 46",
                          "TRJ 33 46 37 46 41 45 44 43 47 41 51 37", "TRJ 54 33 58 29 61 24 64 18 68 11 71 4",
-                         "HIT 71 5 7", "DMG 1 76", "ZCH 69 000", "N -5", "TURN 1"]),
-    ((1, "MOVE -3"), ["MOVE 1 68 65 30 2"]),
+                         "HIT 71 5 7", "DMG 1 76", "ZCH 69 000", "N -5", "NEXT 1"]),
+    ((1, "MOVE -3"), [E("MOVE 1 68 65 30 2")]),
     ((1, "FIRE 135 45"), ["FIRE 1 135 45", "TRJ 65 2 64 2 63 3 63 4 62 4 62 4", "TRJ 61 5 60 5 60 5 59 6 59 6 58 6",
-                          "TRJ 58 7 57 7 56 7 56 7 55 7 54 7", "HIT 54 8 7", "ZCH 47 ;5432221222", "N -6", "TURN 0"]),
+                          "TRJ 58 7 57 7 56 7 56 7 55 7 54 7", "HIT 54 8 7", "ZCH 47 ;5432221222", "N -6", "NEXT 0"]),
 ]
 VECTOR_END = ["Z 0 QNOMONKMMKKKKLLKLLKJJHFHGFIIIKLMOLKKKJHFFFFEE>=;543222122221", "Z 60 000000000000",
               "K 0 7 100", "K 1 65 76", "A 0 50 66", "A 1 135 45", "L 0 3", "L 1 2", "N -6", "H 54 8", "W 0", "B 72 0",
@@ -48,7 +60,7 @@ VECTOR_END = ["Z 0 QNOMONKMMKKKKLLKLLKJJHFHGFIIIKLMOLKKKJHFFFFEE>=;543222122221"
 # the same opening's first shot without a move (the web and protocol tests fire it)
 FIRST_SHOT = ["FIRE 0 45 60", "TRJ 14 32 18 34 21 36 24 38 27 39 31 40", "TRJ 34 40 37 39 40 38 43 36 46 35 49 32",
               "TRJ 52 29 55 25 58 21 61 16 63 11 66 5", "HIT 66 6 7", "DMG 1 90", "ZCH 59 7321000000012",
-              "FALL 1 61 90", "N -2", "TURN 1"]
+              "FALL 1 61 90", "N -2", "NEXT 1"]
 
 
 def new(n=2, seed=1, **opts):
@@ -118,11 +130,13 @@ def play_out(st, limit=200):
     return st, None, events
 
 
-def view_lines(st, seat=0, seq=40, clock=True, status="x"):
-    lines = ["V cannonfire/1 %d" % seq, "ARN %d 63" % st["w"]] + cf.op_view({"state": st, "seat": seat})["wire"]
+def view_lines(st, seat=0, clock=True, status="x"):
+    """The lines of a table for seat as the adapters read them: the geometry, the plugin's view, the clock and
+    the status, each a list of fields."""
+    lines = [["ARN", str(st["w"]), "63"]] + cf.op_view({"state": st, "seat": seat})["wire"]
     if clock and not st["over"]:
-        lines.append("CLK %d 200 300" % st["turn"])
-    return lines + ["S " + status]
+        lines.append(["CLK", str(st["turn"]), "200", "300"])
+    return lines + [["S", status]]
 
 
 class Terrain(unittest.TestCase):
@@ -164,16 +178,16 @@ class Terrain(unittest.TestCase):
     def test_view(self):
         st = new(3, 4, w=150)
         r = cf.op_view({"state": st, "seat": 1})
-        self.assertEqual(r["geometry"], ["ARN 150 63"])
-        z = [l for l in r["wire"] if l.startswith("Z ")]
-        self.assertEqual([l.split()[1] for l in z], ["0", "60", "120"])
-        self.assertEqual("".join(l.split()[2] for l in z), cf.enc(st["h"]))
-        self.assertTrue(all(len(l) <= 78 for l in r["wire"]))
+        self.assertEqual(r["geometry"], [["ARN", "150", "63"]])
+        z = [l for l in r["wire"] if l[0] == "Z"]
+        self.assertEqual([l[1] for l in z], ["0", "60", "120"])
+        self.assertEqual("".join(l[2] for l in z), cf.enc(st["h"]))
+        self.assertTrue(all(len(" ".join(l)) <= 78 for l in r["wire"]))
         v = G.parse_view(view_lines(st, 1))
         self.assertEqual(v["rows"], st["h"])
         self.assertEqual(v["tanks"], [tuple(t) for t in st["tanks"]])
         self.assertEqual((v["turn"], v["wind"], v["w"], v["hit"]), (0, st["wind"], 150, None))
-        self.assertEqual([l for l in r["wire"] if l[:2] in ("L ", "B ")], ["L 0 4", "L 1 4", "L 2 4", "B 150 0"])
+        self.assertEqual([l for l in r["wire"] if l[0] in ("L", "B")], fields(["L 0 4", "L 1 4", "L 2 4", "B 150 0"]))
         self.assertEqual((v["left"], v["budget"], v["moved"]), ([4, 4, 4], 150, False))
         self.assertEqual(r["status"], "Waiting for tank A to fire")
         self.assertEqual(cf.op_view({"state": st, "seat": 0})["status"], "Your shot")
@@ -183,13 +197,13 @@ class Physics(unittest.TestCase):
     def test_recorded_game(self):
         """The conformance vector: seed=2026 gives this landscape and these moves and shots, on every machine."""
         st = cf.op_new({"players": 2, "options": {"seed": "2026"}, "seed": 5})["state"]
-        self.assertEqual(cf.op_view({"state": st, "seat": 0})["wire"], VECTOR_VIEW)
-        self.assertEqual(fire(st, 0, 45, 60)["events"], FIRST_SHOT)
+        self.assertEqual(cf.op_view({"state": st, "seat": 0})["wire"], fields(VECTOR_VIEW))
+        self.assertEqual(fire(st, 0, 45, 60)["events"], fields(FIRST_SHOT))
         for (seat, move), events in VECTOR_TURNS:
             r = play(st, seat, move)
-            self.assertEqual(r["events"], events, move)
+            self.assertEqual(r["events"], fields(events), move)
             st = r["state"]
-        self.assertEqual(cf.op_view({"state": st, "seat": 0})["wire"], VECTOR_END)
+        self.assertEqual(cf.op_view({"state": st, "seat": 0})["wire"], fields(VECTOR_END))
 
     MOVES = ["MOVE R 5", "FIRE 45 60", "FIRE 130 55", "MOVE -9", "FIRE 60 70", "FIRE 120 40", "MOVE L 2",
              "FIRE 80 30", "MOVE +4", "FIRE 100 90", "FIRE 45 60", "FIRE 130 55"]
@@ -207,7 +221,7 @@ class Physics(unittest.TestCase):
             return st, out
         self.assertEqual(run(), run())
         st0, mine = run()
-        self.assertTrue(any(e and e[0].startswith("MOVE ") for e, _, _ in mine))
+        self.assertTrue(any(e and e[0][0] == "MOVE" for e, _, _ in mine))
         proc = subprocess.run([sys.executable, os.path.join(ROOT, "plugins", "cannonfire", "plugin.py")],
                               input="\n".join(json.dumps(q) for q in self._requests()) + "\n",
                               capture_output=True, text=True, timeout=30)
@@ -249,17 +263,17 @@ class Physics(unittest.TestCase):
         r = fire(st, 0, 90, 40)
         # the burst at the tank's feet, 1 from its center: 18; the ground drops 7 and the tank with it, unharmed
         bowl = cf.enc([17, 16, 15, 14, 14, 14, 13, 14, 14, 14, 15, 16, 17])
-        self.assertEqual(r["events"][-5:-1], ["HIT 10 20 7", "DMG 0 82", "ZCH 4 " + bowl, "FALL 0 10 82"])
+        self.assertEqual(r["events"][-5:-1], [E("HIT 10 20 7"), E("DMG 0 82"), ["ZCH", "4", bowl], E("FALL 0 10 82")])
         self.assertEqual(r["state"]["score"], [0, 0])            # hurting yourself scores nothing
 
     def test_out_of_the_arena(self):
         st = flat(xs=(10, 68))
         st["turn"] = 1
         r = fire(st, 1, 10, 100)
-        self.assertIn("OUT 71", r["events"])
-        self.assertFalse(any(e.startswith(("HIT", "DMG", "ZCH")) for e in r["events"]))
+        self.assertIn(E("OUT 71"), r["events"])
+        self.assertFalse(any(e[0] in ("HIT", "DMG", "ZCH") for e in r["events"]))
         self.assertEqual(r["state"]["h"], st["h"])
-        self.assertNotIn("H", [l.split()[0] for l in cf.op_view({"state": r["state"], "seat": 0})["wire"]])
+        self.assertNotIn("H", [l[0] for l in cf.op_view({"state": r["state"], "seat": 0})["wire"]])
 
     def test_errors(self):
         st = new()
@@ -300,9 +314,9 @@ class Craters(unittest.TestCase):
         st = flat(xs=(10, 60))
         a, p = aim_at(st, 0, 35)
         r = fire(st, 0, a, p)
-        hit = next(e for e in r["events"] if e.startswith("HIT ")).split()
+        hit = next(e for e in r["events"] if e[0] == "HIT")
         self.assertEqual(hit[3], "7")
-        zch = [e.split() for e in r["events"] if e.startswith("ZCH ")]
+        zch = [e for e in r["events"] if e[0] == "ZCH"]
         self.assertTrue(zch)
         new_h = list(st["h"])
         for _, x, chars in zch:
@@ -317,7 +331,7 @@ class Damage(unittest.TestCase):
         a, p = aim_at(st, seat, st["tanks"][target][0])
         r = fire(st, seat, a, p)
         x = st["tanks"][target][0]
-        self.assertIn("HIT %d %d %d" % (x, st["h"][x] + 1, cf.RADIUS), r["events"])
+        self.assertIn(["HIT", str(x), str(st["h"][x] + 1), str(cf.RADIUS)], r["events"])
         return r
 
     def test_direct_hit_and_fall(self):
@@ -326,13 +340,13 @@ class Damage(unittest.TestCase):
         ev = r["events"]
         # 20 for the direct hit (the most a shot does); six columns away, 8. The ground drops 6 under the first
         # tank and 2 under the second: both fall with it, unharmed.
-        self.assertEqual([e for e in ev if e.startswith(("DMG", "FALL", "DIE"))],
-                         ["DMG 1 80", "DMG 2 92", "FALL 1 40 80", "FALL 2 46 92"])
-        order = [e.split()[0] for e in ev]
+        self.assertEqual([e for e in ev if e[0] in ("DMG", "FALL", "DIE")],
+                         fields(["DMG 1 80", "DMG 2 92", "FALL 1 40 80", "FALL 2 46 92"]))
+        order = [e[0] for e in ev]
         self.assertLess(order.index("HIT"), order.index("DMG"))
         self.assertLess(order.index("DMG"), order.index("ZCH"))
         self.assertLess(order.index("ZCH"), order.index("FALL"))
-        self.assertEqual(ev[-1], "TURN 1")
+        self.assertEqual(ev[-1], ["NEXT", "1"])
         self.assertEqual(r["state"]["tanks"][1], [40, 80])
         self.assertEqual(r["state"]["h"][40], 14)
         self.assertEqual(r["state"]["h"][46], 18)
@@ -347,7 +361,7 @@ class Damage(unittest.TestCase):
             st = flat(xs=(10, 40))
             st["tanks"][1][0] = 40 + gap
             st2, ev, _ = cf.shoot(st, 0, *aim_at(st, 0, 40))
-            self.assertIn("HIT 40 20 7", ev)
+            self.assertIn(E("HIT 40 20 7"), ev)
             self.assertEqual(st2["tanks"][1][1], hp, (gap, ev))
 
     def test_no_fall_damage_from_any_height(self):
@@ -357,11 +371,11 @@ class Damage(unittest.TestCase):
         st["h"] = [20] * 36 + [5] * 5 + [40] * 3 + [20] * 28
         a, p = aim_at(st, 0, 39)
         st2, ev, _ = cf.shoot(st, 0, a, p)
-        hit = next(e for e in ev if e.startswith("HIT")).split()
+        hit = next(e for e in ev if e[0] == "HIT")
         self.assertTrue(36 <= int(hit[1]) <= 40 and int(hit[2]) == 5, ev)
         self.assertGreaterEqual(40 - st2["h"][41], 10)
-        self.assertIn("FALL 1 41 100", ev)
-        self.assertFalse([e for e in ev if e.startswith(("DMG 1", "DIE"))])
+        self.assertIn(E("FALL 1 41 100"), ev)
+        self.assertFalse([e for e in ev if e[:2] == ["DMG", "1"] or e[0] == "DIE"])
         self.assertEqual(st2["tanks"][1], [41, 100])
         self.assertEqual(st2["score"], [0, 0])
 
@@ -371,7 +385,7 @@ class Damage(unittest.TestCase):
             st, end, events = play_out(new(n, seed))
             hp = {}
             for e in events:
-                f = e.split()
+                f = e
                 if f[0] == "FIRE":
                     hp = {}
                 elif f[0] == "DMG":
@@ -387,44 +401,44 @@ class Damage(unittest.TestCase):
         for want in (80, 60, 40, 20, 0):
             st["turn"] = 0
             r = self.direct_hit(st, 0, 1)
-            self.assertIn("DMG 1 %d" % want, r["events"])
+            self.assertIn(["DMG", "1", str(want)], r["events"])
             st = r["state"]
             self.assertEqual(st["tanks"][1][1], want)
             self.assertEqual("end" in r, want == 0)
-        self.assertEqual(r["end"], "win 0 125-0")                 # 100 hp taken and 25 for the kill
+        self.assertEqual(r["end"], ["win", "0", "125-0"])                 # 100 hp taken and 25 for the kill
 
     def test_kill_ends_the_game(self):
         st = flat(xs=(10, 40))
         st["tanks"][1][1] = 20
         r = self.direct_hit(st, 0, 1)
-        self.assertIn("DIE 1", r["events"])
-        self.assertNotIn("TURN 1", r["events"])
-        self.assertEqual(r["end"], "win 0 45-0")                  # 20 hp taken and 25 for the kill
+        self.assertIn(["DIE", "1"], r["events"])
+        self.assertNotIn(["NEXT", "1"], r["events"])
+        self.assertEqual(r["end"], ["win", "0", "45-0"])                  # 20 hp taken and 25 for the kill
         self.assertTrue(r["state"]["over"])
         self.assertEqual(cf.op_result({"state": r["state"]}), {"over": True, "scores": [45, 0]})
         self.assertEqual(cf.op_view({"state": r["state"], "seat": 0})["status"], "Game over: tank A wins")
-        self.assertIn("W -1", cf.op_view({"state": r["state"], "seat": 0})["wire"])
+        self.assertIn(["W", "-1"], cf.op_view({"state": r["state"], "seat": 0})["wire"])
 
     def test_both_destroyed_is_a_draw(self):
         st = flat(xs=(10, 12))
         st["tanks"] = [[10, 10], [12, 10]]
         r = fire(st, 0, *aim_at(st, 0, 12))
-        self.assertIn("DIE 0", r["events"])
-        self.assertIn("DIE 1", r["events"])
-        self.assertTrue(r["end"].startswith("draw "))
+        self.assertIn(["DIE", "0"], r["events"])
+        self.assertIn(["DIE", "1"], r["events"])
+        self.assertEqual(r["end"][0], "draw")
         self.assertIn("Game over", cf.op_view({"state": r["state"], "seat": -1})["status"])
 
     def test_turns_skip_the_dead(self):
         st = flat(n=3, xs=(10, 35, 60))
         st["tanks"][1][1] = 5
         r = self.direct_hit(st, 0, 1)
-        self.assertIn("DIE 1", r["events"])
-        self.assertEqual(r["events"][-1], "TURN 2")
+        self.assertIn(["DIE", "1"], r["events"])
+        self.assertEqual(r["events"][-1], ["NEXT", "2"])
         self.assertNotIn("end", r)
         st = r["state"]
         st["turn"] = 2
         r = fire(st, 2, 45, 0)
-        self.assertEqual(r["events"][-1], "TURN 0")
+        self.assertEqual(r["events"][-1], ["NEXT", "0"])
 
     def test_wrecks_do_not_stop_shells(self):
         st = flat(n=3, xs=(10, 35, 60))
@@ -436,15 +450,15 @@ class Damage(unittest.TestCase):
         for n, seed in ((2, 1), (2, 7), (3, 11), (4, 5), (8, 3)):
             st, end, events = play_out(new(n, seed))
             self.assertTrue(end, (n, seed))
-            self.assertRegex(end, r"^(win [0-7]|draw) \d+(-\d+)*$")
-            self.assertEqual(len(end.split()[-1].split("-")), n)
+            self.assertRegex(" ".join(end), r"^(win [0-7]|draw) \d+(-\d+)*$")
+            self.assertEqual(len(end[-1].split("-")), n)
             alive = [s for s, (_, hp) in enumerate(st["tanks"]) if hp > 0]
             self.assertLessEqual(len(alive), 1)
-            if end.startswith("win"):
-                self.assertEqual(alive, [int(end.split()[1])])
+            if end[0] == "win":
+                self.assertEqual(alive, [int(end[1])])
             for e in events:
-                self.assertLessEqual(len(e), EVT_ROOM, e)
-                e.encode("ascii")
+                self.assertLessEqual(len(" ".join(e)), EVT_ROOM, e)
+                " ".join(e).encode("ascii")
             self.assertTrue(all(0 <= h <= 63 for h in st["h"]))
 
 
@@ -456,33 +470,33 @@ class Leaving(unittest.TestCase):
         st = flat(n=4, xs=(10, 28, 46, 64))
         st["score"] = [0, 40, 0, 0]
         r = cf.op_drop({"state": st, "seat": 0, "why": "timeout"})        # on turn
-        self.assertEqual(r["events"], ["GONE 0 timeout", "DIE 0", "TURN 1"])
+        self.assertEqual(r["events"], fields(["GONE 0 timeout", "DIE 0", "NEXT 1"]))
         self.assertNotIn("end", r)
         st = r["state"]
         self.assertEqual((st["tanks"][0][1], st["turn"], st["gone"]), (0, 1, [True, False, False, False]))
         wire = cf.op_view({"state": st, "seat": 2})["wire"]
-        self.assertIn("G 1 0 0 0", wire)
-        self.assertIn("K 0 10 0", wire)
+        self.assertIn(E("G 1 0 0 0"), wire)
+        self.assertIn(E("K 0 10 0"), wire)
         self.assertFalse([l for l in cf.op_view({"state": flat(n=4, xs=(10, 28, 46, 64)), "seat": 2})["wire"]
-                          if l.startswith("G ")])
+                          if l[0] == "G"])
         self.assertIn("error", cf.op_drop({"state": st, "seat": 0}))     # already gone
         self.assertIn("error", cf.op_drop({"state": st, "seat": 4}))
         self.assertIn("not your turn", cf.op_apply({"state": st, "seat": 0, "move": ["FIRE", "45", "50"]})["error"])
         r = fire(st, 1, 45, 0)                                         # seat 1 fires; turns skip the wreck
-        self.assertEqual(r["events"][-1], "TURN 2")
+        self.assertEqual(r["events"][-1], ["NEXT", "2"])
         st = r["state"]
         st["turn"] = 3
-        self.assertEqual(fire(st, 3, 135, 0)["events"][-1], "TURN 1")
-        # a seat not on turn leaves: GONE and DIE, no TURN; its points stay
+        self.assertEqual(fire(st, 3, 135, 0)["events"][-1], ["NEXT", "1"])
+        # a seat not on turn leaves: GONE and DIE, no NEXT; its points stay
         r = cf.op_drop({"state": st, "seat": 1})
-        self.assertEqual(r["events"], ["GONE 1 resign", "DIE 1"])
+        self.assertEqual(r["events"], fields(["GONE 1 resign", "DIE 1"]))
         st = r["state"]
         self.assertEqual((st["turn"], st["score"][1]), (3, 40))
         # one tank left: that seat wins
         r = cf.op_drop({"state": st, "seat": 3, "why": "resign"})
-        self.assertEqual(r["events"], ["GONE 3 resign", "DIE 3"])
+        self.assertEqual(r["events"], fields(["GONE 3 resign", "DIE 3"]))
         self.assertTrue(r["state"]["over"])
-        self.assertEqual(r["end"], "win 2 0-40-0-0")
+        self.assertEqual(r["end"], ["win", "2", "0-40-0-0"])
         self.assertIn("error", cf.op_drop({"state": r["state"], "seat": 2}))
         self.assertEqual(cf.op_view({"state": r["state"], "seat": 2})["status"], "Game over: tank C wins")
 
@@ -490,22 +504,22 @@ class Leaving(unittest.TestCase):
         st = flat(n=3, xs=(10, 35, 60))
         st["tanks"][1][1] = 0
         r = cf.op_drop({"state": st, "seat": 1})
-        self.assertEqual(r["events"], ["GONE 1 resign"])               # already a wreck: nothing else changes
+        self.assertEqual(r["events"], [E("GONE 1 resign")])               # already a wreck: nothing else changes
         self.assertNotIn("end", r)
         r = cf.op_drop({"state": r["state"], "seat": 0})             # on turn, and only tank C is left
-        self.assertEqual(r["events"], ["GONE 0 resign", "DIE 0"])
-        self.assertEqual(r["end"], "win 2 0-0-0")
+        self.assertEqual(r["events"], fields(["GONE 0 resign", "DIE 0"]))
+        self.assertEqual(r["end"], ["win", "2", "0-0-0"])
         st = flat(n=3, xs=(10, 35, 60))                                # an older state without the gone list
         st.pop("gone", None)
-        self.assertEqual(cf.op_drop({"state": st, "seat": 2})["events"], ["GONE 2 resign", "DIE 2"])
+        self.assertEqual(cf.op_drop({"state": st, "seat": 2})["events"], fields(["GONE 2 resign", "DIE 2"]))
 
     def test_whole_games_with_a_seat_gone(self):
         for n, seed in ((3, 11), (4, 5), (8, 3)):
             st = cf.op_drop({"state": new(n, seed), "seat": 1})["state"]
             st, end, events = play_out(st)
             self.assertTrue(end)
-            self.assertNotIn("TURN 1", events)
-            self.assertFalse(end.startswith("win 1 "))
+            self.assertNotIn(["NEXT", "1"], events)
+            self.assertNotEqual(end[:2], ["win", "1"])
 
 
 class Moving(unittest.TestCase):
@@ -515,39 +529,39 @@ class Moving(unittest.TestCase):
     def test_a_move_keeps_the_turn(self):
         st = flat(xs=(10, 40))
         r = play(st, 0, "MOVE R 5")
-        self.assertEqual(r["events"], ["MOVE 0 10 15 50 3"])             # no TURN: the same seat fires next
+        self.assertEqual(r["events"], [E("MOVE 0 10 15 50 3")])             # no NEXT: the same seat fires next
         self.assertNotIn("end", r)
         st = r["state"]
         self.assertEqual((st["turn"], st["moved"], st["moves"], st["tanks"][0]), (0, True, [3, 4], [15, 100]))
         wire = cf.op_view({"state": st, "seat": 0})["wire"]
-        self.assertIn("B 72 1", wire)
-        self.assertIn("L 0 3", wire)
-        self.assertIn("K 0 15 100", wire)
+        self.assertIn(E("B 72 1"), wire)
+        self.assertIn(E("L 0 3"), wire)
+        self.assertIn(E("K 0 15 100"), wire)
         self.assertEqual(cf.op_view({"state": st, "seat": 0})["status"], "Your shot")
         for again in ("MOVE R 2", "MOVE L 2"):                            # a second move this turn
             self.assertEqual(play(st, 0, again)["error"], "one move a turn, and you have moved: now fire")
             self.assertIn("error", play(st, 0, again, check=True))
         self.assertEqual(play(st, 1, "MOVE L 2")["error"], "not your turn")
         r = fire(st, 0, 175, 100)                                         # out of the arena, to the left
-        self.assertEqual(r["events"][-1], "TURN 1")                       # the shot ends the turn
+        self.assertEqual(r["events"][-1], ["NEXT", "1"])                  # the shot ends the turn
         st = r["state"]
         self.assertFalse(st["moved"])
-        self.assertIn("B 72 0", cf.op_view({"state": st, "seat": 1})["wire"])
-        self.assertEqual(play(st, 1, "MOVE -2")["events"], ["MOVE 1 40 38 20 3"])
+        self.assertIn(E("B 72 0"), cf.op_view({"state": st, "seat": 1})["wire"])
+        self.assertEqual(play(st, 1, "MOVE -2")["events"], [E("MOVE 1 40 38 20 3")])
         self.assertEqual(play(st, 0, "MOVE R 2")["error"], "not your turn")   # after the shot: the turn has passed
 
     def test_four_moves_a_game(self):
         st = flat(xs=(10, 60))
         for left in (3, 2, 1, 0):
             r = play(st, 0, "MOVE R 1")
-            self.assertEqual(r["events"][0].split()[-1], str(left))
+            self.assertEqual(r["events"][0][-1], str(left))
             st = fire(r["state"], 0, 175, 100)["state"]
             st = fire(st, 1, 5, 100)["state"]
         self.assertEqual(st["moves"], [0, 4])
         self.assertEqual(st["tanks"][0][0], 14)
         self.assertEqual(play(st, 0, "MOVE R 1")["error"], "no moves left this game: fire")
-        self.assertIn("L 0 0", cf.op_view({"state": st, "seat": 0})["wire"])
-        self.assertEqual(fire(st, 0, 175, 100)["events"][-1], "TURN 1")
+        self.assertIn(E("L 0 0"), cf.op_view({"state": st, "seat": 0})["wire"])
+        self.assertEqual(fire(st, 0, 175, 100)["events"][-1], ["NEXT", "1"])
 
     def test_path_on_a_slope(self):
         """The same budget (72 tenths) goes 7 columns on the flat, 5 up a slope of 1 (14 a step) and 3 up a slope
@@ -555,44 +569,44 @@ class Moving(unittest.TestCase):
         self.assertEqual(cf.STEP, [10, 14, 22, 32, 41])
         for rise, x, used in ((1, 35, 70), (2, 33, 66), (3, 32, 64), (4, 31, 41)):
             st = slope(flat(xs=(30, 70)), 30, rise)
-            self.assertEqual(play(st, 0, "MOVE L 9")["events"], ["MOVE 0 30 23 70 3"])    # flat to the left
-            self.assertEqual(play(st, 0, "MOVE R 9")["events"], ["MOVE 0 30 %d %d 3" % (x, used)], rise)
+            self.assertEqual(play(st, 0, "MOVE L 9")["events"], [E("MOVE 0 30 23 70 3")])    # flat to the left
+            self.assertEqual(play(st, 0, "MOVE R 9")["events"], [E("MOVE 0 30 %d %d 3" % (x, used))], rise)
             if rise < 4:                                  # back down the same slope: the same path to column 30
                 st = slope(flat(xs=(40, 70)), 30, rise)
                 st["tanks"][0][0] = x
-                self.assertEqual(play(st, 0, "MOVE L 9")["events"], ["MOVE 0 %d 30 %d 3" % (x, used)])
+                self.assertEqual(play(st, 0, "MOVE L 9")["events"], [E("MOVE 0 %d 30 %d 3" % (x, used))])
         st = slope(flat(xs=(30, 70)), 30, 1)
-        self.assertEqual(play(st, 0, "MOVE R 3")["events"], ["MOVE 0 30 32 28 3"])   # 30 tenths: 2 steps of 14
-        self.assertEqual(play(st, 0, "MOVE R 999")["events"], ["MOVE 0 30 35 70 3"])  # at most the budget
+        self.assertEqual(play(st, 0, "MOVE R 3")["events"], [E("MOVE 0 30 32 28 3")])   # 30 tenths: 2 steps of 14
+        self.assertEqual(play(st, 0, "MOVE R 999")["events"], [E("MOVE 0 30 35 70 3")])  # at most the budget
         st = flat(xs=(30, 140), w=150)
-        self.assertEqual(play(st, 0, "MOVE R 99")["events"], ["MOVE 0 30 45 150 3"])  # 10% of 150 columns
+        self.assertEqual(play(st, 0, "MOVE R 99")["events"], [E("MOVE 0 30 45 150 3")])  # 10% of 150 columns
 
     def test_what_stops_a_move(self):
         st = flat(xs=(2, 40))
-        self.assertEqual(play(st, 0, "MOVE L 7")["events"], ["MOVE 0 2 0 20 3"])       # the arena edge
+        self.assertEqual(play(st, 0, "MOVE L 7")["events"], [E("MOVE 0 2 0 20 3")])       # the arena edge
         st["tanks"][0][0] = 0
         self.assertEqual(play(st, 0, "MOVE L 7")["error"], "the tank cannot move left: the arena edge is there")
         st = flat(xs=(10, 13))
-        self.assertEqual(play(st, 0, "MOVE R 7")["events"], ["MOVE 0 10 12 20 3"])     # another tank
+        self.assertEqual(play(st, 0, "MOVE R 7")["events"], [E("MOVE 0 10 12 20 3")])     # another tank
         st["tanks"][0][0] = 12
         self.assertEqual(play(st, 0, "MOVE R 7")["error"], "the tank cannot move right: another tank is in the way")
         st = flat(n=3, xs=(10, 13, 60))
         st["tanks"][1][1] = 0
-        self.assertEqual(play(st, 0, "MOVE R 7")["events"], ["MOVE 0 10 12 20 3"])     # a wreck too
+        self.assertEqual(play(st, 0, "MOVE R 7")["events"], [E("MOVE 0 10 12 20 3")])     # a wreck too
         st = flat(xs=(10, 40))
         st["h"][13] = 25                                                              # a step of 5: too steep
-        self.assertEqual(play(st, 0, "MOVE R 7")["events"], ["MOVE 0 10 12 20 3"])
+        self.assertEqual(play(st, 0, "MOVE R 7")["events"], [E("MOVE 0 10 12 20 3")])
         st["h"][11] = 25
         self.assertEqual(play(st, 0, "MOVE R 7")["error"], "the tank cannot move right: the ground is too steep")
         st["h"][11] = 24                                                              # a step of 4 drives
         self.assertEqual(play(st, 0, "MOVE R 1")["error"],
                          "the tank cannot move right: that is not enough path for one column")
-        self.assertEqual(play(st, 0, "MOVE R 9")["events"], ["MOVE 0 10 11 41 3"])     # 41 up; 41 down is too far
+        self.assertEqual(play(st, 0, "MOVE R 9")["events"], [E("MOVE 0 10 11 41 3")])     # 41 up; 41 down is too far
         # into a crater and out: a tank drives onto a crater's edge and settles on the ground
         st = flat(xs=(10, 40))
         cf.crater(st["h"], 16, 20, 7)
         r = play(st, 0, "MOVE R 7")
-        self.assertEqual(r["events"][0].split()[:3], ["MOVE", "0", "10"])
+        self.assertEqual(r["events"][0][:3], ["MOVE", "0", "10"])
         self.assertGreater(r["state"]["tanks"][0][0], 10)
         self.assertEqual(st["tanks"][0], [10, 100])                                    # the state given is unchanged
 
@@ -615,13 +629,91 @@ class Moving(unittest.TestCase):
         st = flat(n=3, xs=(10, 35, 60))
         st.pop("moves")
         st.pop("moved")
-        self.assertIn("L 2 4", cf.op_view({"state": st, "seat": 0})["wire"])
+        self.assertIn(E("L 2 4"), cf.op_view({"state": st, "seat": 0})["wire"])
         st = play(st, 0, "MOVE R 2")["state"]
         self.assertEqual(st["moves"], [3, 4, 4])
         r = cf.op_drop({"state": st, "seat": 0, "why": "timeout"})
-        self.assertEqual(r["events"], ["GONE 0 timeout", "DIE 0", "TURN 1"])
+        self.assertEqual(r["events"], fields(["GONE 0 timeout", "DIE 0", "NEXT 1"]))
         self.assertFalse(r["state"]["moved"])
-        self.assertEqual(play(r["state"], 1, "MOVE L 2")["events"], ["MOVE 1 35 33 20 3"])
+        self.assertEqual(play(r["state"], 1, "MOVE L 2")["events"], [E("MOVE 1 35 33 20 3")])
+
+
+class PluginShape(unittest.TestCase):
+    """Every line, event and move the plugin gives is a list of strings without TABs."""
+
+    def lines_ok(self, lines, what):
+        self.assertIsInstance(lines, list, what)
+        for line in lines:
+            self.assertIsInstance(line, list, (what, line))
+            self.assertTrue(line, what)
+            for field in line:
+                self.assertIsInstance(field, str, (what, line))
+                self.assertNotIn("\t", field, (what, line))
+
+    def reply_ok(self, r):
+        self.assertNotIn("error", r)
+        self.lines_ok(r["events"], "events")
+        for e in r["events"]:
+            self.assertNotIn(e[0], ("RULES", "BOARD", "TURN"))
+            self.assertTrue(e[0].isalnum(), e)
+        if "end" in r:
+            self.assertIsInstance(r["end"], list)
+            self.assertTrue(all(isinstance(x, str) and "\t" not in x for x in r["end"]))
+        else:
+            self.assertIn(r["events"][-1][0], ("NEXT", "MOVE", "GONE", "DIE"))
+
+    def views_ok(self, st):
+        for seat in range(-1, len(st["tanks"])):
+            v = cf.op_view({"state": st, "seat": seat})
+            self.assertEqual(v, cf.op_view({"state": st, "seat": seat}))
+            self.lines_ok(v["wire"], "wire")
+            self.lines_ok(v["geometry"], "geometry")
+            self.assertIsInstance(v["status"], str)
+
+    def test_full_games(self):
+        for n, seed in ((2, 1), (3, 11), (8, 3)):
+            r = cf.op_new({"players": n, "options": {}, "seed": seed})
+            self.reply_ok(r)
+            self.assertEqual(r["events"][-1], ["NEXT", "0"])
+            st = r["state"]
+            for ply in range(300):
+                if st["over"]:
+                    break
+                self.views_ok(st)
+                seat = st["turn"]
+                if ply % 5 == 0:
+                    r = play(st, seat, "MOVE R 3")
+                    self.reply_ok(r)
+                    self.assertEqual([e[0] for e in r["events"]], ["MOVE"])
+                    st = r["state"]
+                a, p = aim_at(st, seat, st["tanks"][cf.next_seat(st, seat)][0])
+                r = fire(st, seat, a, p)
+                self.reply_ok(r)
+                said = cf.op_say({"seat": seat, "events": r["events"]})
+                self.assertTrue(said["say"].startswith("fired"))
+                st = r["state"]
+            self.assertTrue(st["over"], (n, seed))
+            self.views_ok(st)
+            self.assertIn(r["end"][0], ("win", "draw"))
+
+    def test_a_tank_leaves(self):
+        st = new(3, 2)
+        r = cf.op_drop({"state": st, "seat": 0, "why": "timeout"})
+        self.reply_ok(r)
+        self.assertEqual(r["events"][-1], ["NEXT", "1"])
+        self.views_ok(r["state"])
+        r = cf.op_drop({"state": r["state"], "seat": 2})
+        self.reply_ok(r)
+        self.assertEqual(r["end"], ["win", "1", "0-0-0"])
+        self.views_ok(r["state"])
+
+    def test_typed_and_moves(self):
+        st = new(2, 4)
+        t = cf.op_typed({"state": st, "seat": 0, "words": ["fire", "45", "60"]})
+        self.assertEqual(t["move"], ["FIRE", "45", "60"])
+        t = cf.op_typed({"state": st, "seat": 0, "words": ["drive", "left"]})
+        self.assertTrue(all(isinstance(x, str) for x in t["move"]))
+        self.assertEqual(cf.op_moves({"state": st, "seat": 0}), {"check": True})      # there is no move list
 
 
 def harmless(st, seat):
@@ -634,22 +726,27 @@ def harmless(st, seat):
     raise AssertionError("no harmless shot")
 
 
-@slow
 class OverProtocol(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.port = free_port()
-        self.proc = procs.spawn("parlord", "--port", self.port, "--rate", "1000", "--burst", "1000",
-                                "--turn-min", "1", "--sweep", "0.5",
-                                "--auth", "none",           # sign-in is tested in test_auth and below
-                                stderr=None)
-        self.addCleanup(procs.stop, self.proc)
+        patch = mock.patch.object(core.Limits, "turn_min", 1)      # a turn of 2 seconds
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.rig = await Rig().start()
+        self.addAsyncCleanup(self.rig.stop)
+        self.sweeper = asyncio.create_task(self.sweep())
+        self.addCleanup(self.sweeper.cancel)
+
+    async def sweep(self):
+        while True:
+            await asyncio.sleep(0.5)
+            await self.rig.srv.sweep()
 
     @staticmethod
     def state_from(view):
-        """The test's gunner rebuilds the state it needs from a VUE reply (a real client never simulates)."""
+        """The test's gunner rebuilds the state it needs from the RULES and BOARD lines (a real client never
+        simulates)."""
         st = {"w": 0, "h": [], "tanks": [], "wind": 0}
-        for l in view:
-            f = l.split()
+        for f in view:
             if f[0] == "ARN":
                 st["w"] = int(f[1])
             elif f[0] == "Z":
@@ -662,120 +759,122 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
                 st["turn"] = int(f[1])
         return st
 
+    async def gunner(self, p, tid):
+        """The state the gunner of a player rebuilds from the table's rules and its board."""
+        return self.state_from(await p.rules(tid) + await p.board(tid))
+
     async def test_a_whole_game(self):
-        a, b = await Client.connect(self.port), await Client.connect(self.port)
-        await a.req("HELO gus")
-        await b.req("HELO hal")
-        self.assertIn("GAM cannonfire/1 classic Cannon_Fire 2 8 nomoves,drop", await a.req("GAM"))
-        self.assertIn("BADOPT", (await a.req("NEW cannonfire classic w=12"))[-1])
-        r = await a.req("NEW cannonfire classic seed=2026")
-        tid = r[-1].split()[1]
-        await a.req("JON %s" % tid)
-        await b.req("JON %s" % tid)
-        v = await a.req("VUE %s GMT" % tid)
-        self.assertEqual(v[1:3], ["ARN 72 63"] + VECTOR_VIEW[:1])
-        self.assertIn("S Your shot", v)
-        self.assertFalse(any(l.startswith("M ") for l in v))      # nomoves: no move list
-        self.assertTrue(all(len(l) <= 78 for l in v))
-        self.assertEqual((await a.req("CHK %s FIRE 45 60" % tid))[-1], "OK angle 45 power 60")
-        self.assertIn("ILLEGAL", (await a.req("MOV %s FIRE 45 101" % tid))[-1])
-        self.assertIn("ILLEGAL", (await b.req("MOV %s FIRE 45 60" % tid))[-1])
+        a, b = await self.rig.player("gus"), await self.rig.player("hal")
+        self.assertIn(["GAME", "cannonfire/1", "classic", "Cannon Fire", "2", "8", "nomoves,drop"],
+                      tabs(await a.ok("GAMES")))
+        self.assertIn("BADOPT", (await a.req("NEW", "cannonfire", "classic", "w=12"))[-1])
+        r = await a.req("NEW", "cannonfire", "classic", "seed=2026")
+        tid = last(r)[1]
+        await a.ok("JOIN", tid)
+        await b.ok("JOIN", tid)
+        self.assertEqual(await a.rules(tid), [["ARN", "72", "63"]])
+        v = await a.board(tid)
+        self.assertEqual(v[:len(VECTOR_VIEW)], fields(VECTOR_VIEW))
+        self.assertIn(["S", "Your shot"], v)
+        self.assertFalse(any(l[0] == "M" for l in await a.board(tid, "M")))      # nomoves: no move list
+        self.assertTrue(all(len(l) <= 78 for l in await a.ok("EVENTS", tid, "0")))
+        self.assertEqual(last(await a.req("CHECK", tid, "FIRE", "45", "60")), ["OK", "angle 45 power 60"])
+        self.assertIn("ILLEGAL", (await a.req("MOVE", tid, "FIRE", "45", "101"))[-1])
+        self.assertIn("ILLEGAL", (await b.req("MOVE", tid, "FIRE", "45", "60"))[-1])
         # the recorded first shot
-        r = await a.req("MOV %s fire 45 60" % tid)
-        self.assertEqual(r[-1].rstrip(), "OK")
-        got = [l.split(" ", 3)[3] for l in r if l.startswith("EVT ")]
-        self.assertEqual(got[-len(FIRST_SHOT):], FIRST_SHOT)
-        # a move: CHK previews it; MOV keeps the turn (no TURN event); a second move is refused; the shot ends it
+        r = await a.play(tid, "fire", "45", "60")
+        self.assertEqual(last(r)[0], "OK")
+        self.assertEqual(texts(r), FIRST_SHOT)
+        # a move: CHECK previews it; MOVE keeps the turn (no NEXT event); a second move is refused; the shot ends it
         # up the crater's side: 14 for a step of 1, then a step of 4 (41 more) is past the 30 asked for
-        self.assertEqual((await b.req("CHK %s MOVE L 3" % tid))[-1], "OK from 61 to 60 used 14 of 72")
-        self.assertIn("ILLEGAL", (await a.req("MOV %s MOVE L 3" % tid))[-1])
-        r = await b.req("MOV %s MOVE L 3" % tid)
-        self.assertEqual(r[-1].rstrip(), "OK")
-        self.assertEqual([l.split(" ", 3)[3] for l in r if l.startswith("EVT ")][-2:], ["TURN 1", "MOVE 1 61 60 14 3"])
-        v = await b.req("VUE %s T" % tid)
-        self.assertIn("W 1", v)
-        self.assertIn("B 72 1", v)
-        self.assertIn("K 1 60 90", v)
-        self.assertIn("one move a turn", (await b.req("MOV %s MOVE R 3" % tid))[-1])
-        r = await b.req("MOV %s FIRE 5 100" % tid)
-        self.assertTrue(r[-2].endswith(" TURN 0"), r)
+        self.assertEqual(last(await b.req("CHECK", tid, "MOVE", "L", "3")), ["OK", "from 61 to 60 used 14 of 72"])
+        self.assertIn("ILLEGAL", (await a.req("MOVE", tid, "MOVE", "L", "3"))[-1])
+        r = await b.play(tid, "MOVE", "L", "3")
+        self.assertEqual(last(r)[0], "OK")
+        self.assertEqual(texts(r), ["MOVE 1 61 60 14 3"])
+        v = await b.board(tid)
+        self.assertIn(["W", "1"], v)
+        self.assertIn(["B", "72", "1"], v)
+        self.assertIn(["K", "1", "60", "90"], v)
+        self.assertIn("one move a turn", (await b.req("MOVE", tid, "MOVE", "R", "3"))[-1])
+        r = await b.play(tid, "FIRE", "5", "100")
+        self.assertEqual(texts(r)[-1], "NEXT 0")
         # the gunners play it out
         who = {0: a, 1: b}
         end = None
         for _ in range(100):
-            v = await a.req("VUE %s G" % tid)
-            st = self.state_from(v)
+            st = await self.gunner(a, tid)
             if st["turn"] < 0:
                 break
             seat = st["turn"]
             ang, pw = aim_at(st, seat, st["tanks"][1 - seat][0])
-            r = await who[seat].req("MOV %s FIRE %d %d" % (tid, ang, pw))
-            self.assertEqual(r[-1].rstrip(), "OK", r)
+            r = await who[seat].play(tid, "FIRE", str(ang), str(pw))
+            self.assertEqual(last(r)[0], "OK", r)
             for l in r:
                 self.assertLessEqual(len(l), 78, l)
-                if " END " in l:
-                    end = l.split(" ", 3)[3]
+            end = next((t for t in texts(r) if t.startswith("END ")), None)
             if end:
                 break
         self.assertRegex(end or "", r"^END (win [01] \d+-\d+|draw \d+-\d+)$")
-        self.assertIn("NOGAME", (await a.req("MOV %s FIRE 45 50" % tid))[-1])
-        v = await b.req("VUE %s T" % tid)
-        self.assertIn("W -1", v)
-        self.assertTrue(any(l.startswith("S Game over") for l in v))
+        self.assertIn("NOGAME", (await a.req("MOVE", tid, "FIRE", "45", "50"))[-1])
+        v = await b.board(tid)
+        self.assertIn(["W", "-1"], v)
+        self.assertTrue(any(l[0] == "S" and l[1].startswith("Game over") for l in v))
 
     async def three(self, names, turn="1h"):
-        cs = [await Client.connect(self.port) for _ in names]
-        for c, n in zip(cs, names):
-            self.assertTrue((await c.req("HELO " + n))[-1].startswith("OK"))
-        tid = (await cs[0].req("NEW cannonfire classic players=3 seed=31 wind=0 turn=%s" % turn))[-1].split()[1]
+        cs = [await self.rig.player(n) for n in names]
+        r = await cs[0].req("NEW", "cannonfire", "classic", "players=3", "seed=31", "wind=0", "turn=" + turn)
+        tid = last(r)[1]
         for i, c in enumerate(cs):
-            self.assertEqual((await c.req("JON %s" % tid))[-1], "OK %d" % i)
+            self.assertEqual(last(await c.req("JOIN", tid)), ["OK", str(i)])
         return cs, tid
 
     async def events(self, c, tid, since=0, secs=0):
-        r = await c.req("WAT %s %d %s" % (tid, since, secs) if secs else "SIN %s %d" % (tid, since))
-        return [l.split(" ", 3)[3] for l in r if l.startswith("EVT ")], int(r[-1].split()[1])
+        """The game's events after since (waiting up to secs for one) and the number to ask from next."""
+        r = await c.req("EVENTS", tid, str(since), *(["wait=%d" % secs] if secs else []))
+        return texts(r), int(last(r)[1])
 
     async def test_three_players_one_resigns(self):
         """Three tanks; B resigns on its turn: its tank is a wreck, the turn goes to C, and A and C fire on to
         the end without B."""
         names = ["ida", "jon", "kat"]
         cs, tid = await self.three(names)
-        st = self.state_from(await cs[0].req("VUE %s G" % tid))
-        r = await cs[0].req("MOV %s FIRE %d %d" % ((tid,) + harmless(st, 0)))
-        self.assertEqual(r[-1].rstrip(), "OK", r)
-        self.assertTrue(r[-2].endswith(" TURN 1"), r)
-        r = await cs[1].req("RES %s" % tid)
-        self.assertEqual(r[-1], "OK")
+        st = await self.gunner(cs[0], tid)
+        r = await cs[0].play(tid, "FIRE", *map(str, harmless(st, 0)))
+        self.assertEqual(last(r)[0], "OK", r)
+        self.assertEqual(texts(r)[-1], "NEXT 1")
+        r = await cs[1].req("RESIGN", tid)
+        self.assertEqual(r, ["OK"])
         evs, seq = await self.events(cs[0], tid)
-        self.assertEqual(evs[-3:], ["GONE 1 resign", "DIE 1", "TURN 2"])
+        self.assertEqual(evs[-3:], ["GONE 1 resign", "DIE 1", "NEXT 2"])
         self.assertFalse(any(e.startswith("END") for e in evs))
-        v = await cs[2].req("VUE %s T" % tid)
-        self.assertIn("G 0 1 0", v)
-        self.assertIn("S Your shot", v)
-        self.assertTrue(any(l.startswith("K 1 ") and l.endswith(" 0") for l in v), v)
-        self.assertIn("ERR STATE", (await cs[1].req("MOV %s FIRE 45 50" % tid))[-1])
-        self.assertIn("ERR STATE", (await cs[1].req("RES %s" % tid))[-1])
-        self.assertEqual(G.describe_event("GONE 1 resign", names), None)
+        v = await cs[2].board(tid)
+        self.assertIn(["G", "0", "1", "0"], v)
+        self.assertIn(["S", "Your shot"], v)
+        self.assertTrue(any(l[0] == "K" and l[1] == "1" and l[3] == "0" for l in v), v)
+        self.assertIn("STATE", (await cs[1].req("MOVE", tid, "FIRE", "45", "50"))[-1])
+        self.assertIn("STATE", (await cs[1].req("RESIGN", tid))[-1])
+        self.assertEqual(G.describe_event("GONE 1 resign".split(), names), None)
         from adapters import web as W
-        self.assertEqual(W.describe("GONE 1 resign", names, G.KEY),
+        self.assertEqual(W.describe("GONE 1 resign".split(), names, G.KEY),
                          "jon resigned and leaves the game; the others play on")
         end = None
         for _ in range(100):
-            st = self.state_from(await cs[0].req("VUE %s G" % tid))
+            st = await self.gunner(cs[0], tid)
             if st["turn"] < 0:
                 break
             seat = st["turn"]
             self.assertIn(seat, (0, 2))
             ang, pw = aim_at(st, seat, st["tanks"][2 - seat][0])
-            r = await cs[seat].req("MOV %s FIRE %d %d" % (tid, ang, pw))
-            self.assertEqual(r[-1].rstrip(), "OK", r)
-            self.assertFalse(any(l.endswith(" TURN 1") for l in r), r)
-            end = next((l.split(" ", 3)[3] for l in r if " END " in l), None)
+            r = await cs[seat].play(tid, "FIRE", str(ang), str(pw))
+            self.assertEqual(last(r)[0], "OK", r)
+            self.assertNotIn("NEXT 1", texts(r))
+            end = next((t for t in texts(r) if t.startswith("END ")), None)
             if end:
                 break
         self.assertRegex(end or "", r"^END (win [02]|draw) \d+-\d+-\d+$")
 
+    @slow
     async def test_three_players_one_times_out(self):
         """Three tanks with 2 seconds a turn: A runs out of time and leaves (GONE 0 timeout, its tank a
         wreck); B fires; with two left, C's timeout ends the table."""
@@ -786,13 +885,13 @@ class OverProtocol(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(evs, got)
             got += evs
         i = got.index("GONE 0 timeout")
-        self.assertEqual(got[i:i + 3], ["GONE 0 timeout", "DIE 0", "TURN 1"])
+        self.assertEqual(got[i:i + 3], ["GONE 0 timeout", "DIE 0", "NEXT 1"])
         self.assertFalse(any(e.startswith("END") for e in got), got)
-        st = self.state_from(await cs[1].req("VUE %s G" % tid))
+        st = await self.gunner(cs[1], tid)
         self.assertEqual(st["tanks"][0][1], 0)
-        r = await cs[1].req("MOV %s FIRE %d %d" % ((tid,) + harmless(st, 1)))
-        self.assertEqual(r[-1].rstrip(), "OK", r)
-        self.assertTrue(any(l.endswith(" TURN 2") for l in r), r)    # the wreck is skipped
+        r = await cs[1].play(tid, "FIRE", *map(str, harmless(st, 1)))
+        self.assertEqual(last(r)[0], "OK", r)
+        self.assertEqual(texts(r)[-1], "NEXT 2")                  # the wreck is skipped
         got = []
         while not any(e.startswith("END") for e in got):
             evs, seq = await self.events(cs[1], tid, seq, 6)
@@ -816,14 +915,14 @@ class WebShots(Stack):
     def table(self, seed):
         """A table made over the protocol (the seed makes the game the recorded one); ola sits down there,
         pia from her browser."""
-        tid = self.a.req("NEW cannonfire classic seed=%d" % seed)[-1].split()[1]
-        self.assertEqual(self.a.req("JON %s" % tid)[-1], "OK 0")
+        tid = self.a.req("NEW", "cannonfire", "classic", "seed=%d" % seed)[-1].split("\t")[1]
+        self.assertEqual(self.a.req("JOIN", tid)[-1], "OK\t0")
         self.assertEqual(self.pia.act("/join.htm?t=%s" % tid)[0], 302)
         return tid
 
     def test_shot_from_two_fields(self):
         tid = self.table(2026)
-        seq = self.a.req("SIN %s 999" % tid)
+        seq = self.a.events(tid)
         page = self.ola.get("/table.htm?t=%s" % tid)[3]
         self.assertIn('<input name="angle"', page)
         form = page[page.index('<form action="/move.htm"'):]
@@ -837,17 +936,16 @@ class WebShots(Stack):
             st, _, _, body = self.ola.get("/move.htm?t=%s&%s&%s" % (tid, bad, keep))
             self.assertEqual(st, 200, bad)
             self.assertIn("That isn&#39;t a move this page can send.", body, bad)
-        self.assertEqual(self.a.req("SIN %s 999" % tid), seq)          # nothing was sent
+        self.assertEqual(self.a.events(tid), seq)          # nothing was sent
         body = self.ola.get("/move.htm?t=%s&angle=45&power=181&%s" % (tid, keep))[3]   # the plugin's own limits
         self.assertIn("the power is 0 to 100", body)
         body = self.ola.get("/move.htm?t=%s&angle=45&power=60" % tid)[3]                # no x=: refused
         self.assertIn("That link is out of date.", body)
-        self.assertEqual(self.a.req("SIN %s 999" % tid), seq)
+        self.assertEqual(self.a.events(tid), seq)
         st, _, _, _ = self.ola.get("/move.htm?t=%s&angle=%%2045&power=60&%s" % (tid, keep))  # spaces are trimmed
         self.assertEqual(st, 302)
-        evs = [l.split(" ", 3)[3] for l in self.a.req("SIN %s %s" % (tid, seq[-1].split()[1]))
-               if l.startswith("EVT ")]
-        self.assertEqual(evs[:len(FIRST_SHOT)], FIRST_SHOT)                         # FIRE 0 45 60, as recorded
+        evs = self.a.events(tid)[len(seq):]
+        self.assertEqual(evs[:len(FIRST_SHOT)], fields(FIRST_SHOT))                 # FIRE 0 45 60, as recorded
         body = self.ola.get("/check.htm?t=%s&angle=45&power=60&%s" % (tid, keep))[3]
         self.assertIn("This game has no check on the web.", body)
         body = self.browser().get("/move.htm?t=%s&angle=45&power=60&%s" % (tid, keep))[3]  # x= without the session
@@ -857,22 +955,21 @@ class WebShots(Stack):
         self.assertIn("Moves left: 4 of 4", page)
         self.assertIn('<select name="dir"', page)
         self.assertEqual(self.pia.act("/move.htm?t=%s&dir=right&dist=3" % tid)[0], 302)
-        evs = [l.split(" ", 3)[3] for l in self.a.req("SIN %s 0" % tid) if l.startswith("EVT ")]
-        self.assertTrue(evs[-1].startswith("MOVE 1 61 "), evs[-1])
+        evs = self.a.events(tid)
+        self.assertEqual(evs[-1][:3], ["MOVE", "1", "61"], evs[-1])
         page = self.pia.get("/table.htm?t=%s" % tid)[3]                  # still her shot, no more moves this turn
         self.assertIn("you have moved this turn: now fire", page)
         self.assertNotIn('<select name="dir">', page)
         self.assertIn('<input name="angle"', page)
         self.assertEqual(self.pia.act("/move.htm?t=%s&mv=FIRE%%20120%%2055" % tid)[0], 302)     # mv= still works
-        evs = [l.split(" ", 3)[3] for l in self.a.req("SIN %s 0" % tid) if l.startswith("EVT ")]
-        self.assertIn("FIRE 1 120 55", evs)
+        self.assertIn(["FIRE", "1", "120", "55"], self.a.events(tid))
 
     def test_a_whole_game_on_the_web(self):
         tid = self.table(2027)
         browsers = {0: self.ola, 1: self.pia}
         end = None
         for _ in range(100):
-            st = OverProtocol.state_from(self.a.req("VUE %s G" % tid))
+            st = OverProtocol.state_from(self.a.board(tid))
             if st["turn"] < 0:
                 break
             seat = st["turn"]
@@ -882,8 +979,7 @@ class WebShots(Stack):
             self.assertIn('<input name="angle"', body)
             st_, loc, _, _ = b.act("/move.htm?t=%s&angle=%d&power=%d" % (tid, ang, pw))
             self.assertEqual(st_, 302)
-            end = next((e for e in (l.split(" ", 3)[3] for l in self.a.req("SIN %s 0" % tid)
-                                    if l.startswith("EVT ")) if e.startswith("END ")), None)
+            end = next((" ".join(e) for e in self.a.events(tid) if e[0] == "END"), None)
             if end:
                 break
         self.assertRegex(end or "", r"^END (win [01] \d+-\d+|draw \d+-\d+)$")
@@ -1024,7 +1120,7 @@ class Web(unittest.TestCase):
             v2 = G.parse_view(view_lines(st2, 0))
             for x, used in G.reach(v2, 0).items():
                 mv = G.move_to(v2, 0, x)
-                self.assertEqual(play(st2, 0, mv)["events"][0].split()[3:5], [str(x), str(used)], (seed, mv))
+                self.assertEqual(play(st2, 0, mv)["events"][0][3:5], [str(x), str(used)], (seed, mv))
         # after the move: the same seat's shot, no moves offered
         st = play(st, 0, "MOVE R 3")["state"]
         lines = view_lines(st, 0, status="Your shot")
@@ -1103,19 +1199,21 @@ class Web(unittest.TestCase):
 class Events(unittest.TestCase):
     def test_describe(self):
         names = ["ann", "bob", "-"]
-        self.assertEqual(G.describe_event("FIRE 1 45 60", names), "bob (B) fires: angle 45, power 60")
-        self.assertEqual(G.describe_event("DMG 0 25", names), "ann is hit: 25 hp left")
-        self.assertEqual(G.describe_event("FALL 1 40 7", names), "bob falls with the ground: 7 hp")
-        self.assertEqual(G.describe_event("MOVE 0 11 7 52 3", names), "ann (A) moves left 4 columns (3 moves left)")
-        self.assertEqual(G.describe_event("MOVE 1 11 12 10 1", names), "bob (B) moves right 1 column (1 move left)")
-        self.assertEqual(G.describe_event("DIE 2", names), "tank C (C) is destroyed")
-        self.assertEqual(G.describe_event("OUT 71", names), "The shell flies out of the arena")
+        self.assertEqual(G.describe_event("FIRE 1 45 60".split(), names), "bob (B) fires: angle 45, power 60")
+        self.assertEqual(G.describe_event("DMG 0 25".split(), names), "ann is hit: 25 hp left")
+        self.assertEqual(G.describe_event("FALL 1 40 7".split(), names), "bob falls with the ground: 7 hp")
+        self.assertEqual(G.describe_event("MOVE 0 11 7 52 3".split(), names),
+                         "ann (A) moves left 4 columns (3 moves left)")
+        self.assertEqual(G.describe_event("MOVE 1 11 12 10 1".split(), names),
+                         "bob (B) moves right 1 column (1 move left)")
+        self.assertEqual(G.describe_event("DIE 2".split(), names), "tank C (C) is destroyed")
+        self.assertEqual(G.describe_event("OUT 71".split(), names), "The shell flies out of the arena")
         for quiet in ("TRJ 1 2 3 4", "HIT 4 5 4", "ZCH 3 AB", "N 4"):
-            self.assertEqual(G.describe_event(quiet, names), "")
-        for other in ("PASS 0", "END win 0 55-0", "CHT 0 hi", "TURN 1"):
-            self.assertIsNone(G.describe_event(other, names))
+            self.assertEqual(G.describe_event(quiet.split(), names), "")
+        for other in ("PASS 0", "END win 0 55-0", "CHAT 0 hi", "NEXT 1"):
+            self.assertIsNone(G.describe_event(other.split(), names))
         from adapters import web as W
-        self.assertEqual(W.describe("END win 0 55-0", names, G.KEY), "Game over: ann wins 55-0")
+        self.assertEqual(W.describe("END win 0 55-0".split(), names, G.KEY), "Game over: ann wins 55-0")
 
 
 class Screens(unittest.TestCase):
@@ -1138,7 +1236,7 @@ class Screens(unittest.TestCase):
                     self.assertIn("Waiting for", shown)
                 else:
                     self.assertIn("You are watching", shown)
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
 
     def test_keys_aim_and_fire(self):
         st, _ = midgame()
@@ -1160,10 +1258,10 @@ class Screens(unittest.TestCase):
             typed = "".join(k for k in keys[1:-1]) if keys[0] == "/" else None
             for mode, (shown, reqs) in ansi_screens(self, G, lines, seat, keys=keys).items():
                 if typed:                               # a typed shot runs on the server (CMD)
-                    self.assertIn("CMD 3 /" + typed, reqs, (keys, mode))
+                    self.assertIn("COMMAND 3 /" + typed, reqs, (keys, mode))
                     continue
-                movs = [r for r in reqs if r.startswith("MOV")]
-                want = [] if shot is None else ["MOV 3 FIRE %d %d" % (min(180, max(0, shot[0])),
+                movs = [r for r in reqs if r.startswith("MOVE")]
+                want = [] if shot is None else ["MOVE 3 FIRE %d %d" % (min(180, max(0, shot[0])),
                                                                       min(100, max(0, shot[1])))]
                 self.assertEqual(movs, want, (keys, mode))
 
@@ -1174,7 +1272,7 @@ class Screens(unittest.TestCase):
         for target, lo, hi in (((14, 4), 90, 90), ((15, 3), 80, 89), ((40, 9), 0, 10), ((4, 9), 160, 180)):
             keys = [("CLICK", target[0], target[1]), "ENTER"]
             for mode, (_, reqs) in ansi_screens(self, G, lines, 0, keys=keys).items():
-                movs = [r for r in reqs if r.startswith("MOV")]
+                movs = [r for r in reqs if r.startswith("MOVE")]
                 self.assertEqual(len(movs), 1)
                 ang, pw = int(movs[0].split()[3]), int(movs[0].split()[4])
                 self.assertTrue(lo <= ang <= hi, (target, movs))
@@ -1201,23 +1299,23 @@ class Screens(unittest.TestCase):
             typed = "".join(k for k in keys[1:-1]) if keys[0] == "/" else None
             for mode, (shown, reqs) in ansi_screens(self, G, lines, 0, keys=keys).items():
                 if typed:                               # a typed drive runs on the server (CMD)
-                    self.assertIn("CMD 3 /" + typed, reqs, (keys, mode))
+                    self.assertIn("COMMAND 3 /" + typed, reqs, (keys, mode))
                 else:
-                    self.assertEqual([r for r in reqs if r.startswith("MOV")], ["MOV 3 " + mv], (keys, mode))
+                    self.assertEqual([r for r in reqs if r.startswith("MOVE")], ["MOVE 3 " + mv], (keys, mode))
                 self.assertIn("[ and ] drive first.", shown)
                 self.assertIn("[<] 4 [>]", shown)
         # out of reach on the ground, or in the sky: a click aims (and Enter fires)
         for target in ((4 + 30, 10), (4 + 15, 4)):
             for mode, (_, reqs) in ansi_screens(self, G, lines, 0, keys=[("CLICK",) + target, "ENTER"]).items():
-                movs = [r for r in reqs if r.startswith("MOV")]
+                movs = [r for r in reqs if r.startswith("MOVE")]
                 self.assertEqual(len(movs), 1)
-                self.assertTrue(movs[0].startswith("MOV 3 FIRE "), movs)
+                self.assertTrue(movs[0].startswith("MOVE 3 FIRE "), movs)
         # after a move this turn, and on another seat's turn: no move is sent
         moved = view_lines(play(st, 0, "MOVE R 2")["state"], 0)
         for lines_, me in ((moved, 0), (view_lines(st, 1), 1), (view_lines(st, -1), -1)):
             for mode, (shown, reqs) in ansi_screens(self, G, lines_, me, keys=["[", "WAIT", "]", "WAIT",
                                                                                 ("CLICK", 4 + 15, 10)]).items():
-                self.assertFalse([r for r in reqs if r.startswith("MOV") and "MOVE" in r], (me, mode))
+                self.assertFalse([r for r in reqs if r.startswith("MOVE 3 MOVE ")], (me, mode))
                 self.assertNotIn("[<]", shown)
         for mode, (shown, _) in ansi_screens(self, G, moved, 0, keys=["[", "WAIT"]).items():
             self.assertIn("You have driven this turn, so now you fire.", shown)
@@ -1275,7 +1373,7 @@ class Screens(unittest.TestCase):
         for me in (other, -1):
             for mode, (shown, reqs) in ansi_screens(self, G, view_lines(st, me), me,
                                                      keys=["LEFT", "ENTER", ("CLICK", 43, 1)]).items():
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
 
     def test_crowded_screen(self):
         st = crowded()
@@ -1307,7 +1405,7 @@ class Screens(unittest.TestCase):
             for mode, (shown, reqs) in ansi_screens(self, G, lines, me, keys=["ENTER"], prepare=prep).items():
                 self.assertIn("Game over", shown)
                 self.assertNotIn("[ Fire ]", shown)
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
             text = plain_screen(self, G, lines, me, prepare=prep)
             self.assertIn("Game over", text)
 
@@ -1329,7 +1427,7 @@ class Screens(unittest.TestCase):
         self.assertIsNone(G.CannonBase.move_word(g, "45", ["45", "x"]))
 
     def test_waiting(self):
-        lines = ["V cannonfire/1 1", "S Waiting for players"]
+        lines = [["S", "Waiting for players"]]
         self.assertFalse(G.parse_view(lines)["rows"])
         for mode, (shown, _) in ansi_screens(self, G, lines, 0).items():
             self.assertIn("Waiting for a second player", shown)

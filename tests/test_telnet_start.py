@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters import telnet as T  # noqa: E402
 from adapters.common import NeedAuth  # noqa: E402
 from adapters.telnet import DO, DONT, ECHO, IAC, SB, SE, TTYPE, WILL, WONT  # noqa: E402
+from speed import pending  # noqa: E402
 
 SECRET = "Sec-ret-99"
 TTYPE_IS = bytes([IAC, SB, TTYPE, 0]) + b"VT100" + bytes([IAC, SE])
@@ -199,7 +200,7 @@ class Secrets(unittest.TestCase):
             def __init__(self):
                 self.left, self.got = list(asks[1:]), []
 
-            async def aut(self, field, value):
+            async def answer(self, field, value):
                 self.got.append((field, value))
                 if self.left:
                     raise self.left.pop(0)
@@ -229,7 +230,7 @@ class Secrets(unittest.TestCase):
             async def pwd(self):
                 raise NeedAuth("current", "Current password", True)
 
-            async def aut(self, field, value):
+            async def answer(self, field, value):
                 return True
         for mode in ("pc", "utf8", "ansi"):
             io = FakeIO(mode, list(SECRET) + ["ENTER"])
@@ -258,7 +259,7 @@ class Clock(unittest.TestCase):
         class Core:
             auth = "none"
 
-            async def req(self, text):
+            async def req(self, *fields):
                 return ([], "OK")
         s = T.Session(FakeIO(mode), Core(), mode, "ann")
         s.since = since
@@ -304,7 +305,7 @@ class Clock(unittest.TestCase):
         class Core:
             auth = "none"
 
-            async def req(self, text):
+            async def req(self, *fields):
                 return ([], "OK")
         io = FakeIO("plain")
         s = T.Session(io, Core(), "plain", "ann")
@@ -315,17 +316,17 @@ class Clock(unittest.TestCase):
         self.assertLessEqual(len(header), 79)
 
     def test_the_time_left_from_tim(self):
-        """A connection with a time limit: TIM's left= gives the minutes left, asked at most once a minute."""
+        """A connection with a time limit: TIME's left= gives the minutes left, asked at most once a minute."""
         from test_adapters import FakeIO
         asked = []
 
         class Core:
             auth = "none"
 
-            async def req(self, text):
-                asked.append(text)
-                if text == "TIM":
-                    return (["TIM 720 2026-11-24T21:05:33Z left=3800 call=3800 month=unl"], "OK")
+            async def req(self, *fields):
+                asked.append(" ".join(fields))
+                if fields == ("TIME",):
+                    return (["TIME\t720\t2026-11-24T21:05:33Z\tleft=3800\tcall=3800\tmonth=unl"], "OK")
                 return ([], "OK")
         io = FakeIO("plain")
         s = T.Session(io, Core(), "plain", "ann")
@@ -334,7 +335,7 @@ class Clock(unittest.TestCase):
         header = next(l for l in io.vt.lines() if l.startswith("== ParlorNet lobby"))
         self.assertTrue(header.endswith("= ann | 12m onl 63m rem"), header)
         asyncio.run(s.load())
-        self.assertEqual(asked.count("TIM"), 1)             # once a minute, not with every list
+        self.assertEqual(asked.count("TIME"), 1)             # once a minute, not with every list
         s.left_at -= 120                                     # asked two minutes ago: 61 minutes are left
         self.assertEqual(T.online_text(s), "12m onl 61m rem")
 

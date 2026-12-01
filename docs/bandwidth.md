@@ -16,7 +16,7 @@ On LocalTalk and TCP, round trips and bridge latency matter more than bytes; on 
 - A worst-case full view or repaint may take about 10 seconds at 2400 baud (roughly 2400 bytes); a full 80x25 screen fits within that.
 - Routine turns should be small so play feels quick on slow links. The aim, not a rule, is a second or two at 2400, which typed events and piggybacked replies already give.
 - Each game type declares its worst-case full-view and typical-delta sizes so clients and operators can see what to expect on a given link.
-- Lines stay at 80 bytes at most.
+- Lines stay at 127 characters at most, which is 129 bytes with a CR LF line ending.
 
 ## Rough sizes (typed views, from the type specs)
 
@@ -37,7 +37,7 @@ On LocalTalk and TCP, round trips and bridge latency matter more than bytes; on 
 
 ## What serves this
 
-- Typed events that say exactly what changed, so a client applies a few bytes instead of refetching; piggybacked events on `MOV` replies; static geometry sent once and cached; optional status and move-list lines (protocol.md).
+- Typed events that say exactly what changed, so a client applies a few bytes instead of refetching; piggybacked events on `MOVE` replies; static geometry sent once and cached; optional status and move-list lines (protocol.md).
 - Compact encodings: sparse structures as coordinate lists, dense series (terrain) one character per entry.
 - Server extensions that draw on terminals (telnet) update changed cells with cursor addressing instead of repainting; a first draw or a resync repaints in full.
 - Serial bridges pace their output (XON/XOFF or a rate cap) so a burst cannot overrun a small machine's buffer.

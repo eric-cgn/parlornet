@@ -15,6 +15,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from parlord import wire  # noqa: E402
 from parlord.core import Limits, Plugin, PluginError, Server, Table  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("gw_plugin_words", os.path.join(ROOT, "plugins", "gridwords", "plugin.py"))
@@ -34,7 +35,7 @@ def op_info(req):
 
 def op_new(req):
     %(new)s
-    return {"state": {"by": NAME, "game": req.get("game")}, "events": ["TURN 0"]}
+    return {"state": {"by": NAME, "game": req.get("game")}, "events": [["NEXT", "0"]]}
 
 OPS = {"info": op_info, "new": op_new}
 
@@ -129,9 +130,9 @@ class InfoAndDemand(PluginDir):
         self.assertEqual(p["alpha/1"].game, "alpha")
 
     async def test_gam_with_no_plugin_running(self):
-        out = await self.srv.cmd_gam(None, [], "GAM")
-        self.assertIn("GAM alpha/1 standard alpha 2 2", out)
-        self.assertIn("GAM shell/1 standard shell 2 2", out)
+        out = await self.srv.cmd_games(None, [], {})
+        self.assertIn(wire.join("GAME", "alpha/1", "standard", "alpha", 2, 2, ""), out)
+        self.assertIn(wire.join("GAME", "shell/1", "standard", "shell", 2, 2, ""), out)
         self.assertEqual(out[-1], "OK")
         self.assertFalse(any(p.process.running for p in self.srv.plugins.values()))
         self.assertEqual(self.host.spawns, 1)

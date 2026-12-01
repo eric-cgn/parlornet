@@ -1,13 +1,13 @@
 """The analytics extension (docs/analytics.md): the stack of providers, in a process of its own.
 
 Anything can report an analytics event. The core and the other server extensions send theirs to the core over
-the extension channel (ANL, docs/protocol.md, Analytics), and this extension takes them from the core every
-second (ANL GET) and gives each to every provider (adapters/providers.py): the built-in provider, which keeps
+the extension channel (ANALYTICS, docs/protocol.md, Analytics), and this extension takes them from the core every
+second (ANALYTICS GET) and gives each to every provider (adapters/providers.py): the built-in provider, which keeps
 them in a SQLite database, and the operator's own, loaded from a directory (--custom, PARLOR_CUSTOM_DIR, by
 default /custom). Because it is a server extension with its own key and user, a slow provider, a network outage
 or a bug in custom code cannot stall a game. The core never loads the custom directory.
 
-It also reports its status to the core every few seconds (ANL STAT): the providers, their counts of events,
+It also reports its status to the core every few seconds (ANALYTICS STAT): the providers, their counts of events,
 drops and errors, and every few minutes the digest of the built-in provider's database for the daily summary.
 It listens for events posted over HTTP when the operator gives an address (--intake, analytics.intake) and a
 key (the environment's PARLOR_ANALYTICS_INTAKE_KEY, from analytics.intake_key).
@@ -31,7 +31,7 @@ from collections import deque
 from parlord import analytics as A
 
 from . import providers
-from .common import CoreClient, CoreError
+from .common import CoreClient, CoreError, core_error, split_line
 
 POLL_SECS = 1.0         # between the requests for events
 GET_MOST = 200          # events in one request (the core gives 200 at most)
@@ -85,22 +85,23 @@ class Link:
                 await asyncio.sleep(POLL_SECS)
 
     async def poll(self, core):
-        """One ANL GET: the events go to the stack. -> how many came."""
-        data, final = await core.req("ANL GET %d" % GET_MOST)
-        if final.startswith("ERR RATE"):
+        """One ANALYTICS GET: the events go to the stack. -> how many came."""
+        data, final = await core.req("ANALYTICS", "GET", GET_MOST)
+        parts = split_line(final)
+        if parts[:2] == ["ERROR", "RATE"]:
             return 0            # the core asked for a pause: the next poll is a second away
-        if final.startswith("ERR"):
-            raise CoreError(final)
+        if parts[0] == "ERROR":
+            raise core_error(final)
         for line in data:
-            if line == "ANL CLEAR":
+            fields = split_line(line)
+            if fields == ["ANALYTICS", "CLEAR"]:
                 await self.clear()
-            elif line.startswith("ANL "):
+            elif fields[0] == "ANALYTICS" and len(fields) == 2:
                 try:
-                    self.stack.emit(providers.Event.from_dict(json.loads(line[4:])))
+                    self.stack.emit(providers.Event.from_dict(json.loads(fields[1])))
                     self.taken += 1
                 except (ValueError, KeyError, TypeError):
                     pass
-        parts = final.split()
         try:
             self.core_dropped += int(parts[2])
             return int(parts[1])
@@ -114,7 +115,7 @@ class Link:
             print("analytics: the operator cleared the built-in database (%d events)" % n, flush=True)
 
     def status(self):
-        """What ANL STAT sends: JSON-ready."""
+        """What ANALYTICS STAT sends: JSON-ready."""
         provs = self.stack.status()[:PROVIDERS_MOST]
         for p in provs:
             p["name"], p["last_error"] = sane(p["name"], 40), sane(p["last_error"], 120)
@@ -125,7 +126,7 @@ class Link:
         return st
 
     async def report(self, core):
-        """ANL STAT: the status, with the built-in provider's digest of the period the core asked for."""
+        """ANALYTICS STAT: the status, with the built-in provider's digest of the period the core asked for."""
         now = self.clock()
         if self.builtin is not None and self.want and (self.digest is None or now - self.digest_at >= DIGEST_SECS
                                                        or abs(self.digest["since"] - self.since) > 60):
@@ -140,10 +141,10 @@ class Link:
         if len(body) > A.STATUS_BYTES:
             st.pop("digest", None)
             body = json.dumps(st, separators=(",", ":")).encode("ascii")
-        _, final = await core.batch("ANL STAT %d", body)
+        _, final = await core.batch(["ANALYTICS", "STAT"], body)
         self.stat_at = now
-        parts = final.split()
-        if final.startswith("OK") and len(parts) > 1 and parts[1].isdigit():
+        parts = split_line(final)
+        if parts[0] == "OK" and len(parts) > 1 and parts[1].isdigit():
             self.since = float(parts[1])
             self.want = parts[2:3] == ["1"]
 

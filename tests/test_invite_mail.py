@@ -15,13 +15,14 @@ import unittest
 from unittest import mock
 
 from test_adapters import Browser, Stack
-from test_core import ROOT
-from test_invites import FakeWriter
+from rig import ROOT, Rig
+from test_join_clients import RigCase, tab
 from test_site import check
 
 sys.path.insert(0, ROOT)
 from parlord import admin as PA, auth, invitemail  # noqa: E402
-from parlord.core import Limits, Server, Session  # noqa: E402
+from parlord.core import Limits, Server  # noqa: E402
+from speed import pending  # noqa: E402
 
 SERVER = "games.example.org"
 WEB = "https://games.example.org/"
@@ -40,14 +41,24 @@ NO_WEB = (
     "\n"
     "To stop these mails, type /privacy mail off at a console, or clear the box about email on the profile "
     "settings page of the server's web site.\n")
-BASE_OPTIONS = ["PRV invites.known off", "PRV stats.hidden off"]
+OPTIONS = ("invites.known", "stats.hidden", "mail.invites")
+BASE_OPTIONS = [tab("PROFILE", "invites.known", "off"), tab("PROFILE", "stats.hidden", "off")]
 
 
 def inf(out):
-    return [l[4:] for l in out if l.startswith("INF")]
+    return [l.split("\t", 1)[1] for l in out if l.startswith("INFO\t")]
 
 
-class Base(unittest.IsolatedAsyncioTestCase):
+def options(lines):
+    """The lines of a profile that show the privacy options."""
+    return [l for l in lines if l.split("\t")[1] in OPTIONS]
+
+
+def invitations(lines):
+    return [l for l in lines if l.startswith("INVITATION\t")]
+
+
+class Base(RigCase):
     """The core in-process (sign-in none), with invitation mail on and the mailer replaced by a recorder.
     self.mail lists what the mailer was asked to send, as (to, subject, body)."""
 
@@ -55,6 +66,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.mail, self.mail_ok = [], True
+        self.rigs = []
         patch = mock.patch.object(auth.Mailer, "send", autospec=True, side_effect=self.send)
         patch.start()
         self.addCleanup(patch.stop)
@@ -64,8 +76,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
         for key in list(os.environ):
             if key.startswith("PARLOR_"):
                 del os.environ[key]
-        self.srv = Server(os.path.join(ROOT, "plugins"), SERVER, ":memory:", "none")
-        await self.srv.load_plugins()
+        self.rig = await self.start()
+        self.srv = self.rig.srv
         if self.mail_on:
             self.srv.settings["invites.mail"] = "on"
         self.saved_wait = Limits.ignore_decline_secs
@@ -73,41 +85,41 @@ class Base(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         Limits.ignore_decline_secs = self.saved_wait
-        for p in self.srv.plugins.values():
-            p.stop()
-            if p.proc:
-                await p.proc.wait()
+        await super().asyncTearDown()
+
+    async def start(self, db=None):
+        """A core in this process that calls itself SERVER, with its state loaded."""
+        rig = Rig(db=db or self.db)
+        rig.srv = Server(os.path.join(ROOT, "plugins"), SERVER, db or self.db, "none")
+        await rig.start()
+        self.rigs.append(rig)
+        return rig
 
     def send(self, mailer, to, subject, body):
         self.mail.append((to, subject, body))
         mailer.error, mailer.permanent = ("" if self.mail_ok else "the relay is down"), False
         return self.mail_ok
 
-    async def player(self, name, email="", srv=None):
+    async def player(self, name, email="", rig=None):
         """A signed-in player. email: the address on the account ("" for none)."""
-        srv = srv or self.srv
-        sess = Session(FakeWriter())
-        self.assertEqual(await srv.dispatch(sess, "HELO %s" % name), ["OK -"])
-        srv.players[name.lower()].email = email or ""
-        return sess
+        p = await super().player(name, rig=rig)
+        (rig or self.rig).srv.players[name.lower()].email = email or ""
+        return p
 
-    async def req(self, sess, line, srv=None):
-        return await (srv or self.srv).dispatch(sess, line)
-
-    async def away(self, sess):
+    async def away(self, p):
         """The player signs out: they are offline."""
-        self.assertEqual((await self.req(sess, "OUT"))[-1][:2], "OK")
+        await p.ok("SIGNOUT")
 
     async def table(self, owner, seats=3):
         """A private open table that owner sits at -> its id."""
-        tid = (await self.req(owner, "NEW dotsandboxes standard players=%d vis=private" % seats))[-1].split()[1]
-        self.assertEqual((await self.req(owner, "JON %s" % tid))[-1][:2], "OK")
+        tid = await super().table(owner, "dotsandboxes", "standard", "players=%d" % seats, "vis=private")
+        await owner.ok("JOIN", tid)
         return tid
 
     async def invite(self, owner, tid, who):
-        out = await self.req(owner, "INV %s %s" % (tid, who))
-        self.assertIn(out[-1], ("OK", "OK offline"), out)
-        return out[-1]
+        out = await owner.req("INVITE", tid, who)
+        self.assertIn(out[-1], ("OK", "OK\toffline"), out)
+        return out[-1].replace("\t", " ")
 
     def invite_log(self, **kw):
         return self.srv.store.email_count(0, kind="invite", **kw)[0]
@@ -180,63 +192,61 @@ class Setting(Base):
 
     async def test_the_option_is_not_offered_while_the_server_does_not_mail(self):
         ann = await self.player("ann")
-        self.assertEqual(await self.req(ann, "PRV"), BASE_OPTIONS + ["OK"])
-        self.assertEqual((await self.req(ann, "PRV SET mail.invites off"))[0][:11], "ERR BADKEY ")
+        self.assertEqual(options(await ann.ok("PROFILE")), BASE_OPTIONS)
+        self.assertEqual((await ann.req("PROFILE", "SET", "mail.invites", "off"))[0][:12], "ERROR\tBADKEY")
 
 
 class Option(Base):
     async def test_it_is_on_until_the_player_turns_it_off(self):
         ann = await self.player("ann")
-        self.assertEqual(await self.req(ann, "PRV"), BASE_OPTIONS + ["PRV mail.invites on", "OK"])
-        self.assertEqual(await self.req(ann, "PRV SET mail.invites off"), ["OK"])
-        self.assertEqual(await self.req(ann, "PRV"), BASE_OPTIONS + ["PRV mail.invites off", "OK"])
+        self.assertEqual(options(await ann.ok("PROFILE")), BASE_OPTIONS + [tab("PROFILE", "mail.invites", "on")])
+        self.assertEqual(await ann.req("PROFILE", "SET", "mail.invites", "off"), ["OK"])
+        self.assertEqual(options(await ann.ok("PROFILE")), BASE_OPTIONS + [tab("PROFILE", "mail.invites", "off")])
         self.assertEqual(self.srv.store.db.execute("SELECT key, value FROM choices").fetchall(),
                          [("mail.invites", "off")])
-        self.assertEqual(await self.req(ann, "prv set MAIL.INVITES on"), ["OK"])
-        self.assertEqual(await self.req(ann, "PRV"), BASE_OPTIONS + ["PRV mail.invites on", "OK"])
+        self.assertEqual(await ann.req("profile", "set", "MAIL.INVITES", "on"), ["OK"])
+        self.assertEqual(options(await ann.ok("PROFILE")), BASE_OPTIONS + [tab("PROFILE", "mail.invites", "on")])
         self.assertEqual(self.srv.store.db.execute("SELECT COUNT(*) FROM choices").fetchone()[0], 0,
                          "the default is not kept")
 
     async def test_it_is_each_players_own_and_the_default_is_written_once(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        await self.req(ann, "PRV SET mail.invites off")
-        self.assertIn("PRV mail.invites on", await self.req(bob, "PRV"))
+        await ann.ok("PROFILE", "SET", "mail.invites", "off")
+        self.assertIn(tab("PROFILE", "mail.invites", "on"), await bob.ok("PROFILE"))
         self.assertTrue(invitemail.OPTION_DEFAULT)
         with mock.patch.object(invitemail, "OPTION_DEFAULT", False):
-            self.assertIn("PRV mail.invites off", await self.req(bob, "PRV"))
+            self.assertIn(tab("PROFILE", "mail.invites", "off"), await bob.ok("PROFILE"))
 
     async def test_the_choice_survives_a_restart(self):
         d = tempfile.mkdtemp(prefix="pninvmail")
         self.addCleanup(shutil.rmtree, d, True)
         path = os.path.join(d, "parlor.db")
-        srv = Server(os.path.join(ROOT, "plugins"), SERVER, path, "none")
-        srv.settings["invites.mail"] = "on"
-        ann = await self.player("ann", srv=srv)
-        await self.req(ann, "PRV SET mail.invites off", srv)
-        srv.store.db.close()
-        srv2 = Server(os.path.join(ROOT, "plugins"), SERVER, path, "none")
-        srv2.settings["invites.mail"] = "on"
-        ann2 = await self.player("ann", srv=srv2)
-        self.assertIn("PRV mail.invites off", await self.req(ann2, "PRV", srv2))
-        srv2.store.db.close()
+        rig = await self.start(path)
+        rig.srv.settings["invites.mail"] = "on"
+        ann = await self.player("ann", rig=rig)
+        await ann.ok("PROFILE", "SET", "mail.invites", "off")
+        rig2 = await self.start(path)
+        rig2.srv.settings["invites.mail"] = "on"
+        ann2 = await self.player("ann", rig=rig2)
+        self.assertIn(tab("PROFILE", "mail.invites", "off"), await ann2.ok("PROFILE"))
 
     async def test_deleting_the_account_deletes_the_option(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        await self.req(bob, "PRV SET mail.invites off")
+        await bob.ok("PROFILE", "SET", "mail.invites", "off")
         self.assertEqual(self.srv.store.db.execute("SELECT COUNT(*) FROM choices").fetchone()[0], 1)
         await self.srv.delete_player(self.srv.players["bob"])
         self.assertEqual(self.srv.store.db.execute("SELECT COUNT(*) FROM choices").fetchone()[0], 0)
         bob2 = await self.player("bob")
-        self.assertIn("PRV mail.invites on", await self.req(bob2, "PRV"), "a new account starts with the default")
+        self.assertIn(tab("PROFILE", "mail.invites", "on"), await bob2.ok("PROFILE"), "a new account starts with the default")
 
     async def test_a_player_who_turned_it_off_gets_no_mail(self):
         ann, bob = await self.player("ann"), await self.player("bob", "bob@example.org")
-        await self.req(bob, "PRV SET mail.invites off")
+        await bob.ok("PROFILE", "SET", "mail.invites", "off")
         await self.away(bob)
         tid = await self.table(ann)
         await self.invite(ann, tid, "bob")
         self.assertEqual(await self.sent_after_sweep(), [])
-        await self.req(await self.player("bob", "bob@example.org"), "PRV SET mail.invites on")
+        await (await self.player("bob", "bob@example.org")).ok("PROFILE", "SET", "mail.invites", "on")
 
 
 class Conditions(Trio):
@@ -252,35 +262,35 @@ class Conditions(Trio):
 
     async def test_the_sweep_is_the_only_time_it_goes(self):
         await self.invite(self.ann, self.tid, "bob")
-        await self.req(self.ann, "IVL")
-        await self.req(self.ann, "LST")
+        await self.ann.ok("INVITATIONS")
+        await self.ann.ok("LIST")
         self.assertEqual(self.mail, [])
         await self.srv.sweep()
         self.assertEqual(len(self.mail), 1)
 
     async def test_a_withdrawn_invitation_sends_nothing(self):
         await self.invite(self.ann, self.tid, "bob")
-        self.assertEqual(await self.req(self.ann, "UNV %s bob" % self.tid), ["OK"])
+        self.assertEqual(await self.ann.req("UNINVITE", self.tid, "bob"), ["OK"])
         self.assertEqual(await self.sent_after_sweep(), [])
         self.assertEqual(self.invite_log(), 0)
 
     async def test_an_invitation_the_inviter_walked_away_from_sends_nothing(self):
         await self.invite(self.ann, self.tid, "bob")
-        await self.req(self.ann, "LVE %s" % self.tid)
+        await self.ann.ok("LEAVE", self.tid)
         self.assertEqual(await self.sent_after_sweep(), [])
 
     async def test_a_declined_invitation_sends_nothing(self):
         bob = await self.player("bob", "bob@example.org")
         await self.invite(self.ann, self.tid, "bob")
-        self.assertEqual(await self.req(bob, "UNV %s bob" % self.tid), ["OK"])
+        self.assertEqual(await bob.req("UNINVITE", self.tid, "bob"), ["OK"])
         await self.away(bob)
         self.assertEqual(await self.sent_after_sweep(), [])
 
     async def test_an_invitation_turned_down_for_the_player_sends_nothing(self):
         cy = await self.player("cy", "cy@example.org")
         di = await self.player("di", "di@example.org")
-        await self.req(cy, "IGN ADD ann")                       # ignored
-        await self.req(di, "PRV SET invites.known on")          # a stranger to di
+        await cy.ok("IGNORE", "ADD", "ann")                     # ignored
+        await di.ok("PROFILE", "SET", "invites.known", "on")    # a stranger to di
         await self.away(cy)
         await self.away(di)
         await self.invite(self.ann, self.tid, "cy")
@@ -301,7 +311,7 @@ class Conditions(Trio):
         await self.invite(self.ann, self.tid, "bob")
         self.assertTrue(self.srv.online(self.srv.players["bob"]))
         self.assertEqual(await self.sent_after_sweep(), [])
-        self.assertEqual(len(await self.req(bob, "IVL")), 2, "they see it live")
+        self.assertEqual(len(invitations(await bob.ok("INVITATIONS"))), 1, "they see it live")
 
     async def test_a_player_signed_in_but_idle_is_mailed(self):
         bob = await self.player("bob", "bob@example.org")
@@ -309,7 +319,7 @@ class Conditions(Trio):
         self.assertFalse(self.srv.online(self.srv.players["bob"]))
         await self.invite(self.ann, self.tid, "bob")
         self.assertEqual(len(await self.sent_after_sweep()), 1)
-        self.assertEqual(len(await self.req(bob, "IVL")), 2)
+        self.assertEqual(len(invitations(await bob.ok("INVITATIONS"))), 1)
 
     async def test_a_player_with_no_address_sends_nothing(self):
         cy = await self.player("cy")
@@ -356,28 +366,20 @@ class Conditions(Trio):
         d = tempfile.mkdtemp(prefix="pninvmail")
         self.addCleanup(shutil.rmtree, d, True)
         path = os.path.join(d, "parlor.db")
-        srv = Server(os.path.join(ROOT, "plugins"), SERVER, path, "none")
-        await srv.load_plugins()
-        srv.settings["invites.mail"] = "on"
-        ann = await self.player("ann", srv=srv)
-        await self.player("bob", "bob@example.org", srv=srv)
-        tid = (await self.req(ann, "NEW dotsandboxes standard players=3 vis=private", srv))[-1].split()[1]
-        await self.req(ann, "JON %s" % tid, srv)
-        await self.req(ann, "INV %s bob" % tid, srv)
-        srv.store.db.close()
-        for p in srv.plugins.values():
-            p.stop()
-        srv2 = Server(os.path.join(ROOT, "plugins"), SERVER, path, "none")
-        await srv2.load_plugins()
-        srv2.load_state()
+        rig = await self.start(path)
+        rig.srv.settings["invites.mail"] = "on"
+        ann = await self.player("ann", rig=rig)
+        await self.player("bob", "bob@example.org", rig=rig)
+        tid = await RigCase.table(self, ann, "dotsandboxes", "standard", "players=3", "vis=private")
+        await ann.ok("JOIN", tid)
+        await ann.ok("INVITE", tid, "bob")
+        rig2 = await self.start(path)
+        srv2 = rig2.srv
         srv2.settings["invites.mail"] = "on"
         self.assertIn("bob", srv2.tables[tid].invites)
         srv2.players["bob"].email = "bob@example.org"
         await srv2.sweep()
         self.assertEqual(self.mail, [])
-        for p in srv2.plugins.values():
-            p.stop()
-        srv2.store.db.close()
 
     async def test_an_invitation_made_while_the_server_did_not_mail_is_not_mailed_later(self):
         self.srv.settings["invites.mail"] = "off"
@@ -442,7 +444,7 @@ class Caps(Base):
         self.assertEqual(len(self.mail), 3, "invites.mail_per_day is 3 by default")
         self.assertEqual(sorted(m[1].split()[1] for m in self.mail), ["ann", "cy", "di"])
         bob = await self.player("bob", "bob@example.org")
-        self.assertEqual(len(await self.req(bob, "IVL")), 5, "the fourth invitation still works: only the mail did not go")
+        self.assertEqual(len(invitations(await bob.ok("INVITATIONS"))), 4, "the fourth invitation still works: only the mail did not go")
 
     async def test_the_daily_number_is_a_setting(self):
         self.srv.settings["invites.mail_per_day"] = "1"
@@ -473,13 +475,14 @@ class Caps(Base):
     async def test_the_total_has_its_default(self):
         ann = await self.player("ann")
         names = ["p%d" % i for i in range(32)]
-        await self.players(*names)
+        with mock.patch.object(auth, "SIGNUPS_PER_SOURCE", (1000, 600)):      # one address signs up 33 players
+            await self.players(*names)
         for i in range(0, 32, 3):
             tid = await self.table(ann, seats=4)
             for n in names[i:i + 3]:
                 await self.invite(ann, tid, n)
             await self.srv.sweep()
-            await self.req(ann, "LVE %s" % tid)
+            await ann.ok("LEAVE", tid)
         self.assertEqual(len(self.mail), 30)
 
     async def test_the_clear_budgets_time_starts_the_server_wide_counts_over(self):
@@ -555,8 +558,8 @@ class Caps(Base):
         await self.srv.sweep()
         self.assertEqual(len(self.mail), 1)
         cy = await self.player("cy", "cy@example.org")
-        self.assertEqual((await self.req(cy, "IVL"))[0].split()[:2], ["IVT", tid])
-        self.assertEqual((await self.req(cy, "JON %s" % tid))[-1][:2], "OK")
+        self.assertEqual(invitations(await cy.ok("INVITATIONS"))[0].split("\t")[:2], ["INVITATION", tid])
+        self.assertEqual((await cy.req("JOIN", tid))[-1][:2], "OK")
 
 
 class Text(Base):
@@ -588,8 +591,8 @@ class Text(Base):
         ann, bob = await self.player("ann"), await self.player("bob", "bob@example.org")
         await self.away(bob)
         tid = await self.table(ann)
-        await self.req(ann, "CHT %s buy-cheap-watches-at-evil.example" % tid)
-        await self.req(ann, "NOTE %s click-here-for-prizes" % tid)
+        await ann.ok("CHAT", tid, "buy-cheap-watches-at-evil.example")
+        await ann.ok("CHAT", tid, "click-here-for-prizes")
         await self.invite(ann, tid, "bob")
         await self.srv.sweep()
         (to, subject, body), = self.mail
@@ -606,30 +609,30 @@ class Text(Base):
 class Commands(Base):
     async def test_privacy_shows_and_changes_the_mail_option(self):
         ann = await self.player("ann")
-        out = inf(await self.req(ann, "CMD /privacy"))
+        out = inf(await ann.ok("COMMAND", "/privacy"))
         self.assertEqual(out[2], "Email: you get an email when someone invites you to a table.")
         self.assertIn("/privacy mail on or off", " ".join(out))
-        out = inf(await self.req(ann, "CMD /privacy mail off"))
+        out = inf(await ann.ok("COMMAND", "/privacy mail off"))
         self.assertEqual(out[2], "Email: you get no email when someone invites you to a table.")
-        self.assertIn("PRV mail.invites off", await self.req(ann, "PRV"))
-        out = inf(await self.req(ann, "CMD /privacy mail on"))
+        self.assertIn(tab("PROFILE", "mail.invites", "off"), await ann.ok("PROFILE"))
+        out = inf(await ann.ok("COMMAND", "/privacy mail on"))
         self.assertEqual(out[2], "Email: you get an email when someone invites you to a table.")
-        self.assertIn("PRV mail.invites on", await self.req(ann, "PRV"))
+        self.assertIn(tab("PROFILE", "mail.invites", "on"), await ann.ok("PROFILE"))
 
     async def test_a_word_it_does_not_know_changes_nothing(self):
         ann = await self.player("ann")
         for line in ("/privacy mail", "/privacy mail maybe", "/privacy mail known"):
-            self.assertIn("/privacy mail on or off", " ".join(inf(await self.req(ann, "CMD " + line))), line)
-        self.assertIn("PRV mail.invites on", await self.req(ann, "PRV"))
+            self.assertIn("/privacy mail on or off", " ".join(inf(await ann.ok("COMMAND", line))), line)
+        self.assertIn(tab("PROFILE", "mail.invites", "on"), await ann.ok("PROFILE"))
 
     async def test_the_mail_option_is_not_there_while_the_server_does_not_mail(self):
         self.srv.settings["invites.mail"] = "off"
         ann = await self.player("ann")
-        out = inf(await self.req(ann, "CMD /privacy"))
+        out = inf(await ann.ok("COMMAND", "/privacy"))
         self.assertEqual([l for l in out if l.startswith(("Invitations", "Statistics"))], out[:2])
         self.assertNotIn("Email", " ".join(out))
-        self.assertNotIn("mail", " ".join(inf(await self.req(ann, "CMD /privacy mail off"))))
-        self.assertEqual(await self.req(ann, "PRV"), BASE_OPTIONS + ["OK"])
+        self.assertNotIn("mail", " ".join(inf(await ann.ok("COMMAND", "/privacy mail off"))))
+        self.assertEqual(options(await ann.ok("PROFILE")), BASE_OPTIONS)
 
     async def test_it_is_in_the_docs(self):
         for name, words in (("accounts.md", ("Invitation mail", "invites.mail", "invites.mail_per_day",

@@ -17,8 +17,8 @@ module keeps to the closest reading of them.
 
 The world is small: one room, the Gaming Room, and a board for every Grid Words table that is open or being
 played, called bd_<table id>. `join bd_12` (or `go bd_12`, or `join <player>`) goes to a board, which
-watches it; `join` at a board sits down (JON). The game starts when every seat is taken. `place` checks a
-play with the core (CHK) and shows its score; `commit` plays it (MOV). `newboard` makes a table of the server's first
+watches it; `join` at a board sits down (JOIN). The game starts when every seat is taken. `place` checks a
+play with the core (CHECK) and shows its score; `commit` plays it (MOVE). `newboard` makes a table of the server's first
 Grid Words ruleset, or of the one named (`newboard 2 NAME`). BobGrid draws the board and the unseen tiles from
 what the server prints, so every ruleset plays here. Invitations
 are ParlorNet's own addition, as on the FIBS extension: `invite <name>` (the bot too), `accept <name>`,
@@ -39,14 +39,19 @@ import sys
 import time
 
 from . import botflag, declare
-from .common import (LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, CoreError, Gate, keepalive, describe_invite_event,
-                     client_change_sentence, client_sentence, err_text, parse_client, framed_motd, loggable, parse_invites, parse_players, parse_tables, peer_addr,
-                     sign_in_lines)
-from .common import check_say, chat_reason
+from parlord.replies import err_code, err_text, is_ok, ok_fields
+
+from .common import (LOGIN_SECS, LOGIN_TOTAL_SECS, BoardReader, CoreClient, CoreError, Gate, keepalive,
+                     describe_invite_event, client_change_sentence, client_sentence, parse_client, framed_motd, loggable,
+                     parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines, split_line)
+from .common import chat_field, chat_reason, check_say
 from .games import gridwords as G
 from .telnet import TelnetIO
 
 GW = "gridwords/1"
+# The event kinds a session reads from its board: every kind, since the list of the ones it uses would not fit
+# the request line. The board itself is read apart (view), when a screen needs it.
+EVENT_KINDS = "*"
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 MAX_SESSIONS = 60
 POLL_SECS = 1.0             # each session's board
@@ -416,13 +421,14 @@ def track_lines(v, seat, tagged=False):
 # ---- the game log ------------------------------------------------------------------------------
 
 def game_moves(events):
-    """A table's events (EVT payloads, in order) -> (names by seat, entries). An entry is a dict: seat,
+    """A table's events (each the list of its kind and fields, in order) -> (names by seat, entries). An entry is a dict: seat,
     kind (play, exch, pass, adj), and for a play x, y, d, word, points; for an exchange n; for an
     adjustment points and the tiles left ('-' for a player who went out)."""
     names, out = {}, []
-    for text in events:
-        p = text.split()
+    for p in events:
         try:
+            if not p:
+                continue
             if p[0] == "JOIN" and len(p) >= 3:
                 names[int(p[1])] = p[2]
             elif p[0] == "PLAY" and len(p) == 7:
@@ -551,7 +557,7 @@ class Hub:
         self.bots = set()
         self.who_ok = False
         self.present = {}
-        self.rules = None       # the Grid Words rulesets the server has (GAM), in its order
+        self.rules = None       # the Grid Words rulesets the server has (GAMES), in its order
         self.task = None
         self.turn = 0
 
@@ -578,21 +584,20 @@ class Hub:
             s.presence(new, gone)
 
     async def poll(self, via, silent=False):
-        data, final = await via.core_req("LST all")
-        if final.startswith("OK"):
+        data, final = await via.core_req("LIST", "all")
+        if is_ok(final):
             self.tables = parse_tables(data)
             await self.who(via)
             self.sync_presence(silent=silent)
 
     async def who(self, via):
         data, final = await via.core_req("WHO")
-        if final.startswith("OK"):
+        if is_ok(final):
             players = parse_players(data)
             shown = set(botflag.listed(players))
             idle = {}
-            for l in data:
-                f = l.split()
-                if len(f) >= 3 and f[0] == "PLR":
+            for f in map(split_line, data):
+                if len(f) >= 3 and f[0] == "PLAYER":
                     idle[f[1]] = next((int(x[5:]) for x in f[2:] if x.startswith("idle=") and x[5:].isdigit()), 0)
             self.online = [(n, idle.get(n, 0), bot) for n, bot in players if n in shown]
             self.bots = {n.lower() for n, bot in players if bot}
@@ -600,9 +605,9 @@ class Hub:
 
     async def rulesets(self, via):
         if self.rules is None:
-            data, final = await via.core_req("GAM")
-            if final.startswith("OK"):
-                self.rules = [l.split()[2] for l in data if l.split()[:2] == ["GAM", GW]]
+            data, final = await via.core_req("GAMES")
+            if is_ok(final):
+                self.rules = [f[2] for f in map(split_line, data) if f[:2] == ["GAME", GW] and len(f) > 2]
         return self.rules or []
 
     async def run(self):
@@ -677,10 +682,10 @@ class Session:
         self.ev_lock = asyncio.Lock()
         self.here = None            # the table id of the board I am at, or None: the Gaming Room
         self.seat = -1              # my seat there (-1: watching)
-        self.watching = False       # I watch it with SEE (and leave it with LVE)
+        self.watching = False       # I watch it with WATCH (and leave it with LEAVE)
         self.names = []
-        self.clients = {}           # seat -> what its player plays with, in words (CLIENT events, LST clients)
-        self.cursor = 0
+        self.clients = {}           # seat -> what its player plays with, in words (CLIENT events, LIST clients)
+        self.reader = None          # the events of the board read so far (BoardReader), its own n
         self.pending = None         # a placed play: {"x", "y", "d", "letters", "points", "words"}
         self.order = ""             # my rack in the order I arranged it ('_' a blank)
         self.options = {k: d for k, d, _ in OPTIONS}
@@ -703,9 +708,9 @@ class Session:
         self.post(lines)
         await self.io.w.drain()
 
-    async def core_req(self, text):
+    async def core_req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     def presence(self, new, gone):
         if not self.name or not self.options["loginwatch"]:
@@ -789,7 +794,7 @@ class Session:
             try:
                 self.core = await CoreClient.connect(*self.core_addr)
                 await self.core.source(self.addr)
-                self.server = (self.core.greeting.split()[1:2] or [SERVER])[0]
+                self.server = (split_line(self.core.greeting)[1:2] or [SERVER])[0]
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
                 return "The game server isn't answering. Try again soon."
@@ -887,21 +892,36 @@ class Session:
             return None, "%s is nowhere to be found." % self.hub.everyone()[low]
         return None, "I don't know anything called `%s'." % w
 
-    async def view(self, tid, flags=""):
-        data, final = await self.core_req("VUE %s %s" % (tid, flags) if flags else "VUE %s" % tid)
-        return G.parse_view(data) if final.startswith("OK") else None
+    async def read_board(self, tid):
+        """The static data and the newest board of a table, in one request -> the reader, or None when the core
+        refuses."""
+        try:
+            return await BoardReader.snapshot(self.core_req, tid, "")
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
+            return None
+
+    async def view(self, tid):
+        """The board as the player sees it now (gridwords' parse_view), or None."""
+        r = await self.read_board(tid)
+        return G.parse_view(r.lines) if r else None
 
     async def names_of(self, tid):
-        """The names by seat, from LST (a table not listed: from its JOIN events)."""
+        """The names by seat, from LIST (a table not listed: from its JOIN events)."""
         t = self.hub.table(tid)
         if t:
             return list(t["seated"])
-        data, _ = await self.core_req("SIN %s 0" % tid)
+        try:
+            events = await BoardReader(tid, kinds="JOIN", flags="").read(self.core_req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
+            events = []
         names = {}
-        for l in data:
-            p = l.split()
-            if len(p) >= 6 and p[0] == "EVT" and p[3] == "JOIN" and p[4].isdigit():
-                names[int(p[4])] = p[5]
+        for e in events:
+            if e.kind == "JOIN" and len(e.fields) >= 2 and e.fields[0].isdigit():
+                names[int(e.fields[0])] = e.fields[1]
         return [names.get(i, "-") for i in range(max(names) + 1)] if names else []
 
     async def leave_here(self):
@@ -909,16 +929,17 @@ class Session:
             return
         if self.watching:
             try:
-                await self.core_req("LVE %s" % self.here)
+                await self.core_req("LEAVE", self.here)
             except CoreError:
                 pass
         for o in self.hub.near(self):
             o.post(["%s goes to the %s." % (self.name, ROOM)])
         self.here, self.seat, self.watching, self.pending, self.names = None, -1, False, None, []
+        self.reader = None
         self.clients = {}
 
     async def go_to(self, tid, quiet=False):
-        """Go to a board: watch it (SEE) unless seated there; show it."""
+        """Go to a board: watch it (WATCH) unless seated there; show it."""
         await self.hub.poll(self, silent=True)
         if self.here == tid:
             if not quiet:
@@ -930,20 +951,24 @@ class Session:
         seat = next((i for i, n in enumerate(names) if n.lower() == self.name.lower()), -1)
         watching = False
         if seat < 0:
-            _, final = await self.core_req("SEE %s" % tid)
-            if final.startswith("ERR PRIVATE"):
+            _, final = await self.core_req("WATCH", tid)
+            if err_code(final) == "PRIVATE":
                 await self.send(["The room is locked: that game is by invitation only."])
                 return False
-            if not final.startswith("OK"):
+            if not is_ok(final):
                 await self.send(["I don't know anything called `%s'." % board_name(tid)])
                 return False
             watching = True
         self.here, self.seat, self.watching, self.names, self.pending = tid, seat, watching, names, None
-        data, final = await self.core_req("LST table=%s clients" % tid)
-        t = next((t for t in parse_tables(data) if t["id"] == tid), None) if final.startswith("OK") else None
+        self.reader = None
+        data, final = await self.core_req("LIST", "table=%s" % tid, "clients")
+        t = next((t for t in parse_tables(data) if t["id"] == tid), None) if is_ok(final) else None
         self.clients = dict(t["clients"]) if t else {}
-        v = await self.view(tid, "G")
-        self.cursor = v["seq"] if v else 0
+        r = await self.read_board(tid)
+        v = G.parse_view(r.lines) if r else None
+        if r:
+            r.kinds, r.flags = EVENT_KINDS, ""      # from here the session reads the board's events
+        self.reader = r or BoardReader(tid, kinds=EVENT_KINDS, flags="")
         for o in self.hub.near(self):
             o.post(["%s arrives." % self.name])
         if not quiet:
@@ -1069,7 +1094,7 @@ class Session:
         what = " ".join(args)
         if what.lower() in ("", "here"):
             if self.here:
-                v = await self.view(self.here, "G")
+                v = await self.view(self.here)
                 if v:
                     await self.send(self.board_lines(v))
                     return
@@ -1089,19 +1114,19 @@ class Session:
     async def show_board(self, tid):
         """A board's display, wherever I am (watching it for a moment if I am not there)."""
         if tid == self.here:
-            v = await self.view(tid, "G")
+            v = await self.view(tid)
             await self.send(self.board_lines(v) if v else ["I don't know anything called `%s'." % board_name(tid)])
             return
         names = await self.names_of(tid)
         seat = next((i for i, n in enumerate(names) if n.lower() == self.name.lower()), -1)
         if seat < 0:
-            _, final = await self.core_req("SEE %s" % tid)
-            if not final.startswith("OK"):
+            _, final = await self.core_req("WATCH", tid)
+            if not is_ok(final):
                 await self.send(["I don't know anything called `%s'." % board_name(tid)])
                 return
-        v = await self.view(tid, "G")
+        v = await self.view(tid)
         if seat < 0:
-            await self.core_req("LVE %s" % tid)
+            await self.core_req("LEAVE", tid)
         if not v:
             await self.send(["I don't know anything called `%s'." % board_name(tid)])
             return
@@ -1114,7 +1139,7 @@ class Session:
         if not self.here:
             await self.send(["That's not a board: you are in the %s. `join bd_<number>' goes to one." % ROOM])
             return
-        v = await self.view(self.here, "G")
+        v = await self.view(self.here)
         if v:
             await self.send(self.board_lines(v))
 
@@ -1150,14 +1175,14 @@ class Session:
         if self.seat >= 0:
             await self.send(["You have already joined this game."])
             return
-        _, final = await self.core_req("JON %s" % self.here)
-        if not final.startswith("OK"):
-            code = (final.split() + ["", ""])[1]
+        _, final = await self.core_req("JOIN", self.here)
+        if not is_ok(final):
+            code = err_code(final)
             await self.send([{"TAKEN": "This game is full.", "FULL": "This game is full.",
                               "STATE": "This game has already started.",
                               "PRIVATE": "This game is by invitation only."}.get(code, err_text(final) + ".")])
             return
-        self.seat, self.watching = int(final.split()[1]), False
+        self.seat, self.watching = int(split_line(final)[1]), False
         await self.poll_here()
 
     async def cmd_leave(self, args, line):
@@ -1169,10 +1194,10 @@ class Session:
         if v and v["rows"]:
             await self.send(["The game has started: `resign' gives it up."])
             return
-        await self.core_req("LVE %s" % self.here)
+        await self.core_req("LEAVE", self.here)
         self.seat = -1
-        _, final = await self.core_req("SEE %s" % self.here)
-        self.watching = final.startswith("OK")
+        _, final = await self.core_req("WATCH", self.here)
+        self.watching = is_ok(final)
         await self.poll_here()
 
     async def cmd_newboard(self, args, line):
@@ -1206,14 +1231,14 @@ class Session:
     async def new_table(self, players=2, turn=None, rules=None):
         """A new Grid Words table with me seated and at it: (table id, None) or (None, why)."""
         rules = rules or await self.rules()
-        opts = " players=%d" % players + (" turn=%s" % turn if turn else "")
-        _, final = await self.core_req("NEW %s %s%s" % (GW, rules, opts))
-        if not final.startswith("OK"):
+        opts = ["players=%d" % players] + (["turn=%s" % turn] if turn else [])
+        _, final = await self.core_req("NEW", GW, rules, *opts)
+        if not is_ok(final):
             return None, "Can't set up a board: %s." % err_text(final)
-        tid = final.split()[1]
+        tid = split_line(final)[1]
         await self.leave_here()
-        _, final = await self.core_req("JON %s" % tid)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("JOIN", tid)
+        if not is_ok(final):
             return None, "Can't join the new board: %s." % err_text(final)
         await self.go_to(tid, quiet=True)
         return tid, None
@@ -1262,13 +1287,13 @@ class Session:
         if await self.my_turn() is None:
             return
         x, y, d, letters = p
-        _, final = await self.core_req("CHK %s PLAY %d %d %s %s" % (self.here, x, y, d, letters))
-        if not final.startswith("OK"):
+        _, final = await self.core_req("CHECK", self.here, "PLAY", x, y, d, letters)
+        if not is_ok(final):
             await self.send([refusal_text(err_text(final), x, y, d)])
             return
-        f = final.split()
-        points = int(f[1]) if len(f) > 1 and f[1].lstrip("-").isdigit() else 0
-        words = f[2:]
+        info = (ok_fields(final) or [""])[0].split()        # the score, then the words it makes
+        points = int(info[0]) if info and info[0].lstrip("-").isdigit() else 0
+        words = info[1:]
         self.pending = {"x": x, "y": y, "d": d, "letters": letters, "points": points, "words": words}
         lines = ["You place %s at %s for %d point%s." % (shown_word(letters), square_text(x, y, d), points,
                                                        "" if points == 1 else "s")]
@@ -1290,15 +1315,16 @@ class Session:
             await self.send(["You have to make a play first."])
             return
         p, self.pending = self.pending, None
-        await self.move("PLAY %d %d %s %s" % (p["x"], p["y"], p["d"], p["letters"]), p["d"])
+        await self.move(["PLAY", p["x"], p["y"], p["d"], p["letters"]], p["d"])
 
     async def move(self, token, d=None):
-        _, final = await self.core_req("MOV %s %s" % (self.here, token))
-        if not final.startswith("OK"):
+        """MOVE with the words of a move, a list of fields."""
+        _, final = await self.core_req("MOVE", self.here, *token)
+        if not is_ok(final):
             reason = err_text(final)
-            if token.startswith("EXCH") and "needs" in reason:
+            if token[0] == "EXCH" and "needs" in reason:
                 reason = "There are fewer than seven tiles in the bag."
-            elif token.startswith("EXCH") and "rack has no" in reason:
+            elif token[0] == "EXCH" and "rack has no" in reason:
                 reason = "You can't discard tiles that you don't have."
             else:
                 reason = refusal_text(reason, d=d)
@@ -1314,20 +1340,20 @@ class Session:
         if await self.my_turn() is None:
             return
         self.pending = None
-        await self.move("EXCH %s" % tiles)
+        await self.move(["EXCH", tiles])
 
     async def cmd_pass(self, args, line):
         if await self.my_turn() is None:
             return
         self.pending = None
-        await self.move("PASS")
+        await self.move(["PASS"])
 
     async def cmd_resign(self, args, line):
         if not self.here or self.seat < 0:
             await self.send(["You can't do that unless you're playing."])
             return
-        _, final = await self.core_req("RES %s" % self.here)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("RESIGN", self.here)
+        if not is_ok(final):
             await self.send(["You can't resign now: %s." % err_text(final)])
             return
         await self.poll_here()
@@ -1394,10 +1420,10 @@ class Session:
             return
         away = tid != self.here and self.name.lower() not in [n.lower() for n in await self.names_of(tid)]
         if away:
-            await self.core_req("SEE %s" % tid)
-        v = await self.view(tid, "G")
+            await self.core_req("WATCH", tid)
+        v = await self.view(tid)
         if away:
-            await self.core_req("LVE %s" % tid)
+            await self.core_req("LEAVE", tid)
         if not v or not v["rows"]:
             await self.send(["The game hasn't started yet."])
             return
@@ -1410,11 +1436,14 @@ class Session:
         if tid is None:
             await self.send([why])
             return
-        data, final = await self.core_req("SIN %s 0" % tid)
-        if not final.startswith("OK"):
+        try:
+            got = await BoardReader(tid, kinds="JOIN,PLAY,EXCH,PASS,ADJ", flags="").read(self.core_req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
             await self.send(["I don't know anything called `%s'." % board_name(tid)])
             return
-        events = [l.split(" ", 3)[3] for l in data if l.startswith("EVT ") and len(l.split(" ", 3)) == 4]
+        events = [e.words for e in got if not e.placeholder]
         names, entries = game_moves(events)
         if two:
             await self.send(log2_lines(names, entries, "-tagged" in [a.lower() for a in args]))
@@ -1466,8 +1495,8 @@ class Session:
             return
         if self.here:      # the "[to NAME]" tag is for free chat: a set phrase goes as it is
             tag = ("[to %s] " % to) if to and self.core.chat == "open" else ""
-            _, final = await self.core_req("CHT %s %s" % (self.here, tag + text[:56]))
-            if not final.startswith("OK"):
+            _, final = await self.core_req("CHAT", self.here, chat_field(tag + text, 56))
+            if not is_ok(final):
                 await self.send([chat_reason(final)])
                 return
             if self.seat < 0:
@@ -1611,15 +1640,15 @@ class Session:
                 await self.send([why])
                 return
             await self.send(["You set up %s and join the game." % board_name(tid)])
-        _, final = await self.core_req("INV %s %s" % (tid, who))
-        if not final.startswith("OK"):
-            code = (final.split() + ["", ""])[1]
+        _, final = await self.core_req("INVITE", tid, who)
+        if not is_ok(final):
+            code = err_code(final)
             await self.send(["I don't know anyone named `%s'." % who] if code == "NOPLAYER" else
                             ["You can't invite %s: %s." % (who, err_text(final))])
             return
         name = self.hub.everyone().get(who.lower(), who)
         lines = ["You invite %s to %s." % (name, board_name(tid))]
-        if final == "OK offline":
+        if ok_fields(final) == ["offline"]:
             lines.append("%s is not online now. The invitation will wait for an hour." % name)
         elif who.lower() in self.hub.bots or botflag.is_bot_name(who):
             lines.append("%s is the server's bot. It will join you in a few seconds." % name)
@@ -1631,8 +1660,8 @@ class Session:
             await o.check_invitations()
 
     async def invitation_from(self, name):
-        data, final = await self.core_req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.core_req("INVITATIONS")
+        if not is_ok(final):
             return None
         return next((i for i in parse_invites(data) if i["from"].lower() == name.lower()), None)
 
@@ -1648,8 +1677,8 @@ class Session:
             await self.send(["That invitation is to %s; you can play it %s." % (game_name(inv["key"]), WHERE)])
             return
         await self.leave_here()
-        _, final = await self.core_req("JON %s" % inv["id"])
-        if not final.startswith("OK"):
+        _, final = await self.core_req("JOIN", inv["id"])
+        if not is_ok(final):
             await self.send(["You can't join %s: %s." % (board_name(inv["id"]), err_text(final))])
             return
         self.announced.pop(inv["id"], None)
@@ -1663,14 +1692,14 @@ class Session:
         if inv is None:
             await self.send(["%s didn't invite you." % args[0]])
             return
-        await self.core_req("UNV %s %s" % (inv["id"], self.name))
+        await self.core_req("UNINVITE", inv["id"], self.name)
         self.announced.pop(inv["id"], None)
         await self.send(["You decline the invitation from %s." % inv["from"]])
 
     async def check_invitations(self):
         """Invitations from anywhere, announced once each as a line of text."""
-        data, final = await self.core_req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.core_req("INVITATIONS")
+        if not is_ok(final):
             return
         invs = parse_invites(data)
         live = {i["id"] for i in invs}
@@ -1695,35 +1724,34 @@ class Session:
             if not self.here:
                 return
             tid = self.here
-            data, final = await self.core_req("SIN %s %d" % (tid, self.cursor))
-            if final.startswith("ERR"):
+            if self.reader is None or self.reader.tid != tid:
+                return          # go_to has not read the board yet
+            try:
+                events = await self.reader.read(self.core_req)
+            except CoreError as e:
+                if e.code in (None, "LOST"):
+                    raise
                 self.here, self.seat, self.watching, self.pending = None, -1, False, None
                 self.post(["%s vanishes. You are in the %s." % (board_name(tid), ROOM)])
                 return
-            await self.handle_events(tid, data)
+            await self.handle_events(tid, events)
 
     def who_at(self, s):
         return self.names[s] if 0 <= s < len(self.names) and self.names[s] != "-" else "seat%d" % (s + 1)
 
-    async def handle_events(self, tid, lines):
+    async def handle_events(self, tid, events):
         """A board's new events -> DOoM's lines: the moves, the draws, "<name> starts the clock." and whose
         turn it is after each turn, "plays out." and "ends the game." at the end (BobGrid redraws on those
         three), the rack penalties and the final scores."""
-        evs = []
-        for l in lines:
-            p = l.split(" ", 4)
-            if len(p) < 4 or p[0] != "EVT" or p[1] != tid or not p[2].isdigit() or int(p[2]) <= self.cursor:
-                continue
-            evs.append((int(p[2]), p[3], p[4].split() if len(p) > 4 else [], p[4] if len(p) > 4 else ""))
+        evs = [(e.kind, e.fields) for e in events if not e.placeholder]
         if not evs:
             return
-        outs = {int(a[0]) for _, k, a, _ in evs if k == "ADJ" and len(a) == 3 and a[2] == "-" and a[0].isdigit()}
+        outs = {int(a[0]) for k, a in evs if k == "ADJ" and len(a) == 3 and a[2] == "-" and a[0].isdigit()}
         out = []
         mover = None
         my_draw = False
         joined = set()          # seats that sat down in these events: their CLIENT follows the JOIN
-        for seq, kind, a, rest in evs:
-            self.cursor = seq
+        for kind, a in evs:
             try:
                 if kind == "JOIN" and len(a) >= 2:
                     s = int(a[0])
@@ -1737,7 +1765,7 @@ class Session:
                 elif kind == "CLIENT":
                     # what the player plays with, a line of its own after DOoM's own "joins the game.";
                     # nothing for my own seat, or where the core gives no text (a private table's)
-                    c = parse_client("CLIENT " + rest)
+                    c = parse_client("\t".join(["CLIENT"] + a))
                     known = self.clients.get(c[0]) if c and c[0] not in joined else None
                     if c:
                         self.clients[c[0]] = c[1]
@@ -1774,7 +1802,7 @@ class Session:
                 elif kind == "PASS" and a:
                     mover = int(a[0])
                     out.append("%s passes." % self.who_at(mover))
-                elif kind == "TURN" and a:
+                elif kind == "NEXT" and a:
                     s = int(a[0])
                     out += ["%s starts the clock." % self.who_at(mover if mover is not None else s),
                             "%sIt is %s's turn." % (self.beep() if s == self.seat else "", self.who_at(s))]
@@ -1802,8 +1830,8 @@ class Session:
                         tally = [str(p) for p in v["scores"]] if v else []
                     out.append("> Final scores: %s." % ", ".join("%s %s" % (self.who_at(s), p)
                                                                  for s, p in enumerate(tally)))
-                elif kind == "CHT" and a:
-                    text = rest.split(" ", 1)[1] if " " in rest else ""
+                elif kind == "CHAT" and a:
+                    text = a[1] if len(a) > 1 else ""
                     if a[0] == "-":
                         if self.own_cht:
                             self.own_cht -= 1
@@ -1814,7 +1842,7 @@ class Session:
                 elif kind == "INVITE" and len(a) >= 2:
                     out.append("%s is invited to this game." % a[1])
                 elif kind == "UNINVITE":
-                    text = describe_invite_event(" ".join([kind] + a))
+                    text = describe_invite_event([kind] + a)
                     if text:
                         out.append(text[:1].upper() + text[1:] + ".")
             except (ValueError, IndexError):
@@ -1870,7 +1898,7 @@ class Session:
             if self.name and self.hub.sessions.get(self.name.lower()) is self:
                 if self.watching and self.here:
                     try:
-                        await asyncio.wait_for(self.core_req("LVE %s" % self.here), 5)
+                        await asyncio.wait_for(self.core_req("LEAVE", self.here), 5)
                     except (CoreError, OSError, asyncio.TimeoutError):
                         pass
                 self.hub.leave(self)

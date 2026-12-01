@@ -13,6 +13,7 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
@@ -31,20 +32,10 @@ def email_signup(core, name, addr, mails, timeout=10):
     in its mail, read from the file parlord's test transport writes (email.test_file). Never printed."""
     import json
     import re
-    s = socket.create_connection(("127.0.0.1", core), timeout=5)
-    s.sendall(b"PARLORNET/1\r\n")           # the opening first, then the greeting
-    f = s.makefile("rb")
-    f.readline()
-
-    def req(text):
-        s.sendall(text.encode() + b"\r\n")
-        while True:
-            l = f.readline().decode().strip()
-            if l.startswith(("OK", "ERR", "ASK")):
-                return l
-    assert req("REG %s" % name) == "ASK email Email_address"
-    assert req("AUT email %s" % addr) == "ASK password Password_from_the_email secret"
-    s.close()
+    n = Native(core)
+    assert n.req("REGISTER", name)[-1] == "ASK\temail\tEmail address"
+    assert n.req("ANSWER", "email", addr)[-1].startswith("ASK\tpassword\tPassword from the email\tsecret")
+    n.close()
     end = time.time() + timeout
     while time.time() < end:
         try:
@@ -80,11 +71,9 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
@@ -267,7 +256,7 @@ class Netboxes(Stack):
     def sin(self, n, tid, text):
         end = time.time() + WAIT
         while time.time() < end:
-            if any(text in l for l in n.req("SIN %s 0" % tid)):
+            if any(text in l for l in n.req("EVENTS", tid, "0", "kinds=LINE")):
                 return True
             time.sleep(0.2)
         return False
@@ -408,27 +397,27 @@ class Service(Netboxes):
         m.say("/open 12x3")
         m.read(lambda: m.said("Can't open a table"))
         n = self.native("pim", pw2)
-        tid = n.req("NEW dotsandboxes/1 majority")[-1].split()[1]
-        self.assertTrue(n.req("JON %s 0" % tid)[-1].startswith("OK"))
-        self.assertTrue(n.req("INV %s ola 1" % tid)[-1].startswith("OK"))
+        tid = n.req("NEW", "dotsandboxes/1", "majority")[-1].split("\t")[1]
+        self.assertTrue(n.req("JOIN", tid, "0")[-1].startswith("OK"))
+        self.assertTrue(n.req("INVITE", tid, "ola", "1")[-1].startswith("OK"))
         m.say("/accept pim")
         m.read(lambda: m.said("NetBoxes cannot play table %s: its rules are majority." % tid))
-        n.req("LVE %s" % tid)
-        tid = n.req("NEW dotsandboxes/1 standard size=3x3")[-1].split()[1]
-        self.assertTrue(n.req("JON %s 0" % tid)[-1].startswith("OK"))
-        self.assertTrue(n.req("INV %s ola 1" % tid)[-1].startswith("OK"))
+        n.req("LEAVE", tid)
+        tid = n.req("NEW", "dotsandboxes/1", "standard", "size=3x3")[-1].split("\t")[1]
+        self.assertTrue(n.req("JOIN", tid, "0")[-1].startswith("OK"))
+        self.assertTrue(n.req("INVITE", tid, "ola", "1")[-1].startswith("OK"))
         m.say("/accept pim")
         m.read(lambda: m.game is not None)
         self.assertEqual((m.game["cols"], m.game["rows"]), (4, 4))
         self.assertFalse(m.game["mine"])
         self.assertEqual(m.players[1][0], "pim")
         for _ in range(3):
-            v = n.req("VUE %s M" % tid)
-            line = next(l.split()[1] for l in v if l.startswith("M "))
-            self.assertTrue(n.req("MOV %s %s" % (tid, line))[-1].startswith("OK"))
+            v = n.req("EVENTS", tid, "0", "kinds=BOARD", "flags=M")
+            line = next(l.split("\t")[1] for l in v if l.startswith("M\t"))
+            self.assertTrue(n.req("MOVE", tid, line)[-1].startswith("OK"))
             m.read(lambda: m.game["mine"])
             got = m.play()
-            self.assertTrue(self.sin(n, tid, "LINE 1 %s" % got))
+            self.assertTrue(self.sin(n, tid, "LINE\t1\t%s" % got))
 
     def test_a_game_against_the_bot(self):
         """The Mac makes the table, so it moves first: NetBoxes gives the first turn only to the starter, so the
@@ -470,7 +459,7 @@ class Service(Netboxes):
 
     def test_who_sits_down_says_with_what(self):
         """The chat says what each player who sits down plays with (the CLIENT event after JOIN), and so does
-        the line that seats a Mac at a table where others wait (LST clients)."""
+        the line that seats a Mac at a table where others wait (LIST clients)."""
         pw, pw2, pw3 = self.signup("wes"), self.signup("xia"), self.signup("yul")
         a = self.joined("wes", pw)
         a.say("/open 5x3 3")
@@ -481,8 +470,8 @@ class Service(Netboxes):
         b.read(lambda: b.said("You sat down at table %s with wes, who plays with NetBoxes" % tid))
         a.read(lambda: a.said("xia sits down with NetBoxes"))
         n = self.native("yul", pw3)
-        n.req("CLI MACH Amiga 500")
-        self.assertTrue(n.req("JON %s" % tid)[-1].startswith("OK 2"))
+        n.req("IDENTIFY", "MACHINE", "Amiga 500")
+        self.assertTrue(n.req("JOIN", tid)[-1].startswith("OK\t2"))
         a.read(lambda: a.said("yul sits down on an Amiga 500."))
 
     def test_two_macs_and_a_native_player(self):
@@ -498,7 +487,7 @@ class Service(Netboxes):
         b.say("/join tia")
         b.read(lambda: b.said("You sat down at table %s" % tid))
         n = self.native("vic", pw3)
-        self.assertTrue(n.req("JON %s" % tid)[-1].startswith("OK 2"))
+        self.assertTrue(n.req("JOIN", tid)[-1].startswith("OK\t2"))
         a.read(lambda: a.game and a.game["mine"])
         b.read(lambda: b.game is not None)
         self.assertEqual([a.players[s][0] for s in a.game["order"]], ["tia", "uma", "vic"])
@@ -511,7 +500,7 @@ class Service(Netboxes):
         tok = b.play()
         a.read(lambda: tok in a.game["lines"])
         self.assertFalse(a.game["mine"])
-        self.assertTrue(n.req("RES %s" % tid)[-1].startswith("OK"))     # vic's turn: vic leaves the game
+        self.assertTrue(n.req("RESIGN", tid)[-1].startswith("OK"))     # vic's turn: vic leaves the game
         a.read(lambda: a.game["out"] and a.game["mine"] and a.said("vic resigned and is out of the game"))
         b.read(lambda: b.game["out"])
         self.assertEqual((a.game["out"], b.game["out"]), ({2}, {1}))

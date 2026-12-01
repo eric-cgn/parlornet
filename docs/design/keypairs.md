@@ -10,7 +10,7 @@ Today the channel is TLS 1.3 with an external pre-shared key per server extensio
 |---|---|---|
 | Extension's key file stolen | holder acts as that extension to the core, and can pose as the core to that extension (the key is symmetric) | holder acts as that extension to the core; cannot pose as the core |
 | Core's key directory stolen (a copy of `/data`, a backup) | every extension's key: act as any extension, and pose as the core to every extension | public keys only; nothing usable. The core's private key is kept outside `/data` (section 3) |
-| Compromised extension (code execution) | its own sessions, its own `SRC`; in split mode nothing else | the same: no change |
+| Compromised extension (code execution) | its own sessions, its own `SOURCE`; in split mode nothing else | the same: no change |
 | Compromised core | everything (the database); also every extension key | everything (the database); no extension's private key |
 | Replay | none: fresh handshake randoms, `psk_dhe_ke` (ephemeral DH), no 0-RTT (Python's `ssl` has no early data) | none: TLS 1.3 CertificateVerify signs the handshake transcript, ephemeral DH |
 | Impersonating the core | needs that extension's PSK | needs the core's private key |
@@ -60,7 +60,7 @@ A name may have two lines (overlap). Fingerprints are shown as `SHA256:` and the
 - **Add**: make the key where it will live; append the certificate line to the other side's list. Both sides reread their list on each handshake (by modification time, as `Keyring` does now).
 - **Rotate with overlap**: make the new key; add its line beside the old one; restart the extension on the new key; remove the old line. For the core: add the new line to `known_cores`, restart the core on the new key, remove the old line.
 - **Revoke**: remove the line. The core's sweep (every 10 seconds) closes connections whose fingerprint is no longer listed and ends the sessions issued under it, as for a removed key today. An extension checks `known_cores` at each new connection; its live connections to a revoked core key end when that core restarts, or at once by restarting the extension.
-- **Sessions**: they stay bound to name and fingerprint. Proposed: `SES` succeeds while the session's fingerprint is still listed under the same name, so overlap keeps players signed in and removal ends them (today any rotation ends them; question 2).
+- **Sessions**: they stay bound to name and fingerprint. Proposed: `SESSION` succeeds while the session's fingerprint is still listed under the same name, so overlap keeps players signed in and removal ends them (today any rotation ends them; question 2).
 - **Admin console**: a "Server extensions" screen lists name, role, fingerprint, comment, live connections and last handshake per line, and the fingerprint of any refused handshake (`unknown key SHA256:... as web`). The lists are read-only mounts, so the screen shows the host command to run rather than editing (question 3).
 - **Out-of-band check**: after adding a line, read the fingerprint on the side that holds the private key (the `openssl` line above, or `python -m parlord.frontends fingerprint`) and compare it with what the console shows, over a separate channel (two SSH sessions, a phone call for a remote host).
 

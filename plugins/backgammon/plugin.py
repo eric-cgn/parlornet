@@ -225,8 +225,8 @@ def opening(st, events):
     st["phase"] = "move"
     st["start"] = {"pts": list(st["pts"]), "bar": list(st["bar"]), "off": list(st["off"]), "dice": list(st["dice"])}
     st["need"] = max_play(board_of(st), first, list(d), {})
-    events += ["OPEN %d %d" % (d[0], d[1]), "TURN %d" % first, "ROLL %d %d %d" % (first, d[0], d[1]),
-               "STEPS %d %d" % (first, st["need"])]
+    events += [["OPEN", str(d[0]), str(d[1])], ["NEXT", str(first)], ["ROLL", str(first), str(d[0]), str(d[1])],
+               ["STEPS", str(first), str(st["need"])]]
 
 
 def game_over(st, winner, points, kind, events):
@@ -238,7 +238,7 @@ def game_over(st, winner, points, kind, events):
         st["over"], st["result"] = True, result
         return result
     st["score"][winner] += points
-    events += ["WON %d %d %s" % (winner, points, kind), "SCORE %d %d" % tuple(st["score"])]
+    events += [["WON", str(winner), str(points), kind], ["SCORE", str(st["score"][0]), str(st["score"][1])]]
     if st["score"][winner] >= st["match"]:
         st["over"], st["result"] = True, result
         return result
@@ -248,7 +248,7 @@ def game_over(st, winner, points, kind, events):
         st["crawford_done"] = True
     st["game"] += 1
     reset_board(st)
-    events.append("GAME %d%s" % (st["game"], " crawford" if crawford else ""))
+    events.append(["GAME", str(st["game"])] + (["crawford"] if crawford else []))
     opening(st, events)
     return None
 
@@ -258,7 +258,7 @@ def finish(st, events, winner, points, kind):
     end = game_over(st, winner, points, kind, events)
     out = {"state": st, "events": events}
     if end:
-        out["end"] = end
+        out["end"] = end.split()
     return out
 
 
@@ -271,7 +271,7 @@ def begin_turn(st, seat, events):
     """Start seat's turn: offer the cube or roll."""
     st["turn"] = seat
     st["steps"] = []
-    events.append("TURN %d" % seat)
+    events.append(["NEXT", str(seat)])
     if cube_ok(st, seat):
         st["phase"] = "roll"
         st["dice"] = []
@@ -285,12 +285,12 @@ def do_roll(st, seat, events):
     st["dice"] = dice_for(d)
     st["phase"] = "move"
     st["start"] = {"pts": list(st["pts"]), "bar": list(st["bar"]), "off": list(st["off"]), "dice": list(st["dice"])}
-    events.append("ROLL %d %d %d" % (seat, d[0], d[1]))
+    events.append(["ROLL", str(seat), str(d[0]), str(d[1])])
     st["need"] = max_play(board_of(st), seat, list(st["dice"]), {})
     if st["need"]:
-        events.append("STEPS %d %d" % (seat, st["need"]))
+        events.append(["STEPS", str(seat), str(st["need"])])
     else:
-        events.append("PASS %d" % seat)
+        events.append(["PASS", str(seat)])
         begin_turn(st, 1 - seat, events)
 
 
@@ -324,10 +324,10 @@ def offer_resign(st, seat, kind, check):
     points = LEVELS[kind] * st["cube"]
     st["offer"] = {"seat": seat, "points": points, "kind": kind, "turn": st["turn"], "phase": st["phase"]}
     st["phase"] = "resign"
-    events = ["OFFER %d %d %s" % (seat, points, kind)]
+    events = [["OFFER", str(seat), str(points), kind]]
     if st["turn"] != other:
         st["turn"] = other
-        events.append("TURN %d" % other)
+        events.append(["NEXT", str(other)])
     return {"state": st, "events": events}
 
 
@@ -349,7 +349,7 @@ def op_new(req):
         return {"error": "match is a number of points, 0 (one game) to %d" % MAX_MATCH}
     st = new_state(int(req.get("seed") or 0), cube == "1")
     st["match"] = int(match)
-    events = ["GAME 1"] if st["match"] else []
+    events = [["GAME", "1"]] if st["match"] else []
     opening(st, events)
     return {"state": st, "events": events}
 
@@ -363,25 +363,25 @@ def moving(st):
 def op_view(req):
     st, seat = req["state"], req.get("seat", -1)
     p = st["pts"]
-    wire = ["P 1 " + " ".join(str(n) for n in p[:12]),
-            "P 13 " + " ".join(str(n) for n in p[12:]),
-            "B %d %d" % tuple(st["bar"]), "O %d %d" % tuple(st["off"]),
-            ("D " + " ".join(str(d) for d in st["dice"])).rstrip(),
-            "C %d %s" % (st["cube"], "-" if st["cube_owner"] < 0 else st["cube_owner"]),
-            "W %s" % ("-" if st["over"] else st["turn"]),
-            "Q %s" % ("over" if st["over"] else st["phase"])]
+    wire = [["P", "1"] + [str(n) for n in p[:12]],
+            ["P", "13"] + [str(n) for n in p[12:]],
+            ["B", str(st["bar"][0]), str(st["bar"][1])], ["O", str(st["off"][0]), str(st["off"][1])],
+            ["D"] + [str(d) for d in st["dice"]],
+            ["C", str(st["cube"]), "-" if st["cube_owner"] < 0 else str(st["cube_owner"])],
+            ["W", "-" if st["over"] else str(st["turn"])],
+            ["Q", "over" if st["over"] else st["phase"]]]
     # added lines (older clients skip tags they don't know)
     live = not st["over"] and moving(st)
-    wire.append("N %d" % (st.get("need", 0) if live else 0))
+    wire.append(["N", str(st.get("need", 0) if live else 0)])
     if live and st.get("rolled"):
-        wire.append("DR %d %d" % tuple(st["rolled"]))
-    wire.append("CA %d %d" % (cube_ok(st, 0), cube_ok(st, 1)))
+        wire.append(["DR", str(st["rolled"][0]), str(st["rolled"][1])])
+    wire.append(["CA", str(int(cube_ok(st, 0))), str(int(cube_ok(st, 1)))])
     if st.get("match"):
-        wire += ["L %d" % st["match"], "T 0 %d" % st["score"][0], "T 1 %d" % st["score"][1],
-                 "G %d%s" % (st["game"], " crawford" if st.get("crawford") else "")]
+        wire += [["L", str(st["match"])], ["T", "0", str(st["score"][0])], ["T", "1", str(st["score"][1])],
+                 ["G", str(st["game"])] + (["crawford"] if st.get("crawford") else [])]
     off = st.get("offer")
     if off and not st["over"]:
-        wire.append("RS %d %d %s" % (off["seat"], off["points"], off["kind"]))
+        wire.append(["RS", str(off["seat"]), str(off["points"]), off["kind"]])
     if st["over"]:
         status = "Game over: " + st["result"]
     elif st["phase"] == "resign":
@@ -398,7 +398,7 @@ def op_view(req):
         status = "Seat %d to play" % st["turn"]
     else:
         status = "Waiting for the other player"
-    return {"wire": wire, "geometry": ["BRD 24"], "status": status,
+    return {"wire": wire, "geometry": [["BRD", "24"]], "status": status,
             "data": {k: st.get(k) for k in ("pts", "bar", "off", "dice", "cube", "cube_owner", "turn", "phase",
                                             "need", "rolled", "match", "score", "game", "crawford", "offer")}}
 
@@ -408,12 +408,12 @@ def op_moves(req):
     if st["over"] or seat != st["turn"]:
         return {"moves": []}
     if st["phase"] == "roll":
-        return {"moves": ["roll", "double"]}
+        return {"moves": [["roll"], ["double"]]}
     if st["phase"] == "take":
-        return {"moves": ["take", "drop"]}
+        return {"moves": [["take"], ["drop"]]}
     if st["phase"] == "resign":
-        return {"moves": ["accept", "reject"]}
-    return {"moves": sorted(tok(f, t) for f, t in legal_steps(st))}
+        return {"moves": [["accept"], ["reject"]]}
+    return {"moves": [[t] for t in sorted(tok(f, t) for f, t in legal_steps(st))]}
 
 
 def op_apply(req):
@@ -438,13 +438,13 @@ def op_apply(req):
             return {"info": m}
         st["offer"] = None
         if m == "accept":
-            events.append("ACCEPT %d" % seat)
+            events.append(["ACCEPT", str(seat)])
             return finish(st, events, seat, off["points"], off["kind"])
-        events.append("REJECT %d" % seat)
+        events.append(["REJECT", str(seat)])
         st["phase"] = off["phase"]
         if off["turn"] != st["turn"]:
             st["turn"] = off["turn"]
-            events.append("TURN %d" % st["turn"])
+            events.append(["NEXT", str(st["turn"])])
         return {"state": st, "events": events}
     if st["phase"] == "roll":
         if m == "roll":
@@ -457,8 +457,8 @@ def op_apply(req):
                 return {"info": "double"}
             st["phase"] = "take"
             st["turn"] = 1 - seat
-            events.append("DBL %d %d" % (seat, st["cube"] * 2))
-            events.append("TURN %d" % (1 - seat))
+            events.append(["DBL", str(seat), str(st["cube"] * 2)])
+            events.append(["NEXT", str(1 - seat)])
             return {"state": st, "events": events}
         return {"error": "roll or double first"}
     if st["phase"] == "take":
@@ -468,15 +468,15 @@ def op_apply(req):
                 return {"info": "take"}
             st["cube"] *= 2
             st["cube_owner"] = seat
-            events.append("TAKE %d %d" % (seat, st["cube"]))
+            events.append(["TAKE", str(seat), str(st["cube"])])
             st["turn"] = doubler
-            events.append("TURN %d" % doubler)
+            events.append(["NEXT", str(doubler)])
             do_roll(st, doubler, events)
             return {"state": st, "events": events}
         if m == "drop":
             if check:
                 return {"info": "drop"}
-            events.append("DROP %d" % seat)
+            events.append(["DROP", str(seat)])
             return finish(st, events, doubler, st["cube"], "single")
         return {"error": "take or drop"}
     # moving
@@ -485,7 +485,7 @@ def op_apply(req):
             return {"error": "nothing to take back"}
         last = st["steps"].pop()
         st["pts"], st["bar"], st["off"], st["dice"] = last["before"]
-        events.append("UNDO %d %s %s" % (seat, last["from"], last["to"]))
+        events.append(["UNDO", str(seat), last["from"], last["to"]])
         return {"state": st, "events": events, "staged": "more"}
     if m == "!end":
         if legal_steps(st):
@@ -510,7 +510,7 @@ def op_apply(req):
     st["pts"], st["bar"], st["off"] = nb["pts"], nb["bar"], nb["off"]
     st["dice"].remove(d)
     st["steps"].append({"from": str(pt[0]), "to": str(pt[1]), "before": before})
-    events.append("STEP %d %s %s%s" % (seat, pt[0], pt[1], " HIT" if hit else ""))
+    events.append(["STEP", str(seat), str(pt[0]), str(pt[1])] + (["HIT"] if hit else []))
     if st["off"][seat] == 15:
         # bearing off the last checker ends the game at once
         return finish(st, events, seat, *won_points(st, seat))
@@ -522,11 +522,10 @@ INFO["say"] = True
 
 
 def op_say(req):
-    """A turn in a few words, from its events (the steps taken back left out): "rolled 6-3, moved 13/7 8/5*",
+    """A turn in a few words, from its events (lists of fields; the steps taken back left out): "rolled 6-3, moved 13/7 8/5*",
     "doubled to 2", "took the cube at 2"."""
     seat, roll, steps, out = str(req.get("seat")), "", [], []
-    for e in req.get("events") or []:
-        p = e.split()
+    for p in req.get("events") or []:
         if len(p) < 2 or p[1] != seat:
             continue
         k = p[0]

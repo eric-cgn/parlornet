@@ -22,7 +22,7 @@ batnav's own server used port 1995; a parlor serves batnav on 6514. Make your ac
 3. Send `/invite bot`, `/invite NAME` (a player on any frontend) or `/open`. The game starts once every fleet at the table is in.
 4. On your turn, click the enemy board (ncurses: Tab to it, arrow keys, space bar).
 
-The message window takes the [shared chat commands](../chat-commands.md): `/invite`, `/open`, `/join`, `/accept`, `/decline`, `/list`, `/close`, `/resign`, `/who`, `/note`, `/motd`, `/help` and `/quit`. Anything else is chat at your table. Invitations arrive as lines there.
+The message window takes the [shared chat commands](../chat-commands.md): `/invite`, `/open`, `/join`, `/accept`, `/decline`, `/list`, `/close`, `/resign`, `/who`, `/motd`, `/help` and `/quit`. Anything else is chat at your table. Invitations arrive as lines there.
 
 ## Known quirks
 

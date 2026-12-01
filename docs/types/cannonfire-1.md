@@ -11,6 +11,8 @@ All physics run on the server in integer arithmetic, so games replay exactly and
 
 ## View lines
 
+The plugin gives each line as a list of strings. The words of a line shown below are the fields of that list, and on the wire the fields are separated by TAB. For example, the view line `K 0 11 100` is the list `["K", "0", "11", "100"]` and goes out as `K^I0^I11^I100`, where `^I` is the TAB. The same goes for events.
+
 | Line | Meaning |
 |---|---|
 | `Z x chars` | Terrain: the heights of columns x, x+1, ... one character each, at most 60 per line, as many lines as the arena needs (a 72-column arena is two lines, about 80 bytes). |
@@ -30,10 +32,10 @@ Seat letters: frontends show seat 0-7 as tanks `A` to `H`.
 
 A turn is an optional move, then a shot.
 
-- `MOVE L n` or `MOVE R n` (also `MOVE -n` and `MOVE +n`): drive the tank towards lower (`L`, `-`) or higher (`R`, `+`) columns, using up to n columns of path (n is 1-999; more than the budget is the whole budget). The tank goes as far as the path and the obstacles allow (see Moving). At most one move a turn, before the shot, and 4 a game. The turn stays with the seat: no `TURN` follows, and the turn clock goes on running (it is not restarted). A second move in the same turn is `ERR ILLEGAL one move a turn, and you have moved: now fire`; with none left, `ERR ILLEGAL no moves left this game: fire`; a move that cannot go one column is `ERR ILLEGAL the tank cannot move left: ...` (the arena edge, another tank, too steep, not enough path for one column) and uses no move.
+- `MOVE L n` or `MOVE R n` (also `MOVE -n` and `MOVE +n`): drive the tank towards lower (`L`, `-`) or higher (`R`, `+`) columns, using up to n columns of path (n is 1-999; more than the budget is the whole budget). The tank goes as far as the path and the obstacles allow (see Moving). At most one move a turn, before the shot, and 4 a game. The turn stays with the seat: no `NEXT` follows, and the turn clock goes on running (it is not restarted). A second move in the same turn is `ERROR ILLEGAL one move a turn, and you have moved: now fire`; with none left, `ERROR ILLEGAL no moves left this game: fire`; a move that cannot go one column is `ERROR ILLEGAL the tank cannot move left: ...` (the arena edge, another tank, too steep, not enough path for one column) and uses no move.
 - `FIRE angle power`: angle 0-180 degrees (0 points towards higher columns, 90 straight up, 180 towards lower columns), power 0-100. It ends the turn. `fire` and `move` (and `l`, `r`) are accepted in any case.
 
-No staged turn: each token is played by itself. `M` is not provided (flag `nomoves`): the moves op answers `{"check": true}`. `CHK table FIRE a p` answers `OK angle a power p` for a valid shot on your turn; `CHK table MOVE L n` answers `OK from x0 to x1 used u of b` (where the tank would end up, the path it would use and the budget, both in tenths of a column); `ERR ILLEGAL` otherwise (out of range, not your turn, a move that is refused).
+No staged turn: each token is played by itself. `M` is not provided (flag `nomoves`): the moves op answers `{"check": true}`. `CHECK table FIRE a p` answers `OK angle a power p` for a valid shot on your turn; `CHECK table MOVE L n` answers `OK from x0 to x1 used u of b` (where the tank would end up, the path it would use and the budget, both in tenths of a column); `ERROR ILLEGAL` otherwise (out of range, not your turn, a move that is refused).
 
 ## Events
 
@@ -47,19 +49,19 @@ A shot gives, in this order:
 - `FALL seat x hp`: the ground under a living tank dropped; it stands on the new ground at the same column. A fall does no damage: hp is what the tank had after the blast.
 - `DIE seat`: a tank's hit points reached 0.
 - `N w`: the wind changed (only when the wind is on).
-- `TURN seat`: the next living tank, in seat order. Or the game ends: `END win seat s0-s1-...` (the last tank standing, with every seat's points) or `END draw s0-s1-...` (the last tanks destroyed each other).
+- `NEXT seat`: the next living tank, in seat order. Or the game ends: `END win seat s0-s1-...` (the last tank standing, with every seat's points) or `END draw s0-s1-...` (the last tanks destroyed each other).
 
 A move gives one event, and the same seat still has the turn:
 
 - `MOVE seat from to used left`: the tank drove from column `from` to column `to` using `used` tenths of a column of path, and has `left` moves left this game.
 
-At the start: `N w`, then `TURN 0` (seat 0 fires first).
+At the start: `N w`, then `NEXT 0` (seat 0 fires first).
 
-When a seat leaves (see Leaving): `GONE seat resign|timeout`, then `DIE seat` if its tank was still standing, then `TURN seat` for the next living tank if it was that seat's turn, or `END win seat s0-s1-...` when one tank is left.
+When a seat leaves (see Leaving): `GONE seat resign|timeout`, then `DIE seat` if its tank was still standing, then `NEXT seat` for the next living tank if it was that seat's turn, or `END win seat s0-s1-...` when one tank is left.
 
 ## Leaving
 
-With three or more seats still playing, a player who resigns (`RES`) or runs out of time leaves the game and the others fire on (flag `drop`, protocol.md). Its tank becomes a wreck: 0 hit points, still standing on its column, skipped in turn order like any destroyed tank. Shells pass through it, as through every wreck; moving tanks cannot. If it left on its turn after moving, the next seat's turn starts fresh (it may move). The points it scored stay in `T`. When this leaves one tank standing, that seat wins. Nothing here uses the random generator, so a game replays the same with the same shots and departures.
+With three or more seats still playing, a player who resigns (`RESIGN`) or runs out of time leaves the game and the others fire on (flag `drop`, protocol.md). Its tank becomes a wreck: 0 hit points, still standing on its column, skipped in turn order like any destroyed tank. Shells pass through it, as through every wreck; moving tanks cannot. If it left on its turn after moving, the next seat's turn starts fresh (it may move). The points it scored stay in `T`. When this leaves one tank standing, that seat wins. Nothing here uses the random generator, so a game replays the same with the same shots and departures.
 
 With two seats left, a resignation or a timeout ends the whole table for everyone: `END resign seat`, `END timeout seat`, as in every game on this server. A seat whose tank was already destroyed still counts as playing until it resigns; resigning then only adds `GONE`.
 
@@ -109,19 +111,19 @@ The conformance vector in `tests/test_cannonfire.py` (`VECTOR_VIEW`, `FIRST_SHOT
 | Seat | Move | Events |
 |---|---|---|
 | 0 | `MOVE L 7` | `MOVE 0 11 7 52 3` (with a step up of 2 on the way: 4 columns for 5.2 of path; a fifth would cost 2.2 more) |
-| 0 | `FIRE 45 60` | ... `HIT 64 5 7`, `DMG 1 86`, `ZCH 57 721000000000125`, `FALL 1 61 86`, `N -2`, `TURN 1` |
+| 0 | `FIRE 45 60` | ... `HIT 64 5 7`, `DMG 1 86`, `ZCH 57 721000000000125`, `FALL 1 61 86`, `N -2`, `NEXT 1` |
 | 1 | `MOVE R 7` | `MOVE 1 61 68 70 3` (level ground: 7 columns for 7.0) |
-| 1 | `FIRE 120 55` | ... `HIT 51 17 7`, `ZCH 44 E>=<;;;:;;`, `N -3`, `TURN 0` |
-| 0 | `FIRE 50 66` | ... `HIT 71 5 7`, `DMG 1 76`, `ZCH 69 000`, `N -5`, `TURN 1` |
+| 1 | `FIRE 120 55` | ... `HIT 51 17 7`, `ZCH 44 E>=<;;;:;;`, `N -3`, `NEXT 0` |
+| 0 | `FIRE 50 66` | ... `HIT 71 5 7`, `DMG 1 76`, `ZCH 69 000`, `N -5`, `NEXT 1` |
 | 1 | `MOVE -3` | `MOVE 1 68 65 30 2` |
-| 1 | `FIRE 135 45` | ... `HIT 54 8 7`, `ZCH 47 ;5432221222`, `N -6`, `TURN 0` |
+| 1 | `FIRE 135 45` | ... `HIT 54 8 7`, `ZCH 47 ;5432221222`, `N -6`, `NEXT 0` |
 
 ## Size
 
-Full view: terrain about 80 bytes (72 columns), tanks, aims, moves, wind and scores about 20 bytes per seat, so about 150 bytes for two players and 270 for eight. A move: one `MOVE` event of about 20 bytes. A typical shot: `FIRE` (12 bytes), two or three `TRJ` lines (up to 150 bytes), `HIT`, one `ZCH` of about 15 columns, a few `DMG`/`FALL` lines and `TURN`: 100-250 bytes, about a second at 2400 baud. Every line stays well under 80 bytes with the `EVT table seq` prefix.
+Full view: terrain about 80 bytes (72 columns), tanks, aims, moves, wind and scores about 40 bytes per seat, so about 240 bytes for two players and 460 for eight. A move: one `MOVE` event of about 20 bytes. A typical shot: `FIRE` (12 bytes), two or three `TRJ` lines (up to 150 bytes), `HIT`, one `ZCH` of about 15 columns, a few `DMG`/`FALL` lines and `NEXT`: 100-250 bytes, about a second at 2400 baud. Every line stays well under 80 bytes with the `EVT table seq` prefix.
 
 ## Open
 
-- Whether clients may ask to leave out `TRJ` (per session, at `HELO`, or per `SIN`).
+- Whether clients may ask to leave out `TRJ` (per session, at `SIGNIN`, or per `EVENTS` request).
 - Weapons and a shop (a later type version if the view changes).
 - Simultaneous fire (not in v1).

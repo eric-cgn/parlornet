@@ -33,35 +33,31 @@ ABOUT = (
 # ---- the view and the events (docs/types/reversi-1.md) ------------------------------
 
 def parse_view(lines):
-    """VUE lines for reversi/1 -> dict. rows (the board rows) is empty until the game starts."""
+    """The lines of a table (the static data, then the board, each a list of fields) for reversi/1 -> dict.
+    rows (the board rows) is empty until the game starts."""
     v = {"rows": [], "counts": (0, 0), "turn": -1, "moves": [], "status": "", "n": 8, "seq": 0, "clock": None}
-    for l in lines:
-        p = l.split(" ", 2)
-        tag = p[0]
-        if tag == "V":
-            v["seq"] = int(l.split()[2])
-        elif tag == "BRD":
-            v["n"] = int(l.split()[1])
-        elif tag == "R" and len(p) == 3:
-            v["rows"].append(p[2])
+    for f in lines:
+        tag = f[0]
+        if tag == "BRD":
+            v["n"] = int(f[1])
+        elif tag == "R" and len(f) == 3:
+            v["rows"].append(f[2])
         elif tag == "C":
-            c = l.split()
-            v["counts"] = (int(c[1]), int(c[2]))
+            v["counts"] = (int(f[1]), int(f[2]))
         elif tag == "W":
-            v["turn"] = int(l.split()[1])
-        elif tag == "M" and len(p) > 1:
-            v["moves"].append(l.split()[1])
+            v["turn"] = int(f[1])
+        elif tag == "M" and len(f) > 1:
+            v["moves"].append(f[1])
         elif tag == "CLK":
-            c = l.split()
-            v["clock"] = (int(c[1]), int(c[2]), int(c[3]))
+            v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     return v
 
 
-def describe_event(text, names):
-    """Reversi's own events -> a line for the log (None for the shared ones: PASS, END ...)."""
-    p = text.split()
+def describe_event(words, names):
+    """Reversi's own events (kind and fields) -> a line for the log (None for the shared ones: PASS, END ...)."""
+    p = words
     if p[0] == "PUT" and len(p) >= 3:
         i = int(p[1])
         who = names[i] if 0 <= i < len(names) else "seat %d" % i
@@ -174,16 +170,16 @@ class ReversiBase(GameBase):
     GAME = NAME
     MOVE_EXAMPLE = "/d3"
 
-    def describe(self, text):
-        return describe_event(text, self.names) or describe_common(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names) or describe_common(words, self.names)
 
     def move_word(self, cmd, words=()):
         return cmd if SQUARE_RE.match(cmd) else None
 
     last_sq = None          # the square of the last disc placed
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, words):
+        p = words
         if p[0] == "PUT" and len(p) >= 3:
             self.last_sq, n = p[2], len(p) - 4
             return "%s placed a disc on %s and flipped %d." % (self.actor(p[1]), p[2], n)
@@ -350,8 +346,6 @@ class AnsiReversi(ReversiBase, AnsiGame):
 class PlainReversi(ReversiBase, PlainGame):
     """Reversi for plain terminals: the board printed line by line, typed
     moves at a prompt."""
-
-    BOARD_KINDS = ("PUT", "PASS", "JOIN", "LEAVE", "START", "END")
 
     def lines(self):
         v = self.v

@@ -13,6 +13,7 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
@@ -172,11 +173,9 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
@@ -293,10 +292,13 @@ class Service(Stack):
             m.play(*m.choose())
         nat = self.native("bea", pw)
         tid = re.search(r"on table (\w+):", m.said("Your game with bot")[0]).group(1)
-        v = nat.req("VUE %s" % tid)
-        self.assertIn("W -1", v)
+        from adapters.common import BoardReader, parse_events
         from adapters.games import fiveinarow as F
-        view = F.parse_view(v)
+        v = nat.req("EVENTS", tid, "0", "kinds=RULES,BOARD")
+        self.assertIn("W\t-1", v)
+        reader = BoardReader(tid, kinds="RULES,BOARD", flags="")
+        reader.take(parse_events(v[:-1]), int(v[-1].split("\t")[1]))
+        view = F.parse_view(reader.lines)
         self.assertEqual(set(view["order"][0]), m.mine)
         self.assertEqual(set(view["order"][1]), m.theirs)
         if m.result is None:                                     # a full board
@@ -309,7 +311,7 @@ class Service(Stack):
             self.assertEqual(view["stones"][view["five"][0]], 1)
         else:
             self.assertEqual(view["stones"][view["five"][0]], 0)
-        turns = nat.req("TRN %s" % tid)
+        turns = nat.req("EVENTS", tid, "0", "kinds=TURN")
         self.assertTrue(any("NetLuff 1.4.0" in l for l in turns), turns)
 
     def test_the_opponent_sits_down_with_their_program(self):
@@ -322,15 +324,15 @@ class Service(Stack):
         m.wait_chat("is open: anyone can join it", n)
         tid = re.search(r"table (\w+) is open", m.said("is open", n)[0]).group(1)
         nat = self.native("fen", pw_n)
-        nat.req("CLI PROG GameMaster 1.0.0")
-        nat.req("CLI MACH Macintosh Plus")
+        nat.req("IDENTIFY", "PROGRAM", "GameMaster 1.0.0")
+        nat.req("IDENTIFY", "MACHINE", "Macintosh Plus")
         n = len(m.chats)
-        self.assertTrue(nat.req("JON %s" % tid)[-1].startswith("OK 1"))
+        self.assertTrue(nat.req("JOIN", tid)[-1].startswith("OK\t1"))
         m.wait_chat("fen sits down with GameMaster 1.0.0 on a Macintosh Plus.", n)
         other = self.native("fen", pw_n)
-        other.req("CLI PROG RSCARDS 5.02")
+        other.req("IDENTIFY", "PROGRAM", "RSCARDS 5.02")
         n = len(m.chats)
-        other.req("CHT %s hi" % tid)
+        other.req("CHAT", tid, "hi")
         m.wait_chat("fen now plays with RSCARDS 5.02.", n)
 
     def test_against_a_player_elsewhere(self):
@@ -339,35 +341,35 @@ class Service(Stack):
         line and wn."""
         pw_m, pw_n = self.signup("cy"), self.signup("dee")
         nat = self.native("dee", pw_n)
-        tid = nat.req("NEW fiveinarow freestyle size=20")[-1].split()[1]
-        nat.req("JON %s 0" % tid)
+        tid = nat.req("NEW", "fiveinarow", "freestyle", "size=20")[-1].split("\t")[1]
+        nat.req("JOIN", tid, "0")
         m = self.signed_in("cy", pw_m)
         n = len(m.chats)
         m.say("/join %s" % tid)
         m.wait_chat("table %s was made elsewhere." % tid, n)
         m.wait_chat("/invite dee to play them here.", n)
-        nat.req("LVE %s" % tid)
+        nat.req("LEAVE", tid)
         n = len(m.chats)
         m.say("/open")
         m.wait_chat("is open: anyone can join it", n)
         tid = re.search(r"table (\w+) is open", m.said("is open", n)[0]).group(1)
-        self.assertTrue(nat.req("JON %s" % tid)[-1].startswith("OK 1"))
+        self.assertTrue(nat.req("JOIN", tid)[-1].startswith("OK\t1"))
         m.read(lambda: m.title == "dee")
         self.assertTrue(m.said("you move first", n))
         m.read(lambda: m.my_turn)
         m.say("good luck")
         n = len(m.chats)
         end = time.time() + WAIT
-        while not any("CHT 0 good luck" in l for l in nat.req("SIN %s 0" % tid)):
+        while not any("CHAT\t0\tgood luck" in l for l in nat.req("EVENTS", tid, "0", "kinds=CHAT")):
             self.assertLess(time.time(), end)
             time.sleep(0.2)
-        nat.req("CHT %s and to you" % tid)
+        nat.req("CHAT", tid, "and to you")
         m.wait_chat("dee: and to you", n)
         for k in range(5):
             m.read(lambda: m.my_turn)
             m.play(10 + 2 * k, 10 + 2 * (k % 2))
             end = time.time() + WAIT
-            while not nat.req("MOV %s %s" % (tid, A.point(2 + k, 3)))[-1].startswith("OK"):
+            while not nat.req("MOVE", tid, A.point(2 + k, 3))[-1].startswith("OK"):
                 self.assertLess(time.time(), end)
                 time.sleep(0.2)
         m.read(lambda: m.result)
@@ -385,15 +387,15 @@ class Service(Stack):
         n = len(m.chats)
         m.say("/invite fay")
         m.wait_chat("You invited fay", n)
-        tid = next(l.split()[1] for l in nat.req("IVL") if l.startswith("IVT"))
-        nat.req("JON %s" % tid)
+        tid = next(l.split("\t")[1] for l in nat.req("INVITATIONS") if l.startswith("INVITATION"))
+        nat.req("JOIN", tid)
         m.read(lambda: m.my_turn)
         m.play(9, 9)
         end = time.time() + WAIT
-        while "W 1" not in nat.req("VUE %s" % tid):
+        while "W\t1" not in nat.req("EVENTS", tid, "0", "kinds=BOARD"):
             self.assertLess(time.time(), end)
             time.sleep(0.2)
-        nat.req("RES %s" % tid)
+        nat.req("RESIGN", tid)
         m.wait_chat("fay resigned: you win.")
         m.wait_chat(A.AGAIN)
         self.assertFalse(m.my_turn)
@@ -406,12 +408,12 @@ class Service(Stack):
         m = self.signed_in("eve", pw_m, first=1)
         m.say("/invite fay")
         m.wait_chat("You invited fay")
-        tid = next(l.split()[1] for l in nat.req("IVL") if l.startswith("IVT"))
-        nat.req("JON %s" % tid)
+        tid = next(l.split("\t")[1] for l in nat.req("INVITATIONS") if l.startswith("INVITATION"))
+        nat.req("JOIN", tid)
         m.read(lambda: m.title == "fay")
         m.close()
         end = time.time() + WAIT
-        while not any(l.startswith("EVT") and "END resign 0" in l for l in nat.req("SIN %s 0" % tid)):
+        while not any(l.startswith("EVENT") and "END\tresign\t0" in l for l in nat.req("EVENTS", tid, "0", "kinds=END")):
             self.assertLess(time.time(), end)
             time.sleep(0.2)
 
@@ -419,28 +421,28 @@ class Service(Stack):
         pw_m, pw_n = self.signup("gil"), self.signup("hal")
         nat = self.native("hal", pw_n)
         m = self.signed_in("gil", pw_m)
-        tid = nat.req("NEW fiveinarow freestyle size=20 vis=private")[-1].split()[1]
-        nat.req("JON %s 0" % tid)
+        tid = nat.req("NEW", "fiveinarow", "freestyle", "size=20", "vis=private")[-1].split("\t")[1]
+        nat.req("JOIN", tid, "0")
         pages = m.pages
-        nat.req("INV %s gil 1" % tid)
+        nat.req("INVITE", tid, "gil", "1")
         m.wait_chat("hal invites you to Five in a Row: /accept hal")
         m.read(lambda: m.pages > pages)
         m.read(lambda: m.pings >= 1, timeout=10)       # --idle-ping 2: NetLuff answers pr by itself
         n = len(m.chats)
         m.say("/accept hal")                            # made elsewhere: the Mac invites back
         m.wait_chat("/invite hal to play them here.", n)
-        nat.req("LVE %s" % tid)
+        nat.req("LEAVE", tid)
         m.say("/invite hal")
         m.wait_chat("You invited hal", n)
-        tid = next(l.split()[1] for l in nat.req("IVL") if l.startswith("IVT"))
-        nat.req("JON %s" % tid)
+        tid = next(l.split("\t")[1] for l in nat.req("INVITATIONS") if l.startswith("INVITATION"))
+        nat.req("JOIN", tid)
         m.read(lambda: m.title == "hal")
         m.emote("waves")
         end = time.time() + WAIT
-        while not any("* waves" in l for l in nat.req("SIN %s 0" % tid)):
+        while not any("* waves" in l for l in nat.req("EVENTS", tid, "0", "kinds=CHAT")):
             self.assertLess(time.time(), end)
             time.sleep(0.2)
-        nat.req("CHT %s * nods" % tid)                  # another Mac's /me, shown as NetLuff shows /me
+        nat.req("CHAT", tid, "* nods")                  # another Mac's /me, shown as NetLuff shows /me
         m.wait_chat("hal nods")
 
 

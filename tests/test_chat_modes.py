@@ -1,6 +1,6 @@
 """Chat modes (docs/chat-commands.md, Chat modes): chat.mode open, preset and off, the phrase list and its file,
-CHL and CHC, the greeting's CHAT field, /phrases and /say N, and every free-text channel of the core and of the
-server extensions, each asked in every mode. The extensions run in this process, with a core connection that
+CHATMODE and CHAT -, the greeting's CHAT field, /phrases and /say N, and every free-text channel of the core and of
+the server extensions, each asked in every mode. The extensions run in this process, with a core connection that
 goes straight to a Server, so no ports are needed.
 
     python3 -m unittest discover -s tests -p "test_chat_modes.py"
@@ -14,65 +14,43 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest import mock
 
-from test_core import ROOT
+from rig import ROOT
+from test_join_clients import RigCase, board_lines, tab
 
 sys.path.insert(0, ROOT)
 from parlord import bots, phrases  # noqa: E402
-from parlord.core import Limits, Server, Session  # noqa: E402
+from parlord.core import Limits  # noqa: E402
+from speed import pending  # noqa: E402
 
 PRESET_ANSWER = "Chat here uses set phrases. Type /phrases to see them."
 OFF_ANSWER = "Chat is turned off on this server."
 MUTED_ANSWER = "Your chat is turned off."
 
 
-class Writer:
-    def write(self, data):
-        self.last = data
-
-    async def drain(self):
-        pass
-
-    def close(self):
-        pass
-
-
-class Base(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.srv = Server(os.path.join(ROOT, "plugins"), "test", ":memory:", "none")
-        await self.srv.load_plugins()
-
-    async def asyncTearDown(self):
-        for p in self.srv.plugins.values():
-            p.stop()
-            if p.proc:
-                await p.proc.wait()
-
+class Base(RigCase):
     def mode(self, mode):
         self.srv.set_setting("chat.mode", mode)
 
-    async def player(self, name):
-        sess = Session(Writer())
-        self.assertEqual(await self.srv.dispatch(sess, "HELO %s" % name), ["OK -"])
-        return sess
-
-    async def req(self, sess, line):
-        return await self.srv.dispatch(sess, line)
-
     async def game(self, a, b):
-        tid = (await self.req(a, "NEW reversi standard"))[-1].split()[1]
-        await self.req(a, "JON %s 0" % tid)
-        await self.req(b, "JON %s 1" % tid)
+        tid = await self.table(a, "reversi", "standard")
+        await a.ok("JOIN", tid, "0")
+        await b.ok("JOIN", tid, "1")
         return tid
 
-    async def said(self, sess, tid):
-        return [l.split(" ", 3)[3] for l in await self.req(sess, "SIN %s 0" % tid) if "CHT" in l]
+    async def said(self, p, tid, since=0):
+        """The chat events at a table after number since that p gets, as their kind and fields joined by TAB."""
+        out = await p.ok("EVENTS", tid, str(since), "kinds=CHAT")
+        return ["\t".join(l.split("\t")[3:]) for l in out if l.startswith("EVENT\t") and l.split("\t")[3] == "CHAT"]
 
-    async def cmd(self, sess, line):
-        out = await self.req(sess, "CMD " + line)
+    async def cmd(self, p, line):
+        """COMMAND, with a table when the line starts with its number -> the INFO lines of its reply."""
+        head, _, rest = line.partition(" ")
+        fields = [head, rest] if head.isdigit() else [line]
+        out = await p.req("COMMAND", *fields)
         self.assertEqual(out[-1], "OK", out)
         for l in out:
-            self.assertLessEqual(len(l) + 2, 80, l)
-        return [l[4:] for l in out if l.startswith("INF ")]
+            self.assertLessEqual(len(l), 127, l)
+        return [l[5:] for l in out if l.startswith("INFO\t")]
 
 
 class PhraseFile(unittest.TestCase):
@@ -146,19 +124,27 @@ class Modes(Base):
         self.assertEqual(self.srv.chat_mode(), "open")
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.game(ann, bob)
-        self.assertEqual(await self.req(ann, "CHT %s anything at all, 3 or 03" % tid), ["OK"])
-        self.assertEqual(await self.req(ann, "CHT %s 3" % tid), ["OK"])
-        self.assertEqual(await self.said(bob, tid), ["CHT 0 anything at all, 3 or 03", "CHT 0 3"])
+        self.assertEqual(await ann.req("CHAT", tid, "anything at all, 3 or 03"), ["OK"])
+        self.assertEqual(await ann.req("CHAT", tid, "3"), ["OK"])
+        self.assertEqual(await self.said(bob, tid), [tab("CHAT", 0, "anything at all, 3 or 03"), tab("CHAT", 0, 3)])
+
+    async def test_open_cuts_a_line_to_56_characters(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        tid = await self.game(ann, bob)
+        self.assertEqual(Limits.chat_len, 56)
+        self.assertEqual(await ann.req("CHAT", tid, "x" * 70), ["OK"])
+        self.assertEqual(await self.said(bob, tid), [tab("CHAT", 0, "x" * 56)])
+        self.assertEqual(await ann.req("CHAT", "-", "y" * 70), [tab("OK", "y" * 56)])
 
     async def test_preset_lets_through_a_number_or_a_phrase_and_the_event_carries_the_phrase(self):
         self.mode("preset")
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.game(ann, bob)
-        self.assertEqual(await self.req(ann, "CHT %s 3" % tid), ["OK"])
-        self.assertEqual(await self.req(bob, "CHT %s thanks for the GAME!" % tid), ["OK"])
-        self.assertEqual(await self.req(ann, "CHT %s You're welcome." % tid), ["OK"])
-        self.assertEqual(await self.said(ann, tid), ["CHT 0 Have fun!", "CHT 1 Thanks for the game!",
-                                                     "CHT 0 You're welcome."])
+        self.assertEqual(await ann.req("CHAT", tid, "3"), ["OK"])
+        self.assertEqual(await bob.req("CHAT", tid, "thanks for the GAME!"), ["OK"])
+        self.assertEqual(await ann.req("CHAT", tid, "You're welcome."), ["OK"])
+        self.assertEqual(await self.said(ann, tid), [tab("CHAT", 0, "Have fun!"), tab("CHAT", 1, "Thanks for the game!"),
+                                                     tab("CHAT", 0, "You're welcome.")])
 
     async def test_preset_answers_any_other_line_privately(self):
         self.mode("preset")
@@ -166,57 +152,39 @@ class Modes(Base):
         tid = await self.game(ann, bob)
         seq = self.srv.tables[tid].seq
         for line in ("hello there", "0", "21", "good luck", "Hello! Hello!", "[to bob] Hello!"):
-            self.assertEqual(await self.req(ann, "CHT %s %s" % (tid, line)), ["ERR PRESET " + PRESET_ANSWER], line)
+            self.assertEqual(await ann.req("CHAT", tid, line), [tab("ERROR", "PRESET", PRESET_ANSWER)], line)
         self.assertEqual(self.srv.tables[tid].seq, seq)
         self.assertEqual(await self.said(bob, tid), [])
 
-    async def test_off_refuses_every_line_and_notes_too(self):
+    async def test_off_refuses_every_line(self):
         self.mode("off")
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.game(ann, bob)
         seq = self.srv.tables[tid].seq
         for line in ("hello", "3", "Hello!"):
-            self.assertEqual(await self.req(ann, "CHT %s %s" % (tid, line)), ["ERR CHATOFF " + OFF_ANSWER])
-        self.assertEqual(await self.req(ann, "NOTE %s remember this" % tid), ["ERR CHATOFF " + OFF_ANSWER])
+            self.assertEqual(await ann.req("CHAT", tid, line), [tab("ERROR", "CHATOFF", OFF_ANSWER)])
         self.assertEqual(self.srv.tables[tid].seq, seq)
-        self.assertEqual(self.srv.tables[tid].notes, [])
-        self.assertEqual(await self.req(ann, "NOTE %s" % tid), ["OK 0"])           # reading them is fine
-        report = await self.req(ann, "RPT %s bob something free" % tid)
+        report = await ann.req("REPORT", tid, "bob", "something free")
         self.assertEqual(report, ["OK"])                                              # a report is free text
 
-    async def test_notes_follow_the_mode(self):
-        ann, bob = await self.player("ann"), await self.player("bob")
-        tid = await self.game(ann, bob)
-        self.assertEqual(await self.req(ann, "NOTE %s free text" % tid), ["OK 1"])
+    async def test_the_bots_lines_are_not_held_to_the_mode(self):
         self.mode("preset")
-        self.assertEqual(await self.req(ann, "NOTE %s free text" % tid), ["ERR PRESET " + PRESET_ANSWER])
-        self.assertEqual(await self.req(ann, "NOTE %s 5" % tid), ["OK 2"])
-        self.assertEqual([n[3] for n in self.srv.tables[tid].notes], ["free text", "Your turn."])
-        self.srv.set_setting("chat.mode", "preset")
-        self.srv.phrases = ("x" * 56,)
-        self.assertEqual((await self.req(ann, "NOTE %s 1" % tid))[0][:14], "ERR BADNOTE a ")
-
-    async def test_the_cores_own_notes_and_the_bots_lines_are_not_held_to_the_mode(self):
-        self.mode("preset")
-        ann, bot = await self.player("ann"), await self.player("bo")
-        self.srv.players["bo"].bot = True
+        ann, bot = await self.player("ann"), await self.player("bo", bot=True)
         self.assertTrue(bots.is_bot(self.srv.players["bo"]))
-        tid = (await self.req(ann, "NEW reversi standard"))[-1].split()[1]
-        await self.req(ann, "JON %s 0" % tid)
-        await self.req(bot, "JON %s 1" % tid)
-        self.assertEqual(await self.req(bot, "CHT %s Good game, ann. Well fought." % tid), ["OK"])
-        self.srv.add_note(self.srv.tables[tid], "", "The server's own note, free text.")
-        self.assertEqual(len(self.srv.tables[tid].notes), 1)
+        tid = await self.table(ann, "reversi", "standard")
+        await ann.ok("JOIN", tid, "0")
+        await bot.ok("JOIN", tid, "1")
+        self.assertEqual(await bot.req("CHAT", tid, "Good game, ann. Well fought."), ["OK"])
 
     async def test_a_muted_player_is_refused_in_open_and_preset_and_off_says_chat_is_off(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.game(ann, bob)
         self.srv.mute_player("bob")
-        self.assertEqual(await self.req(bob, "CHT %s hi" % tid), ["ERR MUTED " + MUTED_ANSWER])
+        self.assertEqual(await bob.req("CHAT", tid, "hi"), [tab("ERROR", "MUTED", MUTED_ANSWER)])
         self.mode("preset")
-        self.assertEqual(await self.req(bob, "CHT %s 1" % tid), ["ERR MUTED " + MUTED_ANSWER])
+        self.assertEqual(await bob.req("CHAT", tid, "1"), [tab("ERROR", "MUTED", MUTED_ANSWER)])
         self.mode("off")
-        self.assertEqual(await self.req(bob, "CHT %s 1" % tid), ["ERR CHATOFF " + OFF_ANSWER])
+        self.assertEqual(await bob.req("CHAT", tid, "1"), [tab("ERROR", "CHATOFF", OFF_ANSWER)])
 
     async def test_the_mode_comes_from_the_setting_the_file_or_the_environment(self):
         self.assertEqual(self.srv.chat_mode(), "open")
@@ -246,44 +214,46 @@ class Modes(Base):
         self.assertNotIn("chat.mode", self.srv.settings)
 
     async def test_the_greeting_names_the_mode(self):
-        self.assertEqual(self.srv.greeting(), "PARLORNET/1 test AUTH=none SIGNUP=none CHAT=open")
+        name = self.srv.name
+        self.assertEqual(self.srv.greeting(), tab("PARLORNET/1", name, "AUTH=none", "SIGNUP=none", "CHAT=open"))
         self.mode("preset")
-        self.assertEqual(self.srv.greeting(), "PARLORNET/1 test AUTH=none SIGNUP=none CHAT=preset")
+        self.assertEqual(self.srv.greeting(), tab("PARLORNET/1", name, "AUTH=none", "SIGNUP=none", "CHAT=preset"))
         self.srv.accounts.label = "x"
         self.srv.set_setting("auth.label", "Your secret word")
         self.mode("off")
         g = self.srv.greeting()
-        self.assertRegex(g, r"^PARLORNET/1 test AUTH=none SIGNUP=none CHAT=off( LABEL=\S+)?$")
-        self.assertLessEqual(len(g), 78)
+        self.assertRegex(g, r"^PARLORNET/1\t%s\tAUTH=none\tSIGNUP=none\tCHAT=off(\tLABEL=[^\t]+)?$" % name)
+        self.assertLessEqual(len(g), 127)
 
-    async def test_chl_lists_the_phrases_for_a_picker_and_works_before_signing_in(self):
-        anon = Session(Writer())
-        self.assertEqual(await self.req(anon, "CHL"), ["CHL MODE open", "OK 0"])
+    async def test_chatmode_lists_the_phrases_for_a_picker_and_works_before_signing_in(self):
+        anon = self.anonymous()
+        self.assertEqual(await anon.req("CHATMODE"), [tab("CHATMODE", "MODE", "open"), tab("OK", 0)])
         self.mode("off")
-        self.assertEqual(await self.req(anon, "CHL"), ["CHL MODE off", "OK 0"])
+        self.assertEqual(await anon.req("CHATMODE"), [tab("CHATMODE", "MODE", "off"), tab("OK", 0)])
         self.mode("preset")
-        out = await self.req(anon, "CHL")
-        self.assertEqual(out[0], "CHL MODE preset")
-        self.assertEqual(out[1], "CHL 1 Hello!")
-        self.assertEqual(out[-2:], ["CHL 20 You're welcome.", "OK 20"])
-        self.assertTrue(all(len(l) + 2 <= 80 for l in out))
+        out = await anon.req("CHATMODE")
+        self.assertEqual(out[0], tab("CHATMODE", "MODE", "preset"))
+        self.assertEqual(out[1], tab("CHATMODE", 1, "Hello!"))
+        self.assertEqual(out[-2:], [tab("CHATMODE", 20, "You're welcome."), tab("OK", 20)])
+        self.assertTrue(all(len(l) <= 127 for l in out))
         self.srv.phrases = ("One", "Two")
-        self.assertEqual(await self.req(anon, "CHL"), ["CHL MODE preset", "CHL 1 One", "CHL 2 Two", "OK 2"])
+        self.assertEqual(await anon.req("CHATMODE"), [tab("CHATMODE", "MODE", "preset"), tab("CHATMODE", 1, "One"),
+                                                      tab("CHATMODE", 2, "Two"), tab("OK", 2)])
 
-    async def test_chc_is_the_check_for_a_channel_an_extension_carries(self):
+    async def test_chat_with_a_dash_is_the_check_for_a_channel_an_extension_carries(self):
         ann = await self.player("ann")
-        self.assertEqual(await self.req(ann, "CHC hello there"), ["OK hello there"])
-        self.assertEqual((await self.req(ann, "CHC"))[0][:10], "ERR SYNTAX")
+        self.assertEqual(await ann.req("CHAT", "-", "hello there"), [tab("OK", "hello there")])
+        self.assertEqual((await ann.req("CHAT", "-"))[0][:12], "ERROR\tSYNTAX")
         self.mode("preset")
-        self.assertEqual(await self.req(ann, "CHC 11"), ["OK Nice move!"])
-        self.assertEqual(await self.req(ann, "CHC rematch?"), ["OK Rematch?"])
-        self.assertEqual(await self.req(ann, "CHC hello there"), ["ERR PRESET " + PRESET_ANSWER])
+        self.assertEqual(await ann.req("CHAT", "-", "11"), [tab("OK", "Nice move!")])
+        self.assertEqual(await ann.req("CHAT", "-", "rematch?"), [tab("OK", "Rematch?")])
+        self.assertEqual(await ann.req("CHAT", "-", "hello there"), [tab("ERROR", "PRESET", PRESET_ANSWER)])
         self.mode("off")
-        self.assertEqual(await self.req(ann, "CHC 11"), ["ERR CHATOFF " + OFF_ANSWER])
+        self.assertEqual(await ann.req("CHAT", "-", "11"), [tab("ERROR", "CHATOFF", OFF_ANSWER)])
         self.mode("open")
         self.srv.mute_player("ann")
-        self.assertEqual(await self.req(ann, "CHC hi"), ["ERR MUTED " + MUTED_ANSWER])
-        self.assertTrue((await self.req(Session(Writer()), "CHC hi"))[0].startswith("ERR NOHELO"))
+        self.assertEqual(await ann.req("CHAT", "-", "hi"), [tab("ERROR", "MUTED", MUTED_ANSWER)])
+        self.assertTrue((await self.anonymous().req("CHAT", "-", "hi"))[0].startswith("ERROR\tNOHELO"))
 
     async def test_a_phrase_list_from_the_site_directory(self):
         with tempfile.TemporaryDirectory() as d:
@@ -293,8 +263,8 @@ class Modes(Base):
             self.srv.phrases = phrases.load(path)
         self.mode("preset")
         ann = await self.player("ann")
-        self.assertEqual(await self.req(ann, "CHC 2"), ["OK Fair winds."])
-        self.assertEqual(await self.req(ann, "CHC 3"), ["ERR PRESET " + PRESET_ANSWER])
+        self.assertEqual(await ann.req("CHAT", "-", "2"), [tab("OK", "Fair winds.")])
+        self.assertEqual(await ann.req("CHAT", "-", "3"), [tab("ERROR", "PRESET", PRESET_ANSWER)])
 
 
 class Commands(Base):
@@ -317,26 +287,24 @@ class Commands(Base):
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.game(ann, bob)
         self.assertEqual(await self.cmd(ann, "%s /say 4" % tid), [])
-        self.assertEqual(await self.req(bob, "CHT %s 13" % tid), ["OK"])
-        self.assertEqual(await self.said(ann, tid), ["CHT 0 Thanks for the game!", "CHT 1 Good game!"])
+        self.assertEqual(await bob.req("CHAT", tid, "13"), ["OK"])
+        self.assertEqual(await self.said(ann, tid), [tab("CHAT", 0, "Thanks for the game!"), tab("CHAT", 1, "Good game!")])
         self.assertEqual(" ".join(await self.cmd(ann, "%s /say what is this" % tid)),
                          "Your line was not said at table %s. %s" % (tid, PRESET_ANSWER))
         self.mode("off")
         self.assertEqual(" ".join(await self.cmd(ann, "%s /say 4" % tid)),
                          "Your line was not said at table %s. %s" % (tid, OFF_ANSWER))
-        self.assertEqual(await self.cmd(ann, "%s /note hello" % tid), ["Can't add that note: " + OFF_ANSWER])
 
     async def test_a_bare_number_is_never_a_move(self):
         """Moves go by MOV or a slash line. A bare number the core is given as chat is chat."""
         self.mode("preset")
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.game(ann, bob)
-        board = lambda: self.req(ann, "VUE %s" % tid)  # noqa: E731
-        before = (await board())[1:]
-        await self.req(ann, "CHT %s 3" % tid)
-        out = await self.req(ann, "CMD %s 3" % tid)
-        self.assertEqual(out[0][:3], "ERR")                 # CMD takes lines that start with a slash only
-        self.assertEqual((await board())[1:], before)
+        before = await self.board(ann, tid)
+        await ann.ok("CHAT", tid, "3")
+        out = await ann.req("COMMAND", tid, "3")
+        self.assertEqual(out[0][:5], "ERROR")             # COMMAND takes lines that start with a slash only
+        self.assertEqual(await self.board(ann, tid), before)
 
     async def test_phrases_is_offered_by_every_console_and_help_lists_it(self):
         from parlord import commands
@@ -355,17 +323,17 @@ class Commands(Base):
                 self.assertIn('"phrases"', f.read(), name)
         self.assertIsNotNone(icds)
 
-    async def test_a_console_sends_chl_and_wraps_to_its_width(self):
+    async def test_a_console_sends_chatmode_and_wraps_to_its_width(self):
         from parlord import commands
         sent, said = [], []
 
-        async def req(text):
-            sent.append(text)
-            return (["CHL MODE preset"] + ["CHL %d %s" % (n, p) for n, p in enumerate(phrases.DEFAULT, 1)],
-                    "OK 20")
+        async def req(*fields):
+            sent.append(fields)
+            return ([tab("CHATMODE", "MODE", "preset")] + [tab("CHATMODE", n, p) for n, p in enumerate(phrases.DEFAULT, 1)],
+                    tab("OK", 20))
         con = commands.Console(said.extend, req, "ann", ["phrases"], width=40)
         await con.handle("/phrases")
-        self.assertEqual(sent, ["CHL"])
+        self.assertEqual(sent, [("CHATMODE",)])
         self.assertTrue(all(len(l) <= 40 for l in said), said)
         self.assertGreater(len(said), 8)
 
@@ -375,13 +343,13 @@ class Link:
     as the player's own."""
 
     def __init__(self, srv, sess):
-        self.srv, self.sess = srv, sess
+        self.srv, self.sess = srv, getattr(sess, "sess", sess)
         self.chat = srv.chat_mode()
         self.sid = None
         self.auth = "none"
 
-    async def req(self, text):
-        out = await self.srv.dispatch(self.sess, text)
+    async def req(self, *fields):
+        out = await self.srv.dispatch(self.sess, "\t".join(str(f) for f in fields))
         return out[:-1], out[-1]
 
     def user_input(self):
@@ -391,6 +359,7 @@ class Link:
 def bare(cls, srv, sess, **attrs):
     """A server extension's session, made without its connection: just what the channel under test uses."""
     s = object.__new__(cls)
+    sess = getattr(sess, "sess", sess)
     s.core, s.core_lock = Link(srv, sess), asyncio.Lock()
     try:
         s.name = sess.player.name
@@ -413,8 +382,8 @@ class Channels(Base):
 
     async def table_said(self, who, tid, since):
         """The chat texts at a table after event number since, as a player at it gets them."""
-        return [l.split(" ", 3)[3].split(" ", 2)[2] for l in await self.req(who, "SIN %s %d" % (tid, since))
-                if l.startswith("EVT ") and " CHT " in l]
+        return [l.split("\t")[5] for l in await who.ok("EVENTS", tid, str(since), "kinds=CHAT")
+                if l.startswith("EVENT\t") and l.split("\t")[3] == "CHAT"]
 
     @staticmethod
     def refusals(lines):
@@ -451,18 +420,21 @@ class Channels(Base):
         await self.check(label, speak, got, told)
 
     # ---- the core's own requests ---------------------------------------------------------------------------
-    async def test_cht_and_note_and_say_command(self):
+    async def test_chat_and_say_command(self):
         ann, bob, tid = await self.pair()
         heard = []
 
         async def speak(text):
-            out = await self.req(ann, "CHT %s %s" % (tid, text))
+            out = await ann.req("CHAT", tid, text)
             heard.extend([out[0]] if out[0] != "OK" else [])
-        await self.check("CHT", speak, lambda: self.table_said(bob, tid, 0), lambda: [e.split(" ", 2)[2] for e in heard])
+        await self.check("CHAT", speak, lambda: self.table_said(bob, tid, 0), lambda: [e.split("\t", 2)[2] for e in heard])
+
+    async def test_say_command(self):
+        ann, bob, tid = await self.pair()
         shown = []
 
         async def say(text):
-            lines = [l[4:] for l in await self.req(ann, "CMD %s /say %s" % (tid, text)) if l.startswith("INF ")]
+            lines = [l[5:] for l in await ann.req("COMMAND", tid, "/say " + text) if l.startswith("INFO\t")]
             shown.extend([" ".join(lines)] if lines else [])
         await self.check("/say", say, lambda: self.table_said(bob, tid, 0), lambda: shown)
 
@@ -497,8 +469,8 @@ class Channels(Base):
             call = {"shout": lambda t: s.cmd_shout(t.split(), t), "whisper": lambda t: s.cmd_whisper(t.split(), t),
                     "tell": lambda t: s.cmd_tell(["bob"] + t.split(), "tell bob " + t)}[kind]
             await self.check("fibs " + kind, call, lambda: asyncio.sleep(0, heard), lambda: mine)
-            await self.req(ann, "OUT")
-            await self.req(bob, "OUT")
+            await ann.ok("SIGNOUT")
+            await bob.ok("SIGNOUT")
 
     async def test_doom_say_at_a_table_say_in_the_room_page_and_emote(self):
         from adapters import doom

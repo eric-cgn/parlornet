@@ -4,7 +4,7 @@
     report.event("web.page", addr=client, path="/lobby.htm", status=200, crawler="")
 
 event() puts the event in a short list in memory and returns at once. Every few seconds a task sends what is
-waiting to the core as one batch, ANL (docs/protocol.md, Analytics), over a connection of its own to the core.
+waiting to the core as one batch, ANALYTICS (docs/protocol.md, Analytics), over a connection of its own to the core.
 The list is bounded. When it is full, the event is dropped and counted, so a core that is slow or gone never
 makes a player or a page wait. Nothing happens until start() has run, which declare.start() does for every
 extension that declares a protocol, so event() is safe to call anywhere.
@@ -46,7 +46,7 @@ class Reporter:
         self.waiting = deque()
         self.dropped = self.sent = self.lost = 0
         self.core = None
-        self.off = False        # the core does not know ANL
+        self.off = False        # the core does not know ANALYTICS
 
     def here(self):
         """The properties that say which extension an event is about."""
@@ -85,7 +85,7 @@ class Reporter:
 
     async def flush(self):
         """Send the waiting events as batches. A failure drops that batch and counts it."""
-        from .common import CoreClient, CoreError      # common.py reports events too, so it imports this module
+        from .common import CoreClient, CoreError, split_line      # common.py reports events too, so it imports this module
         while self.waiting and not self.off:
             body = self.take()
             if not body:
@@ -94,10 +94,10 @@ class Reporter:
             try:
                 if self.core is None:
                     self.core = await CoreClient.connect(self.host, self.port, self.key_file)
-                _, final = await self.core.batch("ANL %d", body)
-                if final.startswith("ERR UNKNOWN"):
+                _, final = await self.core.batch(["ANALYTICS"], body)
+                if split_line(final)[:2] == ["ERROR", "UNKNOWN"]:
                     self.off = True         # a core from before analytics
-                elif final.startswith("ERR"):
+                elif split_line(final)[0] == "ERROR":
                     self.lost += n
                 else:
                     self.sent += n

@@ -1,27 +1,27 @@
 """The bot player for the frontends (docs/bot.md): which seats are bots (the
-core flags them: bot=seat,... on LST's TAB lines), and which bot name to invite
+core flags them: bot=seat,... on LIST's TABLE lines), and which bot name to invite
 next (each bot name is one seat: bot, then bot1 to bot3)."""
 from parlord.bots import NAMES, listed  # noqa: F401  (listed: the frontends' player lists)
-from parlord.replies import bot_waits  # noqa: F401  (an open table of the bot's, from a parsed LST line)
+from parlord.replies import bot_waits  # noqa: F401  (an open table of the bot's, from a parsed TABLE line)
 
 
 def bot_seats(lines):
-    """LST lines -> {table id: set of the seats held by bots}."""
+    """TABLE lines -> {table id: set of the seats held by bots}."""
     out = {}
     for line in lines:
-        f = line.split()
-        if len(f) >= 7 and f[0] == "TAB":
+        f = line.split("\t")
+        if len(f) >= 7 and f[0] == "TABLE":
             seats = next((x[4:] for x in f[7:] if x.startswith("bot=")), "")
             out[f[1]] = {int(s) for s in seats.split(",") if s.isdigit()}
     return out
 
 
 def bot_names(lines):
-    """LST lines -> {table id: set of the names (lower case) of the bots seated there}."""
+    """TABLE lines -> {table id: set of the names (lower case) of the bots seated there}."""
     out = {}
     for line in lines:
-        f = line.split()
-        if len(f) >= 7 and f[0] == "TAB":
+        f = line.split("\t")
+        if len(f) >= 7 and f[0] == "TABLE":
             names = f[6].split(",")
             seats = bot_seats([line]).get(f[1], set())
             out[f[1]] = {names[i].lower() for i in seats if i < len(names)}

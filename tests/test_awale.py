@@ -15,6 +15,7 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
@@ -318,11 +319,9 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
@@ -398,26 +397,26 @@ class Service(Stack):
         a, _ = self.signed_in("cid")
         pw = self.signup("dan")
         d = self.native("dan", pw)
-        tid = d.req("NEW mancala/1 oware")[-1].split()[1]
-        self.assertTrue(d.req("JON %s 0" % tid)[-1].startswith("OK"))
-        self.assertTrue(d.req("INV %s cid 1" % tid)[-1].startswith("OK"))
+        tid = d.req("NEW", "mancala/1", "oware")[-1].split("\t")[1]
+        self.assertTrue(d.req("JOIN", tid, "0")[-1].startswith("OK"))
+        self.assertTrue(d.req("INVITE", tid, "cid", "1")[-1].startswith("OK"))
         a.read(lambda: a.challenges)
         self.assertEqual(a.members[a.challenges[0]], "dan")
         a.choices = [100]                   # dan sits in seat 0: the member's number must be bigger
         a.accept(a.challenges[0])
         a.read(lambda: a.board is not None)
         self.assertFalse(a.started_by_me)
-        d.req("MOV %s 3" % tid)
+        d.req("MOVE", tid, "3")
         a.read(lambda: a.my_turn)
         self.assertEqual(a.board.theirs, [4, 4, 0, 5, 5, 5])
         a.play(0)
         end = time.time() + WAIT
-        while time.time() < end and "W 0" not in d.req("VUE %s" % tid):
+        while time.time() < end and "W\t0" not in d.req("EVENTS", tid, "0", "kinds=BOARD"):
             time.sleep(0.2)
-        self.assertIn("B 4 4 0 5 5 5 0 0 5 5 5 5 5 0", d.req("VUE %s" % tid))
-        d.req("CHT %s good game" % tid)
+        self.assertIn("B\t4\t4\t0\t5\t5\t5\t0\t0\t5\t5\t5\t5\t5\t0", d.req("EVENTS", tid, "0", "kinds=BOARD"))
+        d.req("CHAT", tid, "good game")
         a.read(lambda: "good game" in a.chats)
-        d.req("RES %s" % tid)
+        d.req("RESIGN", tid)
         a.read(lambda: a.ended)
         self.assertEqual(a.ended[-1][1:], (A.ABANDONED, A.LOST))
         a.read(lambda: any("dan resigned" in c for c in a.chats))
@@ -431,9 +430,9 @@ class Service(Stack):
         tid = re.search(r"table (\w+) is open", next(c for c in a.chats[n:] if "is open" in c)).group(1)
         pw = self.signup("jim")
         j = self.native("jim", pw)
-        j.req("CLI PROG Xawale 0.9")
+        j.req("IDENTIFY", "PROGRAM", "Xawale 0.9")
         n = len(a.chats)
-        self.assertTrue(j.req("JON %s" % tid)[-1].startswith("OK 1"))
+        self.assertTrue(j.req("JOIN", tid)[-1].startswith("OK\t1"))
         a.read(lambda: any("jim sat down at table %s with Xawale 0.9. Accept their challenge to play." % tid in c
                            for c in a.chats[n:]))
 
@@ -441,21 +440,22 @@ class Service(Stack):
         a, _ = self.signed_in("eve")
         pw = self.signup("fay")
         f = self.native("fay", pw)
-        tid = f.req("NEW mancala/1 oware")[-1].split()[1]
-        f.req("JON %s 0" % tid)
-        f.req("INV %s eve 1" % tid)
+        tid = f.req("NEW", "mancala/1", "oware")[-1].split("\t")[1]
+        f.req("JOIN", tid, "0")
+        f.req("INVITE", tid, "eve", "1")
         a.read(lambda: a.challenges)
         a.refuse(a.challenges[0])
         a.read(lambda: any("declined" in c for c in a.chats))
         end = time.time() + WAIT
-        while time.time() < end and not any("UNINVITE" in l and "declined" in l for l in f.req("SIN %s 0" % tid)):
+        while time.time() < end and not any("UNINVITE" in l and "declined" in l
+                                            for l in f.req("EVENTS", tid, "0", "kinds=UNINVITE")):
             time.sleep(0.2)
-        self.assertTrue(any("UNINVITE" in l and "declined" in l for l in f.req("SIN %s 0" % tid)))
+        self.assertTrue(any("UNINVITE" in l and "declined" in l for l in f.req("EVENTS", tid, "0", "kinds=UNINVITE")))
         # store rules: named in the chat, never offered as a challenge
         n = len(a.challenges)
-        tid = f.req("NEW mancala/1 kalah")[-1].split()[1]
-        f.req("JON %s 0" % tid)
-        f.req("INV %s eve 1" % tid)
+        tid = f.req("NEW", "mancala/1", "kalah")[-1].split("\t")[1]
+        f.req("JOIN", tid, "0")
+        f.req("INVITE", tid, "eve", "1")
         a.read(lambda: any("Oware rules only" in c for c in a.chats))
         self.assertEqual(len(a.challenges), n)
 

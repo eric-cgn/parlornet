@@ -23,6 +23,7 @@ from test_adapters import WebPlayers, spawn
 from test_adapters import query_of  # noqa: E402
 from test_backgammon import bg
 from test_core import adapter_args, free_port, make_keys, stack_args
+from native_client import Native as NativeClient, password_for  # noqa: E402
 from speed import slow  # noqa: E402
 
 WAIT = 15
@@ -432,34 +433,20 @@ class Clip(Raw):
             self.queue += self.lines(0.2)
 
 
-class Native:
+class Native(NativeClient):
     """A second, native connection for a player: the core's own view."""
-
-    def __init__(self, port, name, password):
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
-        self.s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
-        self.f = self.s.makefile("rb")
-        self.f.readline()
-        r = self.req("HELO %s" % name)[-1]                  # the name, then the password when asked
-        if r.startswith("ASK password"):
-            r = self.req("AUT password %s" % password)[-1]
-        assert r.startswith("OK"), r
-
-    def req(self, text):
-        self.s.sendall(text.encode() + b"\r\n")
-        out = []
-        while True:
-            l = self.f.readline().decode().strip()
-            out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
-                return out
 
     def view(self, tid):
         from adapters.common import parse_backgammon_view
-        return parse_backgammon_view(self.req("VUE %s" % tid))
-
-    def close(self):
-        self.s.close()
+        out = self.req("EVENTS", tid, "0", "kinds=RULES,BOARD")
+        lines, i = [], 0
+        while i < len(out):
+            f = out[i].split("\t")
+            i += 1
+            if f[0] == "EVENT" and f[3] in ("RULES", "BOARD") and len(f) == 5:
+                lines += [l.split("\t") for l in out[i:i + int(f[4])]]
+                i += int(f[4])
+        return parse_backgammon_view(lines)
 
 
 # ---- the tests ------------------------------------------------------------------------
@@ -489,17 +476,7 @@ class Stack(WebPlayers, unittest.TestCase):
     def password_for(self, name):
         """A new name over the native protocol, signed up with a password (as the
         web would make it); returns the password."""
-        n = Native.__new__(Native)
-        n.s = socket.create_connection(("127.0.0.1", self.core), timeout=5)
-        n.s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
-        n.f = n.s.makefile("rb")
-        n.f.readline()
-        pw = name + "-Pass-word"
-        assert n.req("HELO %s" % name)[-1].startswith("ASK password Choose")
-        assert n.req("AUT password %s" % pw)[-1].startswith("ASK confirm")
-        assert n.req("AUT confirm %s" % pw)[-1] == "OK -"
-        n.close()
-        return pw
+        return password_for(self.core, name)
 
     def web_act(self, tid, name, avoid=()):
         """Everything the web player can do now: follow the first move link
@@ -769,7 +746,7 @@ class Fibs(Stack):
                 mac.fresh = False
                 if checked < 3:
                     v = native.view(tid)
-                    if v["seq"] and not v["phase"] == "over":
+                    if v["rows"] and not v["phase"] == "over":
                         check_against_view(self, b, v, seat)
                         checked += 1
                 plan = plan_move(b)
@@ -931,9 +908,9 @@ class Fibs(Stack):
         c.wait(lambda l: l.startswith("** You are now playing a 1 point match with xoan"))
         other = Native(self.core, "cleo", pw)
         self.addCleanup(other.close)
-        tid = next(t for t in other.req("LST mine") if t.startswith("TAB ")).split()[1]
-        other.req("CLI PROG Other Program 2.0")
-        other.req("CHT %s hello" % tid)
+        tid = next(t for t in other.req("LIST", "mine") if t.startswith("TABLE\t")).split("\t")[1]
+        other.req("IDENTIFY", "PROGRAM", "Other Program 2.0")
+        other.req("CHAT", tid, "hello")
         self.assertEqual(x.wait(lambda l: l.startswith("** cleo ")), "** cleo now plays with Other Program 2.0.")
         self.assertFalse(any(l.startswith("** xoan") for l in c.seen), "xoan's program said nothing")
 
@@ -990,8 +967,8 @@ class FibsNoAuth(Stack):
         # chat both ways through the table
         x.send("say good game")
         x.wait(lambda l: l == "** You say wren: good game")
-        self.assertTrue(any(l.endswith("CHT 1 good game") for l in wren.req("SIN %s 0" % tid)))
-        wren.req("CHT %s thanks ned" % tid)
+        self.assertTrue(any(l.endswith("CHAT\t1\tgood game") for l in wren.req("EVENTS", tid, "0", "kinds=CHAT")))
+        wren.req("CHAT", tid, "thanks ned")
         x.wait(lambda l: l == "wren says: thanks ned")
         # a MacFIBS user watches ned (the table is public)
         mac.send("watch ned")
@@ -1033,7 +1010,7 @@ class FibsNeverVolunteers(unittest.TestCase):
     def test_none_drops_it_password_answers_it(self):
         from test_ios import RecordingCore
         from parlord import auth
-        for signin, name, want in (("none", "ned", []), ("password", "pia", ["AUT password pia-Pass-word"])):
+        for signin, name, want in (("none", "ned", []), ("password", "pia", ["ANSWER\tpassword\tpia-Pass-word"])):
             core = RecordingCore(signin, None, ("fibs",))
             self.addCleanup(core.stop)          # also when the extension does not start (stop twice is fine)
             if signin == "password":
@@ -1045,12 +1022,14 @@ class FibsNeverVolunteers(unittest.TestCase):
                 mac = MacFIBS(port)
                 mac.login(name, "pia-Pass-word")
                 mac.close()
-                # a login signs in only (USER); under sign-in none the name is the whole sign-in (HELO)
-                first = "%s %s" % ("HELO" if signin == "none" else "USER", name)
+                # a login only signs in, and under sign-in none the name is the whole sign-in
                 deadline = time.time() + 10
-                while not (first in core.lines and all(w in core.lines for w in want)) and time.time() < deadline:
+
+                def signed():
+                    return any(l.startswith("SIGNIN\t%s\t" % name) for l in core.lines)
+                while not (signed() and all(w in core.lines for w in want)) and time.time() < deadline:
                     time.sleep(0.05)
-                self.assertIn(first, core.lines)
+                self.assertTrue(signed(), core.lines)
                 self.assertEqual([l for l in core.lines if "pia-Pass-word" in l], want, signin)
             finally:
                 procs.stop(proc)

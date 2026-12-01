@@ -20,13 +20,14 @@ import unittest
 from collections import deque
 
 import procs
+from native_client import Native
 from test_adapters import WebPlayers, spawn
 from test_adapters import query_of  # noqa: E402
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
 sys.path.insert(0, ROOT)
 from adapters import outland as O  # noqa: E402
-from adapters.common import parse_reversi_view, parse_tables  # noqa: E402
+from adapters.common import parse_events, parse_reversi_view, parse_tables  # noqa: E402
 from parlord.auth import NEWPASS_TEXT  # noqa: E402
 from speed import slow  # noqa: E402
 
@@ -583,6 +584,26 @@ class LinkLayer(unittest.TestCase):
 
 # ---- against a live core ------------------------------------------------------------------------
 
+def table_lines(out):
+    """The reply to EVENTS table 0 kinds=RULES,BOARD: the static data and the newest board, each a list of fields,
+    as the games' parsers read them."""
+    assert out[-1].startswith("OK"), out
+    lines = []
+    for e in parse_events(out[:-1]):
+        if e.kind in ("RULES", "BOARD") and e.body is not None:
+            lines += e.body
+    return lines
+
+
+def event_texts(req, tid):
+    """The events of a table from the first, as the kind and its fields joined by TAB (the core's own RULES, BOARD
+    and TURN events and the placeholders left out)."""
+    out = req("EVENTS", tid, "0")
+    assert out[-1].startswith("OK"), out
+    return ["\t".join(e.words) for e in parse_events(out[:-1])
+            if not e.placeholder and e.kind not in ("RULES", "BOARD", "TURN")]
+
+
 class LobbyList(unittest.TestCase):
     def test_a_running_games_opponent_is_listed_while_offline(self):
         """The challenge that brings back a running game comes from its opponent, and the client names it by
@@ -622,27 +643,13 @@ class LiveBase(WebPlayers, unittest.TestCase):
         return query_of(loc)["t"][0]
 
     def native(self, name):
-        s = socket.create_connection(("127.0.0.1", self.core), timeout=5)
-        s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
-        f = s.makefile("rb")
-        f.readline()
-
-        def req(text):
-            s.sendall(text.encode() + b"\r\n")
-            out = []
-            while True:
-                l = f.readline().decode().rstrip("\r\n")
-                out.append(l)
-                if l.startswith(("OK", "ERR", "ASK")):
-                    return out
-        self.assertEqual(req("HELO %s" % name)[-1], "OK -")        # sign-in none: the name alone
-        self.addCleanup(s.close)
-        return req
+        n = Native(self.core, name)                 # sign-in none: the name alone
+        self.addCleanup(n.close)
+        return n.req
 
     @staticmethod
     def view(req, tid):
-        lines = req("VUE %s M" % tid)
-        return O.parse_backgammon_view(lines)
+        return O.parse_backgammon_view(table_lines(req("EVENTS", tid, "0", "kinds=RULES,BOARD", "flags=M")))
 
     def web_turn(self, req, tid, name, seat):
         """The web player plays a whole turn through the web adapter's links."""
@@ -770,10 +777,10 @@ class Live(LiveBase):
         msg[2:12] = O.pstr("hello wes")
         g.send_rec(msg)
         deadline = time.time() + 5
-        while not any(l.endswith("CHT 1 hello wes") for l in req("SIN %s 0" % tid)) and time.time() < deadline:
+        while not any(l.endswith("CHAT\t1\thello wes") for l in event_texts(req, tid)) and time.time() < deadline:
             time.sleep(0.1)
-        self.assertTrue(any(l.endswith("CHT 1 hello wes") for l in req("SIN %s 0" % tid)))
-        req("CHT %s hi gus" % tid)
+        self.assertTrue(any(l.endswith("CHAT\t1\thello wes") for l in event_texts(req, tid)))
+        req("CHAT", tid, "hi gus")
         back = g.rec(O.S_CHAT)                         # not our own line: the client prints that itself
         self.assertEqual((back[1], O.read_pstr(back, 2)), (players["wes"][0], "hi gus"))
         # resign: accepted at once, and a go with the points ends the client's game
@@ -784,7 +791,7 @@ class Live(LiveBase):
         self.assertEqual(struct.unpack_from(">H", ans, 2)[0], 1)
         end = g.rec(O.S_GO)
         self.assertEqual((struct.unpack_from(">H", end, O.O_POINTS)[0], end[O.O_MOVER]), (2, players["wes"][0]))
-        self.assertTrue(any(l.endswith("END resign 1") for l in req("SIN %s 0" % tid)))
+        self.assertTrue(any(l.endswith("END\tresign\t1") for l in event_texts(req, tid)))
         g.send_rec(O.record(O.C_AWAY))
         g.send_rec(O.record(O.C_RELOBBY))
         g.quiet(0.5)
@@ -897,7 +904,7 @@ class Live(LiveBase):
                 self.assertEqual(board, mirror({"pts": v["pts"], "bar": list(v["bar"]), "off": list(v["off"])}))
                 d1, d2 = go[O.O_DIE1], go[O.O_DIE2]
             mine = not mine
-        req("RES %s" % tid)
+        req("RESIGN", tid)
         r = g.rec(O.S_RESIGN)                          # wyn resigned: ola is asked to accept
         no = O.record(O.C_ANSWER)
         g.send_rec(no)                                  # declined: the game is over anyway
@@ -905,7 +912,7 @@ class Live(LiveBase):
         self.assertIsNotNone(r)
 
     def test_who_sits_down_says_with_what(self):
-        """/open, a native player sits down: the notice says what they play with (VUE C)."""
+        """/open, a native player sits down: the notice says what they play with (the flag C of EVENTS)."""
         g = self.gateway("pia")
         g.open_backgammon()
         g.lobby()
@@ -916,10 +923,10 @@ class Live(LiveBase):
         g.send_rec(lc)
         tid = re.search(r"table (\d+) is open", notices([g.rec(O.S_PUBNOTICE)])[0]).group(1)
         req = self.native("quin")
-        req("CLI PROG Xgammon 1")
-        req("JON %s" % tid)
+        req("IDENTIFY", "PROGRAM", "Xgammon 1")
+        req("JOIN", tid)
         self.assertEqual(notices([g.rec(O.S_PUBNOTICE)]), ["quin sat down at your table %s with Xgammon 1." % tid])
-        req("LVE %s" % tid)
+        req("LEAVE", tid)
 
     def test_refusals(self):
         g = self.gateway("bad name!", "x")
@@ -1048,35 +1055,22 @@ class LiveEmail(unittest.TestCase):
         running.append(spawn(*stack_args(core, fe, keys), "--auth", "password", "--signup", "email",
                              "--settings-file", settings))
         running.append(spawn(*adapter_args("adapters.outland", port, fe, keys, "outland"), *FAST))
-        s = socket.create_connection(("127.0.0.1", core), timeout=5)
-        s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
-        f = s.makefile("rb")
-        f.readline()
-
-        def req(text):
-            s.sendall(text.encode() + b"\r\n")
-            while True:
-                l = f.readline().decode().strip()
-                if l.startswith(("OK", "ERR", "ASK")):
-                    return l
-        self.assertEqual(req("REG tia"), "ASK email Email_address")
-        self.assertEqual(req("AUT email tia@example.org"), "ASK password Password_from_the_email secret")
-        s.close()
+        n = Native(core)
+        self.assertEqual(n.req("REGISTER", "tia")[-1], "ASK\temail\tEmail address")
+        self.assertEqual(n.req("ANSWER", "email", "tia@example.org")[-1], "ASK\tpassword\tPassword from the email\tsecret")
+        n.close()
         pw = mailed_password(mails, "tia@example.org")
         g = Gateway(port)                  # the pending account, from the Gateway: where to go instead
         g.login("tia", pw)
         self.assertEqual(g.ctl("b")[4:], NEWPASS_TEXT.encode() + b"\0")     # the text window, all of it
         self.assertEqual(g.ctl("V"), b"V" + struct.pack(">H", 2))
         g.close()
-        s = socket.create_connection(("127.0.0.1", core), timeout=5)    # as on the web or by telnet
-        s.sendall(b"PARLORNET/1\r\n")
-        f = s.makefile("rb")
-        f.readline()
-        self.assertEqual(req("USER tia"), "ASK password Password secret cred")
-        self.assertEqual(req("AUT password %s" % pw), "ASK password New_password secret new")
-        self.assertEqual(req("AUT password Tia-own-pass1"), "ASK confirm Type_it_again secret new")
-        self.assertEqual(req("AUT confirm Tia-own-pass1"), "OK -")
-        s.close()
+        n = Native(core)                    # as on the web or by telnet
+        self.assertEqual(n.req("SIGNIN", "tia")[-1], "ASK\tpassword\tPassword\tsecret\tcred")
+        self.assertEqual(n.req("ANSWER", "password", pw)[-1], "ASK\tpassword\tNew password\tsecret\tnew")
+        self.assertEqual(n.req("ANSWER", "password", "Tia-own-pass1")[-1], "ASK\tconfirm\tType it again\tsecret\tnew")
+        self.assertEqual(n.req("ANSWER", "confirm", "Tia-own-pass1")[-1], "OK\t-")
+        n.close()
         g = Gateway(port)
         g.login("tia", "Tia-own-pass1")
         self.assertEqual(g.ctl("Y"), Y_BOTH)
@@ -1158,17 +1152,18 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         s.sendall(b"PARLORNET/1\r\n")
         f = s.makefile("rb")
         f.readline()
-        s.sendall(b"HELO whocheck\r\nWHO\r\n")
+        s.sendall(b"SIGNIN\twhocheck\r\nREGISTER\twhocheck\r\nWHO\r\n")
         lines = []
-        while not (len(lines) > 1 and lines[-1].startswith("OK")):
+        while not (len(lines) > 2 and lines[-1].startswith("OK") and any(l.startswith("PLAYER") for l in lines)
+                   or lines[-1:] == ["OK"] and len(lines) > 4):
             lines.append(f.readline().decode().strip())
         s.close()
-        return [l.split()[1] for l in lines if l.startswith("PLR ")]
+        return [l.split("\t")[1] for l in lines if l.startswith("PLAYER\t")]
 
     native = LiveBase.native
 
     def view(self, req, tid):
-        return parse_reversi_view(req("VUE %s M" % tid))
+        return parse_reversi_view(table_lines(req("EVENTS", tid, "0", "kinds=RULES,BOARD", "flags=M")))
 
     def reversi(self, name, gw=None):
         g = gw or Gateway(self.port)
@@ -1232,7 +1227,7 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         # game talk both ways; the client's own line comes back with its own id
         c.send(O.rv_varlen(0x1a, b"good luck\0"))
         c.wait(lambda: (True, "You", "good luck") in c.talk)
-        req("CHT %s thanks rex" % tid)
+        req("CHAT", tid, "thanks rex")
         c.wait(lambda: (True, "wes", "thanks rex") in c.talk)
         # the client takes the most discs and wes the last square listed: wes runs out of moves (a pass,
         # sent as wes's move) and the game ends before the board is full
@@ -1258,23 +1253,23 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         c.wait(lambda: c.players[wes][1] == 1)                             # wes is back in the room
 
     def test_reversi_says_with_what_the_opponent_plays(self):
-        """Joining a native player's table: the parlor's line after the start says what they play with (VUE C),
+        """Joining a native player's table: the parlor's line after the start says what they play with (the flag C of EVENTS),
         and a line from them on another program is told in the game's talk."""
         req = self.native("vin")
-        req("CLI PROG Xreversi 3")
-        tid = req("NEW reversi standard")[-1].split()[1]
-        req("JON %s 0" % tid)
+        req("IDENTIFY", "PROGRAM", "Xreversi 3")
+        tid = req("NEW", "reversi", "standard")[-1].split("\t")[1]
+        req("JOIN", tid, "0")
         c = self.reversi("ron")
         c.wait(lambda: "vin" in c.ids())
         c.send(bytes([0x15, c.ids()["vin"], 1]))
         c.wait(lambda: c.in_game)
         c.wait(lambda: any(t[2] == "vin plays with Xreversi 3." for t in c.talk))
         other = self.native("vin")
-        other("CLI PROG Telnet 1")
-        other("CHT %s hello" % tid)
+        other("IDENTIFY", "PROGRAM", "Telnet 1")
+        other("CHAT", tid, "hello")
         c.wait(lambda: any(t[2] == "vin now plays with Telnet 1." for t in c.talk))
         c.wait(lambda: (True, "vin", "hello") in c.talk)
-        req("RES %s" % tid)
+        req("RESIGN", tid)
 
     def test_reversi_against_the_bot(self):
         c = self.reversi("rob")
@@ -1284,7 +1279,7 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         self.assertTrue(c.first)
         self.assertTrue(any("bot" in t[2] for t in c.talk))         # the server says the bot will accept
         req = self.native("rob")
-        tid = next(t["id"] for t in parse_tables(req("LST")) if "rob" in t["names"] and t["key"] == O.REVERSI)
+        tid = next(t["id"] for t in parse_tables(req("LIST")) if "rob" in t["names"] and t["key"] == O.REVERSI)
         c.wait(lambda: any(t[0] and t[1] == "bot" for t in c.talk))   # its hello, in the game's talk window
         v = self.play_out(c, tid, req)
         self.assertEqual(v["turn"], -1)
@@ -1302,7 +1297,7 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         bob.wait(lambda: bob.in_game)
         self.assertTrue(bob.first and not ann.first)
         req = self.native("ann")
-        tid = next(t["id"] for t in parse_tables(req("LST")) if "ann" in t["names"] and t["key"] == O.REVERSI)
+        tid = next(t["id"] for t in parse_tables(req("LIST")) if "ann" in t["names"] and t["key"] == O.REVERSI)
         for _ in range(3):
             for p in (bob, ann):
                 p.wait(lambda: p.my_move)
@@ -1361,20 +1356,20 @@ class LiveReversi(WebPlayers, unittest.TestCase):
             if v["turn"] != seat:
                 return
             if game == O.REVERSI:
-                self.assertEqual(req("MOV %s %s" % (tid, v["moves"][0]))[-1][:2], "OK")
+                self.assertEqual(req("MOVE", tid, v["moves"][0])[-1][:2], "OK")
                 continue
             mv = "roll" if v["phase"] == "roll" else "take" if v["phase"] == "take" else \
                 v["moves"][0] if v["moves"] else None
-            req("MOV %s %s" % (tid, mv) if mv else "END %s" % tid)
+            req(*(("MOVE", tid, mv) if mv else ("END", tid)))
         raise AssertionError("the turn did not end")
 
     def running_game(self, me, opp, game, my_turn):
         """A game of `game` between opp (seat 0) and me (seat 1), both through the native protocol, brought to
         a turn of mine or of the opponent's."""
         ro, rm = self.native(opp), self.native(me)
-        tid = ro("NEW %s standard%s" % (game, " cube=0" if game == O.BACKGAMMON else ""))[-1].split()[1]
-        ro("JON %s 0" % tid)
-        rm("JON %s 1" % tid)
+        tid = ro("NEW", game, "standard", *(["cube=0"] if game == O.BACKGAMMON else []))[-1].split("\t")[1]
+        ro("JOIN", tid, "0")
+        rm("JOIN", tid, "1")
         view = LiveBase.view if game == O.BACKGAMMON else self.view
         for _ in range(3):
             turn = view(ro, tid)["turn"]

@@ -23,7 +23,7 @@ cannot be used here; its first sign-in is on the web or by telnet.
 
 Commands. Awale refuses a chat line that starts with / ("Illegal character."), so the shared chat commands
 (adapters/chatcmd.py, docs/chat-commands.md) start with ! here: !help, !who, !list, !invite NAME (!invite bot),
-!open, !join TABLE or NAME, !close, !accept NAME, !decline NAME, !resign, !note, !motd, !signin and !quit. The
+!open, !join TABLE or NAME, !close, !accept NAME, !decline NAME, !resign, !motd, !signin and !quit. The
 server's answers come from ParlorNet with / turned into !. Lines that are not commands go to the opponent's
 table chat during a game.
 
@@ -31,7 +31,7 @@ Challenges and invitations. Challenging a member (select, Challenge) is /invite:
 invitation, sits down at their open Oware table, or opens a private table (NEW mancala/1 oware) with the Mac
 in seat 0 and invites them; the member accepts (code 3) when the game starts, or refuses (code 4) when the
 invitation is declined or runs out. An invitation to the player's own name from anywhere, to an Oware table,
-arrives as a challenge from the inviter; Accept sits down (JON), Decline declines (UNV). So does the start of a
+arrives as a challenge from the inviter; Accept sits down (JOIN), Decline declines (UNINVITE). So does the start of a
 game the player joined with a command (!open, !join, !accept): the opponent challenges and Accept starts it.
 Awale plays the Oware family only, so an invitation to a table with store rules (kalah) is only named in the
 chat.
@@ -73,9 +73,13 @@ import sys
 import time
 import zlib
 
+from parlord.replies import is_ok
+from parlord.wire import text_in
+
 from . import botflag, chatcmd, declare
-from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, CoreClient, CoreError, Gate, err_text, keepalive, no_wait,
-                     parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines, uninvite_of)
+from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, BoardReader, CoreClient, CoreError, Gate, err_text, keepalive,
+                     no_wait, parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines, split_line,
+                     uninvite_of)
 from .common import chat_reason
 from .clients import BY_ID
 
@@ -99,7 +103,9 @@ PING_SECS = 60.0            # IRC PING to the Mac
 LOBBY_SECS = 3600.0         # a lobby with no typing and no game closes
 MAX_CHOICE = 32767          # Awale's choice numbers are 0 to 32767
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "terms", "time", "signin", "quit", "help"]
+            "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "signin", "quit",
+            "help"]
+EVENT_KINDS = "JOIN,CLIENT,UNINVITE,START,CHAT,SOW,SWEEP,END"     # what a table's reader asks for
 BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["Commands start with !, since Awale refuses /. Challenge a player in the list, or !invite bot."]
 WELCOME = "Welcome, %s. Challenge a player in the list, or the bot. !help for the commands."
@@ -218,9 +224,9 @@ def rows(b, seat):
 
 
 def parse_view(lines):
+    """The lines of a table (BoardReader.lines, each a list of fields) -> the rules, the 14 counts, the turn, the clock."""
     v = {"rules": "", "b": None, "turn": -1, "clock": None}
-    for l in lines:
-        f = l.split()
+    for f in lines:
         if len(f) >= 3 and f[0] == "RU":
             v["rules"] = f[1]
         elif len(f) == 15 and f[0] == "B":
@@ -274,7 +280,7 @@ class Session:
                                     # starting (accepted; choosing who starts), playing, over
         self.offers = {}            # invitation table id -> Member: challenges made to the Mac from invitations
         self.declined = set()       # invitation tables already offered (not offered again)
-        self.cursor = 0
+        self.reader = None          # the table's BoardReader
         self.started = False        # the core's game has started
         self.on = False             # the Mac has its game (its code 6 with hole -1 came)
         self.queue = []             # the opponent's moves (and the end) waiting for the Mac's game
@@ -351,7 +357,7 @@ class Session:
     async def refresh(self):
         """The channel's members from WHO: newcomers join, players gone quit (not the opponent)."""
         data, final = await self.req("WHO")
-        if not final.startswith("OK"):
+        if not is_ok(final):
             return
         online = botflag.listed(parse_players(data))
         want = {n.lower() for n in online if n.lower() != (self.name or "").lower()}
@@ -363,9 +369,9 @@ class Session:
                 await self.member(n)
 
     # ---- the core ---------------------------------------------------------------------------------------
-    async def req(self, text):
+    async def req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     async def connect_core(self):
         if self.core is not None:
@@ -472,7 +478,7 @@ class Session:
             return
         try:
             if self.tid and not self.started:
-                await self.req("LVE %s" % self.tid)
+                await self.req("LEAVE", self.tid)
             if self.name:
                 await self.core.out()
         except (CoreError, OSError, asyncio.TimeoutError):
@@ -604,17 +610,16 @@ class Session:
 
     async def motd(self):
         try:
-            data, final = await self.core.req("MOTD")
+            return (await self.core.motd())[:8]
         except (CoreError, OSError, asyncio.TimeoutError):
             return []
-        return [l[5:] for l in data if l.startswith("MOTD")][:8] if final.startswith("OK") else []
 
     async def typed(self, f):
         """A chat line: field 1 is the channel (Write to group) or a member (the game's own box), field 2 the
         text. A command, or the opponent's table chat."""
         if len(f) < 2:
             return
-        text = f[1].strip()
+        text = text_in(f[1]).strip()
         if not text:
             return
         self.last_typed = time.monotonic()
@@ -636,8 +641,8 @@ class Session:
             if self.name is None:
                 await self.say("Sign in first: !signin NAME PASSWORD")
             elif self.tid and self.started:
-                _, final = await self.req("CHT %s %s" % (self.tid, re.sub(r"[^ -~]", "?", text)[:56]))
-                if not final.startswith("OK"):
+                _, final = await self.req("CHAT", self.tid, re.sub(r"[^ -~]", "?", text)[:56])
+                if not is_ok(final):
                     await self.say(chat_reason(final))
             else:
                 await self.say("Chat goes to your opponent during a game. !help lists the commands.")
@@ -690,12 +695,12 @@ class Session:
         if tid is None:
             return
         del self.offers[tid]
-        _, final = await self.req("JON %s" % tid)
-        if not final.startswith("OK"):
+        _, final = await self.req("JOIN", tid)
+        if not is_ok(final):
             await self.say("Can't sit down at table %s: %s" % (tid, err_text(final)))
             await self.msg(m, FREE, "I'm not playing for the moment.")
             return
-        got = int(final.split()[1]) if len(final.split()) > 1 and final.split()[1].isdigit() else 1
+        got = int(split_line(final)[1]) if len(split_line(final)) > 1 and split_line(final)[1].isdigit() else 1
         await self.seated(tid, got, m.name, "accept")
         self.state = "starting"
         m.status = PLAYING
@@ -709,19 +714,20 @@ class Session:
         if tid is not None:
             del self.offers[tid]
             self.declined.add(tid)
-            await self.req("UNV %s %s" % (tid, self.name))
+            await self.req("UNINVITE", tid, self.name)
             await self.say("You declined %s's invitation." % m.name)
         elif self.state == "offered" and self.opp is m:
             await self.say("Your game with %s at table %s is running: accept their challenge to play it, or "
                            "!resign." % (m.name, self.tid))
         elif self.state == "challenging" and self.opp is m and self.tid and not self.started:
-            await self.req("LVE %s" % self.tid)
+            await self.req("LEAVE", self.tid)
             await self.say("You withdrew the challenge; table %s is closed." % self.tid)
             self.reset()
 
     async def seated(self, tid, seat, opp, how):
         """The shared console (or an accept) has seated the Mac."""
-        self.tid, self.seat, self.cursor = tid, seat, 0
+        self.tid, self.seat = tid, seat
+        self.reader = BoardReader(tid, kinds=EVENT_KINDS, flags="")
         self.started, self.on, self.queue, self.sows, self.last_sow, self.stuck = False, False, [], 0, None, False
         if opp and self.opp is None and how != "open":
             self.opp = await self.member(opp.split()[0])
@@ -738,8 +744,8 @@ class Session:
         """Invitations to the player: an Oware table's arrives as a challenge from the inviter."""
         if self.name is None or self.state != "lobby" or self.tid:
             return
-        data, final = await self.req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.req("INVITATIONS")
+        if not is_ok(final):
             return
         invs = [i for i in parse_invites(data) if i["key"] == MANCALA]
         live = {i["id"] for i in invs}
@@ -803,22 +809,22 @@ class Session:
                 self.w.close()
 
     async def table_events(self):
-        data, final = await self.req("SIN %s %d" % (self.tid, self.cursor))
-        if final.startswith("ERR"):
+        try:
+            events = await self.reader.read(self.req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
             if not self.started:
                 await self.say("Your table is gone.")
                 await self.end_challenge()
             return
-        says = chatcmd.join_says(data)      # what the opponent who sat down plays with
-        for l in data:
-            p = l.split(" ", 4)
-            if len(p) < 4 or p[0] != "EVT" or not p[2].isdigit() or int(p[2]) <= self.cursor:
+        says = chatcmd.join_says(events)      # what the opponent who sat down plays with
+        for e in events:
+            if e.placeholder:
                 continue
-            self.cursor = int(p[2])
-            kind, rest = p[3], p[4] if len(p) > 4 else ""
-            a = rest.split()
             if not self.tid:
                 break
+            kind, a = e.kind, e.fields
             change = chatcmd.change_of(kind, a, says, self.seat if self.seat is not None else -1)
             if kind == "JOIN" and len(a) >= 2 and a[0] != str(self.seat) and self.opp is None:
                 self.opp = await self.member(a[1])
@@ -827,14 +833,14 @@ class Session:
                 self.opp_says = change[1]
                 await self.say(chatcmd.client_change(self.opp.name, change[1]))
             elif kind == "UNINVITE" and not self.started:
-                who, why = uninvite_of("UNINVITE " + rest) or ("", "")
+                who, why = uninvite_of(e.words) or ("", "")
                 await self.say("%s %s." % (who, {"declined": "declined your challenge", "expired":
                                                    "did not answer in time"}.get(why, "is no longer invited")))
                 await self.end_challenge()
             elif kind == "START" and not self.started:
                 await self.game_starts()
-            elif kind == "CHT" and len(a) >= 2 and a[0] != str(self.seat) and self.opp is not None:
-                await self.say_from(self.opp, rest.split(" ", 1)[1])
+            elif kind == "CHAT" and len(a) >= 2 and a[0] != str(self.seat) and self.opp is not None:
+                await self.say_from(self.opp, a[1])
             elif kind == "SOW" and len(a) == 17 and a[0].isdigit() and a[1].isdigit():
                 self.sows += 1
                 self.last_sow = (int(a[0]), [int(x) for x in a[3:]])
@@ -850,7 +856,7 @@ class Session:
         m = self.opp
         if self.tid and not self.started:
             try:
-                await self.req("LVE %s" % self.tid)
+                await self.req("LEAVE", self.tid)
             except CoreError:
                 pass
         if m is not None and self.state == "challenging":
@@ -885,7 +891,7 @@ class Session:
 
     async def names(self):
         """The names at my table by seat; self.says, what each plays with (LST clients)."""
-        data, final = await self.req("LST table=%s clients" % self.tid)
+        data, final = await self.req("LIST", "table=" + self.tid, "clients")
         for t in parse_tables(data):
             if t["id"] == self.tid:
                 self.says = t.get("clients", {})
@@ -919,8 +925,8 @@ class Session:
             return
         if self.state != "playing" or not 0 <= hole <= 5:
             return
-        _, final = await self.req("MOV %s %d" % (self.tid, hole + 1))
-        if not final.startswith("OK"):
+        _, final = await self.req("MOVE", self.tid, str(hole + 1))
+        if not is_ok(final):
             log(self.sid, "move refused: %s" % final)
             await self.say("The server refused that move (%s). Finish the game on the web or by telnet: "
                            "table %s." % (err_text(final), self.tid))
@@ -934,9 +940,9 @@ class Session:
         reason = int(reason_text) if reason_text.lstrip("-").isdigit() else 0
         if self.state in ("starting", "playing"):
             if reason == ABANDONED:
-                _, final = await self.req("RES %s" % self.tid)
-                log(self.sid, "the Mac abandoned table %s: %s" % (self.tid, final))
-                await self.say("You resigned table %s." % self.tid if final.startswith("OK")
+                _, final = await self.req("RESIGN", self.tid)
+                log(self.sid, "the Mac abandoned table %s: %s" % (self.tid, final.replace("\t", " ")))
+                await self.say("You resigned table %s." % self.tid if is_ok(final)
                                else "Can't resign table %s: %s" % (self.tid, err_text(final)))
             else:
                 log(self.sid, "the Mac ended table %s (reason %d) before the server" % (self.tid, reason))
@@ -985,8 +991,8 @@ class Session:
         if self.state == "over":
             return
         self.state = "over"
-        data, final = await self.req("VUE %s" % self.tid)
-        b = parse_view(data)["b"] or [0] * 14
+        r = await BoardReader.snapshot(self.req, self.tid, flags="")
+        b = parse_view(r.lines)["b"] or [0] * 14
         me, opp = b[self.seat * 7 + 6], b[(1 - self.seat) * 7 + 6]
         why = a[0] if a else ""
         if why in ("resign", "timeout") and len(a) > 1 and a[1].isdigit():
@@ -1050,8 +1056,12 @@ class Console(chatcmd.Console):
 
     async def sit(self, tid, seat, opp, how):
         """Only an Oware table: Awale plays no other."""
-        data, final = await self.req("VUE %s" % tid)
-        rules = parse_view(data)["rules"] if final.startswith("OK") else ""
+        try:
+            rules = parse_view((await BoardReader.snapshot(self.req, tid, flags="")).lines)["rules"]
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
+            rules = ""
         if rules and rules != RULES:
             await self.say("Table %s plays %s rules; Awale plays Oware rules only." % (tid, rules))
             return None
@@ -1063,15 +1073,15 @@ class Console(chatcmd.Console):
 
     async def new_table(self, vis):
         """As the default, with this extension's time per turn and the Oware rules."""
-        _, final = await self.req("NEW %s %s turn=%s%s" % (MANCALA, RULES, self.s.svc.turn,
-                                                            " vis=private" if vis == "private" else ""))
-        if not final.startswith("OK"):
+        _, final = await self.req("NEW", MANCALA, RULES, "turn=%s" % self.s.svc.turn,
+                                  *(["vis=private"] if vis == "private" else []))
+        if not is_ok(final):
             await self.say("Can't open a table: %s" % err_text(final))
             return None
-        tid = final.split()[1]
-        _, final = await self.req("JON %s 0" % tid)
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
+        tid = split_line(final)[1]
+        _, final = await self.req("JOIN", tid, "0")
+        if not is_ok(final):
+            await self.req("LEAVE", tid)
             await self.say("Can't open a table: %s" % err_text(final))
             return None
         return tid

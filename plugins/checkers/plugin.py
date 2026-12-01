@@ -142,7 +142,7 @@ def result_text(result):
 def finish(st, events, result):
     st["over"], st["phase"], st["result"] = True, "over", result
     st["offer"] = None
-    return {"state": st, "events": events, "end": result}
+    return {"state": st, "events": events, "end": result.split()}
 
 
 def won_by(st, seat):
@@ -168,7 +168,7 @@ def op_new(req):
     limit = opts.get("limit", str(LIMIT))
     if not limit.isdigit() or not (int(limit) == 0 or 10 <= int(limit) <= 200):
         return {"error": "limit is moves each without a capture or a man moving: 10 to 200, or 0 for none"}
-    return {"state": new_state(int(limit)), "events": ["TURN 0"]}
+    return {"state": new_state(int(limit)), "events": [["NEXT", "0"]]}
 
 
 def path_of(st):
@@ -189,14 +189,14 @@ def op_view(req):
     st, seat = req["state"], req.get("seat", -1)
     c = counts(st["cells"])
     q = phase_word(st)
-    wire = ["B " + st["cells"], "C %d %d %d %d" % tuple(c), "W %s" % ("-" if st["over"] else st["turn"]),
-            "Q " + q, "L %d %d" % (st["quiet"], st["limit"])]
+    wire = [["B", st["cells"]], ["C"] + [str(n) for n in c], ["W", "-" if st["over"] else str(st["turn"])],
+            ["Q", q], ["L", str(st["quiet"]), str(st["limit"])]]
     path = path_of(st)
     if path and not st["over"]:
-        wire.append("J " + " ".join(str(s) for s in path))
+        wire.append(["J"] + [str(s) for s in path])
     off = st.get("offer")
     if off and not st["over"]:
-        wire.append("D %d" % off["seat"])
+        wire.append(["D", str(off["seat"])])
     side = ("Black", "White")
     if st["over"]:
         status = "Game over: " + result_text(st["result"])
@@ -220,7 +220,7 @@ def op_view(req):
         status = "%s to move" % side[st["turn"]]
     else:
         status = "Waiting for the other player"
-    return {"wire": wire, "geometry": ["BRD %d" % N], "status": status,
+    return {"wire": wire, "geometry": [["BRD", str(N)]], "status": status,
             "data": {"cells": st["cells"], "turn": st["turn"], "phase": q, "path": path, "quiet": st["quiet"],
                      "limit": st["limit"], "offer": off["seat"] if off else None, "result": st["result"]}}
 
@@ -230,8 +230,8 @@ def op_moves(req):
     if st["over"] or seat != st["turn"]:
         return {"moves": []}
     if st["phase"] == "draw":
-        return {"moves": ["accept", "reject"]}
-    return {"moves": [tok(a, b, m) for (a, b), m in sorted(legal(st).items())]}
+        return {"moves": [["accept"], ["reject"]]}
+    return {"moves": [[tok(a, b, m)] for (a, b), m in sorted(legal(st).items())]}
 
 
 def parse_steps(word):
@@ -262,9 +262,9 @@ def play_step(st, seat, a, b, events):
     cells[b - 1] = KING[seat] if crowned else piece
     st["cells"] = "".join(cells)
     st["steps"].append({"from": a, "to": b, "cap": m, "capp": capp, "piece": piece, "crowned": crowned})
-    events.append("JUMP %d %d %d %d" % (seat, a, b, m) if m else "STEP %d %d %d" % (seat, a, b))
+    events.append(["JUMP", str(seat), str(a), str(b), str(m)] if m else ["STEP", str(seat), str(a), str(b)])
     if crowned:
-        events.append("CROWN %d %d" % (seat, b))
+        events.append(["CROWN", str(seat), str(b)])
     return None
 
 
@@ -282,10 +282,10 @@ def offer_draw(st, seat, check):
         return {"info": "draw"}
     st["offer"] = {"seat": seat, "turn": st["turn"]}
     st["phase"] = "draw"
-    events = ["DRAW %d" % seat]
+    events = [["DRAW", str(seat)]]
     if st["turn"] == seat:
         st["turn"] = 1 - seat
-        events.append("TURN %d" % (1 - seat))
+        events.append(["NEXT", str(1 - seat)])
     return {"state": st, "events": events}
 
 
@@ -309,12 +309,12 @@ def op_apply(req):
             return {"info": move[0]}
         off, st["offer"] = st["offer"], None
         if move == ["accept"]:
-            return finish(st, ["ACCEPT %d" % seat], "draw agreed")
-        events.append("REJECT %d" % seat)
+            return finish(st, [["ACCEPT", str(seat)]], "draw agreed")
+        events.append(["REJECT", str(seat)])
         st["phase"], st["no_offer"] = "move", off["seat"]
         if off["turn"] != st["turn"]:
             st["turn"] = off["turn"]
-            events.append("TURN %d" % st["turn"])
+            events.append(["NEXT", str(st["turn"])])
         return {"state": st, "events": events}
     if move == ["!undo"]:
         if not st["steps"]:
@@ -325,12 +325,12 @@ def op_apply(req):
         cells = list(st["cells"])
         cells[s["to"] - 1] = "."
         cells[s["from"] - 1] = s["piece"]
-        text = "UNDO %d %d %d %s" % (seat, s["from"], s["to"], s["piece"])
+        event = ["UNDO", str(seat), str(s["from"]), str(s["to"]), s["piece"]]
         if s["cap"]:
             cells[s["cap"] - 1] = s["capp"]
-            text += " %d %s" % (s["cap"], s["capp"])
+            event += [str(s["cap"]), s["capp"]]
         st["cells"] = "".join(cells)
-        return {"state": st, "events": [text], "staged": "more"}
+        return {"state": st, "events": [event], "staged": "more"}
     if move == ["!end"]:
         if not st["steps"]:
             return {"error": "make a move first"}
@@ -346,7 +346,7 @@ def op_apply(req):
         if st["limit"] and st["quiet"] >= st["limit"]:
             return finish(st, events, "draw limit")
         st["turn"] = 1 - seat
-        events.append("TURN %d" % st["turn"])
+        events.append(["NEXT", str(st["turn"])])
         return {"state": st, "events": events}
     steps = []
     for word in move:
@@ -390,7 +390,7 @@ def op_say(req):
     15x22x29", "offered a draw"."""
     seat, path, jumped, crowned, other = str(req.get("seat")), [], False, False, ""
     for e in req.get("events") or []:
-        p = e.split()
+        p = e
         if len(p) < 2 or p[1] != seat:
             continue
         if p[0] in ("STEP", "JUMP") and len(p) >= 4:

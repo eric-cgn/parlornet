@@ -3,10 +3,10 @@
 A client of the core's extension channel, like the telnet extension. No CSS:
 tables, forms, links and GIFs, a game's board as one image with an image map
 (adapters/board.py; a little optional JavaScript polls for changes). Sign in
-(/login.htm, USER: never a sign-up) and New account (/signup.htm, REG) are
+(/login.htm, SIGNIN: never a sign-up) and New account (/signup.htm, REGISTER) are
 separate pages; each relays the core's dialog (ASK labels) through POST forms;
 the session id the core issues goes in a cookie (pn), or for browsers that do
-not return cookies in the links (s=). Every page resumes the session with SES.
+not return cookies in the links (s=). Every page resumes the session with SESSION.
 With "Stay signed in" checked on the sign-in form, the core's sign-in key for
 this browser goes in a long-lived cookie of its own (pnkey), and a visit with
 no session signs in with it (docs/accounts.md, Staying signed in).
@@ -41,13 +41,13 @@ from parlord.accounts import as_ip, proxy_list, trusted_proxy
 from parlord.auth import NEW_NAME_RULE
 from parlord.frontends import read_key
 
-from .common import (BG_HOME_PREF, agreement_of, BG_HOMES, CoreClient, CoreError, NeedAuth, Refused, addr_key, claim_text,
-                     describe_invite_event, err_text, on_machine, parse_privacy, parse_profile, parse_turns,
-                     turn_sentence, turn_time, with_program,
+from .common import (BG_HOME_PREF, agreement_of, BG_HOMES, BoardReader, CoreClient, CoreError, NeedAuth, Refused,
+                     addr_key, claim_text, describe_invite_event, err_text, on_machine, parse_privacy, parse_profile,
+                     parse_services, parse_turns, split_line, turn_sentence, turn_time, turns_of, typed_text,
+                     with_program,
                      group_games, more_tables, parse_games, parse_invites, parse_players, parse_tables, pending_invites)
 from .common import forwarded_client, parse_client, parse_clients
 from .common import SCORES_NOTE, parse_top, score_text
-from .chatcmd import note_lines
 from .board import BoardCache, hit, view_digest
 from .telnet import clock_text, describe_event
 from . import games
@@ -88,7 +88,7 @@ AUTO_PATHS = ("/seq.htm", "/board.gif")    # what a page asks for on its own: no
 # requests that change something: they need x= (the session's HMAC), so another site cannot make them
 ACTIONS = ("/new.htm", "/join.htm", "/invite.htm", "/uninvite.htm", "/leave.htm", "/resign.htm", "/und.htm",
            "/end.htm", "/move.htm", "/check.htm", "/password.htm", "/out.htm", "/click.htm", "/colours.htm",
-           "/note.htm", "/bghome.htm", "/profile.htm", "/forget.htm")
+           "/bghome.htm", "/profile.htm", "/forget.htm")
 MAX_FIELDS = 16             # query or form fields in one request (the colors form has the most)
 # Keep-alive: a connection may carry this many requests, waiting this long between them; offered only while
 # the adapter and the client's address are well under their limits (MAX_REQUESTS, REQUESTS_PER_ADDR).
@@ -99,7 +99,7 @@ STARTED = email.utils.formatdate(time.time(), usegmt=True)    # Last-Modified of
 
 
 # Every game ParlorNet plans, in build order (README.md): (name, game type, players, status when this
-# server does not host it). The Games list and page mark a game "playable" when the core lists it in GAM, so
+# server does not host it). The Games list and page mark a game "playable" when the core lists it in GAMES, so
 # installing a plugin is enough; the static status covers the rest ("in progress" or "planned"; a
 # "playable" here is the fallback while the core cannot be asked). A game with a frontend module in
 # adapters/games/ takes its name and players from there, and counts as built ("playable" until the core
@@ -183,7 +183,7 @@ def game_about(gtype):
 
 def game_rows(hosted=None):
     """Every planned game in build order, then any other game the core hosts: a dict per game with name,
-    type, players and status. hosted is the core's GAM list (parse_games), or
+    type, players and status. hosted is the core's GAMES list (parse_games), or
     None when it is not known; then the static status in GAMES stands. The welcome page's Games section and
     each game's page are built from this."""
     by_type = {}
@@ -221,14 +221,15 @@ def _fibs_note_html():
 
 
 async def read_geometry(core, hosted):
-    """{(type/ver, rules): GEO's lines} for every ruleset of a game whose module draws rulesets (rules_html)."""
+    """{(type/ver, rules): the static data lines, each a list of fields} for every ruleset of a game whose module
+    draws rulesets (rules_html), from RULES."""
     out = {}
     for g in hosted or ():
         m = games.get(g["key"])
         if m is not None and hasattr(m, "rules_html"):
-            data, final = await core.req("GEO %s %s" % (g["key"], g["rules"]))
+            data, final = await core.req("RULES", g["key"], g["rules"])
             if final.startswith("OK"):
-                out[(g["key"], g["rules"])] = data
+                out[(g["key"], g["rules"])] = [split_line(l)[1:] for l in data]
     return out
 
 
@@ -269,7 +270,7 @@ def games_html(hosted=None, scores=False):
 
 
 def docs_link(path=""):
-    """An address on the documentation site (site.docs_url, from the core's PRL), or "" when the operator
+    """An address on the documentation site (site.docs_url, from the core's SERVICES), or "" when the operator
     cleared it."""
     return S.DOCS[0] + path if S.DOCS[0] else ""
 
@@ -281,9 +282,9 @@ def heading_anchor(text):
 
 
 def ruleset_board(m, rules, lines):
-    """The empty board of a ruleset, drawn by its game's module from the ruleset's static geometry (GEO's
-    lines), as a Board of BOARDS."""
-    v = m.parse_view(["V %s 0" % m.KEY] + list(lines))
+    """The empty board of a ruleset, drawn by its game's module from the ruleset's static data (the lines of
+    RULES, each a list of fields), as a Board of BOARDS."""
+    v = m.parse_view(list(lines))
     return BOARDS.render(board_key(m.board_image, "rules:" + rules, -1, None, view_digest(v)),
                          lambda: m.board_image(v, -1, None))
 
@@ -294,8 +295,8 @@ def ruleset_board_path(gtype, rules):
 
 
 def rulesets_html(gtype, hosted, geometry):
-    """For a game whose module shows its rulesets (rules_html): each ruleset this server has, in GAM's order,
-    from its static geometry (geometry: {(type/ver, rules): GEO's lines}), with the picture of its board."""
+    """For a game whose module shows its rulesets (rules_html): each ruleset this server has, in GAMES' order,
+    from its static data (geometry: {(type/ver, rules): the lines of RULES}), with the picture of its board."""
     m = games.by_type().get(gtype)
     if m is None or not hasattr(m, "rules_html"):
         return ""
@@ -374,21 +375,7 @@ def html_text(s):
     return "".join(c if ord(c) < 128 else "&#%d;" % ord(c) for c in esc(s))
 
 
-# ---- the protocols this server speaks now (the core's PRL) ---------------------------------------
-
-def parse_protocols(lines):
-    """PRL's lines -> (docs url or "", [(key, port, name, description)]) in the core's order."""
-    url, rows, desc = "", [], {}
-    for l in lines:
-        f = l.split(" ", 3)
-        if f[0] == "DOC" and len(f) == 2:
-            url = f[1]
-        elif f[0] == "PRO" and len(f) == 4 and f[2].isdigit():
-            rows.append((f[1], int(f[2]), f[3]))
-        elif f[0] == "PRD" and len(f) >= 3:
-            desc[f[1]] = l.split(" ", 2)[2]
-    return url, [(k, port, name, desc.get(k, "")) for k, port, name in rows]
-
+# ---- the services this server speaks now (the core's SERVICES) -------------------------------------
 
 # ---- play from your computer: the welcome page's guide, by machine -----------------------------------------
 # Built from adapters/clients.py (PLAY_MACHINES, machine_clients, machine_generic): the same clients, games and
@@ -678,15 +665,15 @@ def parse_query(query):
     return parse_qs(query.replace(";", "&"), max_num_fields=MAX_FIELDS)
 
 
-S.DOCS[0] = DOCS_URL    # the docs site, until the core's PRL says (site.docs_url)
-PROTOCOLS_SECS = 5      # the protocols (PRL) are asked again after this long
+S.DOCS[0] = DOCS_URL    # the docs site, until the core's SERVICES says (site.docs_url)
+PROTOCOLS_SECS = 5      # the protocols (SERVICES) are asked again after this long
 # The protocol this extension serves, declared to the core (adapters/declare.py): key, name, description.
 PROTOCOL = ("HTTP", "HTTP and HTML 3.2", "HTML 3.2 pages for any browser with tables and forms")
 HOSTS = []      # web.hosts: the names this site answers to ("name" or "name:port"); empty: any well-formed one
 PROXIES = []    # web.proxies: the reverse proxies (ip_networks) whose X-Forwarded-For and -Proto are believed
 PUBLIC_URL = [""]   # web.public_url: the site's own address (https://games.example.org/), for canonical links
 CONTRIBUTE_URL = [PROJECT_URL]      # site.contribute_url as it was when this extension started ("" when cleared)
-AGREE = [None]                      # the core's agreement question for sign-up (PRL's AGR), or None
+AGREE = [None]                      # the core's agreement question for sign-up (SERVICES' AGREE line), or None
 SITE = [sitefiles.Site()]           # the operator's welcome.htm and pages (--site; adapters/sitefiles.py)
 
 
@@ -826,11 +813,12 @@ async def agreeing(agreed, core, call, *args):
     except NeedAuth as ask:
         if not (agreed and ask.field == "agree"):
             raise
-        return await core.aut("agree", "yes")
+        return await core.answer("agree", "yes")
 
 
-def wrap_report(text, width=70):
-    """The words of a report as lines for RPM (a request is 80 bytes at most), cut at spaces."""
+def wrap_report(text, width=67):
+    """The words of a report as lines for REPORTTEXT cut at spaces to width characters
+    (the core allows a line of 127 characters)."""
     out = []
     for word in text.split():
         while len(word) > width:
@@ -974,7 +962,7 @@ def welcome(req, message="", auth=("password", "Password", "password"), motd=(),
     """The welcome page: its heading and a contents line, then four sections. Welcome holds the message of
     the day (all of the welcome text is there, so the operator writes it) and any note. Sign-In holds the two
     ways to start, Sign in and New account, each its own form. Games lists every game (games_html), and Play
-    from your Computer the ways to play from each machine (machines_html). protocols: the core's PRL, for
+    from your Computer the ways to play from each machine (machines_html). protocols: the core's SERVICES, for
     ParlorNet Play's address. nav and lobby: for a signed-in player, the navigation bar (site_nav) and the
     lobby's link, which stands in for the two forms. hosted and scores: the core's games and whether it shows
     its leaderboard, for Games. site: the operator's welcome.htm with its placeholders filled in, which goes
@@ -1056,13 +1044,13 @@ def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bo
                scores=False):
     """bots: {table id: the names of the bots seated there} (adapters/botflag.py), marked in the list.
     online: WHO's players [(name, is a bot)], the players online now (None: a core without WHO).
-    more: how many tables LST left out (its MORE line). scores: the server shows its leaderboard."""
+    more: how many tables LIST left out (its MORE line). scores: the server shows its leaderboard."""
     names = {g["key"]: g["name"] for g in games}
     rows = []
     tables = sorted(tables, key=lambda t: (me not in t["names"], botflag.list_rank(t), int(t["id"])))
     for t in tables:
         here = (bots or {}).get(t["id"], ())
-        uses = t.get("clients") or {}       # LST clients: what each seated player plays with, where shown to me
+        uses = t.get("clients") or {}       # LIST clients: what each seated player plays with, where shown to me
         who = ", ".join(player_link(link, n) + (" (bot)" if n.lower() in here else "") +
                         (" " + small(esc(uses[i])) if uses.get(i) else "")
                         for i, n in enumerate(t["seated"]) if n != "-") or "-"
@@ -1168,12 +1156,12 @@ BG_HOME_PAGE = "/bghome.htm"
 # ---- ParlorNet Play (docs/modern-client.md): its own server extension (adapters/playserver.py) --------------
 
 PLAY_URL = [""]         # play.public_url: where /play and /play/ send a browser (301); "" when it is not set
-PLAY_KEY = "HTTPS"      # the Play extension's protocol key (playserver.PROTOCOL): in PRL while it runs
+PLAY_KEY = "HTTPS"      # the Play extension's protocol key (playserver.PROTOCOL): in SERVICES while it runs
 
 
 def play_link(host, protocols):
     """Where ParlorNet Play is, for the welcome page: the public URL, or this host at the port the Play
-    extension declared; None while it does not run (not in the core's PRL)."""
+    extension declared; None while it does not run (not in the core's SERVICES)."""
     port = next((port for key, port, _, _ in protocols or () if key == PLAY_KEY), None)
     if port is None:
         return None
@@ -1204,7 +1192,7 @@ def swatch_url(value):
 
 def colours_page(link, value, note="", tid=""):
     """Grid Words colors (/colours.htm): a preset, or the player's own color for each element, kept with the
-    player (PRF gwcolors, the web's own: the modern client at /play/ shares it). tid: the table to go back to."""
+    player (PREFS gwcolors, the web's own: the modern client at /play/ shares it). tid: the table to go back to."""
     pal = PAL.palette(value)
     cur = PAL.preset_of(pal)
     radios = []
@@ -1239,7 +1227,7 @@ def colours_page(link, value, note="", tid=""):
 
 def bghome_page(link, value, note=""):
     """Backgammon board (/bghome.htm): which side the player's home board is drawn on, kept with the player
-    (PRF bghome, the web's own: ParlorNet Play shares it). Each Backgammon table links here with t= and h=,
+    (PREFS bghome, the web's own: ParlorNet Play shares it). Each Backgammon table links here with t= and h=,
     which switches at once and goes back to the table."""
     radios = "<br>\n".join(
         '<input type="radio" name="h" value="%s"%s%s> %s'
@@ -1259,9 +1247,9 @@ def bghome_page(link, value, note=""):
                              crumbs=lobby_steps(link, (None, "Backgammon board"))))
 
 
-# ---- who is playing with what (CLI, TRN, FEED, PFL; docs/protocol.md) ----------------------------------------
+# ---- who is playing with what (IDENTIFY, TURN, FEED, PROFILE; docs/protocol.md) ----------------------------------------
 
-# The browser, from its User-Agent, as the core records it with each turn played on these pages (CLI PROG): the
+# The browser, from its User-Agent, as the core records it with each turn played on these pages (IDENTIFY PROGRAM): the
 # first pattern that matches, with its version. A catalog id names the browser as adapters/clients.py does
 # (without a bracketed note); anything else is the name itself. The order matters: modern browsers carry the
 # others' tokens too ("like Gecko", "Safari/"), and Netscape 1 to 4 are a bare "Mozilla/n" with no "compatible".
@@ -1285,7 +1273,7 @@ UA_BROWSERS = [
     (r"^Mozilla/([1-4]\.\d+)(?!.*compatible)", "netscape"),
 ]
 UA_NAMES = {"aweb": "AWeb"}         # where the UA's name is not the catalog's
-# The machine (CLI MACH), from the User-Agent's platform words: (pattern, name), the first that matches.
+# The machine (IDENTIFY MACHINE), from the User-Agent's platform words: (pattern, name), the first that matches.
 UA_MACHINES = [
     (r"\biPhone\b", "iPhone"), (r"\biPad\b", "iPad"), (r"\bAndroid\b", "Android"), (r"\bCrOS\b", "ChromeOS"),
     (r"\bWindows NT 5\.0\b", "Windows 2000"), (r"\bWindows (?:NT 5\.[12]|XP)\b", "Windows XP"),
@@ -1317,7 +1305,7 @@ def crawler_of(ua):
 
 
 def browser_claim(ua):
-    """(program, machine) from a User-Agent, for the core to record with the turns played here (CLI):
+    """(program, machine) from a User-Agent, for the core to record with the turns played here (IDENTIFY):
     ("Netscape Navigator 3.0", "Power Macintosh") for "Mozilla/3.0 (Macintosh; I; PPC)". A browser not in
     UA_BROWSERS is its first word and version ("Wget 1.21"); no User-Agent, or one that is not a word, names
     nothing (""), and an unknown platform is ""."""
@@ -1346,7 +1334,7 @@ PLAYER_TURNS = 8                    # a profile's latest turns (FEED n name)
 
 
 def game_name_of(key, gam):
-    """The game's name for a type ('Grid Words' for gridwords/1): the core's GAM name, else its module's."""
+    """The game's name for a type ('Grid Words' for gridwords/1): the core's GAMES name, else its module's."""
     for g in gam or ():
         if g["key"] == key:
             return g["name"]
@@ -1361,7 +1349,7 @@ def player_link(link, name):
 
 def turn_html(t, link, gam):
     """A turn as a sentence, the player's name linking to their profile, with its time and table."""
-    text = turn_sentence(t, game_name_of(t["key"], gam))
+    text = turn_sentence(t, game_name_of(t["key"], gam) if t.get("key") else "")
     rest = text[len(t["name"]):]
     return "%s%s <font size=\"1\">(%s, %s)</font>" % (
         player_link(link, t["name"]), esc(rest), esc(turn_time(t["at"])),
@@ -1370,7 +1358,7 @@ def turn_html(t, link, gam):
 
 def with_clients(log, turns):
     """The table's log, [[event number, line]], with "(with X on Y)" after the line of each turn whose program
-    or machine is known (TRN, which gives them only to those who may see them: everyone at a public table,
+    or machine is known (the TURN events, which give them only to those who may see them: everyone at a public table,
     the seated players at a private one). A turn's line is the last line that names its player among those of
     the events after the turn before it, up to its own number (its last event), else the last of them."""
     prev = 0
@@ -1401,7 +1389,7 @@ STAY_NOTES = {"forgot": "That computer will sign in with the password next time.
 
 
 def keys_html(link, keys):
-    """Your own profile's Stay signed in list (KEY LST): each computer with when it was made and last used,
+    """Your own profile's Stay signed in list (KEY LIST): each computer with when it was made and last used,
     and a link to forget it (KEY DEL n), then one to forget them all."""
     rows = [[esc(k["label"]) + (" <b>(this browser)</b>" if k["here"] else ""), esc(k["made"]), esc(k["used"]),
              a(link("/forget.htm", n=k["n"]), "Forget " + esc(k["label"]))] for k in keys]
@@ -1417,9 +1405,9 @@ def keys_html(link, keys):
 
 
 def player_page(me, link, prof, turns, gam, keys=None, note=""):
-    """/player.htm?who=name: a player's profile, from PFL (what they entered, and what was counted at public
+    """/player.htm?who=name: a player's profile, from PROFILE (what they entered, and what was counted at public
     tables) and their latest public turns (FEED n name). keys: on your own profile, the computers where you
-    stay signed in (KEY LST); note: forgot or kept, after forgetting one."""
+    stay signed in (KEY LIST); note: forgot or kept, after forgetting one."""
     name = prof["name"]
     mine = name.lower() == me.lower()
     pref = (p("Preferred machine: <b>%s</b>" % esc(prof["pref"])) if prof["pref"] else
@@ -1450,7 +1438,7 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
     body = (h1(esc(name)) + (p("<b>%s</b>" % esc(STAY_NOTES[note])) if mine and note in STAY_NOTES else "") +
             pref + h2(None, "Games") + played +
             h2(None, "Played with") +
-            (used or p("No program or machine named yet: a program that says what it is (with CLI) shows up "
+            (used or p("No program or machine named yet: a program that says what it is (with IDENTIFY) shows up "
                        "here.", 2)) +
             h2(None, "Latest turns") +
             ("<ul>\n%s</ul>\n" % "".join("<li>%s\n" % turn_html(t, link, gam) for t in turns) if turns else
@@ -1463,7 +1451,7 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
 
 
 def profile_page(link, pref, privacy, note=""):
-    """/profile.htm: your own preferred machine (PFL SET PREF) and privacy options (PRV), shown on your profile
+    """/profile.htm: your own preferred machine (PROFILE SET machine) and privacy options (PROFILE SET), shown on your profile
     or kept private as the options say. privacy: parse_privacy's dict. Each field has its label, id and title."""
     def option(field, key, label, title, what):
         return ('<p><input type="checkbox" name="%s" value="1"%s%s> %s<br>\n%s</p>\n'
@@ -1556,7 +1544,7 @@ def refresh_field(raw):
 
 def leaderboard_page(rows, total, gam, gtype=None, nav=None, refresh=None):
     """/leaderboard.htm[?g=type/ver]: the players with the most points (TOP), by every game or by one, each
-    name linking to the player's profile, then the note that scores are easy to get (SCORES_NOTE). gam: GAM's
+    name linking to the player's profile, then the note that scores are easy to get (SCORES_NOTE). gam: GAMES'
     games, for the links to each game's own board. refresh: the page's refresh=N after refresh_field, None
     when it was not asked for (the page then reloads every LEADERBOARD_REFRESH seconds) and 0 for no reload.
     A link to a board keeps the refresh the reader asked for, and a link at the top turns it off or on."""
@@ -1613,21 +1601,22 @@ if (!pnJs && pnXhr()) {
 GAME_PAGES = games.Lookup(lambda m: (m.NAME, m.parse_view, m.web_parts))
 
 
-def describe(text, names, key=None):
-    """An event -> a line for the log: the game's own events first (its module's describe_event)."""
+def describe(words, names, key=None):
+    """An event's words (Event.words) -> a line for the log: the game's own events first (its module's
+    describe_event)."""
     g = games.get(key)
-    return (g and g.describe_event(text, names)) or describe_invite_event(text) or describe_event(text, names)
+    return (g and g.describe_event(words, names)) or describe_invite_event(words) or describe_event(words, names)
 
 
 def event_log(events, seqs, names, key):
-    """A table's events -> its log, [[event number, line]]. A CLIENT event, what a seat's player plays with,
-    finishes the JOIN line just before it ("ann sat down with GameMaster 1.0.0 on a Macintosh Plus"); later it is
-    a line of its own ("ann now plays with ..."); with no text (a private table's, which this player may not
-    see) it says nothing."""
+    """A table's events, each as its words (the kind, then its fields), and their numbers -> its log, [[event
+    number, line]]. A CLIENT event, what a seat's player plays with, finishes the JOIN line just before it ("ann
+    sat down with GameMaster 1.0.0 on a Macintosh Plus"); later it is a line of its own ("ann now plays with
+    ..."); with no text (a private table's, which this player may not see) it says nothing."""
     log, join = [], None        # join: (the JOIN line just logged, its seat)
-    for n, e in zip(seqs, events):
-        if e.split(" ", 1)[0] == "CLIENT":
-            c = parse_client(e)
+    for n, f in zip(seqs, events):
+        if f[0] == "CLIENT":
+            c = parse_client("\t".join(f))
             if c and join and join[1] == c[0]:
                 join[0][1] += " " + c[1]
             elif c:
@@ -1635,8 +1624,7 @@ def event_log(events, seqs, names, key):
                 log.append([n, "%s now plays %s" % (who, c[1])])
             join = None
             continue
-        d = describe(e, names, key)
-        f = e.split()
+        d = describe(f, names, key)
         join = None
         if d:
             log.append([n, d])
@@ -1649,7 +1637,7 @@ def end_words(events, names, key):
     """How a finished game ended, in words, from its END event as the log says it ("Game over: ann wins
     33-31"), for the status line in place of the game's own result code ("Game over: win 0 33-31"). None
     without an END event."""
-    end = next((e for e in reversed(events) if e.split(" ", 1)[0] == "END"), None)
+    end = next((e for e in reversed(events) if e[0] == "END"), None)
     said = describe(end, names, key) if end else None
     if not said:
         return None
@@ -1672,23 +1660,8 @@ def invite_html(tid, link, private, invited, bot=None):
                            % (S.label("who", "Invite a player"), ident("who", "Name of the player to invite")), 2))
 
 
-def notes_html(tid, link, notes, seat):
-    """The table's notes (the latest last) and a form to add one for a seated player."""
-    out = ""
-    if notes:
-        out += p("<b>Notes</b><br>\n" + "<br>\n".join(esc(n) for n in notes), 2)
-    if seat >= 0:
-        out += """<form action="/note.htm" method="get">
-%s
-%s
-</form>""" % (hidden_fields(link("/note.htm", t=tid)),
-              font('%s: <input name="text" size="30" maxlength="48"%s> <input type="submit" value="Note">'
-                   % (S.label("note", "Add a note"), ident("note", "A note for the table")), 2))
-    return out
-
-
 def table_page(me, tid, names, v, seat, log, watching, rate, js, link, key="reversi/1", sel="", invite="",
-               still=False, notes="", uses=None):
+               still=False, uses=None):
     """The board. Without JavaScript the page refreshes itself at the player's
     chosen rate (meta refresh). Browsers with JavaScript and XMLHttpRequest
     switch to js=1: no meta refresh; a script asks /seq.htm every 2 s and
@@ -1696,7 +1669,7 @@ def table_page(me, tid, names, v, seat, log, watching, rate, js, link, key="reve
     answer stays on the page until the player moves on). names: the seated
     players ("-" for an empty seat), each linked to their profile after the
     Refresh link, with what they play with where the server says it (uses:
-    {seat: text}, from VUE C)."""
+    {seat: text}, from the CLIENT lines of the board)."""
     title, _, parts = GAME_PAGES[key]
     my_turn = seat >= 0 and v["turn"] == seat
     over = "Game over" in v["status"]
@@ -1739,7 +1712,7 @@ def table_page(me, tid, names, v, seat, log, watching, rate, js, link, key="reve
        p("%s | %s%s" % (a(me_url, "Refresh"), exit_link, "".join(
            " | " + player_link(link, n) + (" " + small(esc((uses or {})[i])) if (uses or {}).get(i) else "")
            for i, n in enumerate(names) if n and n != "-" and names.index(n) == i))),
-       p(rate_line, 2), invite + notes,
+       p(rate_line, 2), invite,
        JS_POLL % (v["seq"], link("/seq.htm", t=tid, w=w), link("/table.htm", t=tid, w=w, js=1, a=1), 1 if js else 0)
        if not over and rate else "")
     # the page's own reloads (meta refresh, the script) carry a=1: they are not the player's activity
@@ -1827,15 +1800,16 @@ class Web:
         self.good = {}              # SHA-256 of a session id that resumed here -> when it last did
         self.auth_seen = (("password", "Password", "password"), 0.0)
         self.motd_seen = []
-        self.games_seen = None      # the core's GAM list, refreshed with the auth info; None until known
-        self.geometry_seen = {}     # {(type/ver, rules): GEO's lines} for the games whose pages draw rulesets
-        self.protocols_seen = None  # the core's PRL list: [(key, port, name, description)]; None until known
+        self.games_seen = None      # the core's GAMES list, refreshed with the auth info; None until known
+        self.table_keys = {}        # table id -> game type, from LIST: a finished table is no longer listed
+        self.geometry_seen = {}     # {(type/ver, rules): RULES' lines} for the games whose pages draw rulesets
+        self.protocols_seen = None  # the core's SERVICES list: [(key, port, name, description)]; None until known
         self.protocols_when = 0.0
         self.scores_seen = False    # the core shows its leaderboard (TOP answers OK; scores.show on)
 
     async def connect(self, req=None):
         """A connection to the core; with a request, the core is told the
-        client's address (SRC) for its per-address limits."""
+        client's address (SOURCE) for its per-address limits."""
         core = await CoreClient.connect(self.core_host, self.core_port, self.key_file)
         if req is not None:
             await core.source(req.get("peer"))
@@ -1872,7 +1846,7 @@ class Web:
 
     def site_values(self):
         """The placeholders' values (parlord/sitetext.py): the server's name from its greeting, the ports the
-        core lists in PRL, web.public_url, play.public_url, the docs site and the contribute address."""
+        core lists in SERVICES, web.public_url, play.public_url, the docs site and the contribute address."""
         return sitetext.values(S.LABEL[0], [(k, port) for k, port, _, _ in self.protocols_seen or ()],
                                PUBLIC_URL[0], PLAY_URL[0], S.DOCS[0], CONTRIBUTE_URL[0])
 
@@ -1909,7 +1883,7 @@ class Web:
         return site_nav(link, current) if link else None
 
     async def protocols(self):
-        """The protocols this server speaks now (the core's PRL), asked again after PROTOCOLS_SECS; None when
+        """The protocols this server speaks now (the core's SERVICES), asked again after PROTOCOLS_SECS; None when
         the core does not list them."""
         await self.refresh_info()
         if time.time() - self.protocols_when > PROTOCOLS_SECS:
@@ -1925,7 +1899,7 @@ class Web:
 
     async def report_form(self, req):
         """/report.htm: the report form, for a signed-in player or a visitor. A report goes through the same
-        requests as /report at the table (RPM, RPT): a signed-in player's names the table when the form's
+        requests as /report at the table (REPORTTEXT, REPORT): a signed-in player's names the table when the form's
         game and table field holds a number the player sits at or watches (so the server keeps its chat), and
         a visitor's is kept with the visitor's address. The reason is the form's fields, in words."""
         q = dict(req["query"])
@@ -1942,7 +1916,7 @@ class Web:
             if req["method"] != "POST":
                 return report_page("", me, token, nav=nav)
             q.update(req["form"])
-            field = lambda k, n: "".join(c for c in (q.get(k) or [""])[0] if " " <= c <= "~").strip()[:n]  # noqa: E731
+            field = lambda k, n: "".join(c for c in typed_text((q.get(k) or [""])[0]) if " " <= c <= "~").strip()[:n]  # noqa: E731
             values = {k: field(k, size) for k, _, size, _ in REPORT_FIELDS}
             values["what"] = field("what", REPORT_WHAT_MAX)
             if me and not hmac.compare_digest((q.get("x") or [""])[0], self.csrf(sid)):
@@ -1955,13 +1929,13 @@ class Web:
                 return report_page("Please write what happened, or name the player.", me, token, values, nav)
             tid = next(iter(re.findall(r"\d+", values["where"])), "")
             for text in wrap_report(" ".join(say)):
-                _, final = await core.req("RPM " + text)
+                _, final = await core.req("REPORTTEXT", text)
                 if not final.startswith("OK"):
                     return report_page(err_reason(err_text(final)), me, token, values, nav)
             tables = [tid, "-"] if me and tid else ["-"]
             for table in tables:
-                _, final = await core.req(("RPT %s %s" % (table, values["who"])).rstrip())
-                if final.startswith("OK") or not final.startswith(("ERR NOTABLE", "ERR NOTAT")):
+                _, final = await core.req("REPORT", table, *([values["who"]] if values["who"] else []))
+                if final.startswith("OK") or split_line(final)[:2] not in (["ERROR", "NOTABLE"], ["ERROR", "NOTAT"]):
                     break
             if not final.startswith("OK"):
                 return report_page(err_reason(err_text(final)), me, token, values, nav)
@@ -1978,10 +1952,10 @@ class Web:
         gtype = gtype if GAME_KEY_RE.match(gtype or "") else ""
         core = await self.connect()
         try:
-            data, final = await core.req("TOP %d%s" % (LEADERBOARD_ROWS, " game=" + gtype if gtype else ""))
+            data, final = await core.req("TOP", LEADERBOARD_ROWS, *(["game=" + gtype] if gtype else []))
         finally:
             core.close()
-        if final.startswith("ERR NOGAME"):
+        if split_line(final)[:2] == ["ERROR", "NOGAME"]:
             return notice("Not found", "This server has no game %s." % gtype,
                           links=[(LEADERBOARD_PAGE, "The leaderboard")], status=404)
         if not final.startswith("OK"):
@@ -1995,11 +1969,12 @@ class Web:
                                 refresh_field((q.get("refresh") or [""])[0]))
 
     async def read_protocols(self, core):
-        """PRL on a connection: the protocols and the docs site's address (site.docs_url), kept here and in
+        """SERVICES on a connection: the protocols and the docs site's address (site.docs_url), kept here and in
         the frame (webstyle.DOCS)."""
-        data, final = await core.req("PRL")
+        data, final = await core.req("SERVICES")
         if final.startswith("OK"):
-            S.DOCS[0], self.protocols_seen = parse_protocols(data)
+            got = parse_services(data)
+            S.DOCS[0], self.protocols_seen = got["docs"], got["list"]
             AGREE[0] = agreement_of(data)
         self.protocols_when = time.time()
 
@@ -2021,15 +1996,15 @@ class Web:
             try:
                 core = await self.connect()
                 info = (core.auth, core.label, core.signup)
-                S.LABEL[0] = (core.greeting.split() + ["", "parlornet"])[1]     # the server's name, for the footer
+                S.LABEL[0] = (split_line(core.greeting) + ["", "parlornet"])[1]     # the server's name, for the footer
                 self.motd_seen = await core.motd()
                 S.MOTD[0] = any(l.strip() for l in self.motd_seen)      # the footer links to it when there is one
-                gdata, final = await core.req("GAM")
+                gdata, final = await core.req("GAMES")
                 if final.startswith("OK"):
                     self.games_seen = parse_games(gdata)
                     self.geometry_seen = await read_geometry(core, self.games_seen)
                 await self.read_protocols(core)
-                _, final = await core.req("TOP 1")      # the leaderboard is shown (scores.show): link to it
+                _, final = await core.req("TOP", 1)     # the leaderboard is shown (scores.show): link to it
                 self.scores_seen = final.startswith("OK")
                 core.close()
             except (OSError, asyncio.TimeoutError, CoreError):
@@ -2188,8 +2163,8 @@ class Web:
             if path in ACTIONS and not hmac.compare_digest((q.get("x") or [""])[0], self.csrf(sid)):
                 return error_page("That link is out of date.", url("/lobby.htm", s=sid if cookieless else None))
             if path not in AUTO_PATHS and not q.get("a"):     # the player's own request: activity (who is online)
-                await core.req("ACT")
-            if path in CLAIM_PATHS:         # a move or a seat: told with the browser and its machine (CLI)
+                await core.req("ACTIVITY")
+            if path in CLAIM_PATHS:         # a move or a seat: told with the browser and its machine (IDENTIFY)
                 await core.claim(*browser_claim(req["headers"].get("user-agent", "")))
             return await self.authed(req, path, q, core, me, sid, cookieless)
         finally:
@@ -2200,7 +2175,7 @@ class Web:
         """Sign in, one step per request (POST forms: the answers are
         credentials and never go in a URL): the server's questions (ASK)
         become form pages; the connection waits between steps under a
-        short-lived id. The first step signs in only (USER): a name with no
+        short-lived id. The first step signs in only (SIGNIN): a name with no
         account is told so, with a link to New account. The later steps
         (lid=) carry on any flow: a sign-in, a new account or a password
         change."""
@@ -2212,14 +2187,14 @@ class Web:
                 return await self.signin_page(req, "That sign-in has expired; start again.")
             core, name, kind = entry.core, entry.name, entry.kind
             field = (q.get("f") or [""])[0]
-            value = (q.get("v") or [""])[0].strip()
+            value = typed_text((q.get("v") or [""])[0]).strip()
             done = entry.done      # a password change: where to go after
             if not re.match(r"^[a-z]{1,12}\Z", field) or not value or len(value) > 64:
                 core.close()
                 return redirect(req, done) if done else await self.flow_page(
                     req, kind, "New account canceled." if kind == "signup" else "Sign-in canceled.", name)
             try:
-                sid = await agreeing(entry.agreed, core, core.aut, field, value)
+                sid = await agreeing(entry.agreed, core, core.answer, field, value)
             except NeedAuth as ask:
                 return self.ask(req, core, name, ask, done, entry.born, kind, entry.stay, entry.agreed)
             except CoreError as e:
@@ -2242,11 +2217,11 @@ class Web:
         core = await self.connect(req)
         try:
             try:
-                sid = await core.user(name)                  # the name alone; sign-in only
+                sid = await core.signin(name)                # the name alone; sign-in only
             except NeedAuth as ask:
                 if not (ask.cred and cred):
                     raise
-                sid = await core.aut(ask.field, cred)
+                sid = await core.answer(ask.field, typed_text(cred))
         except NeedAuth as ask:
             return self.ask(req, core, name, ask, stay=stay)
         except CoreError as e:
@@ -2287,7 +2262,7 @@ class Web:
         return self.signed_in(req, sid)
 
     async def signup(self, req, q):
-        """A new account (POST /signup.htm): the name, then the server's sign-up steps (REG), a page each,
+        """A new account (POST /signup.htm): the name, then the server's sign-up steps (REGISTER), a page each,
         carried on through /login.htm like a sign-in's. A taken name is told so; nothing signs in to it."""
         self.sweep_signins()
         name = (q.get("n") or [""])[0].strip()
@@ -2302,7 +2277,7 @@ class Web:
             if AGREE[0] and not agreed:
                 core.close()
                 return await self.signup_page(req, agreement.text("unchecked"), name)
-            sid = await agreeing(agreed, core, core.reg, name)
+            sid = await agreeing(agreed, core, core.register, name)
         except NeedAuth as ask:
             return self.ask(req, core, name, ask, kind="signup", agreed=agreed)
         except CoreError as e:
@@ -2381,22 +2356,21 @@ class Web:
         if path == "/seq.htm":
             tid = arg("t")
             if arg("w") == "1":
-                await core.req("SEE %s" % tid)
-            _, final = await core.req("SIN %s 999999999" % tid)
-            return respond(200, final.split()[1] if final.startswith("OK") else "0", "text/plain")
+                await core.req("WATCH", tid)
+            _, final = await core.req("EVENTS", tid, 0, "kinds=-")      # the table's newest number, in one line
+            return respond(200, split_line(final)[1] if final.startswith("OK") else "0", "text/plain")
         if path == "/lobby.htm":
-            gdata, _ = await core.req("GAM")
-            tdata, tfinal = await core.req("LST clients")
-            if not tfinal.startswith("OK"):         # a core without the word
-                tdata, _ = await core.req("LST")
-            idata, _ = await core.req("IVL")
+            gdata, _ = await core.req("GAMES")
+            tdata, tfinal = await core.req("LIST", "clients")
+            idata, _ = await core.req("INVITATIONS")
             wdata, wfinal = await core.req("WHO")
+            self.remember_tables(parse_tables(tdata))
             note = ("Your password is changed; you are signed out everywhere else."
                     if arg("note") == "password" else "")
             return lobby_page(me, link, parse_games(gdata), parse_tables(tdata), note, auth=core.auth,
                               invites=parse_invites(idata), bots=botflag.bot_names(tdata),
                               online=parse_players(wdata) if wfinal.startswith("OK") else None,
-                              more=more_tables(tdata), scores=self.scores_seen)
+                              more=more_tables(tfinal), scores=self.scores_seen)
         if path == COLOURS_PAGE:
             tid = arg("t") if arg("t").isdigit() else ""
             note = ""
@@ -2424,28 +2398,28 @@ class Web:
                     note = "The server did not keep that; try again."
             return bghome_page(link, await self.bg_home(core), note)
         if path == ACTIVITY_PAGE:
-            gdata, _ = await core.req("GAM")
-            fdata, final = await core.req("FEED %d" % ACTIVITY_TURNS)
-            return activity_page(link, parse_turns(fdata) if final.startswith("OK") else [], parse_games(gdata))
+            gdata, _ = await core.req("GAMES")
+            fdata, final = await core.req("FEED", ACTIVITY_TURNS)
+            return activity_page(link, await self.turns_with_games(core, fdata, final), parse_games(gdata))
         if path == PLAYER_PAGE:
             who = arg("who") or me
             if not NAME_RE.match(who):
                 return error_page(NAMES_RULE, lobby)
-            pdata, final = await core.req("PFL %s" % who)
+            pdata, final = await core.req("PROFILE", who)
             if not final.startswith("OK"):
-                return error_page("There is no player named %s here." % who if "NOPLAYER" in final
+                return error_page("There is no player named %s here." % who if split_line(final)[1:2] == ["NOPLAYER"]
                                   else err_text(final), lobby)
             prof = parse_profile(pdata)
-            gdata, _ = await core.req("GAM")
-            fdata, final = await core.req("FEED %d %s" % (PLAYER_TURNS, prof["name"] or who))
+            gdata, _ = await core.req("GAMES")
+            fdata, final = await core.req("FEED", PLAYER_TURNS, prof["name"] or who)
             keys = None
             if (prof["name"] or who).lower() == me.lower():     # your own: the computers where you stay signed in
                 try:
                     keys = await core.keys()
                 except CoreError:
                     keys = None
-            return player_page(me, link, prof, parse_turns(fdata) if final.startswith("OK") else [],
-                               parse_games(gdata), keys, arg("note"))
+            return player_page(me, link, prof, await self.turns_with_games(core, fdata, final), parse_games(gdata),
+                               keys, arg("note"))
         if path == "/forget.htm":
             which = arg("n")
             if which != "all" and not re.match(r"^[0-9]{1,9}\Z", which):
@@ -2461,18 +2435,18 @@ class Web:
         if path == PROFILE_PAGE:
             note = ""
             if arg("save") == "1":
-                _, final = await core.req(("PFL SET PREF %s" % claim_text(arg("m"))).rstrip())
-                offered, _ = await core.req("PRV")           # the options this server has: mail.invites may not be
+                machine = claim_text(arg("m"))
+                _, final = await core.req("PROFILE", "SET", "machine", *([machine] if machine else []))
+                offered, _ = await core.req("PROFILE")      # the options this server has: mail.invites may not be
                 for key, field in (("invites.known", "ik"), ("stats.hidden", "sh"), ("mail.invites", "mi")):
                     if final.startswith("OK") and key in parse_privacy(offered):
-                        _, final = await core.req("PRV SET %s %s" % (key, "on" if arg(field) == "1" else "off"))
+                        _, final = await core.req("PROFILE", "SET", key, "on" if arg(field) == "1" else "off")
                 note = "Saved." if final.startswith("OK") else "The server did not keep that; try again."
-            pdata, _ = await core.req("PFL")
-            vdata, _ = await core.req("PRV")
-            return profile_page(link, parse_profile(pdata)["pref"], parse_privacy(vdata), note)
+            pdata, _ = await core.req("PROFILE")
+            return profile_page(link, parse_profile(pdata)["pref"], parse_privacy(pdata), note)
         if path == "/new.htm":
             key = arg("g")
-            gdata, _ = await core.req("GAM")
+            gdata, _ = await core.req("GAMES")
             offered = [g for g in parse_games(gdata) if g["key"] == key]     # one per ruleset, the default first
             if not offered:
                 return error_page("This server doesn't host that game.", lobby)
@@ -2481,23 +2455,24 @@ class Web:
                 return error_page("This server doesn't have those rules for that game.",
                                   lobby)
             turn = arg("turn") if re.match(r"^\d{1,4}[smhd]?\Z", arg("turn")) else "1d"
-            vis = " vis=private" if arg("vis") == "private" else ""
-            players = " players=%s" % arg("np") if re.match(r"^[0-9]{1,2}\Z", arg("np")) else ""
-            _, final = await core.req("NEW %s %s turn=%s%s%s" % (g["key"], g["rules"], turn, vis, players))
+            vis = ["vis=private"] if arg("vis") == "private" else []
+            players = ["players=%s" % arg("np")] if re.match(r"^[0-9]{1,2}\Z", arg("np")) else []
+            _, final = await core.req("NEW", g["key"], g["rules"], "turn=%s" % turn, *vis, *players)
             if not final.startswith("OK"):
                 return error_page(err_text(final), lobby)
-            tid = final.split()[1]
-            _, final = await core.req("JON %s" % tid)
+            tid = split_line(final)[1]
+            self.table_keys[tid] = g["key"]
+            _, final = await core.req("JOIN", tid)
             if arg("bot") == "1":           # Play the bot: a bot invited to every other seat (docs/bot.md)
                 seats = int(arg("np")) if players else (g["min"] or 2)
                 for name in botflag.NAMES[:max(0, seats - 1)]:
-                    await core.req("INV %s %s" % (tid, name))
+                    await core.req("INVITE", tid, name)
             return redirect(req, link("/table.htm", t=tid))
         tid = arg("t")
         if not tid.isdigit():
             return error_page("No such table.", lobby)
         if path == "/join.htm":
-            _, final = await core.req("JON %s" % tid)
+            _, final = await core.req("JOIN", tid)
             if not final.startswith("OK"):
                 return error_page(err_text(final), lobby)
             return redirect(req, link("/table.htm", t=tid))
@@ -2505,27 +2480,20 @@ class Web:
             who = arg("who").strip()
             if not NAME_RE.match(who):
                 return error_page("Names are letters, digits, - and _, up to 12.", link("/table.htm", t=tid))
-            _, final = await core.req("INV %s %s" % (tid, who))
+            _, final = await core.req("INVITE", tid, who)
             if not final.startswith("OK"):
                 return error_page(err_text(final).capitalize(), link("/table.htm", t=tid))
             return redirect(req, link("/table.htm", t=tid))
         if path == "/uninvite.htm":
             who = arg("who")
             if NAME_RE.match(who):
-                await core.req("UNV %s %s" % (tid, who))
+                await core.req("UNINVITE", tid, who)
             if who.lower() == me.lower():       # declined: back to the lobby
                 return redirect(req, lobby)
             return redirect(req, link("/table.htm", t=tid))
         if path == "/leave.htm":
-            await core.req("LVE %s" % tid)
+            await core.req("LEAVE", tid)
             return redirect(req, lobby)
-        if path == "/note.htm":
-            text = arg("text").strip()
-            if text:
-                _, final = await core.req("NOTE %s %s" % (tid, text))
-                if not final.startswith("OK"):
-                    return error_page(err_text(final).capitalize(), link("/table.htm", t=tid))
-            return redirect(req, link("/table.htm", t=tid))
         if path == "/resign.htm":
             if arg("sure") != "1":
                 body = (h1("Resign table %s?" % esc(tid)) + p("Resigning ends the game and your opponent wins.") +
@@ -2534,17 +2502,17 @@ class Web:
                 return respond(200, page("Resign?", body, nav=signed_in_nav(link), compact=True,
                                          crumbs=lobby_steps(link, (link("/table.htm", t=tid), "Table %s" % tid),
                                                             (None, "Resign"))))
-            await core.req("RES %s" % tid)
+            await core.req("RESIGN", tid)
             return redirect(req, link("/table.htm", t=tid))
         if path in ("/und.htm", "/end.htm"):
-            _, final = await core.req("%s %s" % ("UND" if path == "/und.htm" else "END", tid))
+            _, final = await core.req("UNDO" if path == "/und.htm" else "END", tid)
             if not final.startswith("OK"):
                 return error_page(err_text(final), link("/table.htm", t=tid))
             return redirect(req, link("/table.htm", t=tid))
         if path in ("/move.htm", "/check.htm"):
             # The same rules for both: the session (resumed and its x= checked in route, as for every path in
             # ACTIONS), a table number, and a move that is either mv= matching a game's MOVE_RE, or built from
-            # the table's game's MOVE_FIELDS. /move.htm plays it (MOV); /check.htm asks the core about it (CHK)
+            # the table's game's MOVE_FIELDS. /move.htm plays it (MOVE); /check.htm asks the core about it (CHECK)
             # and shows the answer on the table page.
             module = None
             if "mv" not in q or path == "/check.htm":
@@ -2558,10 +2526,11 @@ class Web:
             elif getattr(module, "MOVE_FIELDS", None):
                 v = None
                 if getattr(module, "MOVE_FIELDS_VIEW", False):      # the fields are read on the table's board
-                    vdata, final = await core.req("VUE %s GMT" % tid)
-                    if not final.startswith("OK"):
+                    try:
+                        board = await BoardReader.snapshot(core.req, tid, flags="M")
+                    except CoreError:
                         return error_page("That table isn't here any more.", link("/lobby.htm"))
-                    v = module.parse_view(vdata)
+                    v = module.parse_view(board.lines)
                 try:
                     mv = move_from_fields(module, q, v)
                 except Refused as e:
@@ -2573,12 +2542,14 @@ class Web:
             if path == "/check.htm":
                 if not getattr(module, "WEB_CHECK", False):
                     return error_page("This game has no check on the web.", link("/table.htm", t=tid))
-                _, final = await core.req("CHK %s %s" % (tid, mv))
-                # the core's answer about the move (OK info, or ERR ILLEGAL reason); None when it said
-                # something else (not seated, no game), so the module can fall back on what it knows
-                reply = final if final.startswith("OK") or final.startswith("ERR ILLEGAL") else None
+                _, final = await core.req("CHECK", tid, *typed_text(mv).split())
+                # the core's answer about the move as the fields of its final line (OK info, or ERROR ILLEGAL
+                # reason); None when it said something else (not seated, no game), so the module can fall back
+                # on what it knows
+                reply = split_line(final) if final.startswith("OK") or split_line(final)[:2] == ["ERROR", "ILLEGAL"] \
+                    else None
                 return await self.show_table(core, me, sid, cookieless, tid, arg, rate, js, check=(mv, reply))
-            _, final = await core.req("MOV %s %s" % (tid, mv))
+            _, final = await core.req("MOVE", tid, *typed_text(mv).split())
             if not final.startswith("OK"):
                 if module is None:
                     key = await self.table_key(core, tid)
@@ -2595,11 +2566,37 @@ class Web:
         return notice("Not found", "Not found", "There is no page at this address.",
                       [("/welcome.htm", "Welcome")], 404)
 
+    TABLE_KEYS_MOST = 500       # the tables whose game type is remembered
+
+    def remember_tables(self, tabs):
+        """Remember the game type of each table of a list. LIST leaves a finished table out, and nothing else
+        says its game, so the page of a game that just ended needs it from here."""
+        for t in tabs:
+            self.table_keys.pop(t["id"], None)
+            self.table_keys[t["id"]] = t["key"]
+        while len(self.table_keys) > self.TABLE_KEYS_MOST:
+            del self.table_keys[next(iter(self.table_keys))]
+
     async def table_key(self, core, tid):
-        """The game type of a table ('gridwords/1'), from LST; None if it is not listed."""
-        tdata, _ = await core.req("LST table=%s" % tid)
-        tab = next((t for t in parse_tables(tdata) if t["id"] == tid), None)
-        return tab["key"] if tab else None
+        """The game type of a table ('gridwords/1'), from LIST or from the tables seen before; None if it is
+        not known."""
+        tdata, _ = await core.req("LIST", "table=%s" % tid)
+        self.remember_tables(parse_tables(tdata))
+        return self.table_keys.get(tid)
+
+    async def turns_with_games(self, core, data, final):
+        """The turns of FEED, each with the game of its table (turn["key"], "" when it is not known): the core's
+        turn records name a table and no game."""
+        if not final.startswith("OK"):
+            return []
+        turns = parse_turns(data)
+        if any(t["table"] not in self.table_keys for t in turns):
+            ldata, lfinal = await core.req("LIST", "all")
+            if lfinal.startswith("OK"):
+                self.remember_tables(parse_tables(ldata))
+        for t in turns:
+            t["key"] = self.table_keys.get(t["table"], "")
+        return turns
 
     async def show_table(self, core, me, sid, cookieless, tid, arg, rate, js, check=None):
         """The table page (/table.htm), or the answer to /check.htm: check is (move, the core's reply or
@@ -2612,26 +2609,23 @@ class Web:
         t = await self.load_table(core, me, tid, watching)
         if isinstance(t, str):
             return error_page(t, lobby)
-        tab, key, v, names, seat, events, seqs, uses = t
+        tab, key, v, names, seat, events, seqs, uses, turns = t
         log = event_log(events, seqs, names, key)
         if "Game over" in (v.get("status") or ""):
             v["status"] = end_words(events, names, key) or v["status"]
-        tdata, tfinal = await core.req("TRN %s" % tid)
-        log = [d for _, d in with_clients(log, parse_turns(tdata) if tfinal.startswith("OK") else [])]
+        log = [d for _, d in with_clients(log, turns)]
         want = check[0] if check else arg("sel")
         sel = self.table_sel(key, want)
         if check:
             v["check"] = check
         invite = ""
         if tab and seat >= 0 and tab["status"] == "open":
-            pending = pending_invites(events)
+            pending = pending_invites(["\t".join(e) for e in events])
             free = tab["seats"] - tab["filled"] > len(pending)       # a seat nobody is invited to: offer a bot
             invite = invite_html(tid, link, tab["vis"] == "private", pending,
                                  botflag.next_name(tab["names"] + pending) if free else None)
-        ndata, nfinal = await core.req("NOTE %s" % tid)
-        notes = notes_html(tid, link, note_lines(ndata) if nfinal.startswith("OK") else [], seat)
         return table_page(me, tid, names, v, seat, log, watching, rate, js, link, key, sel, invite,
-                          still=bool(check), notes=notes, uses=uses)
+                          still=bool(check), uses=uses)
 
     @staticmethod
     def table_sel(key, want):
@@ -2639,37 +2633,46 @@ class Web:
         sel_re = games.get(key).SEL_RE
         return want if sel_re and sel_re.match(want or "") else ""
 
+    LOG_EVENTS = 24     # the events of a table's log that a page reads one by one (it shows the last few)
+
     async def load_table(self, core, me, tid, watching):
         """What every page of a table is made from, in one way (so a board image is drawn from the very
-        view its page was): (table from LST or None, game type, parsed view, seated names, my seat or -1,
-        the table's events, their numbers, what each seated player plays with {seat: text} from VUE C), or a
-        message (str) when there is no such table or game page. The game's optional web_events(v, events) adds
-        what its board shows from the events (Cannon Fire's last shot)."""
-        tdata, _ = await core.req("LST table=%s" % tid)
-        tab = next((t for t in parse_tables(tdata) if t["id"] == tid), None)
+        view its page was): (table from LIST or None, game type, parsed view, seated names, my seat or -1,
+        the table's latest events as words, their numbers, what each seated player plays with {seat: text} from
+        the CLIENT lines of the board, the turn records among the events), or a message (str) when there is no
+        such table or game page. The game's optional web_events(v, events) adds what its board shows from the
+        events (Cannon Fire's last shot)."""
+        tdata, _ = await core.req("LIST", "table=%s" % tid)
+        tabs = parse_tables(tdata)
+        self.remember_tables(tabs)
+        tab = next((t for t in tabs if t["id"] == tid), None)
         seat = tab["seat_of"].get(me, -1) if tab else -1
         if watching or (watching is None and seat < 0):       # None: watch unless seated
-            await core.req("SEE %s" % tid)
-        vdata, final = await core.req("VUE %s GMTC" % tid)
-        if not final.startswith("OK"):
+            await core.req("WATCH", tid)
+        reader = BoardReader(tid, kinds="*", flags="MCL%d" % self.LOG_EVENTS)
+        try:
+            got = await reader.read(core.req)
+        except CoreError:
             return "That table isn't here any more."
-        uses = parse_clients(vdata)
-        # a finished table is no longer listed: its view still names the type
-        head = vdata[0].split() if vdata and vdata[0].startswith("V ") else []
-        key = tab["key"] if tab else (head[1] if len(head) > 1 else "reversi/1")
+        key = tab["key"] if tab else self.table_keys.get(tid)
+        if key is None or (tab is None and not reader.started):
+            return "That table isn't here any more."
         if key not in GAME_PAGES:
             return "This game has no web page yet."
-        v = GAME_PAGES[key][1](vdata)
+        uses = parse_clients(["\t".join(l) for l in reader.board or ()])
+        v = GAME_PAGES[key][1]([l for l in reader.lines if l[0] != "CLIENT"])
+        v["seq"] = reader.n         # the newest event the page was made from (the page asks /seq.htm for it)
         if key == "backgammon/1":
             v["rows"] = bool(any(v["pts"]) or v["off"][0] or v["off"][1])
-        ldata, _ = await core.req("SIN %s 0" % tid)
-        got = [p for p in (l.split(" ", 3) for l in ldata) if len(p) == 4 and p[2].isdigit()]
-        events, seqs = [p[3] for p in got], [int(p[2]) for p in got]
+        shown = [e for e in got if not e.placeholder and e.kind not in ("RULES", "BOARD", "TURN")]
+        events, seqs = [e.words for e in shown], [e.seq for e in shown]
         if tab:
             names = tab["seated"]
         else:       # a finished table is no longer listed: who sat where is in its JOIN events
             names = []
-            for f in (e.split() for e in events):
+            joins = BoardReader(tid, kinds="JOIN", flags="")
+            for e in await joins.read(core.req):
+                f = e.words
                 if f[0] == "JOIN" and len(f) >= 3 and f[1].isdigit() and int(f[1]) < 16:
                     names += ["-"] * (int(f[1]) + 1 - len(names))
                     names[int(f[1])] = f[2]
@@ -2681,11 +2684,11 @@ class Web:
             v["palette"] = await self.gw_colours(core)
         if key == "backgammon/1":       # the side the player's home board is drawn on
             v["home"] = await self.bg_home(core)
-        return tab, key, v, names, seat, events, seqs, uses
+        return tab, key, v, names, seat, events, seqs, uses, turns_of(got)
 
     @staticmethod
     async def gw_colours(core):
-        """The player's Grid Words colors, as kept (PRF gwcolors), or the default's name."""
+        """The player's Grid Words colors, as kept (PREFS gwcolors), or the default's name."""
         try:
             value = await core.pref_get(PAL.PREF_KEY)
         except CoreError:
@@ -2694,18 +2697,18 @@ class Web:
 
     @staticmethod
     async def bg_home(core):
-        """The side the player's Backgammon home board is drawn on, as kept (PRF bghome): "right" or "left"."""
+        """The side the player's Backgammon home board is drawn on, as kept (PREFS bghome): "right" or "left"."""
         return await core.load_pref(BG_HOME_PREF, BG_HOMES, BG_HOMES[0])
 
     async def board_for(self, core, me, q, arg):
         """For /board.gif and /click.htm: (the game's module, the view, my seat, sel, the board, fresh), or
         None. fresh: the URL's view digest (d=) and seat (st=) are those of the view now, so the URL's image
-        is this one. Not seated: watching (SEE first), as /table.htm?w=1 does."""
+        is this one. Not seated: watching (WATCH first), as /table.htm?w=1 does."""
         tid = arg("t")
         t = await self.load_table(core, me, tid, None)
         if isinstance(t, str):
             return None
-        _, key, v, _, seat, _, _, _ = t
+        _, key, v, _, seat, _, _, _, _ = t
         module = games.get(key)
         draw = getattr(module, "board_image", None)
         if draw is None or not v.get("rows"):
@@ -2884,7 +2887,7 @@ async def serve(args):
     S.TERMS[0] = bool(SITE[0].terms)
     w = Web(args.core_host, args.core_port, args.key)
     server = await asyncio.start_server(w.handle, args.host, args.port, limit=8192)
-    declare.start(args, PROTOCOL, w.key_file, terms=sitefiles.terms_hash(SITE[0].terms) if SITE[0].terms else False)
+    declare.start(args, PROTOCOL, w.key_file)
     print("web adapter on %s:%d -> core %s:%d" % (args.host, args.port, args.core_host, args.core_port),
           flush=True)
     async with server:

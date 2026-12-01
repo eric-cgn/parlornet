@@ -1,6 +1,6 @@
 # Protocol declarations
 
-Each server extension tells the core which protocol it serves, and the core lists what is connected. The web site's Protocols page, the welcome page's Other ways in, and any other frontend that wants to say "this server speaks these protocols" read that list instead of keeping a table of their own. The requests are in [protocol.md](../protocol.md#protocols-pro-prd-prl).
+Each server extension tells the core which protocol it serves, and the core lists what is connected. The web site's Protocols page, the welcome page's Other ways in, and any other frontend that wants to say "this server speaks these protocols" read that list instead of keeping a table of their own. The requests are in [protocol.md](../protocol.md#services-service-services).
 
 ## What is declared
 
@@ -30,22 +30,22 @@ The key is the protocol's name across ParlorNet: the docs site's protocols refer
 
 ## On the wire
 
-- `PRO key port name` and `PRD key text`, on the extension channel only. Two requests rather than one because of the 80-byte line: a key of up to 12 characters, a port and a name of up to 48 fit one line, and a description of up to 56 fits another.
-- `PRL` lists them, on either listener and before signing in, as the same `PRO` and `PRD` lines after a `DOC url` line: the docs site's address (`site.docs_url`), so that a frontend that links a key needs nothing else. The core's own `PARLORNET/1` is in the list with its public port.
-- `TRM`, on the extension channel only, says that the connection serves the site's terms and privacy page. `PRL` then has a `TRM url` line after `DOC`, with the page's address in the web site's. The core reports it missing to the admin menus while no connection has said so (docs/protocol.md, Terms page). `TRM` may carry a short hash of the page's text, which the core records with each account that agrees to the page (docs/protocol.md, The agreement step).
-- The extension channel's requests are only for enrolled extensions (`ERR NOTFRONTEND` on the public port), so a player cannot add a protocol to the list.
+- `SERVICE key port name [description]`, on the extension channel only. A key of up to 12 characters, a port, a name of up to 48 and a description of up to 56 make a line of 132 characters at most, which does not fit the 127-character line. Every service the extensions declare fits, so they send the description with the line. An extension that cannot fit the name and the description in one request declares with `SERVICE key port name` and then sets the description in a request of its own: `SERVICE key`, an empty port, an empty name and the description. An empty port and name keep what was declared.
+- `SERVICES` lists them, on either listener and before signing in, as `SERVICE key port name` lines. A description is the fifth field only when the whole line fits 127 characters. The reserved keys come first, each with the port 0. `SERVICE DOCS 0 url` is the docs site's address (`site.docs_url`), so that a frontend that links a key needs nothing else. `SERVICE TERMS 0 url` is the address of the site's terms and privacy page, and `SERVICE AGREE 0 age,terms` says that sign-up asks the agreement question (docs/protocol.md, The agreement step). The core's own `PARLORNET/1` is in the list with its public port.
+- The core reads the terms page itself, from the file that `--terms` names, so no extension says that it serves the page. The core builds the page's address from the web site's address, hashes the page's text and records the hash with each account that agrees to the page (docs/protocol.md, Terms page). It reports the page missing to the admin menus when it has no copy.
+- The extension channel's requests are only for enrolled extensions (`ERROR NOTFRONTEND` on the public port), so a player cannot add a protocol to the list.
 
 ## Lifetime
 
 A declaration belongs to the connection that made it and ends when that connection closes, so an extension that stops, or loses the core, drops off the list at once, and nothing has to expire it. Extensions open core connections per player (the web per request), so a declaration cannot ride on those: each extension keeps one connection of its own for it (`adapters/declare.py`). It sends its declaration again every 5 minutes, which keeps the connection under the core's idle limit (15 minutes) without any change to that limit, and connects again after the core restarts. That connection counts against the extension's share of the extension channel like any other.
 
-Two connections may declare the same key and port (two copies of an extension): it is listed once. The same key on two ports is listed twice.
+Two connections may declare the same key and port (two copies of an extension). It is listed once. The same key on two ports is listed twice. One connection may declare up to 4 keys, and the reserved keys `DOCS`, `TERMS` and `AGREE` cannot be declared.
 
-## Compatibility
+## Without a declaration
 
-An extension that does not declare works as before and is not listed. A core older than these requests answers `PRO` with `ERR UNKNOWN`; the extension's declaring task then stops, and its own pages work without the list (the web's Protocols page says the server has not listed its protocols). Clients on the public port that never send `PRL` see no difference.
+An extension that does not declare works as before and is not listed. Its own pages work without the list. Clients on the public port that never send `SERVICES` see no difference.
 
 ## Where it is shown
 
-- The web extension asks `PRL` with its other start-up information (every 30 seconds) and again for the Protocols and welcome pages when its copy is more than 5 seconds old. The Protocols page is a table of key (linking to the docs site), port, name and description, in port order; the welcome page has one line each, with the `telnet host port` command for `TELNET`.
+- The web extension asks `SERVICES` with its other start-up information (every 30 seconds) and again for the Protocols and welcome pages when its copy is more than 5 seconds old. The Protocols page is a table of key (linking to the docs site), port, name and description, in port order; the welcome page has one line each, with the `telnet host port` command for `TELNET`.
 - The docs site's protocols reference (`docsite/protocols.py`) is the full list of keys, with the usual ports, the history and the programs for each. It is static; a test checks that every key an extension declares has an entry there, and that the table at the top of [protocols.md](../protocols.md) agrees with it.

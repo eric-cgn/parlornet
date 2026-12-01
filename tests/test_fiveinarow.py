@@ -5,9 +5,8 @@ import os
 import re
 import unittest
 
-from game_checks import FakeIO, ScreenCore, ansi_screens, board_image, plain_screen, session, web_page
-import procs
-from test_core import ROOT, Client, free_port
+from game_checks import FakeIO, ScreenCore, ansi_screens, as_fields, board_image, plain_screen, session, web_page
+from rig import ROOT, Rig, last, tabs, texts
 
 from adapters.games import fiveinarow as F  # noqa: E402
 
@@ -61,7 +60,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(fp.op_info({})["rules"], ["freestyle", "standard"])
         self.assertEqual(fp.op_info({})["flags"], ["nomoves"])
         r = fp.op_new({"players": 2, "options": {}, "seed": 0})
-        self.assertEqual(r["events"], ["TURN 0"])
+        self.assertEqual(r["events"], [["NEXT", "0"]])
         self.assertEqual((r["state"]["n"], r["state"]["rules"]), (15, "freestyle"))   # no ruleset given
         self.assertEqual(new("standard")["rules"], "standard")
         for size in (9, 12, 19, 20):
@@ -80,52 +79,52 @@ class Rules(unittest.TestCase):
             for order in (five, five[:2] + five[3:] + five[2:3]):       # the last stone at an end, in the middle
                 for rules in ("freestyle", "standard"):
                     r = play_all(new(rules), order, white)
-                    self.assertEqual(r["events"], ["PUT 0 %s" % order[-1]], (name, rules))   # no TURN: it ended
+                    self.assertEqual(r["events"], [["PUT", "0", order[-1]]], (name, rules))   # no NEXT: it ended
                     ends = sorted([five[0], five[-1]])
-                    self.assertIn(r["end"], ("win 0 %s-%s" % tuple(ends), "win 0 %s-%s" % tuple(ends[::-1])))
+                    self.assertIn(r["end"], (["win", "0", "%s-%s" % tuple(ends)], ["win", "0", "%s-%s" % tuple(ends[::-1])]))
                     st = r["state"]
                     self.assertTrue(st["over"])
                     w = wire(st)
-                    f = [l for l in w if l.startswith("F ")][0].split()[1:]
+                    f = [l for l in w if l[0] == "F"][0][1:]
                     self.assertEqual(sorted(f), sorted(five), name)
-                    self.assertIn("W -1", w)
+                    self.assertIn(["W", "-1"], w)
                     self.assertTrue(fp.op_view({"state": st, "seat": 0})["status"].startswith("Game over: win 0"))
                     self.assertEqual(fp.op_result({"state": st}), {"over": True, "scores": [1, 0]})
                     self.assertIn("error", fp.op_apply({"state": st, "seat": 1, "move": ["o1"]}))
 
     def test_white_wins_and_four_is_not_five(self):
         r = play_all(new(), ["a1", "a3", "a5", "a7"], ["h3", "h4", "h5", "h6"])
-        self.assertEqual(r["events"], ["PUT 1 h6", "TURN 0"])           # four in a row: play goes on
+        self.assertEqual(r["events"], [["PUT", "1", "h6"], ["NEXT", "0"]])           # four in a row: play goes on
         r = play(r["state"], 0, "o15")
         r = play(r["state"], 1, "h7")
-        self.assertEqual(r["end"], "win 1 h3-h7")
+        self.assertEqual(r["end"], ["win", "1", "h3-h7"])
         self.assertEqual(fp.op_result({"state": r["state"]})["scores"], [0, 1])
 
     def test_overlines(self):
         """Six in a row (a gap filled between three and two): freestyle wins, standard plays on."""
         black, white = ["b2", "c2", "d2", "f2", "g2", "e2"], ["b9", "d9", "f9", "h9", "j9"]
         r = play_all(new("freestyle"), black, white)
-        self.assertEqual(r["end"], "win 0 b2-g2")
-        self.assertEqual([l for l in wire(r["state"]) if l.startswith("F ")], ["F b2 c2 d2 e2 f2 g2"])
+        self.assertEqual(r["end"], ["win", "0", "b2-g2"])
+        self.assertEqual([l for l in wire(r["state"]) if l[0] == "F"], [["F", "b2", "c2", "d2", "e2", "f2", "g2"]])
         r = play_all(new("standard"), black, white)
         self.assertNotIn("end", r)
-        self.assertEqual(r["events"], ["PUT 0 e2", "TURN 1"])
-        self.assertFalse([l for l in wire(r["state"]) if l.startswith("F ")])
+        self.assertEqual(r["events"], [["PUT", "0", "e2"], ["NEXT", "1"]])
+        self.assertFalse([l for l in wire(r["state"]) if l[0] == "F"])
         # four and four joined: nine in a row
         black, white = ["a5", "b5", "c5", "d5", "f5", "g5", "h5", "i5", "e5"], ["a9", "c9", "e9", "g9", "a11",
                                                                                   "c11", "e11", "g11"]
-        self.assertEqual(play_all(new("freestyle"), black, white)["end"], "win 0 a5-i5")
+        self.assertEqual(play_all(new("freestyle"), black, white)["end"], ["win", "0", "a5-i5"])
         self.assertNotIn("end", play_all(new("standard"), black, white))
-        describe = F.describe_event("END win 0 a5-i5", ["ann", "bob"])
+        describe = F.describe_event("END win 0 a5-i5".split(), ["ann", "bob"])
         self.assertEqual(describe, "Game over: ann wins with nine in a row, a5 to i5")
         # standard: an overline across and exactly five down at once still wins
         black = ["b2", "c2", "d2", "f2", "g2", "e3", "e4", "e5", "e6", "e2"]
         white = ["b9", "d9", "f9", "h9", "j9", "b11", "d11", "f11", "h11"]
         r = play_all(new("standard"), black, white)
-        self.assertEqual(r["end"], "win 0 e2-e6")
+        self.assertEqual(r["end"], ["win", "0", "e2-e6"])
         # standard: a five that a later stone would extend still won when it was made
         r = play_all(new("standard"), ["c3", "d3", "e3", "f3", "g3"], white[:4])
-        self.assertEqual(r["end"], "win 0 c3-g3")
+        self.assertEqual(r["end"], ["win", "0", "c3-g3"])
 
     def test_draw_when_the_board_is_full(self):
         for n in (9, 10, 15):
@@ -143,14 +142,15 @@ class Rules(unittest.TestCase):
             st = dict(new(size=n), cells="".join(board), hist=hist, turn=mover)
             r = play(st, mover, fp.sq_name(n, spot))
             c0, c1 = cells.count("0"), cells.count("1")
-            self.assertEqual(r["end"], "draw %d-%d" % (c0, c1), n)
-            self.assertEqual(r["events"], ["PUT %d %s" % (mover, fp.sq_name(n, spot))])
+            self.assertEqual(r["end"], ["draw", "%d-%d" % (c0, c1)], n)
+            self.assertEqual(r["events"], [["PUT", str(mover), fp.sq_name(n, spot)]])
             self.assertEqual(fp.op_result({"state": r["state"]}), {"over": True, "scores": [0, 0]})
-            self.assertEqual(F.describe_event("END " + r["end"], ["a", "b"]), "Game over: a draw, the board is full")
+            self.assertEqual(F.describe_event(["END"] + r["end"], ["a", "b"]),
+                             "Game over: a draw, the board is full")
             # the full board, in P lines of at most 78 characters, comes back whole through the frontend
             w = wire(r["state"])
-            self.assertTrue(all(len(l) <= 78 for l in w))
-            v = F.parse_view(["V fiveinarow/1 99", "BRD %d %d" % (n, n)] + w)
+            self.assertTrue(all(len(" ".join(l)) <= 78 for l in w))
+            v = F.parse_view([["BRD", str(n), str(n)]] + w)
             self.assertEqual(len(v["stones"]), n * n)
             self.assertEqual(v["counts"], (c0, c1))
             self.assertEqual(v["turn"], -1)
@@ -162,7 +162,7 @@ class Rules(unittest.TestCase):
             self.assertIn(why, fp.op_apply({"state": st, "seat": 1, "move": [tok]})["error"], tok)
         self.assertIn("not your turn", fp.op_apply({"state": st, "seat": 0, "move": ["a1"]})["error"])
         self.assertIn("one point", fp.op_apply({"state": st, "seat": 1, "move": ["a1", "a2"]})["error"])
-        self.assertEqual(play(st, 1, "A1")["events"][0], "PUT 1 a1")                 # either case
+        self.assertEqual(play(st, 1, "A1")["events"][0], ["PUT", "1", "a1"])                 # either case
         r = play_all(new(), ["a1", "a2", "a3", "a4"], ["o1", "o2", "o3", "o4"])
         st = r["state"]
         self.assertEqual(fp.op_apply({"state": st, "seat": 0, "move": ["a5"], "check": True}), {"info": "wins"})
@@ -171,40 +171,88 @@ class Rules(unittest.TestCase):
 
     def test_view(self):
         st = new()
-        self.assertEqual(wire(st), ["C 0 0", "W 0"])
+        self.assertEqual(wire(st), [["C", "0", "0"], ["W", "0"]])
         v = fp.op_view({"state": st, "seat": 0})
-        self.assertEqual(v["geometry"], ["BRD 15 15", "RUL freestyle"])
+        self.assertEqual(v["geometry"], [["BRD", "15", "15"], ["RUL", "freestyle"]])
         self.assertEqual(v["status"], "Your move")
         self.assertEqual(fp.op_view({"state": st, "seat": 1})["status"], "Waiting for the other player")
         self.assertEqual(fp.op_view({"state": st, "seat": -1})["status"], "Seat 0 to move")
         r = play_all(st, ["h8", "j10"], ["i9"])
-        self.assertEqual(wire(r["state"]), ["P 0 h8 j10", "P 1 i9", "C 2 1", "L 0 j10", "W 1"])
+        self.assertEqual(wire(r["state"]), [["P", "0", "h8", "j10"], ["P", "1", "i9"], ["C", "2", "1"], ["L", "0", "j10"], ["W", "1"]])
         self.assertEqual(fp.op_result({"state": r["state"]}), {"over": False})
+
+
+class PluginShape(unittest.TestCase):
+    """What the core reads from the plugin: lists of strings, no TAB, a NEXT event, a pure view."""
+
+    def lines(self, lines):
+        for line in lines:
+            self.assertIsInstance(line, list)
+            for f in line:
+                self.assertIsInstance(f, str)
+                self.assertNotIn("\t", f)
+
+    def events(self, events):
+        self.lines(events)
+        for e in events:
+            self.assertTrue(e[0].isascii() and e[0].isalnum(), e)
+            self.assertNotIn(e[0], ("RULES", "BOARD", "TURN"))
+
+    def views(self, st):
+        for seat in (0, 1, -1):
+            v = fp.op_view({"state": st, "seat": seat})
+            self.lines(v["wire"])
+            self.lines(v["geometry"])
+            self.assertEqual(v, fp.op_view({"state": st, "seat": seat}))
+
+    def test_games_are_lists_of_strings(self):
+        import random
+        for seed, (rules, size) in enumerate((("freestyle", 9), ("standard", 9), ("freestyle", 12), ("standard", 15))):
+            rnd = random.Random(seed)
+            st = new(rules, size)
+            r = fp.op_new({"players": 2, "options": {"size": str(size)}, "rules": rules, "seed": seed})
+            self.events(r["events"])
+            self.assertEqual(r["events"], [["NEXT", "0"]])
+            self.views(st)
+            while not st["over"]:
+                free = [fp.sq_name(size, i) for i, c in enumerate(st["cells"]) if c == "."]
+                r = fp.op_apply({"state": st, "seat": st["turn"], "move": [rnd.choice(free)]})
+                self.events(r["events"])
+                st = r["state"]
+                self.views(st)
+                if st["over"]:
+                    self.assertIsInstance(r["end"], list)
+                    self.assertTrue(all(isinstance(f, str) for f in r["end"]))
+                else:
+                    self.assertEqual(r["events"][-1][0], "NEXT")
+            self.assertEqual(fp.op_view({"state": st, "seat": 0})["wire"][-1], ["W", "-1"])
 
 
 class Frontend(unittest.TestCase):
     """The parser, the event texts and the move words."""
 
     def test_parse_view(self):
-        self.assertFalse(F.parse_view(["V fiveinarow/1 1", "S Waiting for players"])["rows"])
-        v = F.parse_view(["V fiveinarow/1 7", "BRD 19 19", "RUL standard", "P 0 h8 s19", "P 0 a1", "P 1 j10",
-                          "C 3 1", "L 0 a1", "W 1", "CLK 1 50 300", "S Waiting for the other player"])
+        self.assertFalse(F.parse_view([["S", "Waiting for players"]])["rows"])
+        v = F.parse_view(as_fields(["BRD 19 19", "RUL standard", "P 0 h8 s19", "P 0 a1", "P 1 j10",
+                                    "C 3 1", "L 0 a1", "W 1", "CLK 1 50 300", "S Waiting for the other player"]))
         self.assertTrue(v["rows"])
-        self.assertEqual((v["seq"], v["n"], v["rules"], v["turn"], v["counts"]), (7, 19, "standard", 1, (3, 1)))
+        self.assertEqual((v["n"], v["rules"], v["turn"], v["counts"]), (19, "standard", 1, (3, 1)))
         self.assertEqual(v["order"], ([(7, 7), (18, 18), (0, 0)], [(9, 9)]))
         self.assertEqual(v["stones"][(9, 9)], 1)
         self.assertEqual((v["last"], v["clock"], v["moves"]), ((0, 0), (1, 50, 300), []))
 
     def test_describe(self):
         names = ["ann", "bob"]
-        self.assertEqual(F.describe_event("PUT 1 j10", names), "bob plays j10")
-        self.assertEqual(F.describe_event("END win 0 h4-h8", names), "Game over: ann wins with five in a row, h4 to h8")
-        self.assertEqual(F.describe_event("END win 1 o1-k5", names), "Game over: bob wins with five in a row, o1 to k5")
-        self.assertIsNone(F.describe_event("END resign 0", names))
-        self.assertIsNone(F.describe_event("TURN 1", names))
+        self.assertEqual(F.describe_event("PUT 1 j10".split(), names), "bob plays j10")
+        self.assertEqual(F.describe_event("END win 0 h4-h8".split(), names),
+                         "Game over: ann wins with five in a row, h4 to h8")
+        self.assertEqual(F.describe_event("END win 1 o1-k5".split(), names),
+                         "Game over: bob wins with five in a row, o1 to k5")
+        self.assertIsNone(F.describe_event("END resign 0".split(), names))
+        self.assertIsNone(F.describe_event("NEXT 1".split(), names))
         from adapters import web as W
-        self.assertEqual(W.describe("END resign 0", names, F.KEY), "ann resigned")
-        self.assertEqual(W.describe("PUT 0 h8", names, F.KEY), "ann plays h8")
+        self.assertEqual(W.describe("END resign 0".split(), names, F.KEY), "ann resigned")
+        self.assertEqual(W.describe("PUT 0 h8".split(), names, F.KEY), "ann plays h8")
 
     def test_move_re(self):
         for ok in ("a1", "s19", "j10", "h8", "o15", "t20", "a20"):
@@ -223,17 +271,17 @@ class Frontend(unittest.TestCase):
 
 
 def view(n=15, black=(), white=(), last=None, turn=0, five=(), rules="freestyle", status=None):
-    lines = ["V fiveinarow/1 40", "BRD %d %d" % (n, n), "RUL %s" % rules]
-    lines += fp.wrapped("P 0", list(black)) + fp.wrapped("P 1", list(white))
-    lines.append("C %d %d" % (len(black), len(white)))
+    lines = [["BRD", str(n), str(n)], ["RUL", rules]]
+    lines += fp.wrapped(["P", "0"], list(black)) + fp.wrapped(["P", "1"], list(white))
+    lines.append(["C", str(len(black)), str(len(white))])
     if last:
-        lines.append("L %d %s" % (0 if last in black else 1, last))
+        lines.append(["L", "0" if last in black else "1", last])
     if five:
-        lines.append("F " + " ".join(five))
-    lines.append("W %d" % turn)
+        lines.append(["F"] + list(five))
+    lines.append(["W", str(turn)])
     if turn >= 0:
-        lines.append("CLK %d 250 300" % turn)
-    lines.append("S " + (status or ("Game over: win 0 %s-%s" % (five[0], five[-1]) if five else "Your move")))
+        lines.append(["CLK", str(turn), "250", "300"])
+    lines.append(["S", status or ("Game over: win 0 %s-%s" % (five[0], five[-1]) if five else "Your move")])
     return lines
 
 
@@ -266,10 +314,10 @@ class Screens(unittest.TestCase):
                 self.assertIn("Five in a Row", text)
                 self.assertIn(" 15 ", text)
                 if me == 0:
-                    self.assertIn("MOV 3 h8", reqs, mode)               # the cursor starts on the center
+                    self.assertIn("MOVE 3 h8", reqs, mode)               # the cursor starts on the center
                     self.assertIn("Your turn", text)
                 else:
-                    self.assertFalse([r for r in reqs if r.startswith("MOV")], (mode, me))
+                    self.assertFalse([r for r in reqs if r.startswith("MOVE")], (mode, me))
             text = plain_screen(self, F, empty, me)
             self.assertIn("  8  . . . . . . . . . . . . . . .", text)
             self.assertIn(("Your turn. Type a point such as /h8. > " if me == 0 else "You are watching. > " if me < 0
@@ -284,7 +332,7 @@ class Screens(unittest.TestCase):
             rows = text.split("\n")[:24]
             self.assertTrue(rows[21].startswith(" 20 "), (mode, rows[21]))
             self.assertIn("Your turn", rows[22], mode)
-            self.assertIn("MOV 3 t20", reqs, mode)
+            self.assertIn("MOVE 3 t20", reqs, mode)
         self.assertEqual(F.pt("t20"), (19, 19))
         self.assertEqual(fp.parse_sq("t20", 20), 399)
 
@@ -320,40 +368,40 @@ class Screens(unittest.TestCase):
         # MIDGAME: black to move, the cursor on h8 (taken) moves to the nearest empty point first
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertEqual([r for r in reqs if r.startswith("MOV")], ["MOV 3 g7"], mode)
+            self.assertEqual([r for r in reqs if r.startswith("MOVE")], ["MOVE 3 g7"], mode)
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["RIGHT", "RIGHT", "DOWN", "ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertEqual([r for r in reqs if r.startswith("MOV")], ["MOV 3 i8"], mode)
+            self.assertEqual([r for r in reqs if r.startswith("MOVE")], ["MOVE 3 i8"], mode)
         # Enter on a stone says so and sends nothing
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["RIGHT", "DOWN", "ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertFalse([r for r in reqs if r.startswith("MOV")], mode)
+            self.assertFalse([r for r in reqs if r.startswith("MOVE")], mode)
             self.assertIn("A stone is on h8 already", text)
         # a click on c2: 15 by 15 points sit 3 columns apart from column 5, rows from row 4
         shown = ansi_screens(self, F, MIDGAME, 0, keys=[("CLICK", 5 + 3 * 2, 4 + 1)])
         for mode, (text, reqs) in shown.items():
-            self.assertIn("MOV 3 c2", reqs, mode)
+            self.assertIn("MOVE 3 c2", reqs, mode)
         # a click on the narrow 19 by 19 board: 2 columns apart, from row 2
         shown = ansi_screens(self, F, view(19, ["j10"], [], last="j10"), 0, keys=[("CLICK", 5 + 2 * 18, 2 + 18)])
         for mode, (text, reqs) in shown.items():
-            self.assertIn("MOV 3 s19", reqs, mode)
+            self.assertIn("MOVE 3 s19", reqs, mode)
         # a typed point runs on the server (CMD), as typed
         shown = ansi_screens(self, F, MIDGAME, 0, keys=["/"] + list("K11") + ["ENTER"])
         for mode, (text, reqs) in shown.items():
-            self.assertIn("CMD 3 /K11", reqs, mode)
+            self.assertIn("COMMAND 3 /K11", reqs, mode)
         # not your turn, or watching: nothing is sent
         for me in (1, -1):
             for mode, (text, reqs) in ansi_screens(self, F, MIDGAME, me, keys=["ENTER", ("CLICK", 11, 5)]).items():
-                self.assertFalse([r for r in reqs if r.startswith("MOV")], (mode, me))
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")], (mode, me))
 
     def test_last_move_and_the_end(self):
         def over(g):
-            g.over = F.describe_event("END win 0 h4-h8", g.names)
+            g.over = F.describe_event("END win 0 h4-h8".split(), g.names)
         for me in (0, 1, -1):
             for mode, (text, reqs) in ansi_screens(self, F, FINISHED, me, keys=["ENTER"], prepare=over).items():
                 self.assertIn("h4 h5 h6 h7", text)
                 self.assertIn("wins with five in a row", text)
-                self.assertFalse([r for r in reqs if r.startswith("MOV")])
+                self.assertFalse([r for r in reqs if r.startswith("MOVE")])
                 self.assertIn("[X]" if mode == "ansi" else "[█]", text)
             self.assertIn("Game over.", ansi_screens(self, F, FINISHED, me, prepare=over)["ansi"][0])  # fits row 21
             text = plain_screen(self, F, FINISHED, me, prepare=over)
@@ -369,12 +417,12 @@ class Screens(unittest.TestCase):
         g.names, g.v = ["ann", "bob"], g.parse(MIDGAME)
         self.assertIn("Your turn. Type a point such as /f7. > ", plain_screen(self, F, MIDGAME, 0))  # by the last stone
         asyncio.run(g.command("J9"))
-        self.assertIn("CMD 3 /J9", core.reqs)
+        self.assertIn("COMMAND 3 /J9", core.reqs)
         g2 = F.PlainScreen(s, "3", F.KEY, -1)
         g2.names, g2.v = ["ann", "bob"], g2.parse(MIDGAME)
         core.reqs.clear()
         asyncio.run(g2.command("j9"))                  # a watcher cannot play
-        self.assertNotIn("MOV 3 j9", core.reqs)
+        self.assertNotIn("MOVE 3 j9", core.reqs)
 
 
 class WebPage(unittest.TestCase):
@@ -411,59 +459,53 @@ class WebPage(unittest.TestCase):
 
 class OverProtocol(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.port = free_port()
-        self.proc = procs.spawn("parlord", "--port", str(self.port), "--rate", "1000",
-                                "--burst", "1000", "--auth", "none", stderr=None)
-        self.addCleanup(procs.stop, self.proc)
+        self.rig = await Rig().start()
+        self.addAsyncCleanup(self.rig.stop)
 
     async def test_a_whole_game(self):
-        a, b = await Client.connect(self.port), await Client.connect(self.port)
-        await a.req("HELO ann")
-        await b.req("HELO bob")
-        gam = await a.req("GAM")
-        self.assertIn("GAM fiveinarow/1 freestyle Five_in_a_Row 2 2 nomoves", gam)
-        self.assertIn("GAM fiveinarow/1 standard Five_in_a_Row 2 2 nomoves", gam)
-        self.assertIn("BADOPT", (await a.req("NEW fiveinarow freestyle size=21"))[0])
-        self.assertIn("NORULES", (await a.req("NEW fiveinarow renju"))[0])
-        self.assertEqual((await a.req("NEW fiveinarow freestyle"))[0], "OK 1")
-        self.assertEqual((await a.req("JON 1"))[0], "OK 0")
-        self.assertEqual((await b.req("JON 1"))[0], "OK 1")
-        v = await a.req("VUE 1 GMT")
-        self.assertEqual(v[0].split()[:2], ["V", "fiveinarow/1"])
-        for line in ("BRD 15 15", "RUL freestyle", "C 0 0", "W 0", "S Your move"):
+        a, b = await self.rig.player("ann"), await self.rig.player("bob")
+        gam = tabs(await a.ok("GAMES"))
+        self.assertIn(["GAME", "fiveinarow/1", "freestyle", "Five in a Row", "2", "2", "nomoves"], gam)
+        self.assertIn(["GAME", "fiveinarow/1", "standard", "Five in a Row", "2", "2", "nomoves"], gam)
+        self.assertIn("BADOPT", (await a.req("NEW", "fiveinarow", "freestyle", "size=21"))[0])
+        self.assertIn("NORULES", (await a.req("NEW", "fiveinarow", "renju"))[0])
+        self.assertEqual(await a.req("NEW", "fiveinarow", "freestyle"), ["OK\t1"])
+        self.assertEqual(await a.req("JOIN", "1"), ["OK\t0"])
+        self.assertEqual(await b.req("JOIN", "1"), ["OK\t1"])
+        self.assertEqual(await a.rules("1"), [["BRD", "15", "15"], ["RUL", "freestyle"]])
+        v = await a.board("1", "M")
+        for line in (["C", "0", "0"], ["W", "0"], ["S", "Your move"]):
             self.assertIn(line, v)
-        self.assertFalse([l for l in v if l.startswith("M ")])           # nomoves: no move list
-        self.assertEqual([l.rstrip() for l in await a.req("CHK 1 h8")], ["OK"])
-        self.assertIn("ILLEGAL", (await b.req("MOV 1 h8"))[0])          # not bob's turn
+        self.assertFalse([l for l in v if l[0] == "M"])           # nomoves: no move list
+        self.assertEqual(await a.req("CHECK", "1", "h8"), ["OK"])
+        self.assertIn("ILLEGAL", (await b.req("MOVE", "1", "h8"))[0])          # not bob's turn
         black, white = ["h4", "h5", "h6", "h7", "h8"], ["a1", "a2", "a3", "a4"]
         for i, pt in enumerate(black):
-            r = await a.req("MOV 1 " + pt)
-            self.assertEqual(r[-1].rstrip(), "OK", r)
-            self.assertTrue(any(l.endswith("PUT 0 %s" % pt) for l in r), r)
+            r = await a.play("1", pt)
+            self.assertEqual(last(r)[0], "OK", r)
+            self.assertIn("PUT 0 %s" % pt, texts(r))
             if i < len(white):
-                self.assertTrue(any(l.endswith("TURN 1") for l in r), r)
-                self.assertIn("taken", (await b.req("MOV 1 " + pt))[0])
-                r = await b.req("MOV 1 " + white[i])
-                self.assertEqual(r[-1].rstrip(), "OK", r)
-        self.assertTrue(any(l.endswith("END win 0 h4-h8") for l in r), r)
-        v = await b.req("VUE 1 GMT")
-        self.assertIn("P 0 h4 h5 h6 h7 h8", v)
-        self.assertIn("P 1 a1 a2 a3 a4", v)
-        self.assertIn("F h4 h5 h6 h7 h8", v)
-        self.assertIn("L 0 h8", v)
-        self.assertIn("W -1", v)
-        self.assertIn("S Game over: win 0 h4-h8", v)
-        sin = await b.req("SIN 1 0")
-        self.assertTrue(any(l.endswith("END win 0 h4-h8") for l in sin))
-        self.assertIn("NOGAME", (await b.req("MOV 1 o15"))[0])
+                self.assertIn("NEXT 1", texts(r))
+                self.assertIn("taken", (await b.req("MOVE", "1", pt))[0])
+                r = await b.play("1", white[i])
+                self.assertEqual(last(r)[0], "OK", r)
+        self.assertIn("END win 0 h4-h8", texts(r))
+        v = await b.board("1")
+        self.assertIn(["P", "0", "h4", "h5", "h6", "h7", "h8"], v)
+        self.assertIn(["P", "1", "a1", "a2", "a3", "a4"], v)
+        self.assertIn(["F", "h4", "h5", "h6", "h7", "h8"], v)
+        self.assertIn(["L", "0", "h8"], v)
+        self.assertIn(["W", "-1"], v)
+        self.assertIn(["S", "Game over: win 0 h4-h8"], v)
+        self.assertIn("END win 0 h4-h8", texts(await b.ok("EVENTS", "1", "0")))
+        self.assertIn("NOGAME", (await b.req("MOVE", "1", "o15"))[0])
         # a small board
-        self.assertEqual((await a.req("NEW fiveinarow standard size=9"))[0], "OK 2")
-        await a.req("JON 2")
-        await b.req("JON 2")
-        v = await a.req("VUE 2 G")
-        self.assertIn("BRD 9 9", v)
-        self.assertIn("ILLEGAL", (await a.req("MOV 2 j1"))[0])
-        self.assertEqual((await a.req("MOV 2 e5"))[-1].rstrip(), "OK")
+        self.assertEqual(await a.req("NEW", "fiveinarow", "standard", "size=9"), ["OK\t2"])
+        await a.ok("JOIN", "2")
+        await b.ok("JOIN", "2")
+        self.assertIn(["BRD", "9", "9"], await a.rules("2"))
+        self.assertIn("ILLEGAL", (await a.req("MOVE", "2", "j1"))[0])
+        self.assertEqual(await a.req("MOVE", "2", "e5"), ["OK"])
 
 
 if __name__ == "__main__":

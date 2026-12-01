@@ -18,24 +18,24 @@ the built clients; in brief:
     BNMSG text, to, echo                     /commands (adapters/chatcmd.py) or chat at the table
     BNWRI board                              checked by batnav's rules: BNWRI 1 or 0
     BNSTR (the Start button)                 BNSOL while the game cannot start yet, with a line saying why
-    BNHIT x y                                the shot, played at the table (MOV); refused: BNTRN again
+    BNHIT x y                                the shot, played at the table (MOVE); refused: BNTRN again
     BNREA player [view]                      BNREA: that player's board, ships hidden but the client's own
     BNSTS                                    BNSTS: the table's players and their state
     BNEXT                                    the client leaves: a running game is resigned
 
     to the client, from the table's events
     the game's start (all fleets ready)      BNSTR with the players' states and names, then BNTRN or BNWHO
-    TURN                                     BNTRN for the client's turn, else BNWHO with the shooter
+    NEXT                                     BNTRN for the client's turn, else BNWHO with the shooter
     SHOT at the client's fleet               BNHIT x y result: -1 water, 2 hit, 3 for each square of a sunk ship
     END                                      BNLOS, BNWIN and BNEXT, in btserver's order and words
-    CHT                                      BNMSG "name: text"
+    CHAT                                     BNMSG "name: text"
 
 Player numbers. btserver numbers its players 1 to 5 in the order they connect. Here every client is player 1 in
 its own session, and the other seats of its table follow in seat order (2, 3, ...): a number means the same
 player to that client for the whole game, and the client's own board is always board 1.
 
 Sign-in. batnav has no accounts: BNJUG carries only a name of up to 16 characters, and nothing else. On a parlor
-that signs in by name alone that name is the sign-in (HELO). Elsewhere the name is only the client's claim, and
+that signs in by name alone that name is the sign-in (SIGNIN). Elsewhere the name is only the client's claim, and
 the player signs in in the message window: /signin NAME PASSWORD. The name goes to the core alone and the
 password answers its credential question (common.sign_in_lines); the line is never echoed or logged. A password
 the server mailed cannot be used here: its first sign-in is on the web or by telnet, where the player chooses
@@ -65,9 +65,12 @@ import re
 import sys
 import time
 
+from parlord.replies import is_ok
+from parlord.wire import text_in
+
 from . import botflag, chatcmd, declare
-from .common import (NEWPASS_TEXT, CoreClient, CoreError, Gate, err_text, keepalive, no_wait, parse_invites,
-                     parse_tables, peer_addr, sign_in_lines)
+from .common import (NEWPASS_TEXT, BoardReader, CoreClient, CoreError, Gate, err_text, keepalive, no_wait,
+                     parse_invites, parse_tables, peer_addr, sign_in_lines, split_line)
 
 PROTOCOL = ("BATNAV", "Batalla Naval (batnav)", "Naval Combat for the batnav clients of 1995-98")
 NC = "navalcombat/1"
@@ -253,11 +256,10 @@ def token_cells(token):
 
 # ---- the table's view (docs/types/navalcombat-1.md) ---------------------------------------------------------
 def parse_view(lines):
-    """VUE lines -> {"phase", "turn", "ready" [per seat], "rows" {seat: {y: cells}}, "mine" [tokens], "clock",
-    "afloat" [ships afloat per seat]}."""
+    """The lines of a table (BoardReader.lines, each a list of fields) -> {"phase", "turn", "ready" [per seat], "rows"
+    {seat: {y: cells}}, "mine" [tokens], "clock", "afloat" [ships afloat per seat]}."""
     v = {"phase": "", "turn": -1, "ready": [], "rows": {}, "mine": [], "clock": None, "afloat": []}
-    for l in lines:
-        f = l.split()
+    for f in lines:
         if not f:
             continue
         if f[0] == "Q" and len(f) == 2:
@@ -303,7 +305,8 @@ LOBBY_SECS = 1800.0         # no game and no typing: goodbye
 CHAT_WIDTH = 48             # the X client's message pane shows 49 columns
 WIN_WIDTH = 80              # btwin shows one message at a time, in a status line about this wide
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
-            "score", "note", "phrases", "report", "ignore", "unignore", "ignored","motd", "terms", "time", "quit", "help"]
+            "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"]
+EVENT_KINDS = "*"       # every kind: a list of the ones used would not fit a request line with a long table number
 BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
 NOTES = ["Send your board, then /invite bot or /invite NAME; the game starts when every fleet is in."]
 SIGNIN_LINE = "Sign in: send the message /signin NAME PASSWORD"
@@ -341,7 +344,7 @@ class Session:
         self.seat = None
         self.n = 2
         self.names = []
-        self.cursor = 0
+        self.reader = None          # the table's BoardReader, made when the client sits down
         self.placed = False         # the fleet is placed and ready at the table
         self.started = False        # shooting has started and the client has had BNSTR
         self.over = False
@@ -383,19 +386,17 @@ class Session:
             self.num(seat))
 
     # ---- the core ---------------------------------------------------------------------------------------
-    async def req(self, text):
+    async def req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     async def view(self):
-        data, final = await self.req("VUE %s" % self.tid)
-        if not final.startswith("OK"):
-            raise CoreError(err_text(final))
-        return parse_view(data)
+        """The table's newest board, read now."""
+        return parse_view((await BoardReader.snapshot(self.req, self.tid, flags="")).lines)
 
     async def table(self):
-        data, final = await self.req("LST table=%s" % self.tid)
-        return next((t for t in parse_tables(data) if t["id"] == self.tid), None) if final.startswith("OK") else None
+        data, final = await self.req("LIST", "table=" + self.tid)
+        return next((t for t in parse_tables(data) if t["id"] == self.tid), None) if is_ok(final) else None
 
     # ---- the session ------------------------------------------------------------------------------------
     async def records(self):
@@ -450,7 +451,7 @@ class Session:
             await self.send(BNALL, SLOTS + 1, 0, SLOTS + 1)        # btserver's "full": try later
             self.closing = True
             return
-        parlor = (self.core.greeting.split() + ["", "ParlorNet"])[1] or "ParlorNet"
+        parlor = (split_line(self.core.greeting) + ["", "ParlorNet"])[1] or "ParlorNet"
         await self.send(BNJUG, 1, 0, 1, text_msg(parlor))
         self.hello_at = time.monotonic()
 
@@ -480,12 +481,12 @@ class Session:
         try:
             if self.tid and self.name:
                 if self.started and not self.over and not self.lost:
-                    await self.req("RES %s" % self.tid)
+                    await self.req("RESIGN", self.tid)
                     log(self.sid, "resigned table %s: the client left" % self.tid)
                 elif not self.started:
                     t = await self.table()
                     if t is not None and t["status"] == "open":
-                        await self.req("LVE %s" % self.tid)
+                        await self.req("LEAVE", self.tid)
             await self.core.finish()
         except (CoreError, OSError, asyncio.TimeoutError):
             self.core.close()
@@ -525,7 +526,7 @@ class Session:
     async def typed(self, rec):
         """A message from the client's message window: a /command, or chat at the table."""
         self.last_typed = time.monotonic()
-        text = rec.text().strip()
+        text = text_in(rec.text()).strip()
         if not text:
             return
         if text.startswith("\\"):              # a command typed with a backslash (nbtclient cannot type /)
@@ -563,8 +564,8 @@ class Session:
         if await self.console.handle(text):
             return
         if self.tid:
-            _, final = await self.req("CHT %s %s" % (self.tid, text[:56]))
-            if not final.startswith("OK"):
+            _, final = await self.req("CHAT", self.tid, text[:56])
+            if not is_ok(final):
                 await self.say("Your message did not go: %s" % err_text(final))
             elif rec.tip2 == 1:                 # the client's Local Echo
                 await self.say("%s: %s" % (self.name, text[:56]))
@@ -655,11 +656,11 @@ class Session:
             await self.say("That square is off the board.")
             await self.send(BNTRN, 0, 0, 1)
             return
-        _, final = await self.req("MOV %s %s" % (self.tid, sq(x, y)))
-        if final.startswith("OK"):
+        _, final = await self.req("MOVE", self.tid, sq(x, y))
+        if is_ok(final):
             self.my_turn = False
             return
-        log(self.sid, "shot %s refused: %s" % (sq(x, y), final))
+        log(self.sid, "shot %s refused: %s" % (sq(x, y), final.replace("\t", " ")))
         await self.say("%s: %s." % (sq(x, y).upper(), err_text(final)))
         if self.my_turn:
             await self.send(BNTRN, 0, 0, 1)          # the turn is still the client's
@@ -709,6 +710,7 @@ class Session:
     async def seated(self, tid, seat, opp, how):
         self.reset_table()
         self.tid, self.seat = tid, seat
+        self.reader = BoardReader(tid, kinds=EVENT_KINDS, flags="")
         t = await self.table()
         if t is not None:
             self.n, self.names = t["seats"], t["seated"]
@@ -727,17 +729,17 @@ class Session:
             self.placed = True
             return
         if v["mine"]:
-            await self.req("MOV %s clear" % self.tid)
+            await self.req("MOVE", self.tid, "clear")
         for ship in self.fleet:
-            _, final = await self.req("MOV %s %s" % (self.tid, ship_token(ship)))
-            if not final.startswith("OK"):
-                log(self.sid, "placing %s refused: %s" % (ship_token(ship), final))
-                await self.req("MOV %s clear" % self.tid)
+            _, final = await self.req("MOVE", self.tid, ship_token(ship))
+            if not is_ok(final):
+                log(self.sid, "placing %s refused: %s" % (ship_token(ship), final.replace("\t", " ")))
+                await self.req("MOVE", self.tid, "clear")
                 await self.say("The table did not take your fleet: %s. Send your board again." % err_text(final))
                 self.fleet = None
                 return
-        _, final = await self.req("MOV %s ready" % self.tid)
-        if not final.startswith("OK"):
+        _, final = await self.req("MOVE", self.tid, "ready")
+        if not is_ok(final):
             await self.say("The table did not take your fleet: %s." % err_text(final))
             return
         self.placed = True
@@ -780,8 +782,8 @@ class Session:
             pass
 
     async def check_invitations(self):
-        data, final = await self.req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.req("INVITATIONS")
+        if not is_ok(final):
             return
         invs = parse_invites(data)
         live = {i["id"] for i in invs}
@@ -803,24 +805,24 @@ class Session:
                                 "Play it on the web or by telnet, or /decline %s." % i["from"]])
 
     async def table_events(self):
-        data, final = await self.req("SIN %s %d" % (self.tid, self.cursor))
-        if final.startswith("ERR"):
+        try:
+            events = await self.reader.read(self.req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
             if not self.started:
                 await self.say("Your table %s is gone. /invite or /open to start another." % self.tid)
                 self.reset_table()
             return
-        says = chatcmd.join_says(data)      # what each player who sat down plays with
-        for l in data:
-            p = l.split(" ", 4)
-            if len(p) < 4 or p[0] != "EVT" or not p[2].isdigit() or int(p[2]) <= self.cursor:
+        says = chatcmd.join_says(events)      # what each player who sat down plays with
+        for e in events:
+            if e.placeholder:
                 continue
-            self.cursor = int(p[2])
-            await self.event(p[3], p[4] if len(p) > 4 else "", says)
+            await self.event(e.kind, e.fields, says)
             if self.tid is None:
                 break
 
-    async def event(self, kind, rest, says=None):
-        a = rest.split()
+    async def event(self, kind, a, says=None):
         change = chatcmd.change_of(kind, a, says or {}, self.seat)
         if kind == "JOIN" and len(a) >= 2 and a[0].isdigit():
             seat = int(a[0])
@@ -847,14 +849,14 @@ class Session:
             else:
                 await self.say("Send your board to play.")
         elif kind == "READY" and a and a[0].isdigit():
-            # Shooting starts when every seat is ready; the TURN events before that are the placing clock's.
+            # Shooting starts when every seat is ready; the NEXT events before that are the placing clock's.
             self.ready.add(int(a[0]))
             if not self.started and len(self.ready) >= self.n:
                 await self.begin()
             elif not self.started and int(a[0]) != self.seat and not self.placed:
                 await self.say("%s has placed their fleet.%s" % (
                     self.who(int(a[0])), "" if self.fleet else " Send your board."))
-        elif kind == "TURN" and a and a[0].isdigit():
+        elif kind == "NEXT" and a and a[0].isdigit():
             if self.started and not self.over:
                 seat = int(a[0])
                 self.my_turn = seat == self.seat
@@ -868,8 +870,8 @@ class Session:
             await self.shot_event(int(a[0]), a[1], a[2:])
         elif kind == "END":
             await self.ended(a)
-        elif kind == "CHT" and len(a) >= 2 and a[0].isdigit() and int(a[0]) != self.seat:
-            await self.say("%s: %s" % (self.who(int(a[0])), rest.split(" ", 1)[1]))
+        elif kind == "CHAT" and len(a) >= 2 and a[0].isdigit() and int(a[0]) != self.seat:
+            await self.say("%s: %s" % (self.who(int(a[0])), a[1]))
         elif kind == "UNINVITE" and len(a) >= 3:
             why = {"declined": "declined your invitation", "expired": "was invited, and the invitation expired",
                    "withdrawn": "is no longer invited"}.get(a[3] if len(a) > 3 else "", "")
@@ -983,8 +985,8 @@ class Console(chatcmd.Console):
         return sorted(invs, key=lambda i: not (i["key"] == NC and i["rules"] == RULES))
 
     async def sit(self, tid, seat, opp, how):
-        data, final = await self.req("LST table=%s" % tid)
-        t = next((t for t in parse_tables(data) if t["id"] == tid), None) if final.startswith("OK") else None
+        data, final = await self.req("LIST", "table=" + tid)
+        t = next((t for t in parse_tables(data) if t["id"] == tid), None) if is_ok(final) else None
         if t is not None and (t["key"] != NC or t["rules"] != RULES):
             await self.say(["batnav cannot play table %s: it has %s rules." % (tid, t["rules"]),
                             "/invite %s to a batnav table instead." % (opp.split()[0] if opp else "NAME")])
@@ -993,15 +995,15 @@ class Console(chatcmd.Console):
 
     async def new_table(self, vis):
         """As the default, with this extension's time per turn and the batnav ruleset."""
-        _, final = await self.req("NEW %s %s turn=%s%s" % (NC, RULES, self.s.svc.turn,
-                                                            " vis=private" if vis == "private" else ""))
-        if not final.startswith("OK"):
+        _, final = await self.req("NEW", NC, RULES, "turn=%s" % self.s.svc.turn,
+                                  *(["vis=private"] if vis == "private" else []))
+        if not is_ok(final):
             await self.say("Can't open a table: %s" % err_text(final))
             return None
-        tid = final.split()[1]
-        _, final = await self.req("JON %s 0" % tid)
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
+        tid = split_line(final)[1]
+        _, final = await self.req("JOIN", tid, "0")
+        if not is_ok(final):
+            await self.req("LEAVE", tid)
             await self.say("Can't open a table: %s" % err_text(final))
             return None
         return tid

@@ -23,6 +23,7 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from procs import owned, spawn
 from test_adapters import WebPlayers
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
@@ -274,14 +275,25 @@ class BobGrid(Lines):
 
 def play_from(board, words):
     """The best play from the test list on a board read as BobGrid reads it -> (score, PLAY tokens) or None."""
-    lines = ["X %d %d %s" % (c, r, ch) for (c, r), ch in board["tiles"].items()]
-    lines.append("R " + (board["rack"].replace("?", "_") or "-"))
+    lines = ["X\t%d\t%d\t%s" % (c, r, ch) for (c, r), ch in board["tiles"].items()]
+    lines.append("R\t" + (board["rack"].replace("?", "_") or "-"))
     return best_play(lines, words)
 
 
-def bag_of(view):
-    """The tiles left in the bag, from a VUE answer."""
-    return next((int(l.split()[1]) for l in view if l.startswith("BAG ")), 0)
+def board_of(n, tid):
+    """The body of the newest BOARD of a table as a native player gets it (the lines, TAB separated)."""
+    out = n.req("EVENTS", tid, "0", "kinds=BOARD")
+    body = []
+    for i, l in enumerate(out):
+        f = l.split("\t")
+        if f[0] == "EVENT" and f[3] == "BOARD" and len(f) == 5:
+            body = out[i + 1:i + 1 + int(f[4])]
+    return body
+
+
+def bag_of(body):
+    """The tiles left in the bag, from the lines of a BOARD."""
+    return next((int(l.split("\t")[1]) for l in body if l.startswith("BAG\t")), 0)
 
 
 def doom_square(x, y, d, bobgrid=False):
@@ -327,16 +339,16 @@ class Formats(unittest.TestCase):
         self.assertEqual(D.refusal_text(why), "There is a tile on the board after that word.")
 
     def view(self):
-        """A view at a standard table, with its static geometry (VUE G), as the extension asks for it."""
+        """The lines of a standard table (its static data, then a board), as the extension reads them."""
         import importlib.util
         from adapters.games import gridwords as G
         spec = importlib.util.spec_from_file_location("doom_gw_plugin", os.path.join(ROOT, "plugins", "gridwords",
                                                                                      "plugin.py"))
         P = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(P)
-        lines = ["V gridwords/1 9"] + P.geometry(P.RULESETS["standard"]) + [
-                 "X 7 8 H 8 8 E 9 8 L 10 8 L 11 8 o", "R AE_RSTU", "K 0 7", "K 1 7", "BAG 79", "T 0 6", "T 1 0", "W 1", "LAST 0 7 8 H HELLo 6", "CLK 1 250 300"]
-        return G.parse_view(lines)
+        board = ["X 7 8 H 8 8 E 9 8 L 10 8 L 11 8 o", "R AE_RSTU", "K 0 7", "K 1 7", "BAG 79", "T 0 6", "T 1 0", "W 1",
+                 "LAST 0 7 8 H HELLo 6", "CLK 1 250 300"]
+        return G.parse_view(P.geometry(P.RULESETS["standard"]) + [l.split() for l in board])
 
     def test_board_as_bobgrid_reads_it(self):
         v = self.view()
@@ -379,11 +391,11 @@ class Formats(unittest.TestCase):
         self.assertLessEqual(len(lines), 4)
 
     def test_log2_as_bobgrid_reads_it(self):
-        events = ["JOIN 0 ann", "JOIN 1 bob", "START", "TURN 0", "PLAY 0 7 8 H HELLo 6",
-                  "X 7 8 H 8 8 E 9 8 L 10 8 L 11 8 o", "DRAW 0 5", "TURN 1", "PLAY 1 9 6 V TALE 4", "X 9 6 T 9 7 A",
-                  "TURN 0", "EXCH 0 3", "TURN 1", "PASS 1", "TURN 0", "PLAY 0 2 12 H RATES 10",
+        events = ["JOIN 0 ann", "JOIN 1 bob", "START", "NEXT 0", "PLAY 0 7 8 H HELLo 6",
+                  "X 7 8 H 8 8 E 9 8 L 10 8 L 11 8 o", "DRAW 0 5", "NEXT 1", "PLAY 1 9 6 V TALE 4", "X 9 6 T 9 7 A",
+                  "NEXT 0", "EXCH 0 3", "NEXT 1", "PASS 1", "NEXT 0", "PLAY 0 2 12 H RATES 10",
                   "ADJ 0 +9 -", "ADJ 1 -9 QZ", "END win 0 25/-5"]
-        names, entries = D.game_moves(events)
+        names, entries = D.game_moves([e.split() for e in events])
         self.assertEqual(names, ["ann", "bob"])
         lines = D.log2_lines(names, entries, tagged=True)
         self.assertEqual(lines[1], "%-40s%s" % ("ann", "bob"))
@@ -435,14 +447,12 @@ class Stack(WebPlayers, unittest.TestCase):
         return c
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def words(self):
         return {w.upper() for w in WORDS.split()}
@@ -492,7 +502,8 @@ class Doom(Stack):
         rows = t.until(lambda l: l.startswith("bot "))
         self.assertEqual(rows[0], "Who          Idle  NetR  Where in VR      Doing in VR")
         n = self.native("dora", pw)
-        self.assertIn("PRO DOOM %d DOoM crossword-game server" % self.doom, n.req("PRL"))
+        prefix = "SERVICE\tDOOM\t%d\tDOoM crossword-game server" % self.doom
+        self.assertTrue(any(l.startswith(prefix) for l in n.req("SERVICES")))
 
     def test_join_says_the_client(self):
         """After DOoM's own "joins the game.", a line says what the player plays with, where their program said;
@@ -506,15 +517,15 @@ class Doom(Stack):
         tid = re.search(r"bd_(\d+)", got[-2]).group(1)
         npw = self.signup("nate")
         n = self.native("nate", npw)
-        n.req("CLI PROG BobGrid 2.3")
-        n.req("CLI MACH Sun SPARCstation")
-        self.assertTrue(n.req("JON %s" % tid)[-1].startswith("OK"))
+        n.req("IDENTIFY", "PROGRAM", "BobGrid 2.3")
+        n.req("IDENTIFY", "MACHINE", "Sun SPARCstation")
+        self.assertTrue(n.req("JOIN", tid)[-1].startswith("OK"))
         t.until("nate joins the game.")
         self.assertEqual(t.line(), "nate plays with BobGrid 2.3 on a Sun SPARCstation.")
         self.assertEqual(t.line(), "tara starts the game.")
         other = self.native("nate", npw)
-        other.req("CLI PROG ParlorNet for the Apple IIe 1.1")
-        other.req("CHT %s hi" % tid)
+        other.req("IDENTIFY", "PROGRAM", "ParlorNet for the Apple IIe 1.1")
+        other.req("CHAT", tid, "hi")
         t.until("nate now plays with ParlorNet for the Apple IIe 1.1.")
 
     def test_telnet_player_and_web_player_play_a_game(self):
@@ -572,24 +583,24 @@ class Doom(Stack):
                     t.send("commit")
                     self.assertEqual(t.line(), "tess plays %s at %s for %d points." % (w, sq, score))
                     plays += 1
-                elif bag_of(web.req("VUE %s" % tid)) >= 7:     # no word from the list: new tiles instead
+                elif bag_of(board_of(web, tid)) >= 7:     # no word from the list: new tiles instead
                     t.send("exchange %s" % b["rack"])
                     self.assertEqual(t.line(), "tess exchanges %s." % D.tiles_word(len(b["rack"])))
                 else:
                     t.send("pass")
                     self.assertEqual(t.line(), "tess passes.")
             else:
-                v = web.req("VUE %s" % tid)
-                w_turn = next((l for l in v if l.startswith("W ")), "W -1")
-                if w_turn == "W 1":
-                    found = best_play(v[:-1], words)
+                v = board_of(web, tid)
+                w_turn = next((l for l in v if l.startswith("W\t")), "W\t-1")
+                if w_turn == "W\t1":
+                    found = best_play(v, words)
                     q = "mv=PASS"
                     if found:
                         _, (_, x, y, d, word) = found
-                        q = form_fields(v[:-1], x, y, d, word)      # the web form: the rack's letters only
+                        q = form_fields([l.split("\t") for l in v], x, y, d, word)      # the web form: the rack's letters only
                         web_plays += 1
                     elif bag_of(v) >= 7:                            # the exchange form: the whole rack back
-                        q = "mv=EXCH%%20%s" % next(l.split()[1] for l in v if l.startswith("R "))
+                        q = "mv=EXCH%%20%s" % next(l.split("\t")[1] for l in v if l.startswith("R\t"))
                     self.assertEqual(self.web_get("/move.htm?t=%s&%s&n=webb" % (tid, q))[0], 302)
             try:
                 l = t.line(0.3)
@@ -621,8 +632,8 @@ class Doom(Stack):
             self.assertEqual(len(turns[-4:]), 4)
             self.assertFalse([kind for _, kind in turns[-4:] if kind.startswith("plays")], turns[-6:])
         scores = [int(x) for x in re.findall(r" (-?\d+)", final)]
-        view = web.req("VUE %s" % tid)
-        self.assertEqual(scores, [int(l.split()[2]) for l in view if l.startswith("T ")])
+        view = board_of(web, tid)
+        self.assertEqual(scores, [int(l.split("\t")[2]) for l in view if l.startswith("T\t")])
         # the log, both ways
         t.send("log")
         self.assertRegex(t.line(), r"^  1 tess ")
@@ -687,16 +698,16 @@ class Doom(Stack):
         t.me = "ivy"
         t.login("ivy", pw)
         n = self.native("wendy", "wendy-Pass-word")
-        tid = n.req("NEW gridwords standard")[-1].split()[1]
-        n.req("JON %s" % tid)
-        self.assertEqual(n.req("INV %s ivy" % tid)[-1], "OK")
+        tid = n.req("NEW", "gridwords", "standard")[-1].split("\t")[1]
+        n.req("JOIN", tid)
+        self.assertEqual(n.req("INVITE", tid, "ivy")[-1], "OK")
         self.assertEqual(t.until(lambda l: "invites you" in l)[-1],
                          "wendy invites you to a game of Grid Words on bd_%s. Enter `accept wendy' to sit down "
                          "there, or `decline wendy'." % tid)
         t.send("decline wendy")
         self.assertEqual(t.line(), "You decline the invitation from wendy.")
-        self.assertIn("UNINVITE", " ".join(n.req("SIN %s 0" % tid)))
-        n.req("INV %s ivy" % tid)
+        self.assertIn("UNINVITE", " ".join(n.req("EVENTS", tid, "0", "kinds=UNINVITE")))
+        n.req("INVITE", tid, "ivy")
         t.until(lambda l: "invites you" in l)
         t.send("accept wendy")
         self.assertEqual(t.until(lambda l: l.startswith("You go to"))[-1], "You go to bd_%s." % tid)

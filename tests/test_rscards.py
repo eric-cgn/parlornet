@@ -9,12 +9,14 @@ import unittest
 import procs
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
+from native_client import Native, password_for
 from rscfront import Front
 
 sys.path.insert(0, ROOT)
 from adapters import rscards as A  # noqa: E402
 from adapters import rscwire as R  # noqa: E402
 from adapters import rscgames as G  # noqa: E402
+from adapters.common import BoardReader, Event, parse_events  # noqa: E402
 from speed import slow  # noqa: E402
 
 WAIT = 25
@@ -98,24 +100,26 @@ class Clients(unittest.TestCase):
 
     def screen(self):
         scr = G.Reversi.__new__(G.Reversi)
-        scr.me, scr.names, scr.seq, scr.clients, scr.bot_declined, scr.over = 0, ["ann", "bob"], 0, {}, set(), ""
+        scr.me, scr.names, scr.clients, scr.bot_declined, scr.over = 0, ["ann", "bob"], {}, set(), ""
         return scr
 
     def test_join_and_change(self):
         lines = []
-        self.screen()._events(["EVT 1 1 JOIN 1 bob",
-                               "EVT 1 2 CLIENT 1 with GameMaster 1.0.0 + ParlorNet 0.5 on a Macintosh Plus",
-                               "EVT 1 3 CLIENT 0 with RSCARDS 5.02 on an IBM PC",       # my own: not told
-                               "EVT 1 4 CLIENT 1",                                      # hidden: nothing
-                               "EVT 1 5 CLIENT 1 with RSCARDS 5.0 on a Macintosh"], False, lines)
+        self.screen()._events([Event(1, "JOIN", ["1", "bob"]),
+                               Event(2, "CLIENT", ["1", "with GameMaster 1.0.0 + ParlorNet 0.5 on a Macintosh Plus"]),
+                               Event(3, "CLIENT", ["0", "with RSCARDS 5.02 on an IBM PC"]),     # my own: not told
+                               Event(4, "CLIENT", ["1"]),                                       # hidden: nothing
+                               Event(5, "CLIENT", ["1", "with RSCARDS 5.0 on a Macintosh"])], False, lines)
         self.assertEqual(lines, ["bob sat down with GameMaster 1.0.0 + ParlorNet 0.5.",     # cut to fit
                                  "bob now plays with RSCARDS 5.0 on a Macintosh."])
         self.assertTrue(all(len(l) <= A.TEXT_MAX for l in lines))
 
     def test_fits(self):
         lines = []
-        self.screen()._events(["EVT 1 1 JOIN 1 bob", "EVT 1 2 CLIENT 1 with a program whose name runs on and on "
-                               "and on, + ParlorNet 0.5 on a Macintosh Plus with more"], False, lines)
+        self.screen()._events([Event(1, "JOIN", ["1", "bob"]),
+                               Event(2, "CLIENT", ["1", "with a program whose name runs on and on "
+                                                   "and on, + ParlorNet 0.5 on a Macintosh Plus with more"])],
+                              False, lines)
         self.assertEqual(len(lines), 1)
         self.assertLessEqual(len(lines[0]), A.TEXT_MAX)
         self.assertTrue(lines[0].startswith("bob sat down with a program"), lines)
@@ -146,8 +150,7 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def front(self, **kw):
         f = Front(self.port, **kw)
@@ -213,14 +216,12 @@ class Service(Stack):
         watcher (the core counts the watcher), and Lobby leaves it."""
         pw = self.signup("wpl")
         n = self.native("wpl", pw)
-        final = n.req("NEW checkers/1 american turn=1h")[-1]
-        tid = final.split()[1]
-        got = n.req("JON %s" % tid)
+        final = n.req("NEW", "checkers/1", "american", "turn=1h")[-1]
+        tid = final.split("\t")[1]
+        got = n.req("JOIN", tid)
         self.assertTrue(got[-1].startswith("OK"), (final, got))
-        self.assertTrue(n.req("INV %s bot" % tid)[-1].startswith("OK"))
-        end = time.time() + WAIT
-        while time.time() < end and "playing" not in " ".join(l for l in n.req("LST") if l.split()[1:2] == [tid]):
-            time.sleep(0.2)
+        self.assertTrue(n.req("INVITE", tid, "bot")[-1].startswith("OK"))
+        self.wait_playing(n, tid)
         f = self.signed_in("wat", self.signup("wat"))
         f.until(lambda: any((f.text_at(41, r) or "").startswith(tid + " ") for r in G.OPEN_ROWS)
                 and f.shows("Watch") and f.area_at(68 * 8 + 4, G.OPEN_ROWS[0] * 8 + 2), what="the game to watch")
@@ -320,7 +321,7 @@ class Service(Stack):
             pass
 
     def test_waiting_limit(self):
-        """Open a third time at one game: the core's ERR LIMIT text in the message area, and no table left over."""
+        """Open a third time at one game: the core's ERROR LIMIT text in the message area, and no table left over."""
         pw = self.signup("lim")
         f = self.signed_in("lim", pw)
         n = self.native("lim", pw)
@@ -337,7 +338,7 @@ class Service(Stack):
                 self.press(f, "Lobby")
         f.until(lambda: "waiting at 2" in " ".join(f.msgs[k:]), what="the refusal")
         self.assertIn("Can't", " ".join(f.msgs[k:]))
-        tables = [l for l in n.req("LST mine") if l.startswith("TAB ")]
+        tables = [t for t in self.rows(n, "LIST", "mine") if t[0] == "TABLE"]
         self.assertEqual(len(tables), 2, tables)
         self.assertEqual(f.bad, 0)
 
@@ -390,11 +391,27 @@ class Service(Stack):
 
     # ---- the harness ----------------------------------------------------------------------------------------
     def native(self, name, pw):
-        from test_fibs import Native
         n = Native(self.core, name, pw)
         n.name = name
         self.addCleanup(n.close)
         return n
+
+    @staticmethod
+    def rows(n, *fields):
+        """The data lines of a reply as lists of fields."""
+        return [l.split("\t") for l in n.req(*fields)[:-1]]
+
+    def table_line(self, n, tid):
+        """The core's TABLE line for a table, as a list of fields, or None."""
+        return next((t for t in self.rows(n, "LIST", "table=" + tid) if t[0] == "TABLE"), None)
+
+    def wait_playing(self, n, tid):
+        end = time.time() + WAIT
+        while time.time() < end:
+            t = self.table_line(n, tid)
+            if t and t[5] == "playing":
+                return
+            time.sleep(0.2)
 
     def quiet(self, f, secs=0.3):
         """Read until the extension has sent nothing for secs. The bot looks for its turn every 0.05 s and
@@ -431,18 +448,24 @@ class Service(Stack):
         f.until(lambda: f.shows(title), what="the %s screen" % game)
         import re
         tid = re.search(r"table (\d+)", f.all_text()).group(1)
-        end = time.time() + WAIT
-        while time.time() < end and "playing" not in " ".join(n.req("LST")):
-            time.sleep(0.2)
-        seat = next(l.split()[6].split(",").index(name) for l in n.req("LST") if l.split()[1:2] == [tid])
+        self.wait_playing(n, tid)
+        seat = self.table_line(n, tid)[6].split(",").index(name)
         return f, n, tid, seat
 
     def core_view(self, n, tid):
-        return n.req("VUE %s M" % tid)
+        """The static data and the newest board of a table as the core gives them to this player, each line a list
+        of fields; a single ERROR line when the core refuses."""
+        lines = n.req("EVENTS", tid, "0", "kinds=RULES,BOARD", "flags=M")
+        if lines[-1].startswith("ERROR"):
+            return [lines[-1].split("\t")]
+        return [f for e in parse_events(lines[:-1]) for f in e.body or ()]
+
+    def seq(self, n, tid):
+        """The number of the newest event of a table."""
+        return int(n.req("EVENTS", tid, "0", "kinds=-")[-1].split("\t")[1])
 
     def turn(self, view):
-        for l in view:
-            f = l.split()
+        for f in view:
             if f[:1] == ["W"] and len(f) == 2:
                 return -1 if f[1] in ("-", "-1") else int(f[1])
         return None
@@ -465,10 +488,11 @@ class Service(Stack):
             if view is None:
                 break
             before = f.bytes
+            seq = self.seq(n, tid)
             if mover(f, n, tid, seat, view) is False:
                 break
             moves += 1
-            self.wait_next(n, tid, seat, view)
+            self.wait_next(n, tid, seat, view, seq)
             self.quiet(f)
             per.append(f.bytes - before)
             if moves == 2 and full is None:
@@ -478,8 +502,8 @@ class Service(Stack):
                 break
         self.assertGreater(moves, 0)
         self.assertEqual(f.bad, 0)
-        over = self.turn(self.core_view(n, tid)) == -1 or "playing" not in " ".join(
-            l for l in n.req("LST") if l.split()[1:2] == [tid])
+        t = self.table_line(n, tid)
+        over = self.turn(self.core_view(n, tid)) == -1 or t is None or t[5] != "playing"
         if whole:
             self.assertTrue(over, "the game did not end")
             self.shot(f, game.split("/")[0] + "-end")
@@ -510,30 +534,27 @@ class Service(Stack):
         while time.time() < end:
             view = self.core_view(n, tid)
             t = self.turn(view)
-            if t == -1 or any(l.startswith("ERR") for l in view):
+            if t == -1 or any(f[0] == "ERROR" for f in view):
                 return None
-            if t == seat and any(l.startswith("Q place") for l in view) or (t == seat and (
-                    any(l.startswith("M ") for l in view) or not any(l.startswith("M ") for l in view))):
+            if t == seat:
                 f.pump(0.05)
                 if f.shows("Your move") or f.shows("Place your") or f.shows("fleet is placed"):
                     return view
             f.pump(0.3)
         raise AssertionError("my turn never came: %s" % f.all_text())
 
-    def wait_next(self, n, tid, seat, view):
-        """Until the core's view has moved on from view (my move made)."""
-        seq = next((l.split()[2] for l in view if l.startswith("V ")), None)
+    def wait_next(self, n, tid, seat, view, seq):
+        """Until the table has an event after the number seq, taken before my move (my move made)."""
         end = time.time() + 30
         while time.time() < end:
-            v = self.core_view(n, tid)
-            if next((l.split()[2] for l in v if l.startswith("V ")), None) != seq:
+            if self.seq(n, tid) != seq:
                 return
             time.sleep(0.05)
         raise AssertionError("my move was not made")
 
     @staticmethod
     def moves(view):
-        return [l.split(" ", 1)[1] for l in view if l.startswith("M ")]
+        return [" ".join(f[1:]) for f in view if f[0] == "M"]
 
     # ---- one turn of each game, by clicks ---------------------------------------------------------------------
     def mv_checkers(self, f, n, tid, seat, view):
@@ -558,10 +579,10 @@ class Service(Stack):
     def mv_backgammon(self, f, n, tid, seat, view):
         scr = G.Backgammon.__new__(G.Backgammon)
         scr.me = seat
-        if any(l == "Q roll" for l in view):
+        if ["Q", "roll"] in view:
             self.press(f, "Roll")
             return
-        if any(l == "Q take" for l in view):
+        if ["Q", "take"] in view:
             self.press(f, "Take")
             return
         for _ in range(4):
@@ -580,7 +601,7 @@ class Service(Stack):
                 f.click(x, y)
                 self.quiet(f, 0.3)
             view = self.core_view(n, tid)
-        if any(l == "Q move" for l in view) and self.turn(view) == seat:
+        if ["Q", "move"] in view and self.turn(view) == seat:
             self.press(f, "Done")
 
     def mv_reversi(self, f, n, tid, seat, view):
@@ -600,15 +621,14 @@ class Service(Stack):
     def mv_squares(self, f, n, tid, seat, view):
         from bot.games import fiveinarow as B
         import random
-        size = int(next((l.split()[1] for l in view if l.startswith("BRD")), "15"))
+        size = int(next((p[1] for p in view if p[0] == "BRD"), "15"))
         cells = ["."] * (size * size)
-        for l in view:
-            p = l.split()
+        for p in view:
             if p[:1] == ["P"] and len(p) > 1:
                 for t in p[2:]:
                     cx, cy = ord(t[0]) - 97, int(t[1:]) - 1
                     cells[cy * size + cx] = p[1]
-        rules = next((l.split()[1] for l in view if l.startswith("RUL")), "freestyle")
+        rules = next((p[1] for p in view if p[0] == "RUL"), "freestyle")
         i = B.choose({"n": size, "rules": rules, "cells": "".join(cells)}, seat, random.Random(1))
         c, r = i % size, i // size
         cw, ch = min(20, 300 // size), min(10, 150 // size)
@@ -622,9 +642,9 @@ class Service(Stack):
         (c0, r0), (c1, r1) = [(ord(t[0]) - 97, int(t[1:]) - 1) for t in (a, b)]
         scr = G.DotsAndBoxes.__new__(G.DotsAndBoxes)
         scr.v = {"w": 5, "h": 5}
-        for l in view:
-            if l.startswith("BRD"):
-                scr.v = {"w": int(l.split()[1]), "h": int(l.split()[2])}
+        for p in view:
+            if p[0] == "BRD":
+                scr.v = {"w": int(p[1]), "h": int(p[2])}
         px, py = scr.pitch()
         x = G.DotsAndBoxes.X0 + (c0 + c1) * px // 2
         y = G.DotsAndBoxes.Y0 + (r0 + r1) * py // 2
@@ -632,7 +652,7 @@ class Service(Stack):
         f.click(x, y)
 
     def mv_naval(self, f, n, tid, seat, view):
-        if any(l == "Q place" for l in view):
+        if ["Q", "place"] in view:
             self.press(f, "Place at random")
             self.press(f, "Ready")
             return

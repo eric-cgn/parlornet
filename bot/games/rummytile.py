@@ -4,7 +4,7 @@ filling a gap) and plays the combination that puts down the most tiles, the
 most points on a tie; before its first meld only once those sets reach 30
 points. After the first meld it also lays tiles off onto the sets on the
 table. Then END, which draws a tile when it played nothing. The server checks
-the turn (CHK !end) before it is ended; a turn it would not take is reset."""
+the turn (CHECK !end) before it is ended; a turn it would not take is reset."""
 import itertools
 from collections import Counter
 

@@ -12,13 +12,13 @@ every line it reads:
 
 (250 ms: ENDING_SECS, core.Limits.ending_secs.) Up to 10 bytes of anything may come before
 PARLORNET/1 and are ignored. When the bytes cannot become the opening, the
-start fails with BadOpening: ERR VERSION for PARLORNET/ with another version,
-ERR PROTOCOL for anything else (more than 10 bytes before it, or a byte after
+start fails with BadOpening: ERROR VERSION for PARLORNET/ with another version,
+ERROR PROTOCOL for anything else (more than 10 bytes before it, or a byte after
 the 1 that is not CR or LF), and so does an opening that has not come within
 20 seconds (OPENING_SECS); opening_error() makes the line, with where the
 protocol is documented, and the connection is closed. After the start a line ends only with the
 connection's ending; a CR or LF used any other way ends a line that is refused
-(ERR NEWLINE) and not run. The extension channel does not use this: it keeps
+(ERROR NEWLINE) and not run. The extension channel does not use this: it keeps
 CR LF lines and the server's greeting first. The GameMaster extension's
 tunnel (adapters/gamemaster.py) starts the same way.
 
@@ -30,9 +30,9 @@ gateway's calls with the same Lines: proxy() for the header, then opening_within
 CR or LF in the window decides, and the line before it goes native when it is the opening by the rules start()
 uses.
 
-A client may ask for paged replies with PAG bytes (docs/protocol.md, Paged replies). page() splits a reply's
-lines into the page sent now and the rest, which waits for the client's CNT. Only the public port pages. The
-extension channel refuses PAG.
+A client may ask for paged replies with PAGE bytes (docs/protocol.md, Paged replies). page() splits a reply's
+lines into the part sent now and the rest, which waits for the client's MORE. Only the public port pages. The
+extension channel refuses PAGE.
 """
 import asyncio
 import ipaddress
@@ -47,45 +47,55 @@ WRONG_VERSION = ("VERSION", "wrong version")
 OPENING_SECS = 20.0       # from connecting to the opening
 ENDING_SECS = 0.25        # after the first CR (LF), for the LF (CR) of a two-byte ending
 PAGE = "docs/protocol.html"     # the protocol's reference on the docs site (site.docs_url)
-MAXLINE = 80
-# Paged replies (PAG): the fewest and the most bytes a page may be set to. The fewest has room for six lines of
-# 80 bytes and the CNT line. The reply to every request that changes something fits in it, and a move's reply
-# carries only the events that fit (Server.unseen; docs/protocol.md, Paged replies). The most is the largest
-# 16-bit number.
-PAG_MIN = 512
+MAXLINE = 127                 # characters in a line, without its ending (wire.MAXLINE)
+# Paged replies (PAGE): any number of bytes from 1 to the largest 16-bit number is valid, and 0 turns paging off.
+# A part holds at least one whole line, so a client that names a very small page still makes progress.
 PAG_MAX = 65535
-CNT = "CNT"               # the line that ends a page with more to come, and the request for the next page
+MORE = "MORE"             # the line that ends a part with more to come, and the request for the next part
+FINALS = ("OK", "ERROR", "ASK", "MORE")
+
+
+def is_final(line):
+    """Whether a line ends a part of a reply: it starts with OK, ERROR, ASK or MORE as a whole field. No data
+    line starts with one of them."""
+    return line.split("\t", 1)[0] in FINALS
 
 
 def page(lines, most, eol):
-    """A reply's lines (str, the final line last) -> (the lines to send now, the rest or None). most: the bytes
-    a page may hold (PAG), 0 for no paging. Each line counts with its ending eol. A reply that fits is sent
-    whole. Otherwise the page is as many whole lines as fit with the CNT line after them, which counts too,
-    and the rest waits for the client's CNT, when page() is given it again."""
+    """A reply's lines (str, the final line last) -> (the lines to send now, the rest or None). A reply may hold
+    a MORE n line between its parts (a list cut by rows): the first part ends at the first line that is OK, ERROR,
+    ASK or MORE, and the lines after it wait. most: the bytes a part may hold (PAGE), 0 for no limit. Each line
+    counts with its ending eol. A part that fits is sent whole. Otherwise it is as many whole lines as fit with
+    the MORE line after them, which counts too, and the rest waits for the client's MORE, when page() is given it
+    again."""
     size = lambda l: len(l) + len(eol)      # noqa: E731  (the server's lines are ASCII: one byte a character)
-    if not most or sum(map(size, lines)) <= most:
-        return list(lines), None
-    room, used, n = most - size(CNT), 0, 0
-    while n < len(lines) and used + size(lines[n]) <= room:
-        used += size(lines[n])
-        n += 1
-    n = max(n, 1)           # a page always takes a line (it has room for six of 80 bytes)
-    return list(lines[:n]) + [CNT], list(lines[n:])
+    end = next((i for i, l in enumerate(lines) if is_final(l)), len(lines) - 1)
+    part, later = list(lines[:end + 1]), list(lines[end + 1:])
+    if most and len(part) > 1 and sum(map(size, part)) > most:
+        room, used, n = most - size(MORE), 0, 0
+        while n < len(part) - 1 and used + size(part[n]) <= room:
+            used += size(part[n])
+            n += 1
+        n = max(n, 1)       # a part always takes a line
+        if n >= len(part):  # the final line alone: nothing is left to wait for
+            return part, later or None
+        return part[:n] + [MORE], part[n:] + later
+    return part, later or None
 
 
 def opening_error(code, text, docs_url=""):
-    """The ERR line for a start that failed, ending CR LF (no ending is set yet): ERR code text, and
-    "; see" the protocol's page on the docs site when docs_url (site.docs_url, ending /) is given and the
-    line still fits 80 bytes."""
-    line = "ERR %s %s" % (code, text)
+    """The ERROR line for a start that failed, ending CR LF (no ending is set yet): ERROR, the code and the text,
+    with "; see" the protocol's page on the docs site added to the text when docs_url (site.docs_url, ending /)
+    is given and the line still fits the line limit."""
+    line = "ERROR\t%s\t%s" % (code, text)
     see = "; see " + docs_url + PAGE
-    if docs_url and len(line) + len(see) <= MAXLINE - 2:
+    if docs_url and len(line) + len(see) <= MAXLINE:
         line += see
     return line.encode("ascii", "replace") + b"\r\n"
 
 
 class BadOpening(Exception):
-    """The client's first bytes cannot become the opening: code and text of the ERR line."""
+    """The client's first bytes cannot become the opening: code and text of the ERROR line."""
 
     def __init__(self, code, text):
         super().__init__(code, text)
@@ -106,6 +116,7 @@ PROXY_ADDRS = {0x00: 0, 0x11: 12, 0x21: 36, 0x31: 216}      # unspecified, TCP o
 # call had been up before the gateway connected. Other types are allowed and passed over.
 TLV_CALL = {0xE0: "caller", 0xE1: "dialed", 0xE2: "modulation", 0xE3: "rate"}
 TLV_PRIOR = 0xE4
+TLV_TOKEN = 0xE5            # the token of a dial-in check (SOURCE kind=dialin), from the dial-in extension
 TLV_TEXT = 64               # the most of a call's text TLV that is kept
 
 
@@ -115,8 +126,8 @@ class Proxy:
     from TLV_CALL, printable ASCII) and prior (TLV_PRIOR's seconds, 0 when it is not there). raw is the whole
     header as it came, which Lines.proxy() sets. The dial-in extension passes it on to the core."""
 
-    def __init__(self, local, src, call, prior):
-        self.local, self.src, self.call, self.prior = local, src, call, prior
+    def __init__(self, local, src, call, prior, token=""):
+        self.local, self.src, self.call, self.prior, self.token = local, src, call, prior, token
         self.raw = b""
 
 
@@ -135,7 +146,7 @@ def parse_proxy(data):
         src = str(ipaddress.IPv4Address(body[:4]))
     elif data[1] == 0x21:
         src = str(ipaddress.IPv6Address(body[:16]))
-    call, prior, i = {}, 0, need
+    call, prior, token, i = {}, 0, "", need
     while i < size:
         if i + 3 > size:
             raise BadOpening(*WRONG)
@@ -147,14 +158,16 @@ def parse_proxy(data):
             if n != 4:
                 raise BadOpening(*WRONG)
             prior = int.from_bytes(value, "big")
+        elif kind == TLV_TOKEN:
+            token = "".join(chr(b) for b in value[:32] if 32 <= b < 127)
         elif kind in TLV_CALL:
             call[TLV_CALL[kind]] = "".join(chr(b) for b in value[:TLV_TEXT] if 32 <= b < 127)
         i += 3 + n
-    return Proxy(data[0] & 15 == 0, src, call, prior)
+    return Proxy(data[0] & 15 == 0, src, call, prior, token)
 
 
 class Lines:
-    def __init__(self, reader, maxline=80):
+    def __init__(self, reader, maxline=MAXLINE):
         self.r = reader
         self.maxline = maxline
         self.buf = bytearray()
@@ -192,10 +205,12 @@ class Lines:
             raise BadOpening(*WRONG)
         raise BadOpening(*WRONG)                    # more than JUNK bytes, and none of them start it
 
-    async def proxy(self, secs, trusted):
+    async def proxy(self, secs, trusted, redeem=None):
         """A PROXY v2 header at the very start, read whole within secs -> Proxy; None when the first bytes are
         not its signature (they stay for the opening, and a client that closes while they could still become
-        it gets None too). BadOpening(*WRONG) for the signature from an address that is not trusted, and for a
+        it gets None too). trusted: the connection comes from a listed gateway. redeem(proxy): for a connection
+        that does not, whether the header carries the token of a dial-in check (Server.redeem_dial_token).
+        BadOpening(*WRONG) for the signature from an address that is not trusted and has no token, and for a
         header that is too long, cut short or not well formed; TimeoutError when it has not all come in time."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + secs
@@ -203,7 +218,7 @@ class Lines:
             n = min(len(self.buf), len(PROXY_SIG))
             if self.buf[:n] != PROXY_SIG[:n]:
                 return None
-            if n == len(PROXY_SIG) and not trusted:
+            if n == len(PROXY_SIG) and not trusted and redeem is None:
                 raise BadOpening(*WRONG)
             if len(self.buf) >= len(PROXY_SIG) + 4:
                 size = int.from_bytes(self.buf[14:16], "big")
@@ -219,6 +234,8 @@ class Lines:
         raw = bytes(self.buf[:size])
         del self.buf[:size]
         p = parse_proxy(raw[12:])
+        if not trusted and not (redeem is not None and redeem(p)):
+            raise BadOpening(*WRONG)
         p.raw = raw
         return p
 

@@ -3,14 +3,14 @@
 RFC 8292, and message encryption, RFC 8291) even when no Play page is open.
 
 How the extension learns of them: the core keeps notices (docs/protocol.md, Notices) for the players who
-listed the kinds they want under the PRF key notify in this extension's namespace. One connection asks for
-them with NFY and waits for more, as the turn polls do with WAT. Each notice names the player, the table,
+listed the kinds they want under the PREFS key notify in this extension's namespace. One connection asks for
+them with NOTICES and waits for more, as the turn polls wait with EVENTS. Each notice names the player, the table,
 the other player concerned and the game, and carries the token this extension wrote into notify when the
 player subscribed; a subscription is used only while its token matches, so the subscriptions of a deleted
 account never reach whoever takes the name next.
 
 What is sent: the kind, the table number, the game's name and the other player's name, and for a join what
-the one who sat down plays with, when the core says it (the NFX CLIENT line after the notice, as the CLIENT
+the one who sat down plays with, when the core says it (the NOTICEDETAIL CLIENT line after the notice, as the CLIENT
 event words it: "with GameMaster 1.0.0 on a Macintosh Plus"). Never a move, a position, a rack or a chat
 line. A player whose Play page is open and in view (it asked something in the last few seconds) gets no
 notification: the page tells them itself.
@@ -45,7 +45,7 @@ from .common import CoreError
 
 KINDS = ("turn", "end", "join")
 DEFAULT_KINDS = ("turn", "end")
-PREF = "notify"                 # the PRF key (parlord/core.py NOTICE_PREF)
+PREF = "notify"                 # the PREFS key (parlord/core.py NOTICE_PREF)
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8}\Z")
 # The push services of today's browsers (Chrome, Edge, Firefox, Safari, and the browsers built on them): a
 # subscription's endpoint must be https on one of these, so the extension never posts to an address a player
@@ -61,7 +61,7 @@ WORKERS = 4
 QUEUE_MAX = 500                 # messages waiting; past this, new ones are dropped (said in the log)
 TTL = 86400                     # how long a push service keeps a message for a device that is off
 IN_VIEW_SECS = 12               # a Play page that asked something this recently is in view: no notification
-NFY_WAIT = 25
+NOTICES_WAIT = 25
 RETRY = 10
 PAD = 32                        # payloads are padded to a multiple of this, so names' lengths do not show
 JWT_SECS = 6 * 3600             # a VAPID JWT is made again after this (it is valid for 12 hours)
@@ -131,18 +131,17 @@ def payload(kind, table, game, who, via=""):
     return json.dumps(msg, separators=(",", ":")).encode()
 
 
-NFX_CLIENT = "NFX CLIENT "
-
-
 def with_clients(lines):
-    """NFY's lines -> (NFY line, what the one who sat down plays with or "") for each notice: the NFX CLIENT line
-    that follows a notice belongs to it; an NFX word this code does not know is skipped."""
+    """The lines of NOTICES -> (the fields of a NOTICE line, what the one who sat down plays with or "") for each
+    notice: the NOTICEDETAIL CLIENT line that follows a notice belongs to it. A NOTICEDETAIL word this code does
+    not know is skipped."""
     out = []
     for l in lines:
-        if l.startswith("NFY "):
-            out.append([l, ""])
-        elif l.startswith(NFX_CLIENT) and out and not out[-1][1]:
-            out[-1][1] = l[len(NFX_CLIENT):].strip()
+        f = l.split("\t")
+        if f[0] == "NOTICE":
+            out.append([f, ""])
+        elif f[:2] == ["NOTICEDETAIL", "CLIENT"] and len(f) > 2 and out and not out[-1][1]:
+            out[-1][1] = f[2].strip()
     return [tuple(x) for x in out]
 
 
@@ -213,7 +212,7 @@ class Push:
         self.key = None
         self.public = ""            # the applicationServerKey, base64url (the page's meta pn-push)
         self.store = None
-        self.games = {}             # type/ver -> the game's name, from GAM
+        self.games = {}             # type/ver -> the game's name, from GAMES
         self.jwts = {}              # push service origin -> (Authorization value, made at)
         self.queue = None
         self.pool = None
@@ -253,22 +252,22 @@ class Push:
             core = None
             try:
                 core = await self.play.connect()
-                data, final = await core.req("GAM")
+                data, final = await core.req("GAMES")
                 for l in data:
-                    f = l.split()
-                    if len(f) > 3 and f[0] == "GAM":
-                        self.games.setdefault(f[1], f[3].replace("_", " "))
+                    f = l.split("\t")
+                    if len(f) > 3 and f[0] == "GAME":
+                        self.games.setdefault(f[1], f[3])
                 if seq is None:
-                    _, final = await core.req("NFY")
-                    if not final.startswith("OK "):
-                        print("play: the core does not give notices (NFY); push notifications are off", flush=True)
+                    _, final = await core.req("NOTICES")
+                    if not final.startswith("OK\t"):
+                        print("play: the core does not give notices; push notifications are off", flush=True)
                         return
-                    seq = int(final.split()[1])
+                    seq = int(final.split("\t")[1])
                 while True:
-                    data, final = await core.req("NFY %d %d" % (seq, NFY_WAIT))
-                    if not final.startswith("OK "):
-                        raise CoreError("NFY")
-                    seq = int(final.split()[1])
+                    data, final = await core.req("NOTICES", seq, NOTICES_WAIT)
+                    if not final.startswith("OK\t"):
+                        raise CoreError("NOTICES")
+                    seq = int(final.split("\t")[1])
                     for l, via in with_clients(data):
                         self.notice(l, via)
             except (OSError, CoreError, ssl.SSLError, asyncio.TimeoutError, asyncio.IncompleteReadError,
@@ -279,11 +278,10 @@ class Push:
                     core.close()
             await asyncio.sleep(RETRY)
 
-    def notice(self, line, via=""):
-        """NFY seq kind table name token who type/ver -> messages queued for that player's subscriptions. via: the
-        NFX CLIENT text of a join."""
-        f = line.split()
-        if len(f) != 8 or f[0] != "NFY" or f[2] not in KINDS or not TOKEN_RE.match(f[5]):
+    def notice(self, f, via=""):
+        """The fields of NOTICE seq kind table name token who type/ver -> messages queued for that player's
+        subscriptions. via: the NOTICEDETAIL CLIENT text of a join."""
+        if len(f) != 8 or f[0] != "NOTICE" or f[2] not in KINDS or not TOKEN_RE.match(f[5]):
             return
         _, _, kind, table, name, token, who, typ = f
         if self.play.bridge.in_use(name, IN_VIEW_SECS):
@@ -367,18 +365,18 @@ class Push:
             return 400, {"error": "The subscription's keys are not valid."}
         core = await self.play.connect(req)
         try:
-            _, final = await core.req("SES %s" % sid)
-            if not final.startswith("OK "):
+            _, final = await core.req("SESSION", sid)
+            if not final.startswith("OK\t"):
                 self.play.note_failed_resume(req["src"], sid)
                 return 403, {"error": "Sign in first."}
-            name = final.split()[1]
-            data, _ = await core.req("PRF GET %s" % PREF)
-            words = data[0].split()[2:] if data else []
+            name = final.split("\t")[1]
+            data, _ = await core.req("PREFS", "GET", PREF)
+            words = data[0].split("\t")[2].split() if data and data[0].count("\t") >= 2 else []
             token = words[1] if len(words) > 1 and TOKEN_RE.match(words[1]) else None
             if op == "off":
                 left = self.store.remove(endpoint, name)
                 if not left:
-                    await core.req("PRF DEL %s" % PREF)
+                    await core.req("PREFS", "DELETE", PREF)
                 return 200, {"ok": True, "kinds": "-" if not left else (words[0] if words else "-")}
             if token is None:
                 token = secrets.token_urlsafe(6)
@@ -387,7 +385,7 @@ class Push:
                 if kinds == "-":
                     kinds = words[0] if words and words[0] != "-" else ",".join(DEFAULT_KINDS)
                 self.store.add(endpoint, name, one("p256dh"), one("auth"), token)
-            _, final = await core.req("PRF SET %s %s %s" % (PREF, kinds, token))
+            _, final = await core.req("PREFS", "SET", PREF, "%s %s" % (kinds, token))
             if not final.startswith("OK"):
                 return 409, {"error": "Your notification settings could not be kept."}
             return 200, {"ok": True, "kinds": kinds}

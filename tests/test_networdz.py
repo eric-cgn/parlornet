@@ -19,12 +19,14 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from procs import owned, spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 from test_gridwords import P, WORDS, best_play, write_words
 
 sys.path.insert(0, ROOT)
 from adapters import networdz as A  # noqa: E402
+from adapters.common import parse_events  # noqa: E402
 from adapters.games import gridwords as G  # noqa: E402
 from speed import slow  # noqa: E402
 
@@ -50,6 +52,25 @@ CAPTURED = {
     "M7down": "4d010701004c4952490000e0156d011916e0",
     "M7across": "4d010700014a4f4e455300e0156d011916e0",
 }
+
+
+def read_table(nat, tid, kinds, flags=""):
+    """The events of a table as the native player gets them from event 0: [Event] (adapters/common.py)."""
+    out = nat.req("EVENTS", tid, "0", "kinds=" + kinds, *(["flags=" + flags] if flags else []))
+    assert out[-1].startswith("OK"), out
+    return parse_events(out[:-1])
+
+
+def board_body(nat, tid, flags=""):
+    """The lines of the newest BOARD, TAB separated, as the player gets them."""
+    body = [e.body for e in read_table(nat, tid, "BOARD", flags) if e.kind == "BOARD" and e.body is not None]
+    return ["\t".join(f) for f in body[-1]]
+
+
+def view(nat, tid, flags=""):
+    """G.parse_view of the table's static data and its newest board."""
+    rules = [e.body for e in read_table(nat, tid, "RULES,BOARD", flags) if e.kind == "RULES"]
+    return G.parse_view((rules[0] if rules else []) + [l.split("\t") for l in board_body(nat, tid, flags)])
 
 
 def captured(kind):
@@ -125,7 +146,7 @@ class Wire(unittest.TestCase):
         self.assertEqual(A.refusal("the first word needs two letters or more", "A"), (A.TOO_SHORT, "A"))
         self.assertEqual(A.refusal("your rack has no Q", "QI"), (A.NOT_LISTED, ""))
         self.assertEqual((A.minus("AABC", "AC"), A.common("AABC", "CAX")), ("AB", "AC"))
-        v = A.parse_open_view(["X 8 8 C", "R AB", "RK 0 AB", "RK 1 -", "BO QZ", "BO E", "W 1"])
+        v = A.parse_open_view([f.split() for f in ("X 8 8 C", "R AB", "RK 0 AB", "RK 1 -", "BO QZ", "BO E", "W 1")])
         self.assertEqual((v["racks"], v["bagtiles"], v["turn"]), ({0: "AB", 1: ""}, "QZE", 1))
 
 
@@ -153,12 +174,12 @@ class Rules(unittest.TestCase):
     def test_the_chat_lists_and_joins_only_standard_tables(self):
         import asyncio
         from parlord.commands import Console
-        lst = ["TAB 1 gridwords/1 standard 1/2 open ann,- turn=3600",
-               "TAB 2 gridwords/1 classic 1/2 open bob,- turn=3600",
-               "TAB 3 reversi/1 standard 1/2 open cy,- turn=3600"]
+        lst = ["\t".join(row) for row in (("TABLE", "1", "gridwords/1", "standard", "1/2", "open", "ann,-", "turn=3600"),
+                                          ("TABLE", "2", "gridwords/1", "classic", "1/2", "open", "bob,-", "turn=3600"),
+                                          ("TABLE", "3", "reversi/1", "standard", "1/2", "open", "cy,-", "turn=3600"))]
 
-        async def req(line):
-            return (lst, "OK") if line.startswith("LST") else ([], "OK")
+        async def req(*fields):
+            return (lst, "OK") if fields[0] == "LIST" else ([], "OK")
         c = Console(lambda lines: None, req, "dee", ["list", "join"], kinds=[A.GRID], rules=[A.RULES])
         self.assertEqual([t["id"] for t in asyncio.run(c.tables())], ["1"])
         self.assertTrue(c.plays({"key": A.GRID, "rules": "standard"}))
@@ -274,30 +295,35 @@ class Tiles(unittest.TestCase):
     def test_the_racks_at_the_start(self):
         """A seat that played before Networdz heard of the start: its first rack held what it placed."""
         now = {0: "ABCDEFG", 1: "HIJKLMN"}
-        backlog = [("TURN", ["0"], None, {}),
+        backlog = [("NEXT", ["0"], None, {}),
                    ("PLAY", ["0", "8", "8", "H", "QI", "22"], ["8", "8", "Q", "9", "8", "i"], {}),
                    ("X", ["8", "8", "Q", "9", "8", "i"], None, {}), ("DRAW", ["0", "2"], None, {}),
-                   ("TURN", ["1"], None, {})]
+                   ("NEXT", ["1"], None, {})]
         self.assertEqual(A.start_racks(now, backlog, 1), {0: "ABCDEQ_", 1: "HIJKLMN"})
         self.assertEqual(A.start_racks(now, [], 1), now)
 
 
 class Events(unittest.IsolatedAsyncioTestCase):
     async def test_a_play_waits_for_its_tiles(self):
-        """A PLAY event whose X event has not come yet (the reply ended between them) is read again with it."""
+        """A PLAY event whose X event has not come yet (the reply ended between them) is read again with it. The
+        core's own events (RULES, BOARD and TURN) are not Networdz's."""
         g = A.Guest.__new__(A.Guest)
-        g.tid, g.cursor, g.started, g.backlog = "5", 3, True, __import__("collections").deque()
-        replies = [["EVT 5 4 TURN 1", "EVT 5 5 PLAY 1 8 8 H AT 2"],
-                   ["EVT 5 5 PLAY 1 8 8 H AT 2", "EVT 5 6 X 8 8 A 9 8 T", "EVT 5 7 TURN 0"]]
+        g.tid, g.started, g.backlog = "5", True, __import__("collections").deque()
+        g.reader = A.BoardReader("5", n=3, kinds="*", flags="")
+        asked = []
+        replies = [(["EVENT\t5\t4\tNEXT\t1", "EVENT\t5\t5\tPLAY\t1\t8\t8\tH\tAT\t2"], "OK\t5"),
+                   (["EVENT\t5\t5\tPLAY\t1\t8\t8\tH\tAT\t2", "EVENT\t5\t6\tX\t8\t8\tA\t9\t8\tT",
+                     "EVENT\t5\t7\tTURN\t1\tbob\t2026-11-30T14:21:05Z\t0", "EVENT\t5\t8\tNEXT\t0"], "OK\t8")]
 
-        async def req(text):
-            self.assertEqual(text, "SIN 5 %d" % g.cursor)
-            return replies.pop(0), "OK"
+        async def req(*fields):
+            asked.append(fields)
+            return replies.pop(0)
         g.req = req
         await g.table_events()
-        self.assertEqual((g.cursor, [it[0] for it in g.backlog]), (4, ["TURN"]))
+        self.assertEqual((g.reader.n, [it[0] for it in g.backlog]), (4, ["NEXT"]))
         await g.table_events()
-        self.assertEqual((g.cursor, [it[0] for it in g.backlog]), (7, ["TURN", "PLAY", "X", "TURN"]))
+        self.assertEqual(asked[1][:3], ("EVENTS", "5", 4))
+        self.assertEqual((g.reader.n, [it[0] for it in g.backlog]), (8, ["NEXT", "PLAY", "X", "NEXT"]))
         self.assertEqual(g.backlog[1][2], ["8", "8", "A", "9", "8", "T"])
 
 
@@ -537,11 +563,9 @@ class Stack(unittest.TestCase):
         os.remove(cls.words_file)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
@@ -561,7 +585,7 @@ class Stack(unittest.TestCase):
 
     def agree(self, nat, tid, g):
         """The table and Networdz: the same board, my rack, the bag's size and whose turn it is."""
-        v = G.parse_view(nat.req("VUE %s" % tid))
+        v = view(nat, tid)
         board = {xy: c for xy, c in g.board.items()}
         return (v["tiles"] == board and sorted(v["rack"]) == sorted(g.letters())
                 and v["bag"] == sum(1 for n in g.bag[:100] if n != A.EMPTY) and v["turn"] == g.turn)
@@ -570,7 +594,7 @@ class Stack(unittest.TestCase):
         """My turn: the best play from the test list, or a pass. The table found the play legal, so the parlor
         must take it as Networdz sends it."""
         g.wait(lambda: self.agree(nat, tid, g), "the table to agree with Networdz")
-        found = best_play(nat.req("VUE %s" % tid), words)
+        found = best_play(board_body(nat, tid), words)
         if found:
             board, rack, n = sorted(g.board.items()), g.letters(), len(g.chats)
             g.play(found[1])
@@ -584,7 +608,7 @@ class Stack(unittest.TestCase):
         return "pass"
 
     def table_of(self, nat, name):
-        return next(l.split()[1] for l in nat.req("LST") if l.startswith("TAB ") and name in l.split()[6].split(","))
+        return next(f[1] for f in (l.split("\t") for l in nat.req("LIST")) if f[0] == "TABLE" and name in f[6].split(","))
 
 
 @slow
@@ -620,17 +644,18 @@ class Service(Stack):
         g.wait_chat("You invited the bot", n)
         nat = self.native("bea", pw)
         tid = g.wait(lambda: self.table_of(nat, "bea"), "bea's table")
-        lst = [l for l in nat.req("LST") if l.startswith("TAB %s " % tid)]
-        self.assertTrue(lst[0].endswith(" integrity=false"), lst)
-        self.assertIn("INT false " + A.REASON, nat.req("VUE %s" % tid))
+        lst = nat.req("LIST", "table=" + tid)
+        self.assertTrue(lst[0].endswith("\tintegrity=false"), lst)
         g.wait(lambda: g.rules is not None, "New Game")
+        self.assertIn("INTEGRITY\tfalse\t" + A.REASON, board_body(nat, tid))
         g.wait_chat("Integrity: %s." % A.REASON)
         self.assertEqual(g.rules, [0, 0, 0, 0, 0, 0, 2])
         self.assertEqual(g.players[:3], [(A.REMOTE, "bea"), (A.COMPUTER, "bot"), (A.NONE, "ParlorNet")])
         self.assertEqual((g.seat, g.order[:2]), (0, [0, 1]))
         g.wait_chat("bot: Hello!")          # the bot's greeting, under its seat's name in Networdz
         g.say("hello from Networdz")
-        g.wait(lambda: any("hello from Networdz" in l for l in nat.req("SIN %s 0" % tid)), "the chat at the table")
+        g.wait(lambda: any(e.fields[1:] == ["hello from Networdz"] for e in read_table(nat, tid, "CHAT")
+                           if e.kind == "CHAT"), "the chat at the table")
         refused = exchanged = passed = False
         for turn in range(80):
             g.wait(lambda: g.my_turn() or g.over, "my turn or the end")
@@ -659,21 +684,20 @@ class Service(Stack):
         self.assertEqual(g.over, "S")
         self.assertTrue(refused and exchanged and passed)
         self.assertIsNone(g.crashed)
-        log = nat.req("SIN %s 0" % tid)
-        end = [l for l in log if " END " in l]
-        self.assertTrue(end, log[-5:])
-        adj = {int(l.split()[4]): l.split()[6] for l in log if " ADJ " in l}
+        log = [e for e in read_table(nat, tid, "*") if not e.placeholder]
+        self.assertTrue([e for e in log if e.kind == "END"], log[-5:])
+        adj = {int(e.fields[0]): e.fields[2] for e in log if e.kind == "ADJ"}
         for s, left in adj.items():         # the racks at the end, so the points each loses or gains
             self.assertEqual(sorted(g.letters(s)), sorted("" if left == "-" else left), (s, g.letters(s), left))
-        v = G.parse_view(nat.req("VUE %s" % tid))
+        v = view(nat, tid)
         self.assertEqual(v["tiles"], g.board)
-        self.assertTrue(any(" EXCH 0 2" in l for l in log))
-        turns = nat.req("TRN %s" % tid)
-        self.assertTrue(any("TRX PROG Networdz 2.0" in l for l in turns), turns)
+        self.assertTrue(any(e.kind == "EXCH" and e.fields[:2] == ["0", "2"] for e in log))
+        turns = read_table(nat, tid, "TURN")
+        self.assertTrue(any(f[0] == "PROG" and f[1] == "Networdz 2.0" for e in turns for f in e.body or ()), turns)
 
     def bad_play(self, nat, tid, g):
         """A play my rack can make that the list lacks: two of my tiles beside the board's tiles."""
-        v = G.parse_view(nat.req("VUE %s" % tid))
+        v = view(nat, tid)
         rack = [c for c in v["rack"] if c != "_"]
         if len(rack) < 2:
             return None
@@ -692,7 +716,7 @@ class Service(Stack):
                     tokens = ["PLAY", str(x), str(y), "H", v["tiles"][(x, y)].upper() + word]
                 else:
                     continue
-                chk = nat.req("CHK %s %s" % (tid, " ".join(tokens)))[-1]
+                chk = nat.req("CHECK", tid, *tokens)[-1]
                 if "not in the word list" in chk:
                     return tokens
         return None
@@ -711,7 +735,7 @@ class Service(Stack):
         n = g2.say("/join %s" % tid)
         g2.wait_chat("You sat down at table %s" % tid, n)
         eli = self.native("eli", pw3)
-        self.assertTrue(eli.req("JON %s" % tid)[-1].startswith("OK 2"))
+        self.assertEqual(eli.req("JOIN", tid)[-1], "OK\t2")
         for g in (g1, g2):
             g.wait(lambda g=g: g.rules is not None, "New Game")
         self.assertEqual(g1.players[:4], [(A.REMOTE, "cy"), (A.REMOTE, "dee"), (A.PERSON, "eli"),
@@ -720,39 +744,39 @@ class Service(Stack):
         nat2 = self.native("dee", pw2)
         moves = 0
         for turn in range(12):
-            v = G.parse_view(eli.req("VUE %s" % tid))
+            v = view(eli, tid)
             if v["turn"] < 0 or moves >= 4:
                 break
             if v["turn"] == 2:
-                found = best_play(eli.req("VUE %s" % tid), CORE_WORDS)
-                eli.req("MOV %s %s" % (tid, " ".join(found[1]) if found else "PASS"))
+                found = best_play(board_body(eli, tid), CORE_WORDS)
+                eli.req("MOVE", tid, *(found[1] if found else ["PASS"]))
                 continue
             g, nat = (g1, nat1) if v["turn"] == 0 else (g2, nat2)
             g.wait(g.my_turn, "seat %d's turn in Networdz" % g.seat)
             self.my_move(nat, tid, g)
             moves += 1
-            g.wait(lambda g=g: G.parse_view(eli.req("VUE %s" % tid))["turn"] != g.seat, "the move at the table")
+            g.wait(lambda g=g: view(eli, tid)["turn"] != g.seat, "the move at the table")
         for g, nat in ((g1, nat1), (g2, nat2)):
-            g.wait(lambda g=g, nat=nat: G.parse_view(nat.req("VUE %s" % tid))["tiles"] == g.board,
+            g.wait(lambda g=g, nat=nat: view(nat, tid)["tiles"] == g.board,
                    "seat %d's board" % g.seat)
             g.wait(lambda g=g, nat=nat: [len(g.letters(s)) for s in range(3)]      # every rack, in each program
-                   == G.parse_view(nat.req("VUE %s" % tid))["counts"], "seat %d's racks" % g.seat)
+                   == view(nat, tid)["counts"], "seat %d's racks" % g.seat)
         self.assertGreater(moves, 3)
-        self.assertGreaterEqual(G.parse_view(eli.req("VUE %s" % tid))["turn"], 0, "the game is still running")
+        self.assertGreaterEqual(view(eli, tid)["turn"], 0, "the game is still running")
         # dee quits: the table goes on, dee is still seated, and dee's clock runs as any absent player's
         g2.send(b"Z\x01")
         g2.close()
         time.sleep(1)
-        lst = [l for l in eli.req("LST") if l.startswith("TAB %s " % tid)]
-        self.assertIn(" playing cy,dee,eli ", lst[0])
-        v = G.parse_view(eli.req("VUE %s" % tid))
+        lst = eli.req("LIST", "table=" + tid)
+        self.assertIn("\tplaying\tcy,dee,eli\t", lst[0])
+        v = view(eli, tid)
         if v["turn"] == 0:
             g1.wait(g1.my_turn, "cy's turn")
             self.my_move(nat1, tid, g1)
         elif v["turn"] == 2:
-            eli.req("MOV %s PASS" % tid)
-        self.assertTrue(G.parse_view(eli.req("VUE %s" % tid))["turn"] in (0, 1, 2))
-        self.assertTrue(nat2.req("RES %s" % tid)[-1].startswith("OK"))
+            eli.req("MOVE", tid, "PASS")
+        self.assertTrue(view(eli, tid)["turn"] in (0, 1, 2))
+        self.assertTrue(nat2.req("RESIGN", tid)[-1].startswith("OK"))
         g1.wait(lambda: g1.over, "the end at cy's Networdz")
         self.assertEqual(g1.over, "Y")
         g1.wait_chat("dee resigned")

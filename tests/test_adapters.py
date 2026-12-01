@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 from adapters import telnet as T  # noqa: E402
 import procs  # noqa: E402
 from procs import owned, spawn  # noqa: E402,F401  (the extension tests import spawn from here)
-from speed import slow  # noqa: E402
+from speed import pending, slow  # noqa: E402
 
 
 def query_of(url):
@@ -165,6 +165,17 @@ class Browser:
 
 
 
+def row(*fields):
+    """A line of the core's reply: these fields joined by TAB."""
+    return "\t".join(str(f) for f in fields)
+
+
+def fields_of(line):
+    """A view line written with spaces, as the fields of one of the core's lines: the S line keeps its text whole."""
+    tag, _, rest = line.partition(" ")
+    return [tag, rest] if tag == "S" else line.split(" ")
+
+
 class Native:
     """A plain-protocol connection to the core's public port, signed in by password: the name, then the
     password when the server asks for it (twice for a name that is new: sign-up). For tests that need
@@ -175,21 +186,43 @@ class Native:
         self.s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
         self.f = self.s.makefile("rb")
         self.f.readline()
-        r = self.req("HELO %s" % name)[-1]
-        if r.startswith("ASK password"):
-            r = self.req("AUT password %s" % password)[-1]
-        if r.startswith("ASK confirm"):
-            r = self.req("AUT confirm %s" % password)[-1]
-        assert r == "OK -", r
+        r = self.req("SIGNIN", name)[-1]
+        if r.startswith("ERROR\tNOPLAYER"):
+            r = self.req("REGISTER", name)[-1]
+        if r.startswith("ASK\tpassword"):
+            r = self.req("ANSWER", "password", password)[-1]
+        if r.startswith("ASK\tconfirm"):
+            r = self.req("ANSWER", "confirm", password)[-1]
+        assert r == "OK\t-", r
 
-    def req(self, text):
-        self.s.sendall(text.encode() + b"\r\n")
+    def req(self, *fields):
+        """One request, its fields joined by TAB -> the lines of the reply, the last one final."""
+        self.s.sendall("\t".join(str(f) for f in fields).encode() + b"\r\n")
         out = []
         while True:
             l = self.f.readline().decode().rstrip("\r\n")
             out.append(l)
-            if l.startswith(("OK", "ERR", "ASK")):
+            if l.split("\t")[0] in ("OK", "ERROR", "ASK", "MORE"):
                 return out
+
+    def read(self, tid, n=0, kinds="*", flags=""):
+        """EVENTS tid n -> [Event] (adapters/common.py), the placeholders included."""
+        from adapters.common import parse_events
+        out = self.req("EVENTS", tid, n, "kinds=" + kinds, *(["flags=" + flags] if flags else []))
+        assert out[-1].startswith("OK"), out
+        return parse_events(out[:-1])
+
+    def events(self, tid, n=0):
+        """The words of the game's events after n (the kind, then its fields): no placeholders, and none of the
+        RULES, BOARD and TURN events the core adds."""
+        return [e.words for e in self.read(tid, n) if not e.placeholder and e.kind not in ("RULES", "BOARD", "TURN")]
+
+    def board(self, tid, flags="M"):
+        """The static data and the newest board of a table, as lists of fields (a BoardReader's lines)."""
+        from adapters.common import BoardReader
+        r = BoardReader(tid, kinds="RULES,BOARD", flags=flags)
+        r.take(self.read(tid, 0, "RULES,BOARD", flags), int(self.req("EVENTS", tid, 0, "kinds=-")[-1].split("\t")[1]))
+        return r.lines
 
     def close(self):
         self.f.close()
@@ -292,13 +325,14 @@ class Web(Stack):
         self.assertEqual(statuses(None)["Reversi"], "playable")      # core not reached yet: static list
         for name, gtype, _, _ in W.GAMES[2:]:
             self.assertEqual(statuses(None)[name], "playable" if gtype in built else "planned")
-        s = statuses(["GAM reversi/1 standard Reversi 2 2", "GAM gridwords/1 standard Grid_Words 2 4 nomoves",
-                      "GAM go/1 standard Go 2 2"])
+        s = statuses([row("GAME", "reversi/1", "standard", "Reversi", 2, 2),
+                      row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves"),
+                      row("GAME", "go/1", "standard", "Go", 2, 2)])
         self.assertEqual((s["Reversi"], s["Grid Words"], s["Go"]), ("playable", "playable", "playable"))
         self.assertEqual(s["Backgammon"], "not on this server")
         for name, gtype, _, _ in W.GAMES[3:]:
             self.assertEqual(s[name], "not on this server" if gtype in built else "planned")
-        page = plain(W.games_html(parse_games(["GAM gridwords/1 standard Grid_Words 2 4 nomoves"])))
+        page = plain(W.games_html(parse_games([row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves")])))
         self.assertIn('<td align="center">2-4</td><td>playable</td>', page)
 
     def test_games_page(self):
@@ -1473,72 +1507,93 @@ class FakeIO:
         return bool(self.keys)
 
 
-async def fake_cmd(req, text, me, tabs, gam, typed=None):
-    """CMD [table] [YES] /line as the core answers it, for the fakes that stand in for the core: the shared
-    commands (parlord/commands.py) run with the fake's own requests (req), as the player me, and the reply is
-    INF lines, with DLG first for a dialog. typed(words), when given, stands in for the game's plugin reading a
+async def fake_cmd(req, fields, me, tabs, gam, typed=None):
+    """COMMAND [table] [YES] /line as the core answers it, for the fakes that stand in for the core. fields are the
+    fields after COMMAND. The shared commands (parlord/commands.py) run with the fake's own requests (req, which
+    takes the fields of a request), as the player me, and the reply is INFO lines, with DIALOG first for a dialog.
+    tabs are TABLE lines and gam GAME lines. typed(words), when given, stands in for the game's plugin reading a
     typed move (docs/plugins.md, typed); without it a typed move is no command here."""
     from parlord import commands
-    head, _, tail = text.split(None, 1)[1].partition("/")
-    words = head.split()
-    sure = words[-1:] == ["YES"]
-    words = words[:-1] if sure else words
+    line, head = fields[-1], list(fields[:-1])
+    sure = head[-1:] == ["YES"]
+    words = head[:-1] if sure else head
     at = None
     if words:
         from adapters.common import parse_tables
         t = next(t for t in parse_tables(tabs) if t["id"] == words[0])
         at = commands.At(t["id"], t["key"], t["rules"], t["status"], t["seat_of"].get(me, -1), False)
-    games = [(g.split()[1], g.split()[3].replace("_", " "), g.split()[2]) for g in gam]
+    games = [(f[1], f[3], f[2]) for f in (g.split("\t") for g in gam)]
     con = commands.CoreConsole(req, me, games, at, sure, typed, width=74)
-    await con.handle("/" + tail)
-    out = ["DLG %s%s" % (con.dialog[0], " %s" % con.dialog[1] if con.dialog[1] else "")] if con.dialog else []
-    return out + ["INF " + l if l else "INF" for l in con.lines], "OK"
+    await con.handle(line)
+    out = [row("DIALOG", con.dialog[0], *([con.dialog[1]] if con.dialog[1] else []))] if con.dialog else []
+    return out + [row("INFO", l) if l else "INFO" for l in con.lines], "OK"
 
 
 class FakeCore:
+    """Stands in for the core behind the telnet screens: GAMES, LIST, EVENTS (the newest board is view_lines, each
+    a list of fields), COMMAND through fake_cmd, a move with a read word that makes no event, and OK for the
+    rest. The requests are kept in reqs, each as its fields joined by a space, without the read word."""
     auth = "password"
     me = "abcdefghijkl"         # LONG, the player the tests sign in
+    GAMES = [row("GAME", "reversi/1", "standard", "Reversi", 2, 2)]
+    SEQ = 10                    # the number of the newest event the fake has
 
-    def __init__(self, tabs):
-        self.tabs = tabs
+    def __init__(self, tabs, lines=None):
+        self.tabs, self.reqs = tabs, []
+        self.view_lines = self.lines = lines if lines is not None else [["CLK", "1", "3599", "86400"]]
 
-    async def req(self, text):
-        verb = text.split()[0]
-        if verb == "GAM":
-            return ["GAM reversi/1 standard Reversi 2 2"], "OK"
-        if verb == "LST":
+    def events(self, fields):
+        tid, n = fields[1], int(fields[2])
+        if n >= self.SEQ:
+            return [], "OK\t%d" % n
+        if "kinds=-" in fields:
+            return [row("EVENT", tid, "%d..%d" % (n + 1, self.SEQ), "-")], "OK\t%d" % self.SEQ
+        board = [row(*l) for l in self.view_lines]
+        return ([row("EVENT", tid, "%d..%d" % (n + 1, self.SEQ - 1), "-")] if n + 1 < self.SEQ else []) + [
+            row("EVENT", tid, self.SEQ, "BOARD", len(board))] + board, "OK\t%d" % self.SEQ
+
+    async def req(self, *fields):
+        fields = [str(f) for f in fields]
+        self.reqs.append(" ".join(f for f in fields if not f.startswith("@")))
+        verb = fields[0]
+        if verb == "GAMES":
+            return list(self.GAMES), "OK"
+        if verb == "LIST":
             return self.tabs, "OK"
-        if verb == "VUE":
-            return ["V reversi/1 9", "CLK 1 3599 86400"], "OK"
-        if verb == "CMD":
-            return await fake_cmd(self.req, text, self.me, self.tabs, ["GAM reversi/1 standard Reversi 2 2"])
+        if verb == "EVENTS":
+            return self.events(fields)
+        if verb in ("MOVE", "UNDO", "END", "RESIGN") and len(fields) > 2 and fields[2].startswith("@"):
+            return [], "OK\t%d" % int(fields[2][1:].split("/")[0])
+        if verb == "COMMAND":
+            return await fake_cmd(self.req, fields[1:], self.me, self.tabs, self.GAMES)
         return [], "OK"
 
     async def pwd(self):
         from adapters.common import NeedAuth
         raise NeedAuth("current", "Current password", True, ["Type your password first."])
 
-    async def aut(self, field, value):
+    async def answer(self, field, value):
         return "sid"
 
 
 LONG = "abcdefghijkl"
-TABS = ["TAB 3 reversi/1 standard 2/2 playing %s,%s turn=300" % (LONG, LONG[::-1]),
-        "TAB 5 reversi/1 standard 1/2 open %s,- turn=86400" % LONG] + [
-        "TAB %d reversi/1 standard 2/2 playing wanda%d,%s turn=2592000" % (10 + i, i, LONG) for i in range(12)] + [
-        "TAB 40 reversi/1 standard 1/2 open walt,- turn=60"]
+TABS = [row("TABLE", 3, "reversi/1", "standard", "2/2", "playing", "%s,%s" % (LONG, LONG[::-1]), "turn=300"),
+        row("TABLE", 5, "reversi/1", "standard", "1/2", "open", "%s,-" % LONG, "turn=86400")] + [
+        row("TABLE", 10 + i, "reversi/1", "standard", "2/2", "playing", "wanda%d,%s" % (i, LONG), "turn=2592000")
+        for i in range(12)] + [row("TABLE", 40, "reversi/1", "standard", "1/2", "open", "walt,-", "turn=60")]
 
 
 def view(n, rows_filled=True, turn=0, over=False):
     rows = []
     for y in range(n):
         rows.append("R %d %s" % (y + 1, "".join("01."[(x * 3 + y) % 3] for x in range(n))))
-    lines = ["V reversi/1 40", "BRD %d %d" % (n, n)]
+    lines = ["BRD %d %d" % (n, n)]
     if rows_filled:
         lines += rows + ["C 30 29", "W %d" % (-1 if over else turn), "S x"]
         if not over:
             lines += ["CLK %d 45 300" % turn] + ["M %s%d" % (chr(97 + i), i + 1) for i in range(n)]
-    return T.parse_reversi_view(lines)
+    from adapters.common import parse_reversi_view
+    return parse_reversi_view([fields_of(l) for l in lines])
 
 
 class TelnetScreens(unittest.TestCase):
@@ -1648,45 +1703,34 @@ class TelnetScreens(unittest.TestCase):
                     l.encode("ascii")
 
 
-BG_TABS = ["TAB 3 backgammon/1 standard 2/2 playing %s,%s turn=300" % (LONG, LONG[::-1])]
+BG_TABS = [row("TABLE", 3, "backgammon/1", "standard", "2/2", "playing", "%s,%s" % (LONG, LONG[::-1]), "turn=300")]
 BG_MOVES = {0: ["13-8", "13-10", "24-19", "24-21", "8-3", "6-3", "6-1", "8-5"],
             1: ["1-4", "1-6", "12-15", "12-17", "17-20", "17-22", "19-22"]}
 
 
 def bg_lines(phase="move", turn=0, crowded=False, waiting=False):
-    """VUE lines for backgammon/1: the opening position, or (crowded) tall
+    """The view lines of backgammon/1, each a list of fields: the opening position, or (crowded) tall
     stacks, checkers on the bar and borne off."""
     if waiting:
-        return ["V backgammon/1 2", "BRD 24", "S Waiting for players"]
+        return [fields_of(l) for l in ["BRD 24", "S Waiting for players"]]
     if crowded:
         p1, p13, bar, off = "-12 0 0 0 0 9 0 0 0 0 0 0", "0 0 0 0 0 0 0 0 0 0 0 1", "2 9", "4 3"
     else:
         p1, p13, bar, off = "-2 0 0 0 0 5 0 3 0 0 0 -5", "5 0 0 0 -3 0 -5 0 0 0 0 2", "0 0", "0 0"
     over = phase == "over"
-    lines = ["V backgammon/1 40", "BRD 24", "P 1 " + p1, "P 13 " + p13, "B " + bar, "O " + off,
+    lines = ["BRD 24", "P 1 " + p1, "P 13 " + p13, "B " + bar, "O " + off,
              "D 5 3" if phase in ("move", "done") else "D", "C 2 %d" % turn if crowded else "C 1 -",
              "W -" if over else "W %d" % turn, "Q " + ("move" if phase == "done" else phase)]
     if not over:
         lines.append("CLK %d 45 300" % turn)
     moves = {"roll": ["roll", "double"], "take": ["take", "drop"], "move": BG_MOVES[turn]}.get(phase, [])
-    return lines + ["M " + m for m in moves]
+    return [fields_of(l) for l in lines + ["M " + m for m in moves]]
 
 
 class BgFakeCore(FakeCore):
-    """Both games; VUE answers with the lines given; requests are kept."""
-
-    def __init__(self, tabs, lines):
-        super().__init__(tabs)
-        self.lines, self.reqs = lines, []
-
-    async def req(self, text):
-        self.reqs.append(text)
-        verb = text.split()[0]
-        if verb == "GAM":
-            return ["GAM reversi/1 standard Reversi 2 2", "GAM backgammon/1 standard Backgammon 2 2"], "OK"
-        if verb == "VUE":
-            return self.lines, "OK"
-        return await super().req(text)
+    """Both games; the newest board is the lines given; requests are kept."""
+    GAMES = [row("GAME", "reversi/1", "standard", "Reversi", 2, 2),
+             row("GAME", "backgammon/1", "standard", "Backgammon", 2, 2)]
 
 
 class TelnetBackgammonScreens(unittest.TestCase):
@@ -1719,7 +1763,7 @@ class TelnetBackgammonScreens(unittest.TestCase):
     def screen(self, mode, me, phase, turn, crowded, keys=None):
         lines = bg_lines(phase, turn, crowded, phase == "waiting")
         names = [LONG, "other"] if me == 0 else ["other", LONG] if me == 1 else ["one", "two"]
-        tabs = ["TAB 3 backgammon/1 standard 2/2 playing %s,%s turn=300" % tuple(names)]
+        tabs = [row("TABLE", 3, "backgammon/1", "standard", "2/2", "playing", ",".join(names), "turn=300")]
         s, io, core = self.session(mode, self.KEYS if keys is None else keys, lines, tabs)
         g = T.AnsiBackgammon(s, "3", "backgammon/1", me)
         g.names, g.turn_secs, g.v = names, 300, g.parse(lines)
@@ -1765,20 +1809,20 @@ class TelnetBackgammonScreens(unittest.TestCase):
                         self.assertNotIn("(1)", shown, what)
                         self.assertIn(chk, shown, what)
                     if me == turn and phase == "move" and not crowded:
-                        mv = [r for r in core.reqs if r.startswith("MOV")]
-                        self.assertEqual(mv[0], "MOV 3 %s" % ("24-21" if me == 0 else "1-4"), what)
-                        self.assertIn("CMD 3 /13-8", core.reqs, what)   # typed: it runs on the server
+                        mv = [r for r in core.reqs if r.startswith("MOVE")]
+                        self.assertEqual(mv[0], "MOVE 3 %s" % ("24-21" if me == 0 else "1-4"), what)
+                        self.assertIn("COMMAND 3 /13-8", core.reqs, what)   # typed: it runs on the server
                     if me == turn and phase == "done":
                         self.assertIn("END 3", core.reqs, what)        # Enter (and E) end the turn
                     if me == turn and phase == "roll":
-                        self.assertIn("MOV 3 roll", core.reqs, what)
-                        self.assertIn("MOV 3 double", core.reqs, what)
+                        self.assertIn("MOVE 3 roll", core.reqs, what)
+                        self.assertIn("MOVE 3 double", core.reqs, what)
                     if me == turn and phase == "take":
-                        self.assertIn("MOV 3 take", core.reqs, what)
+                        self.assertIn("MOVE 3 take", core.reqs, what)
                         self.assertIn("Drop the double?", shown, what)
-                        self.assertNotIn("MOV 3 drop", core.reqs, what)  # N said no
+                        self.assertNotIn("MOVE 3 drop", core.reqs, what)  # N said no
                     if me != turn:
-                        self.assertFalse([r for r in core.reqs if r.split()[0] in ("MOV", "UND", "END")], what)
+                        self.assertFalse([r for r in core.reqs if r.split()[0] in ("MOVE", "UNDO", "END")], what)
         shown, _ = self.screen("pc", 0, "move", 0, False, keys=[])
         for glyph in ("(█)", "(▒)", "▐█▌", "╔══", "[5] [3]", "BAR"):
             self.assertIn(glyph, shown)
@@ -1787,14 +1831,14 @@ class TelnetBackgammonScreens(unittest.TestCase):
         # point 13 is top left (x 2-4), point 8 bottom, fifth from the left (x 14-16)
         shown, core = self.screen("pc", 0, "move", 0, False, keys=[("CLICK", 3, 5), ("CLICK", 15, 15)])
         self.assertIn("Press Enter on a marked point to move there", shown)     # picked up
-        self.assertIn("MOV 3 13-8", core.reqs)
+        self.assertIn("MOVE 3 13-8", core.reqs)
         shown, core = self.screen("pc", 0, "move", 0, False, keys=[("CLICK", 15, 15)])
         self.assertIn("Press Enter on a marked point to move there", shown)     # a click only picks it up
-        self.assertFalse([r for r in core.reqs if r.startswith("MOV")])
+        self.assertFalse([r for r in core.reqs if r.startswith("MOVE")])
 
     def test_typed_words(self):
         for line in ("13-8", "13/8", "b-22", "6-o", "undo", "end", "roll", "double"):    # each runs on the server
-            req = "CMD 3 /" + line
+            req = "COMMAND 3 /" + line
             for cls in (T.AnsiBackgammon, T.PlainBackgammon):
                 lines = bg_lines("move", 0)
                 s, io, core = self.session("pc" if cls is T.AnsiBackgammon else "plain", [], lines)
@@ -1846,8 +1890,9 @@ class NewTableTelnet(unittest.TestCase):
     """One "Start a new ..." entry per game; the rules picker for a game with several rulesets and the
     players picker for one that takes more than two, before the time per turn; NEW carries both."""
 
-    GAM = ["GAM reversi/1 standard Reversi 2 2", "GAM mancala/1 kalah Mancala 2 2",
-           "GAM mancala/1 oware Mancala 2 2", "GAM rummytile/1 standard Rummy_Tile_Classic 2 4 staged,nomoves"]
+    GAM = [row("GAME", "reversi/1", "standard", "Reversi", 2, 2), row("GAME", "mancala/1", "kalah", "Mancala", 2, 2),
+           row("GAME", "mancala/1", "oware", "Mancala", 2, 2),
+           row("GAME", "rummytile/1", "standard", "Rummy Tile Classic", 2, 4, "staged,nomoves")]
 
     def core(self):
         test = self
@@ -1856,12 +1901,12 @@ class NewTableTelnet(unittest.TestCase):
             reqs = []
             auth = "password"
 
-            async def req(self, text):
-                self.reqs.append(text)
-                if text == "GAM":
+            async def req(self, *fields):
+                self.reqs.append(" ".join(str(f) for f in fields))
+                if fields[0] == "GAMES":
                     return test.GAM, "OK"
-                if text.startswith("NEW "):
-                    return [], "OK 7"
+                if fields[0] == "NEW":
+                    return [], "OK\t7"
                 return [], "OK"
         return Core()
 
@@ -1888,13 +1933,13 @@ class NewTableTelnet(unittest.TestCase):
         self.assertIn("Whom do you want to play?", text)
         self.assertIn("Reversi against the bot", text)
         self.assertEqual(reqs, ["NEW reversi/1 standard turn=1d"])
-        self.assertIn("INV 7 bot", self.reqs)
+        self.assertIn("INVITE 7 bot", self.reqs)
         reqs, text = self.run_new("pc", ["reversi"], ["ENTER", "DOWN", "DOWN", "ENTER"] + list("dan") + ["ENTER"],
                                   whom=None)
-        self.assertIn("INV 7 dan", self.reqs)
+        self.assertIn("INVITE 7 dan", self.reqs)
         reqs, _ = self.run_new("plain", ["reversi"], ["", ""], whom=None)                # Enter: anyone
         self.assertEqual(reqs, ["NEW reversi/1 standard turn=1d"])
-        self.assertFalse([r for r in self.reqs if r.startswith("INV")])
+        self.assertFalse([r for r in self.reqs if r.startswith("INVITE")])
 
     def test_pickers_full_screen(self):
         reqs, text = self.run_new("pc", ["mancala"], ["DOWN", "ENTER", "ENTER"])

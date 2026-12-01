@@ -48,9 +48,26 @@ WEIGHTS = os.path.join(HERE, "module_weights.json")
 LAST = "test_zz_leftovers"      # the check for processes left behind: it runs last, in every shard
 
 
+PENDING = os.path.join(HERE, "pending_stages.json")
+
+
+def pending():
+    """{module: the stage of the protocol cutover that moves it}: test modules that need a server extension or a
+    client that has not moved to the new protocol yet (docs/design/table-events.md, section 7). The runner leaves
+    them out and says so. The stage that moves a module removes its line."""
+    try:
+        with open(PENDING) as f:
+            return json.load(f)
+    except OSError:
+        return {}
+
+
 def modules():
-    """The test modules, as unittest discover finds them in tests/ (files named test*.py), in name order."""
-    return sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(HERE, "test*.py")))
+    """The test modules, as unittest discover finds them in tests/ (files named test*.py), in name order, without
+    the pending ones."""
+    skip = pending()
+    return sorted(m for m in (os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(HERE, "test*.py")))
+                  if m not in skip)
 
 
 def mode():
@@ -244,9 +261,13 @@ def main(argv=None):
         return worker(args.modules, args.worker)
     jobs = args.jobs or int(os.environ.get("PARLOR_TEST_JOBS") or 0) or os.cpu_count() or 1
     names = modules()
+    left_out = pending()
+    if left_out and not args.modules:
+        print("pending until the stage that moves them (tests/pending_stages.json): %s"
+              % ", ".join("%s (%s)" % kv for kv in sorted(left_out.items())), flush=True)
     if args.modules:
         names = [n.replace(".py", "").replace("tests/", "") for n in args.modules]
-        unknown = [n for n in names if n not in modules()]
+        unknown = [n for n in names if n not in modules() and n not in left_out]
         if unknown:
             ap.error("no such test module: %s" % " ".join(unknown))
     weights = load_weights()

@@ -485,15 +485,16 @@ class Ios(unittest.TestCase):
         n.sendall(b"PARLORNET/1\r\n")
         f.readline()
 
-        def req(line):
-            n.sendall(line.encode() + b"\r\n")
+        def req(*fields):
+            n.sendall("\t".join(fields).encode() + b"\r\n")
             while True:
-                r = f.readline().decode().strip()
-                if r.startswith(("OK", "ERR")):
+                r = f.readline().decode().rstrip("\r\n").split("\t")
+                if r[0] in ("OK", "ERROR"):
                     return r
-        for line in ("CLI PROG Netscape Navigator 3.0", "CLI MACH Power Macintosh", "HELO nettie"):
-            req(line)
-        req("JON %s" % req("NEW reversi standard").split()[1])
+        for line in (("IDENTIFY", "PROGRAM", "Netscape Navigator 3.0"), ("IDENTIFY", "MACHINE", "Power Macintosh"),
+                     ("REGISTER", "nettie")):
+            req(*line)
+        req("JOIN", req("NEW", "reversi", "standard")[1])
         c = IosClient(self.ios)
         c.login("ivo")
         c.send("match nettie")
@@ -543,7 +544,7 @@ class IosPassword(unittest.TestCase):
         ok, asked, text = c.login("mac1", "mac1-Pass-word", typed=["mac1-Pass-word"])
         self.assertTrue(ok, text)
         self.assertEqual(asked, {"login:": 1, "password:": 1, "typed": 1})
-        self.assertIn("mac1 is new here. To sign up, choose a password.", text)
+        self.assertIn("New account mac1: choose a password.", text)
         self.assertIn("\r\nType it again: ", text)
         self.assertNotIn("Choose a password: ", text)          # answered by the password field
         self.assertNotIn("token", text.lower())
@@ -624,7 +625,7 @@ class RecordingCore:
 @slow
 class IosNeverVolunteers(unittest.TestCase):
     """The IOS password goes to the core only as the answer to a credential
-    question: never on HELO, never under none, never for an email sign-up's
+    question: never on SIGNIN, never under none, never for an email sign-up's
     other steps. Asserted on the lines the core receives."""
 
     def run_ios(self, signin, signup, name, password, typed=None, prepare=None):
@@ -649,7 +650,7 @@ class IosNeverVolunteers(unittest.TestCase):
     def test_none_drops_the_password(self):
         ok, asked, text, lines = self.run_ios("none", None, "nan", "secret-pw-1")
         self.assertTrue(ok, text)
-        self.assertIn("HELO nan", lines)
+        self.assertTrue(any(l.startswith("SIGNIN\tnan\t") for l in lines), lines)
         self.assertFalse(any("secret-pw-1" in l for l in lines), lines)
 
     def test_password_answers_the_credential_question_only(self):
@@ -661,17 +662,17 @@ class IosNeverVolunteers(unittest.TestCase):
             srv.accounts.save_player(p)
         ok, asked, text, lines = self.run_ios("password", None, "pia", "pia-Pass-word", prepare=prepare)
         self.assertTrue(ok, text)
-        self.assertIn("HELO pia", lines)
-        self.assertIn("AUT password pia-Pass-word", lines)
-        self.assertEqual([l for l in lines if "pia-Pass-word" in l], ["AUT password pia-Pass-word"])
+        self.assertTrue(any(l.startswith("SIGNIN\tpia\t") for l in lines), lines)
+        self.assertIn("ANSWER\tpassword\tpia-Pass-word", lines)
+        self.assertEqual([l for l in lines if "pia-Pass-word" in l], ["ANSWER\tpassword\tpia-Pass-word"])
 
     def test_two_questions_field_then_prompt(self):
         """Password sign-up asks two things: the field answers the first, the
         second is a prompt with the server's label."""
         ok, asked, text, lines = self.run_ios("password", None, "pat", "pat-Pass-word", typed=["typed-again", ""])
         self.assertFalse(ok)                                   # typed differently: the two do not match
-        self.assertIn("AUT password pat-Pass-word", lines)
-        self.assertIn("AUT confirm typed-again", lines)
+        self.assertIn("ANSWER\tpassword\tpat-Pass-word", lines)
+        self.assertIn("ANSWER\tconfirm\ttyped-again", lines)
         self.assertIn("Type it again: ", text)
 
     def test_email_sign_up_from_the_window(self):
@@ -690,8 +691,8 @@ class IosNeverVolunteers(unittest.TestCase):
                      "That was a temporary password. Choose a password of your own now.",
                      "New password (8 or more characters): ", "Type it again: "):
             self.assertIn(want, text)
-        self.assertEqual([l.split()[1] for l in lines if l.startswith("AUT")],
-                         ["confirm", "email", "password", "password", "confirm"])
+        self.assertEqual([l.split("\t")[1] for l in lines if l.startswith("ANSWER")],
+                         ["email", "password", "password", "confirm"])
         self.assertFalse(any("eve-Pass-word" in l for l in lines), "the field was sent")
 
 
@@ -745,16 +746,16 @@ class IosEmail(unittest.TestCase):
         s = socket.create_connection(("127.0.0.1", self.core), timeout=5)
         s.sendall(b"PARLORNET/1\r\n")       # the opening first, then the greeting
         f = s.makefile("rb")
-        self.assertIn("AUTH=password SIGNUP=email", f.readline().decode())
+        self.assertIn("AUTH=password\tSIGNUP=email", f.readline().decode())
 
-        def req(text):
-            s.sendall(text.encode() + b"\r\n")
+        def req(*fields):
+            s.sendall("\t".join(fields).encode() + b"\r\n")
             while True:
-                l = f.readline().decode().strip()
-                if l.startswith(("OK", "ERR", "ASK")):
+                l = f.readline().decode().rstrip("\r\n")
+                if l.split("\t")[0] in ("OK", "ERROR", "ASK"):
                     return l
-        self.assertEqual(req("REG %s" % name), "ASK email Email_address")
-        self.assertEqual(req("AUT email %s" % addr), "ASK password Password_from_the_email secret")
+        self.assertEqual(req("REGISTER", name), "ASK\temail\tEmail address")
+        self.assertEqual(req("ANSWER", "email", addr), "ASK\tpassword\tPassword from the email\tsecret")
         s.close()                # the account waits for its first sign-in
         return mailed_password(self.mails, addr)
 

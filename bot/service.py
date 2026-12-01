@@ -1,18 +1,18 @@
 """The bot as a service: for each bot name, one connection that looks for
-invitations (IVL every few seconds) and one more for each table it plays,
-which waits for the other players with WAT. All of them are connections of
+invitations (INVITATIONS every few seconds) and one more for each table it plays,
+which waits for the other players with EVENTS. All of them are connections of
 the server extension "bot" (the extension channel, TLS 1.3 with the bot's
 key): it signs in with a bot name alone, and the core lets that key sign in as
 nothing else (parlord/bots.py). A session is made once per name and resumed
-(SES) by its other connections.
+(SESSION) by its other connections.
 
 The bot keeps one open table of every two-player game it plays (docs/bot.md,
 Open tables). It makes each one with NEW and the game's defaults, marks it
-with the table data "bot open" (TDS), and sits at it as bot while that name
+with the table data "bot open" (TABLEDATA SET), and sits at it as bot while that name
 has room, else as bot1, and so on. When a person sits there, the game starts,
 the mark comes off, the bot plays the game as at any other table, and a new
 open table of that game is made at once. The process that plays the name bot
-looks at every table (LST all) every few seconds. It opens what is missing,
+looks at every table (LIST all) every few seconds. It opens what is missing,
 stands up from a table of a game the server no longer offers, and keeps only
 the older one when there are two of a game.
 
@@ -29,15 +29,26 @@ from adapters.botflag import bot_seats
 from adapters.common import CoreClient, CoreError, parse_games, parse_invites, parse_tables
 
 from . import games, play
+from .play import words
 
 NAMES = ("bot", "bot1", "bot2", "bot3")
 GREETING = "Hello! I am the bot, a simple player. Good luck!"
 FAREWELL = "Good game!"
-CLIENT = "ParlorNet bot"     # what the core records with each of its turns (CLI PROG)
+CLIENT = "ParlorNet bot"     # what the core records with each of its turns (IDENTIFY PROGRAM)
 HANDSHAKES = 3              # TLS handshakes at once (the core's limit from one address is 8)
 OWNER = NAMES[0]             # the process that plays this name keeps the open tables
-OPEN_KEY, OPEN_VALUE = "bot", "open"     # the table data that marks an open table of the bot's (TDS)
+OPEN_KEY, OPEN_VALUE = "bot", "open"     # the table data that marks an open table of the bot's (TABLEDATA)
 LOST = (CoreError, OSError, asyncio.TimeoutError, ConnectionError)
+
+
+def fields(line):
+    """A line of the core as its fields."""
+    return line.split("\t")
+
+
+def is_ok(final):
+    """Is this final line of a reply an OK?"""
+    return fields(final)[0] == "OK"
 
 
 class OpenTable:
@@ -75,7 +86,7 @@ class Bot:
         async with self.handshakes:
             c = await CoreClient.connect(self.host, self.port, self.key)
         try:
-            await c.claim(CLIENT)               # its turns say they were played by the bot (CLI)
+            await c.claim(CLIENT)               # its turns say they were played by the bot (IDENTIFY)
             sid = self.sids.get(name)
             if sid:
                 try:
@@ -83,7 +94,7 @@ class Bot:
                     return c
                 except CoreError:
                     self.sids.pop(name, None)
-            self.sids[name] = await c.helo(name)
+            self.sids[name] = await c.signin(name)     # the bot's key signs in as a bot name, which makes it
             return c
         except BaseException:
             c.close()
@@ -125,9 +136,9 @@ class Bot:
     async def watch(self, name, c):
         scanned = 0.0
         while True:
-            data, final = await c.req("IVL")
-            if not final.startswith("OK"):
-                raise CoreError(final)
+            data, final = await c.req("INVITATIONS")
+            if not is_ok(final):
+                raise CoreError(words(final))
             for inv in parse_invites(data):
                 await self.accept(name, c, inv["id"])
             if time.monotonic() - scanned >= self.scan:
@@ -144,7 +155,7 @@ class Bot:
         if tid in self.games[name]:
             return
         if self.playing(name) >= self.cap:
-            await c.req("UNV %s %s" % (tid, name))         # declined: this name is at its limit
+            await c.req("UNINVITE", tid, name)         # declined: this name is at its limit
             self.log("bot: %s declined table %s (playing %d tables)" % (name, tid, self.cap))
             return
         self.start(name, tid, join=True)
@@ -152,7 +163,7 @@ class Bot:
     async def resume_seated(self, name, c):
         """Tables where this name is seated and nothing plays it (after a restart of the bot). An open table
         of the bot's that waits for a player is the keeper's."""
-        data, final = await c.req("LST mine")
+        data, final = await c.req("LIST", "mine")
         flags = bot_seats(data)
         for t in parse_tables(data):
             if name in [n.lower() for n in t["names"]] and t["id"] not in self.games[name]:
@@ -172,11 +183,12 @@ class Bot:
             c = await self.connect(name)
             seat = None
             if join:
-                _, final = await c.req("JON %s" % tid)
-                if final.startswith("OK") and len(final.split()) > 1:
-                    seat = int(final.split()[1])
-                elif not final.startswith("ERR STATE"):
-                    self.log("bot: %s could not sit at table %s: %s" % (name, tid, final))
+                _, final = await c.req("JOIN", tid)
+                f = fields(final)
+                if f[0] == "OK" and len(f) > 1:
+                    seat = int(f[1])
+                elif f[:2] != ["ERROR", "STATE"]:
+                    self.log("bot: %s could not sit at table %s: %s" % (name, tid, words(final)))
                     return
             if seat is None:
                 seat, t = await self.seat_at(c, tid, name)
@@ -195,8 +207,8 @@ class Bot:
             self.games[name].pop(tid, None)
 
     async def seat_at(self, c, tid, name):
-        """(name's seat at the table or None, the table's LST entry or None)."""
-        data, _ = await c.req("LST table=%s" % tid)
+        """(name's seat at the table or None, the table's LIST entry or None)."""
+        data, _ = await c.req("LIST", "table=%s" % tid)
         t = next((t for t in parse_tables(data) if t["id"] == tid), None)
         return (next((i for i, n in enumerate(t["seated"]) if n.lower() == name), None) if t else None), t
 
@@ -216,17 +228,17 @@ class Bot:
         yet may be one that is being made, so a missing mark there is asked again next time."""
         tid = t["id"]
         if tid not in self.marks:
-            data, final = await c.req("TDL %s" % tid)
-            if not final.startswith("OK"):
+            data, final = await c.req("TABLEDATA", "LIST", tid)
+            if not is_ok(final):
                 return False
-            mark = ("TDL %s %s" % (OPEN_KEY, OPEN_VALUE)) in data
+            mark = ("TABLEDATA\t%s\t%s" % (OPEN_KEY, OPEN_VALUE)) in data
             if mark or t["filled"]:
                 self.marks.setdefault(tid, mark)
             return mark
         return self.marks[tid]
 
     async def unmark(self, c, tid):
-        await c.req("TDD %s %s" % (tid, OPEN_KEY))
+        await c.req("TABLEDATA", "DELETE", tid, OPEN_KEY)
         self.marks[tid] = False
 
     def say_once(self, what, text):
@@ -271,16 +283,16 @@ class Bot:
         bot's open tables of other games are left, and of two open tables of one game the older one stays.
         A game for more than two players gets none."""
         began = time.monotonic()
-        data, final = await c.req("GAM")
-        if not final.startswith("OK"):
-            raise CoreError(final)
+        data, final = await c.req("GAMES")
+        if not is_ok(final):
+            raise CoreError(words(final))
         offered = {}
         for g in parse_games(data):                     # one line per ruleset, the default first
             if games.MODULES.get(g["key"]) and g["min"] == g["max"] == 2 and g["key"] not in offered:
                 offered[g["key"]] = g["rules"]
-        data, final = await c.req("LST all")
-        if not final.startswith("OK"):
-            raise CoreError(final)
+        data, final = await c.req("LIST", "all")
+        if not is_ok(final):
+            raise CoreError(words(final))
         flags = bot_seats(data)
         listed, standing = set(), {}
         for t in parse_tables(data):
@@ -341,8 +353,8 @@ class Bot:
         try:
             c = await self.connect(name)
             if not seated:
-                await c.req("JON %s" % t["id"])         # nobody sits there: sitting and standing up ends it
-            await c.req("LVE %s" % t["id"])
+                await c.req("JOIN", t["id"])            # nobody sits there: sitting and standing up ends it
+            await c.req("LEAVE", t["id"])
         except LOST:
             pass                                        # the next look tries again
         finally:
@@ -356,25 +368,25 @@ class Bot:
         try:
             c = await self.connect(o.name)
             if o.tid is None:
-                _, final = await c.req("NEW %s %s" % (o.key, o.rules))
-                if not final.startswith("OK"):
-                    self.say_once(("new", o.key, final), "bot: could not open a table of %s: %s" % (o.key, final))
+                _, final = await c.req("NEW", o.key, o.rules)
+                if not is_ok(final):
+                    self.say_once(("new", o.key, final), "bot: could not open a table of %s: %s" % (o.key, words(final)))
                     return
-                o.tid, o.since = final.split()[1], time.monotonic()
+                o.tid, o.since = fields(final)[1], time.monotonic()
                 self.games[o.name][o.tid] = o.task
-                _, final = await c.req("TDS %s %s %s" % (o.tid, OPEN_KEY, OPEN_VALUE))
-                self.marks[o.tid] = final.startswith("OK")
+                _, final = await c.req("TABLEDATA", "SET", o.tid, OPEN_KEY, OPEN_VALUE)
+                self.marks[o.tid] = is_ok(final)
                 if not self.marks[o.tid]:
-                    self.say_once(("tds", final), "bot: could not mark table %s: %s" % (o.tid, final))
-                    await c.req("JON %s" % o.tid)       # sitting and standing up ends the table
-                    await c.req("LVE %s" % o.tid)
+                    self.say_once(("tds", final), "bot: could not mark table %s: %s" % (o.tid, words(final)))
+                    await c.req("JOIN", o.tid)          # sitting and standing up ends the table
+                    await c.req("LEAVE", o.tid)
                     return
             seat, _ = await self.seat_at(c, o.tid, o.name)
             if seat is None:
-                _, final = await c.req("JON %s" % o.tid)
-                if not final.startswith("OK"):
+                _, final = await c.req("JOIN", o.tid)
+                if not is_ok(final):
                     return
-                seat = int(final.split()[1])
+                seat = int(fields(final)[1])
             if not await self.wait_for_player(c, o):
                 return
             await self.unmark(c, o.tid)
@@ -399,7 +411,7 @@ class Bot:
         """True once a person sits at the open table (the game may have started), False when it is gone."""
         seq = 0
         while True:
-            data, final = await c.req("LST table=%s" % o.tid)
+            data, final = await c.req("LIST", "table=%s" % o.tid)
             t = next((t for t in parse_tables(data) if t["id"] == o.tid), None)
             if t is None or t["status"] not in ("open", "playing"):
                 return False
@@ -407,10 +419,10 @@ class Bot:
                 return True
             if o.name not in [n.lower() for n in t["names"]]:
                 return False
-            data, final = await c.req("WAT %s %d 30" % (o.tid, seq))
-            if not final.startswith("OK"):
+            data, final = await c.req("EVENTS", o.tid, seq, "kinds=JOIN,LEAVE,START", "wait=30")
+            if not is_ok(final):
                 return False
-            f = final.split()
+            f = fields(final)
             seq = int(f[1]) if len(f) > 1 and f[1].isdigit() else seq
 
 
@@ -419,10 +431,11 @@ class NetTable(play.NetTable):
     server refuses is logged: the strategies play only what the rules allow, so it is a mistake."""
     log = print
 
-    async def req(self, text):
-        data, final = await super().req(text)
-        if final.startswith(("ERR SIGNEDOUT", "ERR NOHELO")):
-            raise CoreError(final, final.split()[1])
-        if text.startswith(("MOV ", "END ")) and final.startswith("ERR"):
-            self.log("bot: table %s refused %s: %s" % (self.tid, text, final))
+    async def req(self, *request):
+        data, final = await super().req(*request)
+        f = fields(final)
+        if f[:2] in (["ERROR", "SIGNEDOUT"], ["ERROR", "NOHELO"]):
+            raise CoreError(words(final), f[1])
+        if request[0] in ("MOVE", "END") and f[0] == "ERROR":
+            self.log("bot: table %s refused %s: %s" % (self.tid, words(request), words(final)))
         return data, final

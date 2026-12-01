@@ -1,22 +1,19 @@
-"""A server extension tells the core which protocol it serves (docs/protocol.md, Protocols;
+"""A server extension tells the core which protocol it serves (docs/protocol.md, Services;
 docs/design/protocol-declarations.md).
 
 Each extension that players connect to has a PROTOCOL: (key, name, one-line description), such as
 ("IOS", "Internet Othello Server (IOS)", "Reversi for clients of the Internet Othello Server"). At start it
 calls start(args, PROTOCOL): one connection to the core is kept open for the declaration, which sends
 
-    PRO key port name
-    PRD key description
+    SERVICE key port name description
 
-and sends them again every EVERY seconds, which also keeps the connection from going idle. The core lists
-the protocol (PRL) while that connection is open, so a stopped extension drops off the list. When the core
-goes away the connection is made again after RETRY seconds. A core that does not know PRO (ERR UNKNOWN:
-older than the declarations) is left alone.
+and sends it again every EVERY seconds, which also keeps the connection from going idle. When the name and the
+description do not fit one line of 127 characters, the declaration is two requests: SERVICE key port name, and
+then SERVICE key with an empty port and an empty name and the description. The core lists the service
+(SERVICES) while that connection is open, so a stopped extension drops off the list.
 
-An extension that serves the site's terms and privacy page (the web extension, when pages/terms.htm exists) also
-sends TRM with each declaration, followed by a short hash of the page's text (sitefiles.terms_hash), which the core
-keeps with each account that agrees to the page. The core then lists the page's address (PRL's TRM line) and stops reporting the
-page as missing.
+The core reads the terms page itself (docs/protocol.md, Terms page), so an extension that serves the page says
+nothing about it here.
 
 Starting the declaration starts the extension's analytics reporting too (adapters/report.py).
 
@@ -27,7 +24,7 @@ import asyncio
 import ssl
 
 from . import report
-from .common import CoreClient, CoreError
+from .common import MAX_LINE, CoreClient, CoreError
 
 EVERY = 300         # seconds between declarations: well under the core's idle limit (Limits.idle_secs, 900)
 RETRY = 10          # seconds before connecting again after the core went away
@@ -41,29 +38,28 @@ def add_args(ap):
 
 
 def requests(protocols):
-    """The request lines that declare protocols: [(key, port, name, description)] -> PRO and PRD lines."""
+    """The requests that declare services: [(key, port, name, description)] -> a list of requests, each a list of
+    fields. A service whose line does not fit 127 characters with its description is declared without it, and
+    the description follows in a request of its own."""
     out = []
     for key, port, name, desc in protocols:
-        out.append("PRO %s %d %s" % (key, port, name))
-        if desc:
-            out.append("PRD %s %s" % (key, desc))
+        whole = ["SERVICE", key, str(port), name] + ([desc] if desc else [])
+        if len("\t".join(whole)) <= MAX_LINE:
+            out.append(whole)
+        else:
+            out += [whole[:4], ["SERVICE", key, "", "", desc]]
     return out
 
 
-async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry=RETRY, terms=False):
-    """Declare protocols to the core at host:port and keep them declared, until canceled. terms: this
-    extension serves the terms and privacy page, which TRM says: the hash of its text, or True for none."""
+async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry=RETRY):
+    """Declare services to the core at host:port and keep them declared, until canceled."""
     while True:
         core = None
         try:
             core = await CoreClient.connect(host, port, key_file)
             while True:
-                for line in requests(protocols):
-                    _, final = await core.req(line)
-                    if final.startswith("ERR UNKNOWN"):
-                        return
-                if terms:
-                    await core.req("TRM" + (" " + terms if isinstance(terms, str) else ""))
+                for fields in requests(protocols):
+                    await core.req(*fields)
                 try:
                     got = await asyncio.wait_for(core.r.readline(), every)
                 except asyncio.TimeoutError:
@@ -78,15 +74,14 @@ async def keep_declared(host, port, protocols, key_file=None, every=EVERY, retry
         await asyncio.sleep(retry)
 
 
-def start(args, protocol, key_file=None, terms=False):
+def start(args, protocol, key_file=None):
     """Start declaring protocol (key, name, description) for an extension with these arguments (--port,
-    --public-port, --core). terms: it also serves the terms and privacy page. It also starts the extension's
-    reporting of analytics events (adapters/report.py). Returns the task."""
+    --public-port, --core). It also starts the extension's reporting of analytics events (adapters/report.py).
+    Returns the task."""
     report.start(args, key_file)
     key, name, desc = protocol
     port = getattr(args, "public_port", None) or args.port
-    t = asyncio.ensure_future(keep_declared(args.core_host, args.core_port, [(key, port, name, desc)], key_file,
-                                            terms=terms))
+    t = asyncio.ensure_future(keep_declared(args.core_host, args.core_port, [(key, port, name, desc)], key_file))
     _tasks.add(t)
     t.add_done_callback(_tasks.discard)
     return t

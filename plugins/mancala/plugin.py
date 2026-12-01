@@ -119,11 +119,11 @@ def position(b, turn):
     return "%s/%d" % (".".join(str(c) for c in b[:STORE[0]] + b[STORE[0] + 1:STORE[1]]), turn)
 
 
-def result_text(b):
+def result_end(b):
     s0, s1 = b[STORE[0]], b[STORE[1]]
     if s0 == s1:
-        return "draw %d-%d" % (s0, s1)
-    return "win %d %d-%d" % (0 if s0 > s1 else 1, s0, s1)
+        return ["draw", "%d-%d" % (s0, s1)]
+    return ["win", str(0 if s0 > s1 else 1), "%d-%d" % (s0, s1)]
 
 
 def sweep(b, seats, why):
@@ -135,7 +135,7 @@ def sweep(b, seats, why):
             for i in own_row(s):
                 b[i] = 0
             b[STORE[s]] += n
-            events.append("SWEEP %d %d %s" % (s, n, why))
+            events.append(["SWEEP", str(s), str(n), why])
     return events
 
 
@@ -169,25 +169,25 @@ def op_new(req):
     b = ([seeds] * PITS + [0]) * 2
     st = {"rules": rules, "seeds": seeds, "b": b, "turn": 0, "over": False, "last": None,
           "seen": [position(b, 0)] if rules == "oware" else []}
-    return {"state": st, "events": ["TURN 0"]}
+    return {"state": st, "events": [["NEXT", "0"]]}
 
 
 def op_view(req):
     st, seat = req["state"], req.get("seat", -1)
     b = st["b"]
-    wire = ["RU %s %d" % (st["rules"], st["seeds"]), "B %s" % " ".join(str(c) for c in b)]
+    wire = [["RU", st["rules"], str(st["seeds"])], ["B"] + [str(c) for c in b]]
     if st.get("last"):
-        wire.append("LM %d %d" % tuple(st["last"]))
-    wire.append("W %d" % (-1 if st["over"] else st["turn"]))
+        wire.append(["LM", str(st["last"][0]), str(st["last"][1])])
+    wire.append(["W", str(-1 if st["over"] else st["turn"])])
     if st["over"]:
-        status = "Game over: " + result_text(b)
+        status = "Game over: " + " ".join(result_end(b))
     elif seat == st["turn"]:
         status = "Your move"
     elif seat < 0:
         status = "Seat %d to move" % st["turn"]
     else:
         status = "Waiting for the other player"
-    return {"wire": wire, "geometry": ["BRD %d" % PITS], "status": status,
+    return {"wire": wire, "geometry": [["BRD", str(PITS)]], "status": status,
             "data": {"rules": st["rules"], "seeds": st["seeds"], "board": b, "turn": st["turn"],
                      "last": st.get("last"), "over": st["over"]}}
 
@@ -196,7 +196,7 @@ def op_moves(req):
     st, seat = req["state"], req.get("seat", -1)
     if st["over"] or seat != st["turn"]:
         return {"moves": []}
-    return {"moves": [str(p) for p in legal(st, seat)]}
+    return {"moves": [[str(p)] for p in legal(st, seat)]}
 
 
 def op_apply(req):
@@ -217,11 +217,11 @@ def op_apply(req):
     b, n, captured, again, grand = sow(st, seat, pit)
     if req.get("check"):
         return {"info": "captures %d" % captured}
-    events = ["SOW %d %d %d %s" % (seat, pit, n, " ".join(str(c) for c in b))]
+    events = [["SOW", str(seat), str(pit), str(n)] + [str(c) for c in b]]
     if captured:
-        events.append("CAP %d %d" % (seat, captured))
+        events.append(["CAP", str(seat), str(captured)])
     if grand:
-        events.append("GRAND %d" % seat)
+        events.append(["GRAND", str(seat)])
     new = {"rules": st["rules"], "seeds": st["seeds"], "b": b, "turn": 1 - seat, "over": False,
            "last": [seat, pit], "seen": []}
     if st["rules"] == "kalah":
@@ -229,7 +229,7 @@ def op_apply(req):
             events += sweep(b, (0, 1), "empty")
             new["over"] = True
         elif again:
-            events.append("AGAIN %d" % seat)
+            events.append(["AGAIN", str(seat)])
             new["turn"] = seat
     else:
         seen = [] if captured else list(st.get("seen") or [])
@@ -246,9 +246,9 @@ def op_apply(req):
             new["seen"] = seen + [pos]
     out = {"state": new, "events": events}
     if new["over"]:
-        out["end"] = result_text(b)
+        out["end"] = result_end(b)
     else:
-        events.append("TURN %d" % new["turn"])
+        events.append(["NEXT", str(new["turn"])])
     return out
 
 
@@ -267,7 +267,7 @@ def op_say(req):
     """A turn in a few words, from its events: "sowed pit 3, capturing 4"."""
     seat, out = str(req.get("seat")), []
     for e in req.get("events") or []:
-        p = e.split()
+        p = e
         if len(p) < 2 or p[1] != seat:
             continue
         if p[0] == "SOW" and len(p) >= 3:

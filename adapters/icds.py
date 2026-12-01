@@ -25,14 +25,14 @@ the time left on the turn for the side to move, the whole time per turn for the 
 xcheckers keeps a clock in 8 bytes, and ten minutes or more breaks it).
 
 Login, the FIBS way (docs/accounts.md): "login: " takes a name and "password: " its password, which answers
-the core's credential question (USER); "guest" signs up (REG) with the server's steps as prompts.
+the core's credential question (SIGNIN); "guest" signs up (REGISTER) with the server's steps as prompts.
 
 Commands, in ICDS's FICS manner: match NAME [minutes] [black|white] (match bot plays the bot), accept and
 decline [NAME] (an invitation, or a draw offer), moves (11-15, 15x22, 15-22-29), draw, resign, refresh,
 set style 1|5, games, observe N, unobserve, who, finger, tell NAME text, say, kibitz, shout, motd, help, quit.
 Lines starting with / are the shared chat commands (adapters/chatcmd.py). A move given as its two end
 squares, as xcheckers sends a jump of several captures, is found among the lines of jumps from the board
-and checked with CHK; when two lines of jumps join the same squares the move is refused as ambiguous. A turn
+and checked with CHECK; when two lines of jumps join the same squares the move is refused as ambiguous. A turn
 whose steps are complete is ended (END) at once. Tables made here are NEW checkers american.
 
     python3 -m adapters.icds --core 127.0.0.1:6590 --key /data/frontends/icds.key --port 6518
@@ -45,9 +45,11 @@ import re
 import sys
 
 from . import botflag, chatcmd, declare
-from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CoreClient, CoreError, Gate, keepalive, err_text,
+from parlord.replies import err_code, err_text, is_ok, ok_fields
+
+from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, BoardReader, CoreClient, CoreError, Gate, keepalive,
                      loggable, no_wait, parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines,
-                     uninvite_of)
+                     split_line, uninvite_of)
 from .common import check_say, say_at_table
 from .telnet import TelnetIO
 
@@ -57,6 +59,9 @@ NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 MOVE_RE = re.compile(r"^\d{1,2}([-x]\d{1,2})+\Z")
 NUM_RE = re.compile(r"^\d+\Z")
 PROMPT = "icds% "
+# The event kinds a session reads from its tables: every kind, since the list of the ones it uses would not fit
+# the request line. The board is read apart (view), when a screen needs it.
+EVENT_KINDS = "*"
 MAX_SESSIONS = 40
 MAX_LOGIN_TRIES = 3
 POLL_SECS = 1.0             # each session's games
@@ -181,27 +186,27 @@ def style1(no, names, cells, seat, status):
 
 
 def parse_view(lines):
+    """The lines of a table (the static data, then the board, each a list of fields) -> the view."""
     v = {"cells": None, "turn": None, "phase": "", "path": [], "offer": None, "clock": None, "moves": [],
          "status": ""}
-    for l in lines:
-        k, _, rest = l.partition(" ")
-        f = rest.split()
-        if k == "B" and len(rest) == 32:
-            v["cells"] = rest
+    for f in lines:
+        k, args = f[0], f[1:]
+        if k == "B" and len(args) == 1 and len(args[0]) == 32:
+            v["cells"] = args[0]
         elif k == "W":
-            v["turn"] = int(f[0]) if f and f[0].isdigit() else None
-        elif k == "Q":
-            v["phase"] = rest
+            v["turn"] = int(args[0]) if args and args[0].isdigit() else None
+        elif k == "Q" and args:
+            v["phase"] = args[0]
         elif k == "J":
-            v["path"] = [int(x) for x in f if x.isdigit()]
-        elif k == "D" and f and f[0].isdigit():
-            v["offer"] = int(f[0])
-        elif k == "CLK" and len(f) >= 3 and all(x.lstrip("-").isdigit() for x in f[:3]):
-            v["clock"] = (int(f[0]), int(f[1]), int(f[2]))
-        elif k == "M":
-            v["moves"].append(rest)
-        elif k == "S":
-            v["status"] = rest
+            v["path"] = [int(x) for x in args if x.isdigit()]
+        elif k == "D" and args and args[0].isdigit():
+            v["offer"] = int(args[0])
+        elif k == "CLK" and len(args) >= 3 and all(x.lstrip("-").isdigit() for x in args[:3]):
+            v["clock"] = (int(args[0]), int(args[1]), int(args[2]))
+        elif k == "M" and args:
+            v["moves"].append(args[0])
+        elif k == "S" and args:
+            v["status"] = args[0]
     return v
 
 
@@ -288,7 +293,7 @@ class Track:
 
     def __init__(self, tid, seat):
         self.tid, self.seat = tid, seat
-        self.cursor = 0
+        self.reader = BoardReader(tid, kinds=EVENT_KINDS, flags="")     # the events it has read: its own n
         self.names = ["?", "?"]
         self.started = False
         self.over = False
@@ -338,9 +343,9 @@ class Session:
     def notify(self, lines):
         self.post([lines] if isinstance(lines, str) else lines)
 
-    async def core_req(self, text):
+    async def core_req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     # ---- login ------------------------------------------------------------------------------------------
     async def login_line(self):
@@ -396,7 +401,7 @@ class Session:
         self.console = chatcmd.Console(
             self.reply, self.core_req, lambda: self.name,
             ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "top", "score",
-             "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"],
+             "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"],
             kinds=[CHECKERS], label="Checkers", new=RULES, handlers={"quit": self.slash_quit},
             seated=self.seated, current=lambda: self.table)
         motd = await self.core.motd()
@@ -523,17 +528,17 @@ class Session:
         if self.table and self.table != keep:
             tr = self.tracks.get(self.table)
             if tr and not tr.started:
-                await self.core_req("LVE %s" % self.table)
+                await self.core_req("LEAVE", self.table)
                 self.untrack(self.table)
 
     # ---- who, games, finger -----------------------------------------------------------------------------
     async def tables(self):
-        data, final = await self.core_req("LST all")      # who and games need every table, not the capped list
-        return parse_tables(data) if final.startswith("OK") else []
+        data, final = await self.core_req("LIST", "all")      # who and games need every table, not the capped list
+        return parse_tables(data) if is_ok(final) else []
 
     async def online(self):
         data, final = await self.core_req("WHO")
-        players = parse_players(data) if final.startswith("OK") else []
+        players = parse_players(data) if is_ok(final) else []
         return botflag.listed(players), {n.lower() for n, bot in players if bot}
 
     async def who(self):
@@ -616,14 +621,14 @@ class Session:
             self.reply("You are playing game %d. Finish or resign it first." % self.hub.number(tr.tid))
             return False
         if tr:
-            await self.core_req("LVE %s" % tr.tid)
+            await self.core_req("LEAVE", tr.tid)
             self.untrack(tr.tid)
         return True
 
     async def invitation_from(self, name=None):
         """My invitation to a Checkers table from name (any one when name is None), or None."""
-        data, final = await self.core_req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.core_req("INVITATIONS")
+        if not is_ok(final):
             return None
         invs = [i for i in parse_invites(data) if i["key"] == CHECKERS]
         if name is None:
@@ -659,30 +664,30 @@ class Session:
             return
         minutes = min(nums[0], MAX_TURN_MIN) if nums and nums[0] > 0 else None
         # a public table, as every game on FICS and ICDS could be observed; the other seat is held for opp
-        _, final = await self.core_req("NEW %s %s%s" % (CHECKERS, RULES, " turn=%dm" % minutes if minutes else ""))
-        if not final.startswith("OK"):
+        _, final = await self.core_req("NEW", CHECKERS, RULES, *(["turn=%dm" % minutes] if minutes else []))
+        if not is_ok(final):
             self.reply("Can't start a game: %s" % err_text(final))
             return
-        tid = final.split()[1]
+        tid = split_line(final)[1]
         seat = color if color is not None else random.randint(0, 1)
-        _, final = await self.core_req("JON %s %d" % (tid, seat))
-        if not final.startswith("OK"):
-            await self.core_req("LVE %s" % tid)
+        _, final = await self.core_req("JOIN", tid, seat)
+        if not is_ok(final):
+            await self.core_req("LEAVE", tid)
             self.reply("Can't sit down: %s" % err_text(final))
             return
         self.track(tid, seat)
-        _, final = await self.core_req("INV %s %s %d" % (tid, opp, 1 - seat))
-        if not final.startswith("OK"):
-            await self.core_req("LVE %s" % tid)
+        _, final = await self.core_req("INVITE", tid, opp, 1 - seat)
+        if not is_ok(final):
+            await self.core_req("LEAVE", tid)
             self.untrack(tid)
-            self.reply("There is no player called %s here." % opp if final.startswith("ERR NOPLAYER")
+            self.reply("There is no player called %s here." % opp if err_code(final) == "NOPLAYER"
                        else "Can't challenge %s: %s" % (opp, err_text(final)))
             return
         target = self.hub.sessions.get(opp.lower())
         if target:
             asyncio.ensure_future(target.check_invites())
         side = SIDES[seat]
-        if final.split()[1:] == ["offline"]:
+        if ok_fields(final) == ["offline"]:
             self.reply(["Issuing: %s (%s) %s, unrated checkers." % (self.name, side, opp),
                         "%s is not online now. The challenge waits for an hour." % opp])
         elif botflag.is_bot_name(opp):
@@ -692,12 +697,12 @@ class Session:
             self.reply("Issuing: %s (%s) %s, unrated checkers. Your challenge is pending." % (self.name, side, opp))
 
     async def join(self, tid, opp):
-        _, final = await self.core_req("JON %s" % tid)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("JOIN", tid)
+        if not is_ok(final):
             self.reply("Can't sit down: %s" % err_text(final))
             return
         self.shown.pop(tid, None)
-        self.track(tid, int(final.split()[1]))
+        self.track(tid, int(split_line(final)[1]))
         self.reply("You accept the match with %s." % opp)
         await self.poll_track(self.mine())
 
@@ -728,7 +733,7 @@ class Session:
             self.reply("There is no offer to decline." if not args else "There is no challenge from %s." % args[0])
             return
         self.shown.pop(inv["id"], None)
-        await self.core_req("UNV %s %s" % (inv["id"], self.name))
+        await self.core_req("UNINVITE", inv["id"], self.name)
         self.reply("You decline the match offer from %s." % inv["from"])
 
     async def check_invites(self):
@@ -737,11 +742,11 @@ class Session:
             return
         async with self.inv_lock:
             try:
-                data, final = await self.core_req("IVL")
+                data, final = await self.core_req("INVITATIONS")
             except (CoreError, OSError, asyncio.TimeoutError):
                 self.closing = True
                 return
-            if not final.startswith("OK"):
+            if not is_ok(final):
                 return
             invs = {i["id"]: i for i in parse_invites(data)}
             out = []
@@ -766,9 +771,16 @@ class Session:
                 self.notify(out)
 
     # ---- the game ---------------------------------------------------------------------------------------
-    async def view(self, tr, flags="TM"):
-        data, final = await self.core_req("VUE %s %s" % (tr.tid, flags))
-        return parse_view(data) if final.startswith("OK") else None
+    async def view(self, tr, flags="M"):
+        """The table's board as the player sees it now (the static data and the newest BOARD, read in one
+        request), or None when the core refuses."""
+        try:
+            r = await BoardReader.snapshot(self.core_req, tr.tid, flags)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
+            return None
+        return parse_view(r.lines)
 
     async def move(self, token):
         tr = self.mine()
@@ -793,14 +805,14 @@ class Session:
         if refusal:
             self.reply(refusal)
             return
-        _, final = await self.core_req("MOV %s %s" % (tr.tid, steps))
-        if not final.startswith("OK"):
+        _, final = await self.core_req("MOVE", tr.tid, steps)
+        if not is_ok(final):
             reason = err_text(final)
             self.reply("Illegal move. %s%s." % (reason[:1].upper(), reason[1:].rstrip(".")))
             return
-        if final.split()[1:] == ["done"]:
-            _, final = await self.core_req("END %s" % tr.tid)
-        elif final.split()[1:] == ["more"]:
+        if ok_fields(final) == ["done"]:
+            _, final = await self.core_req("END", tr.tid)
+        elif ok_fields(final) == ["more"]:
             await self.poll_track(tr, quiet=True)
             await self.send_board(tr, "Keep jumping: the jump must go on.")
             return
@@ -824,8 +836,8 @@ class Session:
         good = []
         for line in jump_lines(v["cells"], a, b, tr.seat):
             chain = "x".join(str(s) for s in line)
-            _, final = await self.core_req("CHK %s %s" % (tr.tid, chain))
-            if final.startswith("OK"):
+            _, final = await self.core_req("CHECK", tr.tid, chain)
+            if is_ok(final):
                 good.append(chain)
         if len(good) == 1:
             return good[0], None
@@ -836,8 +848,8 @@ class Session:
 
     async def answer_draw(self, word):
         tr = self.mine()
-        _, final = await self.core_req("MOV %s %s" % (tr.tid, word))
-        if not final.startswith("OK"):
+        _, final = await self.core_req("MOVE", tr.tid, word)
+        if not is_ok(final):
             self.reply("You can't do that now: %s" % err_text(final))
             return
         self.reply("You %s the draw offer." % ("accept" if word == "accept" else "decline"))
@@ -853,8 +865,8 @@ class Session:
         if v and v["phase"] == "draw" and v["turn"] == tr.seat:
             await self.answer_draw("accept")
             return
-        _, final = await self.core_req("MOV %s draw" % tr.tid)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("MOVE", tr.tid, "draw")
+        if not is_ok(final):
             self.reply("You can't offer a draw: %s" % err_text(final))
             return
         self.reply("You offer a draw.")
@@ -871,12 +883,12 @@ class Session:
             self.reply("You are not playing a game.")
             return
         if not tr.started:
-            await self.core_req("LVE %s" % tr.tid)
+            await self.core_req("LEAVE", tr.tid)
             self.untrack(tr.tid)
             self.reply("You withdraw your match offer.")
             return
-        _, final = await self.core_req("RES %s" % tr.tid)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("RESIGN", tr.tid)
+        if not is_ok(final):
             self.reply("You can't resign: %s" % err_text(final))
             return
         await self.poll_track(tr)
@@ -890,7 +902,7 @@ class Session:
                 if tr is None:
                     return
                 await self.send_board(tr)
-                await self.core_req("LVE %s" % tid)
+                await self.core_req("LEAVE", tid)
                 return
         else:
             tr = self.mine() or next((t for t in self.tracks.values() if t.seat < 0), None)
@@ -917,14 +929,14 @@ class Session:
         return self.hub.tid_of(int(n)) or n if n.isdigit() else None
 
     async def watch(self, tid):
-        _, final = await self.core_req("SEE %s" % tid)
-        if not final.startswith("OK"):
+        _, final = await self.core_req("WATCH", tid)
+        if not is_ok(final):
             self.reply("You can't observe game %s: %s" % (tid, err_text(final)))
             return None
         tr = Track(tid, -1)
         t = next((t for t in await self.tables() if t["id"] == tid), None)
         if t is None or t["key"] != CHECKERS or t["status"] != "playing":
-            await self.core_req("LVE %s" % tid)
+            await self.core_req("LEAVE", tid)
             self.reply("There is no Checkers game %s." % tid)
             return None
         tr.names = t["seated"][:2]
@@ -960,7 +972,7 @@ class Session:
             return
         for tr in watched:
             self.untrack(tr.tid)
-            await self.core_req("LVE %s" % tr.tid)
+            await self.core_req("LEAVE", tr.tid)
         self.reply("Removing game %s from observation list." % ", ".join(str(self.hub.number(t.tid))
                                                                         for t in watched))
 
@@ -1005,48 +1017,44 @@ class Session:
             await self.send_board(tr)
 
     async def catch_up(self, tr):
-        """A table's past events read without output: names, cursor, whether it started."""
-        data, final = await self.core_req("SIN %s 0" % tr.tid)
-        for l in data:
-            p = l.split()
-            if len(p) < 4 or p[0] != "EVT" or p[1] != tr.tid:
+        """A table's past events read without output: names, whether it started, what the seats play with."""
+        for e in await tr.reader.read(self.core_req):
+            if e.placeholder:
                 continue
-            tr.cursor = max(tr.cursor, int(p[2]))
-            c = chatcmd.client_of(p[4:]) if p[3] == "CLIENT" else None
+            c = chatcmd.client_of(e.fields) if e.kind == "CLIENT" else None
             if c and c[0] < 2:
                 tr.says[c[0]] = c[1]
-            if p[3] == "JOIN" and len(p) >= 6 and p[4].isdigit() and int(p[4]) < 2:
-                tr.names[int(p[4])] = p[5]
-            elif p[3] == "START":
+            if e.kind == "JOIN" and len(e.fields) >= 2 and e.fields[0].isdigit() and int(e.fields[0]) < 2:
+                tr.names[int(e.fields[0])] = e.fields[1]
+            elif e.kind == "START":
                 tr.started = True
-            elif p[3] == "END":
+            elif e.kind == "END":
                 tr.over = True
-        if final.startswith("OK") and len(final.split()) > 1 and final.split()[1].isdigit():
-            tr.cursor = max(tr.cursor, int(final.split()[1]))
 
     async def poll_track(self, tr, quiet=False):
         async with self.ev_lock:
             if tr is None or self.tracks.get(tr.tid) is not tr:
                 return
-            data, final = await self.core_req("SIN %s %d" % (tr.tid, tr.cursor))
-            if final.startswith("ERR"):
+            try:
+                events = await tr.reader.read(self.core_req)
+            except CoreError as e:
+                if e.code in (None, "LOST"):
+                    raise
                 self.untrack(tr.tid)
                 return
-            await self.handle_events(tr, data, quiet)
+            await self.handle_events(tr, events, quiet)
 
-    async def handle_events(self, tr, lines, quiet=False):
+    async def handle_events(self, tr, events, quiet=False):
         """The table's new events -> lines for the player: the opponent's turn in words, then the board when
         the turn passes or the game starts, and the end in FICS's manner. quiet: only the bookkeeping."""
         board = created = False
         ended = None
         msgs = []
-        says = chatcmd.join_says(lines)     # what each player who sat down plays with
-        for l in lines:
-            p = l.split()
-            if len(p) < 4 or p[0] != "EVT" or p[1] != tr.tid or not p[2].isdigit() or int(p[2]) <= tr.cursor:
+        says = chatcmd.join_says(events)     # what each player who sat down plays with
+        for e in events:
+            if e.placeholder:
                 continue
-            tr.cursor = int(p[2])
-            kind, rest = p[3], p[4:]
+            kind, rest = e.kind, e.fields
             seat = int(rest[0]) if rest and rest[0].isdigit() else -1
             change = chatcmd.change_of(kind, rest, says, tr.seat)
             if kind == "CLIENT" and 0 <= seat < 2 and chatcmd.client_of(rest):
@@ -1064,7 +1072,7 @@ class Session:
                 tr.path.pop()
                 if len(tr.path) == 1:
                     tr.path, tr.jumped = [], False
-            elif kind == "TURN":
+            elif kind == "NEXT":
                 if tr.path and tr.started and seat != -1 and (tr.seat < 0 or 1 - seat != tr.seat):
                     msgs.append("%s moves %s." % (tr.names[1 - seat], ("x" if tr.jumped else "-").join(tr.path)))
                 tr.path, tr.jumped = [], False
@@ -1075,16 +1083,16 @@ class Session:
                                 if tr.seat >= 0 else "%s offers a draw." % tr.names[seat])
             elif kind == "REJECT" and seat >= 0 and seat != tr.seat:
                 msgs.append("%s declines the draw offer." % tr.names[seat])
-            elif kind == "CHT" and len(rest) >= 2:
+            elif kind == "CHAT" and len(rest) >= 2:
                 if tr.seat < 0 or seat != tr.seat:
                     who = tr.names[seat] if 0 <= seat < 2 else "an observer"
-                    msgs.append("%s says: %s" % (who, " ".join(rest[1:])))
+                    msgs.append("%s says: %s" % (who, rest[1]))
             elif kind == "UNINVITE" and tr.seat >= 0 and not tr.started:
-                who, why = uninvite_of(" ".join(p[3:]))
+                who, why = uninvite_of(e.words)
                 if why in ("declined", "expired"):
                     msgs.append("%s declines the match offer." % who if why == "declined" else
                                 "Your challenge to %s has expired." % who)
-                    await self.core_req("LVE %s" % tr.tid)
+                    await self.core_req("LEAVE", tr.tid)
                     self.untrack(tr.tid)
             elif kind == "END":
                 ended = rest
@@ -1115,7 +1123,7 @@ class Session:
             self.untrack(tr.tid)
 
     async def board_lines(self, tr, status=None):
-        v = await self.view(tr, "T")
+        v = await self.view(tr, "")
         if v is None or v["cells"] is None:
             return []
         no = self.hub.number(tr.tid)
@@ -1205,7 +1213,7 @@ HELP = [
     "  who, finger NAME                     the players online",
     "  tell NAME text, say text, shout text talk",
     "  motd, help, quit",
-    "The shared /commands work too: /list, /open, /join, /invite, /note, /help.",
+    "The shared /commands work too: /list, /open, /join, /invite, /help.",
     "Square 1 is in Black's back row; Black moves first, towards 29-32.",
 ]
 

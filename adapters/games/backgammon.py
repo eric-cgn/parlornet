@@ -1,7 +1,7 @@
 """Backgammon (backgammon/1, docs/types/backgammon-1.md): the web board and the telnet screens.
 
 A staged game: a turn is several steps (13-9, bar-22, 6-off), each sent with
-MOV, which UND takes back and END finishes. The game words roll, double,
+MOVE, which UNDO takes back and END finishes. The game words roll, double,
 take, drop, accept and reject are moves too.
 """
 import re
@@ -44,15 +44,13 @@ ABOUT = (
 # ---- the view and the events (docs/types/backgammon-1.md) ----------------------------
 
 def parse_view(lines):
-    """VUE lines for backgammon/1 -> dict. rows is True once there is a position (the game has started)."""
+    """The lines of a table (the static data, then the board, each a list of fields) for backgammon/1 -> dict.
+    rows is True once there is a position (the game has started)."""
     v = {"pts": [0] * 24, "bar": (0, 0), "off": (0, 0), "dice": [], "cube": 1, "cube_owner": -1, "turn": -1,
          "phase": "", "moves": [], "status": "", "seq": 0, "clock": None, "rows": False,
          "need": 0, "rolled": None, "cube_ok": None, "match": 0, "score": [0, 0], "game": 1, "crawford": False,
          "offer": None}
-    for l in lines:
-        f = l.split()
-        if not f:
-            continue
+    for f in lines:
         tag = f[0]
         if tag == "N" and len(f) == 2:
             v["need"] = int(f[1])
@@ -68,8 +66,6 @@ def parse_view(lines):
             v["game"], v["crawford"] = int(f[1]), "crawford" in f[2:]
         elif tag == "RS" and len(f) == 4:
             v["offer"] = (int(f[1]), int(f[2]), f[3])
-        elif tag == "V":
-            v["seq"] = int(f[2])
         elif tag == "P" and len(f) == 14:
             start = int(f[1])
             for i, n in enumerate(f[2:]):
@@ -92,14 +88,14 @@ def parse_view(lines):
         elif tag == "CLK":
             v["clock"] = (int(f[1]), int(f[2]), int(f[3]))
         elif tag == "S":
-            v["status"] = l[2:]
+            v["status"] = f[1] if len(f) > 1 else ""
     v["rows"] = bool(any(v["pts"]) or any(v["off"]) or any(v["bar"]))     # no checkers yet: waiting
     return v
 
 
-def describe_event(text, names):
-    """Backgammon events -> human text (None if not a backgammon event)."""
-    p = text.split()
+def describe_event(words, names):
+    """Backgammon events (kind and fields) -> human text (None if not a backgammon event)."""
+    p = words
     k = p[0]
 
     def nm(i):
@@ -376,7 +372,7 @@ def web_parts(v, tid, link, seat, names, sel):
     if v.get("match"):
         side += "<p>Match to %d: %d - %d, game %d%s</p>" % (v["match"], v["score"][0], v["score"][1], v["game"],
                                                            " (Crawford)" if v["crawford"] else "")
-    if v["rows"]:           # with the board: the viewer's kept side (PRF bghome), and the switch
+    if v["rows"]:           # with the board: the viewer's kept side (PREFS bghome), and the switch
         home = "left" if v.get("home") == "left" else "right"
         other = "right" if home == "left" else "left"
         side += '<p><font size="2">Your home board is on the %s: %s</font></p>' % (
@@ -424,7 +420,7 @@ def web_parts(v, tid, link, seat, names, sel):
 # A cursor position is (row, column): row 0 top, 1 bottom; columns 0-5 and
 # 7-12 are points, 6 the bar and 13 the tray. The player's own side is at
 # the bottom with the home board on the right (seat 0's side for watchers).
-# A player who keeps the home board on the left (PRF bghome, the session's
+# A player who keeps the home board on the left (PREFS bghome, the session's
 # bghome) sees the mirror image: x becomes 49 - x - width, so the tray is
 # at 2-4 and the bar at 25-27. The cursor's columns stay the same and the
 # left and right arrows swap, so they still move the way they point.
@@ -473,7 +469,7 @@ def bg_x(c):
 
 
 async def load_home(core):
-    """A telnet player's kept home board side (PRF bghome, telnet's own): "right" (the default) or "left"."""
+    """A telnet player's kept home board side (PREFS bghome, telnet's own): "right" (the default) or "left"."""
     load = getattr(core, "load_pref", None)
     return await load(BG_HOME_PREF, BG_HOMES, BG_HOMES[0]) if load else BG_HOMES[0]
 
@@ -592,19 +588,17 @@ class BgBase(GameBase):
 
     parse = staticmethod(parse_view)
 
-    def describe(self, text):
-        return describe_event(text, self.names) or describe_common(text, self.names)
+    def describe(self, words):
+        return describe_event(words, self.names) or describe_common(words, self.names)
 
-    def on_event(self, text):
-        p = text.split()
+    def on_event(self, p):
         if p[0] == "ROLL" and len(p) == 4:
             self.rolled = (int(p[1]), int(p[2]), int(p[3]))
 
     moved_to = ()           # the points the other player's checkers moved to in their last turn
     turn_says = None        # [seat, the roll's words, the steps] of the turn being told
 
-    def last_move(self, text):
-        p = text.split()
+    def last_move(self, p):
         k = p[0]
         if k == "ROLL" and len(p) == 4:
             self.turn_says = [int(p[1]), "rolled %s and %s" % (p[2], p[3]), []]
@@ -831,7 +825,7 @@ class BgBase(GameBase):
         if not self.my_turn():
             return self.not_yours()
         if word == "undo":
-            return await self.staged("UND", "take that back")
+            return await self.staged("UNDO", "take that back")
         if word == "end":
             return await self.staged("END", "end the turn")
         if word == "drop" and self.v["phase"] == "take" and not await self.ask_drop():
@@ -1126,8 +1120,6 @@ class AnsiBackgammon(BgBase, AnsiGame):
 
 class PlainBackgammon(BgBase, PlainGame):
     """Backgammon for plain terminals: the board in ASCII, typed moves."""
-
-    BOARD_KINDS = ("ROLL", "STEP", "UNDO", "DBL", "TAKE", "DROP", "PASS", "TURN", "JOIN", "LEAVE", "START", "END")
 
     def __init__(self, sess, tid, key, me):
         super().__init__(sess, tid, key, me)

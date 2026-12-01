@@ -1,7 +1,11 @@
 """The two privacy options a player turns on for themselves (docs/accounts.md, Privacy options): invites.known,
 which turns down invitations from players the player has never shared a table with, and stats.hidden, which
-keeps the player's statistics from other players. PRV reads and changes them, /privacy and the web's profile
-settings page use PRV. Both are off until the player turns them on, and with both off nothing changes."""
+keeps the player's statistics from other players. PROFILE shows them and PROFILE SET changes them, and
+/privacy and the web's profile settings page use that. Both are off until the player turns them on, and with
+both off nothing changes.
+
+The core's own requests run in process (tests/rig.py). The chat commands (Commands, and the commands in
+StatsHidden and InvitesKnown) go through parlord/commands.py, and WebSettings needs the web extension."""
 import os
 import re
 import shutil
@@ -10,129 +14,201 @@ import tempfile
 import unittest
 from unittest import mock
 
+from rig import Rig, Writer
 from test_adapters import Browser, Stack
 from test_adapters import query_of  # noqa: E402
 from test_core import ROOT
-from test_invites import FakeWriter
-from test_scores import Helpers
 from test_site import check
 
 sys.path.insert(0, ROOT)
-from parlord import store as store_module  # noqa: E402
+from parlord import store as store_module, wire  # noqa: E402
 from parlord.commands import wrap  # noqa: E402
-from parlord.core import MAXLINE, PRIVACY_OPTIONS, Limits, Session  # noqa: E402
+from parlord.core import PRIVACY_OPTIONS, TEXTLINE, Limits, Session  # noqa: E402
 from parlord.store import Store  # noqa: E402
+from speed import pending  # noqa: E402
 
-OFF = ["PRV invites.known off", "PRV stats.hidden off", "OK"]
+
+def T(*fields):
+    """A line of these fields, joined as the wire joins them."""
+    return "\t".join(fields)
+
+
+def on_off(invites, stats):
+    """The two PROFILE lines of the options, as a player sees them in their own profile."""
+    return [T("PROFILE", "invites.known", invites), T("PROFILE", "stats.hidden", stats)]
+
+
+OFF = on_off("off", "off")
 USAGE = wrap(["Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."],
-             MAXLINE - 6)      # CMD wraps its lines
+             TEXTLINE - 6)      # COMMAND wraps its lines
 
 
 def inf(out):
-    """The INF lines of a CMD reply."""
-    return [l[4:] for l in out if l.startswith("INF")]
+    """The INFO lines of a COMMAND reply."""
+    return [l[5:] for l in out if l.startswith("INFO")]
 
 
-class Base(Helpers):
+def code(out):
+    """The first two fields of a reply's first line: ERROR and its code."""
+    return out[0].split("\t")[:2]
+
+
+def of_kind(out, kind):
+    return [l for l in out if l.split("\t")[0] == kind]
+
+
+class Base(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        await super().asyncSetUp()
+        self.rigs = []
+        self.rig = await self.server()
+        self.srv = self.rig.srv
         self.saved_wait = Limits.ignore_decline_secs
         Limits.ignore_decline_secs = (0, 0)         # a turned-down invitation is declined at the next sweep
 
     async def asyncTearDown(self):
         Limits.ignore_decline_secs = self.saved_wait
-        await super().asyncTearDown()
+        for r in self.rigs:
+            await r.stop()
+
+    async def server(self, db=":memory:"):
+        r = await Rig(db=db).start()
+        self.rigs.append(r)
+        return r
+
+    async def player(self, name, srv=None, bot=False):
+        """A player signed in on the public port of the core (or of the Rig srv)."""
+        rig = srv or self.rig
+        p = await rig.player(name)
+        if bot:
+            rig.srv.players[name.lower()].bot = True        # as parlord/bots.py flags the bot's accounts
+        return p
+
+    async def req(self, p, *fields):
+        return await p.req(*fields)
+
+    async def options(self, p):
+        """The privacy options in p's own profile."""
+        return [l for l in await p.req("PROFILE") if l.split("\t")[1:2] and l.split("\t")[1] in PRIVACY_OPTIONS]
+
+    async def table(self, game, *players, opts=None):
+        """A running table of game with these players seated in order -> the Table."""
+        n = len(players)
+        rules = self.srv.plugins["%s/1" % game].info["rules"][0]
+        out = await players[0].req("NEW", game, rules, *(opts or ["players=%d" % n]))
+        self.assertEqual(out[-1].split("\t")[0], "OK", out)
+        tid = out[-1].split("\t")[1]
+        for p in players:
+            self.assertEqual((await p.req("JOIN", tid))[-1].split("\t")[0], "OK")
+        t = self.srv.tables[tid]
+        self.assertEqual(t.status, "playing")
+        return t
+
+    async def game(self, *players):
+        """A running table of three, which makes everyone known to everyone."""
+        return await self.table("dotsandboxes", *players)
+
+    def score(self, name):
+        return self.srv.store.score(name)
 
     async def private_table(self, owner, seats=3, game="dotsandboxes"):
         """A private open table that owner sits at -> its id."""
-        tid = (await self.req(owner, "NEW %s standard players=%d vis=private" % (game, seats)))[-1].split()[1]
-        self.assertEqual((await self.req(owner, "JON %s" % tid))[-1][:2], "OK")
+        out = await owner.req("NEW", game, "standard", "players=%d" % seats, "vis=private")
+        tid = out[-1].split("\t")[1]
+        self.assertEqual((await owner.req("JOIN", tid))[-1][:2], "OK")
         return tid
 
     async def open_table(self, owner, seats=3):
         """A public open table that owner sits at -> its id."""
-        tid = (await self.req(owner, "NEW dotsandboxes standard players=%d" % seats))[-1].split()[1]
-        self.assertEqual((await self.req(owner, "JON %s" % tid))[-1][:2], "OK")
+        out = await owner.req("NEW", "dotsandboxes", "standard", "players=%d" % seats)
+        tid = out[-1].split("\t")[1]
+        self.assertEqual((await owner.req("JOIN", tid))[-1][:2], "OK")
         return tid
 
     def invite_events(self, tid):
-        return [text for _, text in self.srv.tables[tid].events if "INVITE" in text]
+        return [text for _, text in self.srv.tables[tid].events if text.split("\t")[0] in ("INVITE", "UNINVITE")]
+
+    async def invitations(self, p):
+        return of_kind(await p.req("INVITATIONS"), "INVITATION")
 
     async def turn_on(self, who, option):
-        self.assertEqual(await self.req(who, "PRV SET %s on" % option), ["OK"])
+        self.assertEqual(await who.req("PROFILE", "SET", option, "on"), ["OK"])
 
 
 class Request(Base):
     async def test_every_option_is_off_until_the_player_turns_it_on(self):
         ann = await self.player("ann")
         self.assertEqual(PRIVACY_OPTIONS, ("invites.known", "stats.hidden"))
-        self.assertEqual(await self.req(ann, "PRV"), OFF)
+        self.assertEqual(await self.options(ann), OFF)
 
     async def test_set_turns_one_on_and_off_for_this_player_only(self):
         ann, bob = await self.player("ann"), await self.player("bob")
-        self.assertEqual(await self.req(ann, "PRV SET invites.known on"), ["OK"])
-        self.assertEqual(await self.req(ann, "PRV"), ["PRV invites.known on", "PRV stats.hidden off", "OK"])
-        self.assertEqual(await self.req(bob, "PRV"), OFF)
-        self.assertEqual(await self.req(ann, "prv set STATS.HIDDEN ON"), ["OK"], "words in any case")
-        self.assertEqual(await self.req(ann, "PRV"), ["PRV invites.known on", "PRV stats.hidden on", "OK"])
-        await self.req(ann, "PRV SET invites.known off")
-        self.assertEqual(await self.req(ann, "PRV"), ["PRV invites.known off", "PRV stats.hidden on", "OK"])
+        self.assertEqual(await ann.req("PROFILE", "SET", "invites.known", "on"), ["OK"])
+        self.assertEqual(await self.options(ann), on_off("on", "off"))
+        self.assertEqual(await self.options(bob), OFF)
+        self.assertEqual(await ann.req("profile", "set", "STATS.HIDDEN", "ON"), ["OK"], "words in any case")
+        self.assertEqual(await self.options(ann), on_off("on", "on"))
+        await ann.req("PROFILE", "SET", "invites.known", "off")
+        self.assertEqual(await self.options(ann), on_off("off", "on"))
 
     async def test_what_it_refuses(self):
-        ann = await self.player("ann")
-        self.assertEqual((await self.req(ann, "PRV SET invites.known"))[0][:10], "ERR SYNTAX")
-        self.assertEqual((await self.req(ann, "PRV SET invites.known on now"))[0][:10], "ERR SYNTAX")
-        self.assertEqual((await self.req(ann, "PRV bob"))[0][:10], "ERR SYNTAX", "no way to read another player's")
-        self.assertEqual((await self.req(ann, "PRV SET stats.shown on"))[0][:11], "ERR BADKEY ")
-        self.assertEqual((await self.req(ann, "PRV SET stats.hidden yes"))[0][:12], "ERR BADVALUE")
-        self.assertEqual(await self.req(ann, "PRV"), OFF)
-        self.assertEqual((await self.srv.dispatch(Session(FakeWriter()), "PRV"))[0][:9], "ERR NOHEL")
+        ann, bob = await self.player("ann"), await self.player("bob")
+        self.assertEqual(code(await ann.req("PROFILE", "SET", "invites.known")), ["ERROR", "SYNTAX"])
+        self.assertEqual(code(await ann.req("PROFILE", "SET", "invites.known", "on", "now")), ["ERROR", "SYNTAX"])
+        self.assertEqual(await self.options(bob), OFF)
+        self.assertEqual([l for l in await ann.req("PROFILE", "bob") if l.split("\t")[1:2] and
+                          l.split("\t")[1] in PRIVACY_OPTIONS], [], "no way to read another player's")
+        self.assertEqual(code(await ann.req("PROFILE", "SET", "stats.shown", "on")), ["ERROR", "BADKEY"])
+        self.assertEqual(code(await ann.req("PROFILE", "SET", "stats.hidden", "yes")), ["ERROR", "BADVALUE"])
+        self.assertEqual(await self.options(ann), OFF)
+        self.assertEqual(code(await self.srv.dispatch(Session(Writer()), wire.join("PROFILE"))), ["ERROR", "NOHELO"])
 
     async def test_the_choices_survive_a_restart(self):
         d = tempfile.mkdtemp(prefix="pnprivacy")
         self.addCleanup(shutil.rmtree, d, True)
         path = os.path.join(d, "parlor.db")
-        srv = await self.server(path)
-        ann = await self.player("ann", srv=srv)
-        await self.req(ann, "PRV SET stats.hidden on", srv)
-        await self.req(ann, "PRV SET invites.known on", srv)
-        srv.store.db.close()
-        srv2 = await self.server(path)
-        ann2 = await self.player("ann", srv=srv2)
-        self.assertEqual(await self.req(ann2, "PRV", srv2), ["PRV invites.known on", "PRV stats.hidden on", "OK"])
+        rig = await self.server(path)
+        ann = await self.player("ann", srv=rig)
+        await ann.req("PROFILE", "SET", "stats.hidden", "on")
+        await ann.req("PROFILE", "SET", "invites.known", "on")
+        rig.srv.store.db.close()
+        rig2 = await self.server(path)
+        ann2 = await self.player("ann", srv=rig2)
+        self.assertEqual(await self.options(ann2), on_off("on", "on"))
 
 
 class InvitesKnown(Base):
     async def test_off_a_stranger_can_invite(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.private_table(ann)
-        self.assertEqual(await self.req(ann, "INV %s bob" % tid), ["OK"])
-        self.assertEqual((await self.req(bob, "IVL"))[0].split()[:2], ["IVT", tid])
-        self.assertEqual(self.invite_events(tid), ["INVITE - bob"])
+        self.assertEqual(await ann.req("INVITE", tid, "bob"), ["OK"])
+        self.assertEqual((await self.invitations(bob))[0].split("\t")[:2], ["INVITATION", tid])
+        self.assertEqual(self.invite_events(tid), [T("INVITE", "-", "bob")])
 
     async def test_on_a_stranger_is_declined_and_it_looks_to_the_inviter_like_a_decline(self):
         ann, bob, cy = await self.player("ann"), await self.player("bob"), await self.player("cy")
         tid = await self.private_table(ann)
-        self.assertEqual(await self.req(ann, "INV %s cy" % tid), ["OK"])        # cy says no for themselves
-        self.assertEqual(await self.req(cy, "UNV %s cy" % tid), ["OK"])
+        self.assertEqual(await ann.req("INVITE", tid, "cy"), ["OK"])        # cy says no for themselves
+        self.assertEqual(await cy.req("UNINVITE", tid, "cy"), ["OK"])
         normal = self.invite_events(tid)
-        self.assertEqual(normal, ["INVITE - cy", "UNINVITE - cy declined"])
+        self.assertEqual(normal, [T("INVITE", "-", "cy"), T("UNINVITE", "-", "cy", "declined")])
         await self.turn_on(bob, "invites.known")
-        self.assertEqual(await self.req(ann, "INV %s bob" % tid), ["OK"], "the inviter's reply is the usual one")
-        self.assertEqual(self.invite_events(tid)[2:], ["INVITE - bob"], "it comes like any invitation")
+        self.assertEqual(await ann.req("INVITE", tid, "bob"), ["OK"], "the inviter's reply is the usual one")
+        self.assertEqual(self.invite_events(tid)[2:], [T("INVITE", "-", "bob")], "it comes like any invitation")
         await self.srv.sweep()
         self.assertEqual([e.replace("bob", "cy") for e in self.invite_events(tid)[2:]], normal)
-        seen = [l.split(" ", 3)[3] for l in await self.req(ann, "SIN %s 0" % tid) if "INVITE" in l]
-        self.assertEqual(seen[-2:], ["INVITE - bob", "UNINVITE - bob declined"], "what the inviter reads")
+        seen = [T(*l.split("\t")[3:]) for l in await ann.req("EVENTS", tid, "0", "kinds=INVITE,UNINVITE")
+                if "INVITE" in l.split("\t")[3:4][0:1] or l.split("\t")[3:4] == ["UNINVITE"]]
+        self.assertEqual(seen[-2:], [T("INVITE", "-", "bob"), T("UNINVITE", "-", "bob", "declined")],
+                         "what the inviter reads")
 
     async def test_a_seat_held_for_them_is_asked_for_and_given_back_like_a_decline(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         await self.turn_on(bob, "invites.known")
         tid = await self.private_table(ann)
-        self.assertEqual(await self.req(ann, "INV %s bob 2" % tid), ["OK"])
-        self.assertEqual(self.invite_events(tid), ["INVITE 2 bob"])
+        self.assertEqual(await ann.req("INVITE", tid, "bob", "2"), ["OK"])
+        self.assertEqual(self.invite_events(tid), [T("INVITE", "2", "bob")])
         await self.srv.sweep()
-        self.assertEqual(self.invite_events(tid), ["INVITE 2 bob", "UNINVITE 2 bob declined"])
+        self.assertEqual(self.invite_events(tid), [T("INVITE", "2", "bob"), T("UNINVITE", "2", "bob", "declined")])
         self.assertEqual(self.srv.tables[tid].held(), set())
 
     async def test_the_invited_player_sees_nothing_of_it(self):
@@ -140,12 +216,12 @@ class InvitesKnown(Base):
         await self.turn_on(bob, "invites.known")
         tid = await self.private_table(ann)
         notices = self.srv.notice_seq
-        self.assertEqual(await self.req(ann, "INV %s bob" % tid), ["OK"])
+        self.assertEqual(await ann.req("INVITE", tid, "bob"), ["OK"])
         for when in ("before it is declined", "after"):
-            self.assertEqual(await self.req(bob, "IVL"), ["OK"], when)
-            self.assertFalse(any(l.startswith("TAB") for l in await self.req(bob, "LST")), when)
-            self.assertEqual((await self.req(bob, "SEE %s" % tid))[0][:11], "ERR PRIVATE", when)
-            self.assertEqual((await self.req(bob, "JON %s" % tid))[0][:11], "ERR PRIVATE", when)
+            self.assertEqual(await self.invitations(bob), [], when)
+            self.assertEqual(of_kind(await bob.req("LIST"), "TABLE"), [], when)
+            self.assertEqual(code(await bob.req("WATCH", tid)), ["ERROR", "PRIVATE"], when)
+            self.assertEqual(code(await bob.req("JOIN", tid)), ["ERROR", "PRIVATE"], when)
             if when == "after":
                 break
             self.assertIn("bob", self.srv.tables[tid].invites, "it is kept until the sweep declines it")
@@ -158,51 +234,51 @@ class InvitesKnown(Base):
         ann, bob, cy = await self.player("ann"), await self.player("bob"), await self.player("cy")
         await self.turn_on(bob, "invites.known")
         tid = await self.private_table(ann, seats=4)
-        self.assertEqual(await self.req(ann, "INV %s bob" % tid), await self.req(ann, "INV %s cy" % tid))
-        await self.req(bob, "OUT")
-        await self.req(cy, "OUT")
-        self.assertEqual(await self.req(ann, "INV %s bob" % tid), ["OK offline"])
-        self.assertEqual(await self.req(ann, "INV %s cy" % tid), ["OK offline"])
+        self.assertEqual(await ann.req("INVITE", tid, "bob"), await ann.req("INVITE", tid, "cy"))
+        await bob.req("SIGNOUT")
+        await cy.req("SIGNOUT")
+        self.assertEqual(await ann.req("INVITE", tid, "bob"), ["OK\toffline"])
+        self.assertEqual(await ann.req("INVITE", tid, "cy"), ["OK\toffline"])
 
     async def test_the_usual_checks_come_first(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         await self.turn_on(bob, "invites.known")
         tid = await self.private_table(ann)
-        self.assertEqual((await self.req(ann, "INV %s nobody" % tid))[0][:12], "ERR NOPLAYER")
-        self.assertEqual((await self.req(ann, "INV %s bob 7" % tid))[0][:10], "ERR SYNTAX")
-        self.assertEqual((await self.req(ann, "INV %s ann" % tid))[0][:9], "ERR STATE")
+        self.assertEqual(code(await ann.req("INVITE", tid, "nobody")), ["ERROR", "NOPLAYER"])
+        self.assertEqual(code(await ann.req("INVITE", tid, "bob", "7")), ["ERROR", "SYNTAX"])
+        self.assertEqual(code(await ann.req("INVITE", tid, "ann")), ["ERROR", "STATE"])
 
     async def test_players_who_sat_at_one_table_can_invite_each_other_afterward(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         await self.turn_on(bob, "invites.known")
         await self.turn_on(ann, "invites.known")
         first = await self.open_table(ann)
-        await self.req(bob, "JON %s" % first)
-        await self.req(bob, "LVE %s" % first)           # they stood up again: they still shared that table
+        await bob.req("JOIN", first)
+        await bob.req("LEAVE", first)           # they stood up again: they still shared that table
         self.assertTrue(self.srv.store.has_met("ann", "bob") and self.srv.store.has_met("bob", "ann"))
         tid = await self.private_table(ann)
-        self.assertEqual(await self.req(ann, "INV %s bob" % tid), ["OK"])
-        self.assertEqual(self.invite_events(tid), ["INVITE - bob"])
-        self.assertEqual((await self.req(bob, "IVL"))[0].split()[:2], ["IVT", tid])
+        self.assertEqual(await ann.req("INVITE", tid, "bob"), ["OK"])
+        self.assertEqual(self.invite_events(tid), [T("INVITE", "-", "bob")])
+        self.assertEqual((await self.invitations(bob))[0].split("\t")[:2], ["INVITATION", tid])
         tid2 = await self.private_table(bob)
-        await self.req(bob, "INV %s ann" % tid2)
-        self.assertEqual((await self.req(ann, "IVL"))[0].split()[:2], ["IVT", tid2])
+        await bob.req("INVITE", tid2, "ann")
+        self.assertEqual((await self.invitations(ann))[0].split("\t")[:2], ["INVITATION", tid2])
 
     async def test_known_means_seated_together_not_just_on_the_same_server(self):
         ann, bob, cy = await self.player("ann"), await self.player("bob"), await self.player("cy")
         await self.turn_on(cy, "invites.known")
         t1 = await self.open_table(ann)
-        await self.req(bob, "JON %s" % t1)
+        await bob.req("JOIN", t1)
         self.assertFalse(self.srv.store.has_met("cy", "ann") or self.srv.store.has_met("cy", "bob"))
         t2 = await self.private_table(bob)
-        await self.req(bob, "INV %s cy" % t2)
+        await bob.req("INVITE", t2, "cy")
         await self.srv.sweep()
         self.assertEqual(self.srv.tables[t2].invites, {}, "bob never sat with cy")
         t3 = await self.open_table(cy)
-        await self.req(ann, "JON %s" % t3)              # ann sits down at cy's table
+        await ann.req("JOIN", t3)               # ann sits down at cy's table
         self.assertTrue(self.srv.store.has_met("cy", "ann") and self.srv.store.has_met("ann", "cy"))
         t4 = await self.private_table(ann, seats=2, game="reversi")      # ann waits at two tables already
-        await self.req(ann, "INV %s cy" % t4)
+        await ann.req("INVITE", t4, "cy")
         self.assertIn("cy", self.srv.tables[t4].invites, "ann sat with cy")
         self.assertFalse(self.srv.store.has_met("cy", "bob"), "a table of others is no meeting")
 
@@ -218,47 +294,50 @@ class InvitesKnown(Base):
         await self.turn_on(ann, "invites.known")
         tid = await self.open_table(bo, seats=2)        # the bot's open table
         self.assertFalse(self.srv.store.has_met("ann", "bo"))
-        await self.req(ann, "JON %s" % tid)             # a player takes the other seat
+        await ann.req("JOIN", tid)                      # a player takes the other seat
         self.assertTrue(self.srv.store.has_met("ann", "bo") and self.srv.store.has_met("bo", "ann"))
         t2 = await self.private_table(bo)
-        await self.req(bo, "INV %s ann" % t2)
+        await bo.req("INVITE", t2, "ann")
         self.assertIn("ann", self.srv.tables[t2].invites, "the bot can invite someone it sat with")
 
     async def test_an_ignored_stranger_and_a_stranger_are_declined_the_same_way(self):
         ann, bob, cy = await self.player("ann"), await self.player("bob"), await self.player("cy")
         await self.turn_on(bob, "invites.known")
-        await self.req(bob, "IGN ADD ann")
+        await bob.req("IGNORE", "ADD", "ann")
         self.assertEqual(self.srv.invite_refusal(self.srv.players["bob"], "ann"), "ignored")
         self.assertEqual(self.srv.invite_refusal(self.srv.players["bob"], "cy"), "known")
         tid = await self.open_table(ann, seats=4)
-        await self.req(cy, "JON %s" % tid)
-        await self.req(ann, "INV %s bob" % tid)
-        await self.req(cy, "INV %s bob" % tid)
+        await cy.req("JOIN", tid)
+        await ann.req("INVITE", tid, "bob")
+        await cy.req("INVITE", tid, "bob")
         await self.srv.sweep()
-        self.assertEqual(self.invite_events(tid), ["INVITE - bob", "INVITE - bob", "UNINVITE - bob declined"])
-        self.assertEqual(await self.req(bob, "IVL"), ["OK"])
+        self.assertEqual(self.invite_events(tid), [T("INVITE", "-", "bob"), T("INVITE", "-", "bob"),
+                                                   T("UNINVITE", "-", "bob", "declined")])
+        self.assertEqual(await self.invitations(bob), [])
 
     async def test_turning_it_off_again_lets_invitations_in(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.private_table(ann)
         await self.turn_on(bob, "invites.known")
-        await self.req(ann, "INV %s bob" % tid)
-        self.assertEqual(await self.req(bob, "IVL"), ["OK"])
-        await self.req(bob, "PRV SET invites.known off")
-        await self.req(ann, "INV %s bob" % tid)
-        self.assertEqual(len(await self.req(bob, "IVL")), 2)
+        await ann.req("INVITE", tid, "bob")
+        self.assertEqual(await self.invitations(bob), [])
+        await bob.req("PROFILE", "SET", "invites.known", "off")
+        await ann.req("INVITE", tid, "bob")
+        self.assertEqual(len(await self.invitations(bob)), 1)
 
     async def test_sitting_at_open_tables_is_not_limited(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         await self.turn_on(bob, "invites.known")
         tid = await self.open_table(ann, seats=2)
-        self.assertEqual((await self.req(bob, "JON %s" % tid))[-1], "OK 1")
+        self.assertEqual((await bob.req("JOIN", tid))[-1], "OK\t1")
 
     async def test_the_chat_command_to_invite_goes_through_the_same_check(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         await self.turn_on(bob, "invites.known")
-        self.assertEqual((await self.req(ann, "CMD /invite bob reversi"))[-1], "OK")
-        self.assertEqual(await self.req(bob, "IVL"), ["OK"])
+        self.assertEqual((await ann.req("COMMAND", "/invite bob reversi"))[-1], "OK")
+        self.assertTrue(any(T("INVITE", "1", "bob") in [e for _, e in t.events] for t in self.srv.tables.values()),
+                        "the command did invite bob")
+        self.assertEqual(await self.invitations(bob), [])
 
 
 class Cap(Base):
@@ -286,7 +365,7 @@ class Deletion(Base):
         await self.turn_on(ann, "invites.known")
         await self.turn_on(ann, "stats.hidden")
         tid = await self.open_table(ann, seats=2)
-        await self.req(bob, "JON %s" % tid)
+        await bob.req("JOIN", tid)
         db = self.srv.store.db
         self.assertEqual(db.execute("SELECT COUNT(*) FROM met").fetchone()[0], 2)
         await self.srv.delete_player(self.srv.players["ann"])
@@ -298,74 +377,28 @@ class Deletion(Base):
         await self.turn_on(bob, "invites.known")
         await self.turn_on(bob, "stats.hidden")
         tid = await self.open_table(ann, seats=2)
-        await self.req(bob, "JON %s" % tid)
+        await bob.req("JOIN", tid)
         await self.srv.delete_player(self.srv.players["bob"])
         bob2 = await self.player("bob")
-        self.assertEqual(await self.req(bob2, "PRV"), OFF)
+        self.assertEqual(await self.options(bob2), OFF)
         self.assertFalse(self.srv.store.has_met("ann", "bob"))
         self.assertFalse(self.srv.store.has_met("bob", "ann"))
         await self.turn_on(bob2, "invites.known")
         t2 = await self.private_table(ann)
-        await self.req(ann, "INV %s bob" % t2)
+        await ann.req("INVITE", t2, "bob")
         await self.srv.sweep()
         self.assertEqual(self.srv.tables[t2].invites, {}, "the new bob never sat with ann")
 
 
-class ExistingAccounts(unittest.TestCase):
-    """A database from before the players met were kept."""
-
-    def setUp(self):
-        d = tempfile.mkdtemp(prefix="pnprivacy")
-        self.addCleanup(shutil.rmtree, d, True)
-        self.path = os.path.join(d, "parlor.db")
-
-    def older(self, s):
-        """s as it was before the met and choices tables."""
-        s.db.execute("DROP TABLE met")
-        s.db.execute("DROP TABLE choices")
-        s.db.close()
-
-    def test_they_start_with_the_players_the_table_records_show_and_with_every_option_off(self):
-        s = Store(self.path)
-        s.add_scores("5", "reversi/1", [("ann", 4, "win"), ("bob", 1, "loss")], at=100.0)
-        s.add_scores("6", "gridwords/1", [("ann", 4, "win"), ("cy", 1, "loss"), ("di", 1, "loss")], at=200.0)
-        s.db.execute("INSERT INTO tables (id, gtype, rules, options, seed, seats, status, seq, turn_secs, turn_seat,"
-                     " deadline, created, touched) VALUES ('7', 'reversi/1', 'standard', '{}', 1, "
-                     "'[\"eve\", \"bot\"]', 'open', 0, 3600, -1, 0, 1.0, 300.0)")
-        self.older(s)
-        s = Store(self.path)
-        for a, b in (("ann", "bob"), ("bob", "ann"), ("ann", "cy"), ("cy", "di"), ("di", "ann"), ("eve", "bot"),
-                     ("bot", "eve")):
-            self.assertTrue(s.has_met(a, b), (a, b))
-        for a, b in (("bob", "cy"), ("eve", "ann"), ("ann", "ann")):
-            self.assertFalse(s.has_met(a, b), (a, b))
-        self.assertEqual(s.choosers("invites.known") | s.choosers("stats.hidden"), set())
-        s.db.close()
-
-    def test_it_is_worked_out_once(self):
-        s = Store(self.path)
-        s.add_scores("5", "reversi/1", [("ann", 4, "win"), ("bob", 1, "loss")], at=100.0)
-        s.db.execute("DELETE FROM met")
-        s.db.close()
-        s = Store(self.path)                    # the met table exists: nothing is worked out again
-        self.assertFalse(s.has_met("ann", "bob"))
-        s.db.close()
+class NewDatabase(unittest.TestCase):
+    """The tables of the players met and of their choices start empty. A database has only the one format."""
 
     def test_a_new_database_starts_with_nothing(self):
-        s = Store(self.path)
+        d = tempfile.mkdtemp(prefix="pnprivacy")
+        self.addCleanup(shutil.rmtree, d, True)
+        s = Store(os.path.join(d, "parlor.db"))
         self.assertEqual(s.db.execute("SELECT COUNT(*) FROM met").fetchone()[0], 0)
-        s.db.close()
-
-    def test_what_is_worked_out_is_kept_to_the_cap(self):
-        s = Store(self.path)
-        for i in range(store_module.MET_MAX + 5):
-            s.add_scores("t%d" % i, "reversi/1", [("ann", 4, "win"), ("p%03d" % i, 1, "loss")], at=100.0 + i)
-        self.older(s)
-        s = Store(self.path)
-        self.assertEqual(s.db.execute("SELECT COUNT(*) FROM met WHERE player='ann'").fetchone()[0],
-                         store_module.MET_MAX)
-        self.assertFalse(s.has_met("ann", "p000"), "the oldest went")
-        self.assertTrue(s.has_met("ann", "p%03d" % (store_module.MET_MAX + 4)))
+        self.assertEqual(s.choosers("invites.known") | s.choosers("stats.hidden"), set())
         s.db.close()
 
 
@@ -374,143 +407,156 @@ class Game(Base):
         """ann beat bob at one table and cy beat bob at another, each after a turn at a public table. ann plays
         with a program and a machine and has a preferred machine."""
         ann, bob, cy = await self.player("ann"), await self.player("bob"), await self.player("cy")
-        await self.req(ann, "PFL SET PREF Macintosh SE/30")
-        await self.req(ann, "CLI PROG Eclipse 1.0")
-        await self.req(ann, "CLI MACH Macintosh SE/30")
+        await ann.req("PROFILE", "SET", "machine", "Macintosh SE/30")
+        await ann.req("IDENTIFY", "PROGRAM", "Eclipse 1.0")
+        await ann.req("IDENTIFY", "MACHINE", "Macintosh SE/30")
         t = await self.table("reversi", ann, bob)
-        await self.req(ann, "MOV %s d3" % t.id)
-        await self.req(bob, "RES %s" % t.id)
+        await ann.req("MOVE", t.id, "d3")
+        await bob.req("RESIGN", t.id)
         t2 = await self.table("reversi", cy, bob)
-        await self.req(cy, "MOV %s d3" % t2.id)
-        await self.req(bob, "RES %s" % t2.id)
+        await cy.req("MOVE", t2.id, "d3")
+        await bob.req("RESIGN", t2.id)
         return ann, bob, cy, t
 
 
 class StatsHidden(Game):
     async def test_off_everyone_is_shown_as_before(self):
         ann, bob, cy, t = await self.played()
-        self.assertEqual(await self.req(bob, "TOP"), ["TOP 1 ann 4 1 0 0 0", "TOP 1 cy 4 1 0 0 0",
-                                                      "TOP 3 bob 0 0 0 0 2", "OK 3"])
-        out = await self.req(bob, "PFL ann")
-        self.assertEqual(out[:3], ["PFL NAME ann", "PFL PREF Macintosh SE/30", "PFL SCORE 4 1 0 0 0 1"])
-        self.assertNotIn("PFL HIDDEN", out)
-        self.assertEqual(len([l for l in await self.req(bob, "FEED 10") if l.startswith("TRN")]), 2)
+        self.assertEqual(await bob.req("TOP"), [T("RANK", "1", "ann", "4", "1", "0", "0", "0"),
+                                                T("RANK", "1", "cy", "4", "1", "0", "0", "0"),
+                                                T("RANK", "3", "bob", "0", "0", "0", "0", "2"), "OK\t3"])
+        out = await bob.req("PROFILE", "ann")
+        self.assertEqual(out[:3], [T("PROFILE", "NAME", "ann"), T("PROFILE", "PREFERRED", "Macintosh SE/30"),
+                                   T("PROFILE", "SCORE", "4", "1", "0", "0", "0", "1")])
+        self.assertNotIn("PROFILE\tHIDDEN", out)
+        self.assertEqual(len(of_kind(await bob.req("FEED", "10"), "EVENT")), 2)
 
     async def test_the_leaderboard_leaves_them_out(self):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
-        shown = ["TOP 1 cy 4 1 0 0 0", "TOP 2 bob 0 0 0 0 2", "OK 2"]
-        self.assertEqual(await self.req(bob, "TOP"), shown, "ranks close up and the count is of those shown")
-        self.assertEqual(await self.req(Session(FakeWriter()), "TOP"), shown, "the same before signing in")
-        self.assertEqual(await self.req(bob, "TOP 10 game=reversi"), shown)
-        self.assertEqual(await self.req(ann, "TOP"), shown, "the board is the public one for them too")
+        shown = [T("RANK", "1", "cy", "4", "1", "0", "0", "0"), T("RANK", "2", "bob", "0", "0", "0", "0", "2"),
+                 "OK\t2"]
+        self.assertEqual(await bob.req("TOP"), shown, "ranks close up and the count is of those shown")
+        before = self.srv.dispatch(Session(Writer()), wire.join("TOP"))
+        self.assertEqual(await before, shown, "the same before signing in")
+        self.assertEqual(await bob.req("TOP", "10", "game=reversi"), shown)
+        self.assertEqual(await ann.req("TOP"), shown, "the board is the public one for them too")
         self.assertEqual(self.score("ann"), (4, 1, 0, 0, 0, 1), "the score is still kept")
 
     async def test_a_profile_shows_only_the_name_and_the_machine(self):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
-        self.assertEqual(await self.req(bob, "PFL ann"), ["PFL NAME ann", "PFL PREF Macintosh SE/30", "PFL HIDDEN", "OK"])
-        await self.req(ann, "PFL SET PREF")
-        self.assertEqual(await self.req(bob, "PFL ann"), ["PFL NAME ann", "PFL HIDDEN", "OK"])
-        self.assertIn("PFL SCORE 4 1 0 0 0 1", await self.req(bob, "PFL cy"), "other players are not touched")
+        self.assertEqual(await bob.req("PROFILE", "ann"), [T("PROFILE", "NAME", "ann"),
+                                                           T("PROFILE", "PREFERRED", "Macintosh SE/30"),
+                                                           "PROFILE\tHIDDEN", "OK"])
+        await ann.req("PROFILE", "SET", "machine")
+        self.assertEqual(await bob.req("PROFILE", "ann"), [T("PROFILE", "NAME", "ann"), "PROFILE\tHIDDEN", "OK"])
+        self.assertIn(T("PROFILE", "SCORE", "4", "1", "0", "0", "0", "1"), await bob.req("PROFILE", "cy"),
+                      "other players are not touched")
 
     async def test_they_see_all_of_their_own(self):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
-        out = await self.req(ann, "PFL")
-        self.assertEqual(out[:4], ["PFL NAME ann", "PFL PREF Macintosh SE/30", "PFL HIDDEN", "PFL SCORE 4 1 0 0 0 1"])
-        self.assertIn("PFL GAME reversi/1 1", out)
-        self.assertIn("PFL PROG 1 Eclipse 1.0", out)
-        self.assertEqual(await self.req(ann, "PFL ann"), out)
+        out = await ann.req("PROFILE")
+        self.assertEqual(out[:6], [T("PROFILE", "NAME", "ann"), T("PROFILE", "PREFERRED", "Macintosh SE/30")] +
+                         on_off("off", "on") + ["PROFILE\tHIDDEN", T("PROFILE", "SCORE", "4", "1", "0", "0", "0", "1")])
+        self.assertIn(T("PROFILE", "GAME", "reversi/1", "1"), out)
+        self.assertIn(T("PROFILE", "PROGRAM", "1", "Eclipse 1.0"), out)
+        self.assertEqual(await ann.req("PROFILE", "ann"), out)
 
     async def test_other_players_ranks_are_the_ranks_on_the_board_they_are_shown(self):
         ann, bob, cy, t = await self.played()
         t2 = await self.table("reversi", ann, cy)
-        await self.req(cy, "RES %s" % t2.id)            # ann has 8 points now, cy 4, bob 0
-        self.assertIn("PFL SCORE 4 1 0 0 1 2", await self.req(bob, "PFL cy"))
+        await cy.req("RESIGN", t2.id)            # ann has 8 points now, cy 4, bob 0
+        self.assertIn(T("PROFILE", "SCORE", "4", "1", "0", "0", "1", "2"), await bob.req("PROFILE", "cy"))
         await self.turn_on(ann, "stats.hidden")
-        self.assertEqual(await self.req(bob, "TOP"), ["TOP 1 cy 4 1 0 0 1", "TOP 2 bob 0 0 0 0 2", "OK 2"])
-        self.assertIn("PFL SCORE 4 1 0 0 1 1", await self.req(bob, "PFL cy"), "cy is first of those shown")
-        self.assertIn("PFL SCORE 0 0 0 0 2 2", await self.req(cy, "PFL bob"))
-        self.assertIn("PFL SCORE 8 2 0 0 0 1", await self.req(ann, "PFL"), "ann's own rank, as it would be")
+        self.assertEqual(await bob.req("TOP"), [T("RANK", "1", "cy", "4", "1", "0", "0", "1"),
+                                                T("RANK", "2", "bob", "0", "0", "0", "0", "2"), "OK\t2"])
+        self.assertIn(T("PROFILE", "SCORE", "4", "1", "0", "0", "1", "1"), await bob.req("PROFILE", "cy"),
+                      "cy is first of those shown")
+        self.assertIn(T("PROFILE", "SCORE", "0", "0", "0", "0", "2", "2"), await cy.req("PROFILE", "bob"))
+        self.assertIn(T("PROFILE", "SCORE", "8", "2", "0", "0", "0", "1"), await ann.req("PROFILE"),
+                      "ann's own rank, as it would be")
 
     async def test_the_activity_feed_leaves_their_turns_out(self):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
-        feed = await self.req(bob, "FEED 10")
-        self.assertEqual([l.split()[5] for l in feed if l.startswith("TRN")], ["cy"], "ann's turn is not in it")
+        feed = await bob.req("FEED", "10")
+        self.assertEqual([l.split("\t")[5] for l in of_kind(feed, "EVENT")], ["cy"], "ann's turn is not in it")
         self.assertFalse(any("ann" in l for l in feed))
-        self.assertEqual(await self.req(bob, "FEED 10 ann"), ["OK 0"])
-        self.assertEqual(len([l for l in await self.req(ann, "FEED 10 ann") if l.startswith("TRN")]), 1,
+        self.assertEqual(await bob.req("FEED", "10", "ann"), ["OK\t0"])
+        self.assertEqual(len(of_kind(await ann.req("FEED", "10", "ann"), "EVENT")), 1,
                          "their own feed shows their turns")
-        self.assertEqual(len([l for l in await self.req(ann, "FEED 10") if l.startswith("TRN")]), 2)
-        await self.req(ann, "PRV SET stats.hidden off")
-        self.assertEqual(len([l for l in await self.req(bob, "FEED 10") if l.startswith("TRN")]), 2)
+        self.assertEqual(len(of_kind(await ann.req("FEED", "10"), "EVENT")), 2)
+        await ann.req("PROFILE", "SET", "stats.hidden", "off")
+        self.assertEqual(len(of_kind(await bob.req("FEED", "10"), "EVENT")), 2)
 
     async def test_the_table_and_its_moves_stay_visible_to_those_who_play_or_watch(self):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
         t3 = await self.table("reversi", ann, cy)
-        await self.req(ann, "MOV %s d3" % t3.id)
-        tab = [l for l in await self.req(bob, "LST") if l.startswith("TAB %s " % t3.id)]
+        await ann.req("MOVE", t3.id, "d3")
+        tab = [l for l in await bob.req("LIST") if l.startswith("TABLE\t%s\t" % t3.id)]
         self.assertEqual(len(tab), 1)
         self.assertIn("ann", tab[0])
-        self.assertTrue(any(l.startswith("C ") for l in await self.req(cy, "VUE %s" % t3.id)),
+        self.assertTrue(any(l.startswith("C\t") for l in await cy.req("EVENTS", t3.id, "0", "kinds=BOARD")),
                         "the game's own counts stay in its view")
-        trn = await self.req(bob, "TRN %s" % t3.id)
-        self.assertEqual(trn[0].split()[5], "ann", "the table's own record of moves stays")
-        self.assertIn("TRX MOVE played d3, turning 1", trn)
-        self.assertTrue(any("JOIN 0 ann" in l for l in await self.req(cy, "SIN %s 0" % t3.id)))
-        self.assertIn("ann", [l.split()[1] for l in await self.req(bob, "WHO") if l.startswith("PLR")])
+        self.assertEqual(await bob.req("WATCH", t3.id), ["OK"])
+        turns = await bob.req("EVENTS", t3.id, "0", "kinds=TURN")
+        turn = [l for l in turns if l.split("\t")[3:4] == ["TURN"]]
+        self.assertEqual(turn[0].split("\t")[5], "ann", "the table's own record of moves stays")
+        self.assertIn(T("MOVE", "played d3, turning 1"), turns)
+        self.assertTrue(any(l.split("\t")[3:6] == ["JOIN", "0", "ann"] for l in await cy.req("EVENTS", t3.id, "0")))
+        self.assertIn("ann", [l.split("\t")[1] for l in of_kind(await bob.req("WHO"), "PLAYER")])
 
     async def test_counting_goes_on_so_turning_it_off_shows_it_all(self):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
         t2 = await self.table("reversi", ann, cy)
-        await self.req(ann, "MOV %s d3" % t2.id)
-        await self.req(cy, "RES %s" % t2.id)
-        await self.req(ann, "PRV SET stats.hidden off")
-        out = await self.req(bob, "PFL ann")
-        self.assertIn("PFL SCORE 8 2 0 0 0 1", out)
-        self.assertIn("PFL GAME reversi/1 2", out)
+        await ann.req("MOVE", t2.id, "d3")
+        await cy.req("RESIGN", t2.id)
+        await ann.req("PROFILE", "SET", "stats.hidden", "off")
+        out = await bob.req("PROFILE", "ann")
+        self.assertIn(T("PROFILE", "SCORE", "8", "2", "0", "0", "0", "1"), out)
+        self.assertIn(T("PROFILE", "GAME", "reversi/1", "2"), out)
 
     async def test_what_the_chat_commands_say(self):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
-        self.assertEqual(inf(await self.req(bob, "CMD /score ann")), ["ann does not show their score."])
-        self.assertEqual(inf(await self.req(bob, "CMD /top"))[0], "Top: 1 cy 4, 2 bob 0.")
-        self.assertEqual(inf(await self.req(ann, "CMD /score")), ["ann: 4 points: 1 win, 0 draws, 0 losses, "
-                                                                  "0 resigned, number 1."])
-        self.assertTrue(inf(await self.req(bob, "CMD /who ann"))[0].startswith("ann: online, plays on Macintosh SE/30."))
+        self.assertEqual(inf(await bob.req("COMMAND", "/score ann")), ["ann does not show their score."])
+        self.assertEqual(inf(await bob.req("COMMAND", "/top"))[0], "Top: 1 cy 4, 2 bob 0.")
+        self.assertEqual(inf(await ann.req("COMMAND", "/score")), ["ann: 4 points: 1 win, 0 draws, 0 losses, "
+                                                                   "0 resigned, number 1."])
+        self.assertTrue(inf(await bob.req("COMMAND", "/who ann"))[0].startswith(
+            "ann: online, plays on Macintosh SE/30."))
 
 
 class Commands(Base):
     async def test_privacy_shows_and_changes_the_options(self):
         ann = await self.player("ann")
-        self.assertEqual(inf(await self.req(ann, "CMD /privacy")), [
+        self.assertEqual(inf(await ann.req("COMMAND", "/privacy")), [
             "Invitations: anyone can invite you.",
             "Statistics: other players can see your score, counts and rank."] + USAGE)
-        self.assertEqual(inf(await self.req(ann, "CMD /privacy invites known")), [
+        self.assertEqual(inf(await ann.req("COMMAND", "/privacy invites known")), [
             "Invitations: only players you have shared a table with can invite you.",
             "Statistics: other players can see your score, counts and rank."])
-        self.assertEqual(inf(await self.req(ann, "CMD /privacy stats hidden")), [
+        self.assertEqual(inf(await ann.req("COMMAND", "/privacy stats hidden")), [
             "Invitations: only players you have shared a table with can invite you.",
             "Statistics: no other player can see your score, counts or rank."])
-        self.assertEqual(await self.req(ann, "PRV"), ["PRV invites.known on", "PRV stats.hidden on", "OK"])
-        await self.req(ann, "CMD /privacy invites anyone")
-        await self.req(ann, "CMD /privacy stats shown")
-        self.assertEqual(await self.req(ann, "PRV"), OFF)
+        self.assertEqual(await self.options(ann), on_off("on", "on"))
+        await ann.req("COMMAND", "/privacy invites anyone")
+        await ann.req("COMMAND", "/privacy stats shown")
+        self.assertEqual(await self.options(ann), OFF)
 
     async def test_a_word_it_does_not_know_changes_nothing(self):
         ann = await self.player("ann")
         for line in ("/privacy invites sometimes", "/privacy invites", "/privacy stats known", "/privacy hide"):
-            self.assertEqual(inf(await self.req(ann, "CMD " + line)), USAGE, line)
-        self.assertEqual(await self.req(ann, "PRV"), OFF)
+            self.assertEqual(inf(await ann.req("COMMAND", line)), USAGE, line)
+        self.assertEqual(await self.options(ann), OFF)
 
     async def test_it_is_in_the_help_and_the_docs(self):
         ann = await self.player("ann")
-        self.assertIn("/privacy: your privacy options",
-                      inf(await self.req(ann, "CMD /help")))
+        self.assertIn("/privacy: your privacy options", inf(await ann.req("COMMAND", "/help")))
         text = open(os.path.join(ROOT, "docs", "chat-commands.md")).read()
         self.assertIn("| `/privacy", text)
 

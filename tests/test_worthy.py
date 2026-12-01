@@ -15,6 +15,7 @@ import time
 import unittest
 
 import procs
+from native_client import Native, password_for
 from test_adapters import spawn
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
 
@@ -441,14 +442,24 @@ class Stack(unittest.TestCase):
         procs.stop_all(cls.procs)
 
     def signup(self, name):
-        from test_fibs import Stack as FibsStack
-        return FibsStack.password_for(self, name)
+        return password_for(self.core, name)
 
     def native(self, name, password):
-        from test_fibs import Native
         n = Native(self.core, name, password)
         self.addCleanup(n.close)
         return n
+
+    @staticmethod
+    def lines_of(n, tid):
+        """The static data and the newest board of a table as lists of fields, as a parser of the games reads them."""
+        out, lines, i = n.req("EVENTS", tid, "0", "kinds=RULES,BOARD"), [], 0
+        while i < len(out):
+            f = out[i].split("\t")
+            i += 1
+            if f[0] == "EVENT" and f[3:4] in (["RULES"], ["BOARD"]) and len(f) == 5:
+                lines += [l.split("\t") for l in out[i:i + int(f[4])]]
+                i += int(f[4])
+        return lines
 
     def pc(self, name, telnet=False):
         p = Pc(self.port, name, telnet)
@@ -511,14 +522,14 @@ class Service(Stack):
         p.play_out(random.Random(3))
         p.read(lambda: p.said("wins") or p.said("You win") or p.said("A draw"))
         nat = self.native("bea", pw)
-        v = nat.req("VUE %s" % tid)
-        self.assertIn("W -1", v)
-        rows = [l.split(" ", 2)[2] for l in v if l.startswith("R ")]
+        v = self.lines_of(nat, tid)
+        self.assertIn(["W", "-1"], v)
+        rows = [l[2] for l in v if l[0] == "R"]
         bd = p.board
         for (r, c), s in bd.stones.items():
             self.assertEqual(rows[r][7 - c], str(bd.seat(s)), (r, c))
         self.assertEqual(sum(row.count(".") for row in rows), 64 - len(bd.stones))
-        self.assertTrue(any("Worthy Opponent 2.0" in l for l in nat.req("TRN %s" % tid)))
+        self.assertTrue(any("Worthy Opponent 2.0" in l for l in nat.req("EVENTS", tid, "0", "kinds=TURN")))
 
     def test_checkers_against_the_bot(self):
         """The parlor's side moves first (the seed): the bot's moves come as turned keys; a whole game."""
@@ -526,9 +537,8 @@ class Service(Stack):
         p.play_out(random.Random(5))
         p.read(lambda: p.said("wins") or p.said("You win") or p.said("draw"))
         nat = self.native("cid", pw)
-        v = nat.req("VUE %s" % tid)
         from adapters.games import checkers as CK
-        cells = CK.parse_view(v)["cells"]
+        cells = CK.parse_view(self.lines_of(nat, tid))["cells"]
         bd = p.board
         for n in range(1, 33):
             r, c = CK.rc(n)
@@ -544,7 +554,7 @@ class Service(Stack):
         p.read(lambda: p.said("wins") or p.said("You win"))
         nat = self.native("dot", pw)
         from adapters.games import fiveinarow as F
-        view = F.parse_view(nat.req("VUE %s" % tid))
+        view = F.parse_view(self.lines_of(nat, tid))
         self.assertEqual(len(view["stones"]), len(p.board.stones))
         for (x, y), seat in view["stones"].items():
             self.assertEqual(p.board.seat(p.board.stones[(y, x)]), seat)
@@ -556,16 +566,16 @@ class Service(Stack):
         p.read(lambda: p.said("You resigned table %s." % tid))
         p.read(lambda: b"XG" in b"".join(p.cmds))
         nat = self.native("eve", pw)
-        self.assertIn("W -1", nat.req("VUE %s" % tid))
+        self.assertIn(["W", "-1"], self.lines_of(nat, tid))
 
     def test_a_seat_that_does_not_fit(self):
         """An invitation whose seat moves second, while the draw gave the PC the first move: the seat waits for
         a new draw, and is taken when one fits."""
         pw_p, pw_n = self.signup("fay"), self.signup("gus")
         nat = self.native("gus", pw_n)
-        tid = nat.req("NEW reversi standard")[-1].split()[1]
-        nat.req("JON %s 0" % tid)
-        nat.req("INV %s fay 1" % tid)
+        tid = nat.req("NEW", "reversi", "standard")[-1].split("\t")[1]
+        nat.req("JOIN", tid, "0")
+        nat.req("INVITE", tid, "fay", "1")
         p = self.signed_in("fay", pw_p)
         p.wait_talk("gus invites you to Reversi (CornerStone)")
         p.pick(W.CORNERSTONE, SEED_PC_FIRST)
@@ -580,13 +590,13 @@ class Service(Stack):
 
     def test_who_sits_down_says_with_what(self):
         """Sitting down with an inviter, and an opponent sitting down at the PC's open table: the Talk window
-        says what the other plays with (LST clients, the CLIENT event after JOIN)."""
+        says what the other plays with (LIST clients, the CLIENT event after JOIN)."""
         pw_p, pw_n = self.signup("hal"), self.signup("ivy")
         nat = self.native("ivy", pw_n)
-        nat.req("CLI PROG Xboard 4")
-        tid = nat.req("NEW reversi standard")[-1].split()[1]
-        nat.req("JON %s 0" % tid)
-        nat.req("INV %s hal 1" % tid)
+        nat.req("IDENTIFY", "PROGRAM", "Xboard 4")
+        tid = nat.req("NEW", "reversi", "standard")[-1].split("\t")[1]
+        nat.req("JOIN", tid, "0")
+        nat.req("INVITE", tid, "hal", "1")
         p = self.signed_in("hal", pw_p)
         p.wait_talk("ivy invites you to Reversi (CornerStone)")
         n = p.mark()
@@ -603,7 +613,7 @@ class Service(Stack):
         p.wait_talk("is open", n)
         tid = re.search(r"table (\w+) is open", p.said("is open", n)[0]).group(1)
         n = p.mark()
-        nat.req("JON %s" % tid)
+        nat.req("JOIN", tid)
         p.read(lambda: "ivy sits down with Xboard 4." in " ".join(p.talk[n:]))
 
 

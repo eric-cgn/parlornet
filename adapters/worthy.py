@@ -83,9 +83,11 @@ import re
 import sys
 import time
 
+from parlord.wire import text_in
+
 from . import botflag, chatcmd, declare
 from .clients import BY_ID
-from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, CoreClient, CoreError, Gate, describe_invite_event, err_text,
+from .common import (LOGIN_TOTAL_SECS, NEWPASS_TEXT, BoardReader, CoreClient, CoreError, Gate, describe_invite_event, err_text,
                      keepalive, no_wait, parse_invites, parse_tables, peer_addr, sign_in_lines)
 from .games import checkers as CK
 from .games import fiveinarow as F
@@ -98,7 +100,7 @@ HOST_NAME = "ParlorNet"
 MAX_SESSIONS = 40
 HELLO_SECS = 30.0           # the program's handshake after connecting
 POLL_SECS = 1.0             # the table's events
-INVITE_SECS = 3.0           # IVL, while signed in and not playing
+INVITE_SECS = 3.0           # INVITATIONS, while signed in and not playing
 LOBBY_SECS = 1800.0         # signed in, no game and no typing: the connection closes
 RETRY_SECS = 1.5            # a frame with no 06 is sent again after this long
 RETRIES = 12                # ... this many times, then the line is taken as gone
@@ -691,6 +693,10 @@ GAME_TEXT = {CORNERSTONE: "CornerStone is Reversi here",
              QUINTE: "Quinte is Five in a Row here, 19 by 19: five or more wins",
              CHECKERS: "Checkers is American checkers here"}
 NEW_OPTS = {CORNERSTONE: "standard", QUINTE: "freestyle size=19", CHECKERS: "american limit=0"}
+# The event kinds each game acts on. The EVENTS line holds 127 characters at most, so a list that does not fit
+# with the table and the number is asked for as "*", and the kinds that are not used are ignored.
+KINDS_OF = {CORNERSTONE: "JOIN,CLIENT,LEAVE,UNINVITE,START,CHAT,PUT,END",
+            QUINTE: "JOIN,CLIENT,LEAVE,UNINVITE,START,CHAT,PUT,END", CHECKERS: "*"}
 TABLE_MARK = {CORNERSTONE: ("worthy", "cornerstone"), QUINTE: ("worthy", "quinte"), CHECKERS: ("worthy", "checkers")}
 KEYS_OF = {CORNERSTONE: "reversi/1", QUINTE: "fiveinarow/1", CHECKERS: "checkers/1"}
 LABEL = {CORNERSTONE: "Reversi", QUINTE: "Five in a Row", CHECKERS: "Checkers"}
@@ -716,6 +722,7 @@ class Game:
         self.theirs = []            # the opponent's move as the core's events, until it ends
         self.offer = None           # a draw offer waiting (the seat that made it)
         self.left = False           # the parlor's copy has left the game (XG sent)
+        self.reader = None          # the BoardReader of the table, which keeps the number of the last event read
 
 
 
@@ -812,9 +819,9 @@ class Session:
                 return
 
     # ---- the core ---------------------------------------------------------------------------------------
-    async def req(self, text):
+    async def req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(text)
+            return await self.core.req(*fields)
 
     # ---- the session ------------------------------------------------------------------------------------
     async def read_frames(self, timeout=None):
@@ -919,10 +926,10 @@ class Session:
         try:
             g = self.game
             if self.name and g and g.tid and g.started and not g.over:
-                await self.req("RES %s" % g.tid)
+                await self.req("RESIGN", g.tid)
                 log(self.sid, "resigned table %s: the PC went away" % g.tid)
             elif self.name and g and g.tid and not g.started:
-                await self.req("LVE %s" % g.tid)
+                await self.req("LEAVE", g.tid)
             if self.name:
                 await self.core.out()
         except (CoreError, OSError, asyncio.TimeoutError):
@@ -1015,8 +1022,8 @@ class Session:
             return
         g = self.game
         if g and g.tid:
-            _, final = await self.req("CHT %s %s" % (g.tid, plain(text)[:56]))
-            if not final.startswith("OK"):
+            _, final = await self.req("CHAT", g.tid, plain(text_in(text))[:56])
+            if final.split("\t")[0] != "OK":
                 await self.say("Your chat did not go: %s" % err_text(final))
         else:
             await self.say("Chat reaches your opponent once you have a table. /help for the commands.")
@@ -1131,12 +1138,12 @@ class Session:
         if not g:
             return
         if g.tid and g.started and not g.over:
-            _, final = await self.req("RES %s" % g.tid)
-            log(self.sid, "left the game: resigned table %s (%s)" % (g.tid, final))
+            _, final = await self.req("RESIGN", g.tid)
+            log(self.sid, "left the game: resigned table %s (%s)" % (g.tid, final.replace("\t", " ")))
             g.over = True
             await self.say("You resigned table %s." % g.tid)
         elif g.tid and not g.started:
-            await self.req("LVE %s" % g.tid)
+            await self.req("LEAVE", g.tid)
             await self.say("You left table %s." % g.tid)
         if g.board is not None and not g.left:
             self.send_cmd("XG\r")
@@ -1161,7 +1168,7 @@ class Session:
         if k == TIME_UP:
             await self.say("Your time ran out on Worthy Opponent's clock.")
             if g.tid and g.started and not g.over:
-                await self.req("RES %s" % g.tid)
+                await self.req("RESIGN", g.tid)
                 g.over = True
             return
         if k in (PAUSE, RESUME):
@@ -1207,13 +1214,13 @@ class Session:
         g = self.game
         kind, value = move
         if kind == "square":
-            _, final = await self.req("MOV %s %s" % (g.tid, value))
+            _, final = await self.req("MOVE", g.tid, value)
         else:
-            _, final = await self.req("MOV %s %s" % (g.tid, " ".join(value)))
-            if final.startswith("OK") and "done" in final:
-                _, final = await self.req("END %s" % g.tid)
-        log(self.sid, "from the PC: %s (%s)" % (value, final))
-        if not final.startswith("OK"):
+            _, final = await self.req("MOVE", g.tid, *value)
+            if final.split("\t")[:2] == ["OK", "done"]:
+                _, final = await self.req("END", g.tid)
+        log(self.sid, "from the PC: %s (%s)" % (value, final.replace("\t", " ")))
+        if final.split("\t")[0] != "OK":
             g.over = True
             await self.end_on_pc(["The server did not take your move: %s." % err_text(final),
                                   "This game goes on at table %s on the web or by telnet." % g.tid])
@@ -1263,7 +1270,6 @@ class Session:
     # ---- the core's events --------------------------------------------------------------------------------
     async def poll(self):
         last_ivl = 0.0
-        cursor = {}
         while not self.closing:
             await asyncio.sleep(self.svc.poll)
             try:
@@ -1277,7 +1283,7 @@ class Session:
                     continue
                 g = self.game
                 if g and g.tid:
-                    await self.table_events(g, cursor)
+                    await self.table_events(g)
                 if not (g and g.started and not g.over) and now - self.last_typed > LOBBY_SECS:
                     await self.say("Nothing happened for a long time; goodbye.")
                     await asyncio.sleep(2)
@@ -1295,8 +1301,8 @@ class Session:
                 self.stop()
 
     async def check_invitations(self):
-        data, final = await self.req("IVL")
-        if not final.startswith("OK"):
+        data, final = await self.req("INVITATIONS")
+        if final.split("\t")[0] != "OK":
             return
         invs = parse_invites(data)
         live = {i["id"] for i in invs}
@@ -1313,23 +1319,24 @@ class Session:
                 await self.say("%s invites you to %s (%s): pick it with F8, then /accept %s" % (
                     i["from"], LABEL[game], MENU[game], i["from"]))
 
-    async def table_events(self, g, cursor):
+    async def table_events(self, g):
         tid = g.tid
-        data, final = await self.req("SIN %s %d" % (tid, cursor.get(tid, 0)))
-        if final.startswith("ERR"):
+        if g.reader is None or g.reader.tid != tid:
+            g.reader = BoardReader(tid, kinds=KINDS_OF[g.number], flags="")
+        try:
+            got = await g.reader.read(self.req)
+        except CoreError as e:
+            if e.code in (None, "LOST"):
+                raise
             return
-        says = chatcmd.join_says(data)      # what the opponent who sat down plays with
-        for l in data:
-            p = l.split(" ", 4)
-            if len(p) < 4 or p[0] != "EVT" or not p[2].isdigit() or int(p[2]) <= cursor.get(tid, 0):
-                continue
-            cursor[tid] = int(p[2])
+        evs = [e for e in got if not e.placeholder]
+        says = chatcmd.join_says(evs)      # what the opponent who sat down plays with
+        for e in evs:
             if self.game is not g:
                 return
-            await self.event(g, p[3], p[4] if len(p) > 4 else "", says)
+            await self.event(g, e.kind, e.fields, says)
 
-    async def event(self, g, kind, rest, says=None):
-        a = rest.split()
+    async def event(self, g, kind, a, says=None):
         oseat = 1 - g.seat
         change = chatcmd.change_of(kind, a, says or {}, g.seat)
         if kind == "JOIN" and len(a) >= 2 and a[0] == str(oseat):
@@ -1341,7 +1348,7 @@ class Session:
         elif kind == "LEAVE" and a[:1] == [str(oseat)] and not g.started:
             await self.say("%s stood up." % (g.opp or "Your opponent"))
         elif kind in ("INVITE", "UNINVITE") and not g.started:
-            text = describe_invite_event(" ".join([kind] + a))
+            text = describe_invite_event([kind] + a)
             if text and kind == "UNINVITE":
                 await self.say(text[0].upper() + text[1:] + ".")
         elif kind == "START" and not g.started:
@@ -1354,8 +1361,8 @@ class Session:
             waiting, g.waiting = g.waiting, []
             for m in waiting:
                 await self.send_move(m)
-        elif kind == "CHT" and len(a) >= 2 and a[0] == str(oseat):
-            said = rest.split(" ", 1)[1][:200]
+        elif kind == "CHAT" and len(a) >= 2 and a[0] == str(oseat):
+            said = a[1][:200]
             await self.say("%s: %s" % (g.opp or "Opponent", said))
         elif kind == "PUT" and len(a) >= 2 and a[0] == str(oseat):
             g.theirs.append(a[1])
@@ -1364,7 +1371,7 @@ class Session:
             g.theirs.append((int(a[1]), int(a[2])))
         elif kind == "UNDO" and len(a) >= 3 and a[0] == str(oseat) and g.theirs:
             g.theirs.pop()
-        elif kind == "TURN" and isinstance(g.board, Checkers) and a[:1] == [str(g.seat)] and g.theirs:
+        elif kind == "NEXT" and isinstance(g.board, Checkers) and a[:1] == [str(g.seat)] and g.theirs:
             await self.parlor_turn()
         elif kind == "DRAW" and a[:1] == [str(oseat)]:
             g.offer = oseat
@@ -1377,8 +1384,8 @@ class Session:
             await self.ended(g, a)
 
     async def names(self, tid):
-        data, final = await self.req("LST table=%s" % tid)
-        for t in parse_tables(data) if final.startswith("OK") else []:
+        data, final = await self.req("LIST", "table=%s" % tid)
+        for t in parse_tables(data) if final.split("\t")[0] == "OK" else []:
             if t["id"] == tid:
                 return t["seated"]
         return []
@@ -1420,7 +1427,7 @@ class Console(chatcmd.Console):
         self.s = s
         super().__init__(s.say, s.req, lambda: s.name,
                          ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables",
-                          "top", "score", "note", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "signin",
+                          "top", "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "signin",
                           "quit", "help"],
                          kinds=list(KEYS_OF.values()), label="", new="standard",
                          notes=["Pick the game on the PC first (F8): CornerStone, Checkers or Quinte.",
@@ -1457,8 +1464,8 @@ class Console(chatcmd.Console):
         log(self.s.sid, "seated at table %s, seat %d (%s)" % (tid, seat, how))
 
     async def free_seat(self, tid):
-        data, final = await self.req("LST table=%s" % tid)
-        for t in parse_tables(data) if final.startswith("OK") else []:
+        data, final = await self.req("LIST", "table=%s" % tid)
+        for t in parse_tables(data) if final.split("\t")[0] == "OK" else []:
             if t["id"] == tid:
                 return next((i for i, n in enumerate(t["seated"]) if n == "-"), None)
         return None
@@ -1479,16 +1486,16 @@ class Console(chatcmd.Console):
 
     async def new_table(self, vis):
         g = self.s.game
-        _, final = await self.req("NEW %s %s turn=%s%s" % (KEYS_OF[g.number], NEW_OPTS[g.number], self.s.svc.turn,
-                                                           " vis=private" if vis == "private" else ""))
-        if not final.startswith("OK"):
+        _, final = await self.req("NEW", KEYS_OF[g.number], *NEW_OPTS[g.number].split(), "turn=%s" % self.s.svc.turn,
+                                  *(["vis=private"] if vis == "private" else []))
+        if final.split("\t")[0] != "OK":
             await self.say("Can't open a table: %s" % err_text(final))
             return None
-        tid = final.split()[1]
-        await self.req("TDS %s %s %s" % ((tid,) + TABLE_MARK[g.number]))
-        _, final = await self.req("JON %s %d" % (tid, g.seat))
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
+        tid = final.split("\t")[1]
+        await self.req("TABLEDATA", "SET", tid, *TABLE_MARK[g.number])
+        _, final = await self.req("JOIN", tid, str(g.seat))
+        if final.split("\t")[0] != "OK":
+            await self.req("LEAVE", tid)
             await self.say("Can't open a table: %s" % err_text(final))
             return None
         return tid
@@ -1522,14 +1529,14 @@ class Console(chatcmd.Console):
         tid = await self.new_table("private")
         if tid is None:
             return
-        _, final = await self.req("INV %s %s %d" % (tid, name, 1 - self.s.game.seat))
-        if not final.startswith("OK"):
-            await self.req("LVE %s" % tid)
-            await self.say("There is no player called %s here." % name if final.startswith("ERR NOPLAYER")
+        _, final = await self.req("INVITE", tid, name, str(1 - self.s.game.seat))
+        if final.split("\t")[0] != "OK":
+            await self.req("LEAVE", tid)
+            await self.say("There is no player called %s here." % name if final.split("\t")[:2] == ["ERROR", "NOPLAYER"]
                            else "Can't invite %s: %s" % (name, err_text(final)))
             return
         await self.on_seated(tid, self.s.game.seat, name, "invite")
-        if final == "OK offline":
+        if final.split("\t") == ["OK", "offline"]:
             await self.say("%s is not online now. Your invitation waits at table %s." % (name, tid))
         elif botflag.is_bot_name(name):
             await self.say("You invited the bot to table %s. It will accept in a few seconds." % tid)
@@ -1542,19 +1549,19 @@ class Console(chatcmd.Console):
             await self.say("A draw is offered in a Checkers game.")
             return
         word = "accept" if g.offer is not None else "draw"
-        _, final = await self.req("MOV %s %s" % (g.tid, word))
+        _, final = await self.req("MOVE", g.tid, word)
         g.offer = None
         await self.say(("You offered a draw." if word == "draw" else "You accepted the draw.")
-                       if final.startswith("OK") else "Can't: %s" % err_text(final))
+                       if final.split("\t")[0] == "OK" else "Can't: %s" % err_text(final))
 
     async def do_nodraw(self, cmd):
         g = self.s.game
         if not (g and g.offer is not None):
             await self.say("There is no draw offer.")
             return
-        _, final = await self.req("MOV %s reject" % g.tid)
+        _, final = await self.req("MOVE", g.tid, "reject")
         g.offer = None
-        await self.say("You declined the draw." if final.startswith("OK") else "Can't: %s" % err_text(final))
+        await self.say("You declined the draw." if final.split("\t")[0] == "OK" else "Can't: %s" % err_text(final))
 
 
 class Service:
