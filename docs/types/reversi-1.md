@@ -22,7 +22,7 @@ The rows are a type-defined dense encoding, not a generic grid: Reversi boards f
 
 ## Move tokens
 
-Squares are a column letter and a row number, `d3` (columns a-h, rows 1-8 on the standard board, rows counted from the top). `M` lists the legal squares. There is no `PASS` token: when a player has no legal square the server passes for them and sends `PASS`. `CHK table sq` answers `OK flips n`, the discs the move would flip.
+Squares are a column letter and a row number, `d3` (columns a-h, rows 1-8 on the standard board, rows counted from the top). `M` lists the legal squares. There is no `PASS` token: when a player has no legal square the server passes for them and sends `PASS`. `CHECK table sq` answers `OK flips n`, the discs the move would flip.
 
 ## Events
 
@@ -35,4 +35,4 @@ A full view is about 110 bytes, and a typical event 10-40 bytes.
 
 ## First-case test plan
 
-Reversi was implemented first, as the simplest game that exercises the server, a plugin, the typed view, events, `CHK`-free move lists, the telnet adapter, a custom client and the IOS adapter.
+Reversi was implemented first, as the simplest game that exercises the server, a plugin, the typed view, events, `CHECK`-free move lists, the telnet adapter, a custom client and the IOS adapter.

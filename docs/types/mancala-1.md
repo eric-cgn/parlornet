@@ -33,7 +33,7 @@ Pit `p` of seat `s` is the count at position `s * 7 + p` of `B` (counting from 1
 
 ## Move tokens
 
-A pit number, `1` to `6`, counted along the mover's own row from the mover's left (the pit after the opponent's store). `M` lists the legal pits on the mover's turn: every non-empty pit, except under the oware must-feed rule. There are no passes: in `kalah` the game ends as soon as a row is empty, and in `oware` a player with no legal move ends the game. `CHK table pit` answers `OK captures n`, the seeds the move would capture.
+A pit number, `1` to `6`, counted along the mover's own row from the mover's left (the pit after the opponent's store). `M` lists the legal pits on the mover's turn: every non-empty pit, except under the oware must-feed rule. There are no passes: in `kalah` the game ends as soon as a row is empty, and in `oware` a player with no legal move ends the game. `CHECK table pit` answers `OK captures n`, the seeds the move would capture.
 
 ## Events
 

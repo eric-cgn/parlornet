@@ -1,6 +1,6 @@
 # fiveinarow/1 (draft)
 
-Five in a Row is for two players, with single-step moves (no `staged`). It has the flag `nomoves`: every empty point is a legal move, so there is no move list (`M`), and a client may check a move with `CHK`.
+Five in a Row is for two players, with single-step moves (no `staged`). It has the flag `nomoves`: every empty point is a legal move, so there is no move list (`M`), and a client may check a move with `CHECK`.
 
 The rulesets:
 
@@ -43,7 +43,7 @@ The stones are a coordinate list, not a grid: a board is mostly empty for most o
 
 ## Move tokens
 
-One point per move: `MOV 3 h8`. The point must be on the board and empty. Errors: `no such point`, `that point is taken`, `not your turn`, `the game is over`. `CHK 3 h8` answers `OK wins` for a move that wins and `OK` for any other legal move.
+One point per move: `MOVE 3 h8`. The point must be on the board and empty. Errors: `no such point`, `that point is taken`, `not your turn`, `the game is over`. `CHECK 3 h8` answers `OK wins` for a move that wins and `OK` for any other legal move.
 
 ## Events
 

@@ -37,9 +37,9 @@ The plugin gives each line as a list of strings. The words of a line shown below
 - `from-to`: `13-9`, `bar-22`, `6-off`. `from` is a point or `bar`; `to` is a point or `off`.
 - Turn start with the cube available: `roll` or `double`. Answer to a double: `take` or `drop`. (Only when `cube=1`, the default.)
 - `resign-single`, `resign-gammon`, `resign-backgammon`: offer to resign at that level, on either player's turn (not while a double waits for an answer). The other player answers `accept` (the game ends with that result) or `reject` (the game goes on where it was). These are not listed in `M`.
-- `UND` takes back the last step of the turn; `END` commits the turn once no step is left to play.
+- `UNDO` takes back the last step of the turn; `END` commits the turn once no step is left to play.
 
-`M` lists legal single steps given the dice left, including the rule that the maximum possible dice must be played (bearing off the last checker counts as playing every remaining die) and the larger-die rule. When a turn begins, the server rolls and sends the event; a player with no legal step is passed automatically (`PASS`). After the last playable step `MOV` returns `OK done`; the client sends `END` (or `UND` to rethink). `roll` answers `OK more` (the turn goes on with the steps). `CHK` of an accepted step or answer answers `OK` with a word (`ok`, `roll`, `double`, `take`, `drop`, `resign`, `accept`, `reject`, `end`).
+`M` lists legal single steps given the dice left, including the rule that the maximum possible dice must be played (bearing off the last checker counts as playing every remaining die) and the larger-die rule. When a turn begins, the server rolls and sends the event; a player with no legal step is passed automatically (`PASS`). After the last playable step `MOVE` returns `OK done`; the client sends `END` (or `UNDO` to rethink). `roll` answers `OK more` (the turn goes on with the steps). `CHECK` of an accepted step or answer answers `OK` with a word (`ok`, `roll`, `double`, `take`, `drop`, `resign`, `accept`, `reject`, `end`).
 
 ## Events
 

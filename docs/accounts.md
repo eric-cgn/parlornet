@@ -29,7 +29,7 @@ Verification is always a value typed back (the mailed password), never a link to
 
 The pairs that work are `none` + `none` (a festival), `password` + `password` (the container's default) and `password` + `email` (parlornet.org). Anything else is refused: sign-in `none` needs nothing set up, and sign-in `password` needs a sign-up that sets one. The admin menus refuse such a pair with the reason (changing the sign-in method brings the sign-up it needs); a pair from the command line that cannot work falls back to the sign-in method's usual sign-up with a warning in the log.
 
-The greeting names both: `PARLORNET/1 parlornet.org AUTH=password SIGNUP=email`, with `LABEL=...` only if the operator set a label of their own. More methods can be added to either registry (an external directory, federated identity) without client changes, because of the dialog below.
+The greeting names both in the fields `AUTH=password` and `SIGNUP=email` after the server's name, with a TAB between fields, and it adds `LABEL=...` only if the operator set a label of their own. More methods can be added to either registry (an external directory, federated identity) without client changes, because of the dialog below.
 
 ## Passwords and temporary passwords
 

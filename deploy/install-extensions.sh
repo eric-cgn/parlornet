@@ -20,6 +20,11 @@
 # These settings come from this script's environment:
 #   PARLOR_CORE       the core's extension channel as host:port, such as 10.0.0.1:6590 over WireGuard
 #                     (required)
+#   PARLOR_NATIVE     the core's public port as host:port, for the dial-in extension, which sends each call to
+#                     the native protocol there with a PROXY header and the one-time token of the core's check
+#                     (docs/adapters.md, Dial-in extension). Without it the extension uses the host of
+#                     PARLOR_CORE and port 6501, so set it when the core's port 6501 is published on another
+#                     address than the channel's. The core takes the header from any address, because of the token
 #   PARLOR_PUBLISH_IP  the host address that the players' ports are published on (default: every address)
 #   PARLOR_KEYDIR     the directory that holds the keys copied from the core's host (/srv/parlornet-keys)
 #   PARLOR_DATA       the directory for the extensions' own files (/srv/parlornet-extensions). ParlorNet
@@ -55,6 +60,8 @@ shift
 [ $# -gt 0 ] || { echo "usage: install-extensions.sh IMAGE NAME..." >&2; exit 2; }
 CORE=${PARLOR_CORE:?"PARLOR_CORE is the core's extension channel, host:port"}
 case $CORE in *:[0-9]*) ;; *) echo "install-extensions.sh: PARLOR_CORE is host:port" >&2; exit 2 ;; esac
+case ${PARLOR_NATIVE:-:0} in *:[0-9]*) ;; *) echo "install-extensions.sh: PARLOR_NATIVE is host:port" >&2; exit 2 ;; esac
+case ${PARLOR_NATIVE:-} in *[!A-Za-z0-9.:_-]*) echo "install-extensions.sh: PARLOR_NATIVE is host:port" >&2; exit 2 ;; esac
 KEYDIR=${PARLOR_KEYDIR:-/srv/parlornet-keys}
 DATA=${PARLOR_DATA:-/srv/parlornet-extensions}
 IP=${PARLOR_PUBLISH_IP:+$PARLOR_PUBLISH_IP:}
@@ -148,6 +155,7 @@ EOF
 	done
 	extra=
 	if [ "$declare" != - ]; then extra="--public-port $declare"; fi
+	if [ "$name" = dialin ] && [ -n "${PARLOR_NATIVE:-}" ]; then extra="$extra --native $PARLOR_NATIVE"; fi
 	vars=
 	if [ "$name" = web ]; then vars="PARLOR_WEB_HOSTS PARLOR_WEB_URL PARLOR_WEB_PROXIES PARLOR_PLAY_URL PARLOR_CONTRIBUTE_URL"; fi
 	if [ "$name" = play ]; then vars="PARLOR_PLAY_URL PARLOR_WEB_URL PARLOR_PLAY_PROXIES PARLOR_PLAY_PUSH_CONTACT"; fi
