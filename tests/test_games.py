@@ -3,11 +3,13 @@ into the package shows up in the web lobby, the telnet menu, the Games table and
 section with no edit anywhere else."""
 import asyncio
 import contextlib
-import glob
 import io
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 from game_checks import (ROOT, FakeIO, ScreenCore, T, ansi_screens, as_fields, module_problems, page_link,
@@ -17,10 +19,8 @@ from adapters import games  # noqa: E402
 from adapters import web as W  # noqa: E402
 from adapters.common import parse_games  # noqa: E402
 
-GAMES_DIR = os.path.join(ROOT, "adapters", "games")
-
 # The smallest game module there can be: what docs/games-howto.md asks for, and nothing else.
-DUMMY = '''"""A game that exists only while tests/test_games.py runs (it writes this file and removes it)."""
+DUMMY = '''"""A game that exists only while tests/test_games.py runs (it writes this file to a folder of its own)."""
 import re
 
 from ..telnet import AnsiGame, Canvas, GameBase, PlainGame, status_bar, title_bar
@@ -164,20 +164,23 @@ class Registry(unittest.TestCase):
 
 
 class DroppedModule(unittest.TestCase):
-    """adapters/games/testdummy.py (and no other edit) puts Test Dummy in the lobby, the telnet menu, the
-    Games table and the welcome page's Games section; removing it takes it out again."""
+    """A module testdummy.py in the games package's folder (and no other edit) puts Test Dummy in the lobby, the
+    telnet menu, the Games table and the welcome page's Games section; removing it takes it out again. The module
+    is written to a folder of the test's own that this process adds to the package's search path, so that no other
+    process, such as a web extension that another test starts at the same time, can find it."""
 
     def setUp(self):
-        self.path = os.path.join(GAMES_DIR, "testdummy.py")
-        self.assertFalse(os.path.exists(self.path))
+        self.dir = tempfile.mkdtemp(prefix="parlor-games-")
+        self.path = os.path.join(self.dir, "testdummy.py")
         with open(self.path, "w") as f:
             f.write(DUMMY)
+        games.__path__.append(self.dir)
         games.reload()
 
     def tearDown(self):
-        os.remove(self.path)
-        for pyc in glob.glob(os.path.join(GAMES_DIR, "__pycache__", "testdummy.*")):
-            os.remove(pyc)
+        if self.dir in games.__path__:
+            games.__path__.remove(self.dir)
+        shutil.rmtree(self.dir, ignore_errors=True)
         sys.modules.pop("adapters.games.testdummy", None)
         games.reload()
 
@@ -240,6 +243,15 @@ class DroppedModule(unittest.TestCase):
         page = plain(W.game_page("testdummy", self.hosted()).decode("ascii"))
         self.assertIn("<h1>Test Dummy</h1>", page)
         self.assertIn("whoever pokes last wins", page)
+
+    def test_no_other_process_sees_it(self):
+        """The module is not in the repository's folder, so a process started now (the web extension of another
+        test, in a worker running at the same time) does not list it."""
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "adapters", "games", "testdummy.py")))
+        out = subprocess.run([sys.executable, "-c", "from adapters import games; print(*[m.KEY for m in games.all_games()])"],
+                             cwd=ROOT, capture_output=True, text=True, timeout=60, check=True).stdout.split()
+        self.assertIn("reversi/1", out)
+        self.assertNotIn("testdummy/1", out)
 
     def test_removed_it_is_gone(self):
         self.tearDown()
