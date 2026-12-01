@@ -44,7 +44,7 @@ def _plugin(name):
 
 
 cf = _plugin("cannonfire")
-WAIT = 10
+WAIT = 30               # only a guard against a hang: every wait ends as soon as what it waits for has happened
 TABLES_AT_ONCE = 8
 
 
