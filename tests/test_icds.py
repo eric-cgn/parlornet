@@ -160,7 +160,7 @@ class XCheckers:
                 raise AssertionError("waited for %s; last lines %r; log %r" % (what or pred, self.lines[-12:],
                                                                                LOG[-10:]))
             if not self.pump(min(0.3, max(0.05, end - time.time()))):
-                raise AssertionError("closed; last lines %r" % self.lines[-12:])
+                raise AssertionError("closed; last lines %r; log %r" % (self.lines[-12:], LOG[-10:]))
 
     def text(self, words, timeout=WAIT):
         return self.until(lambda l: words in l, timeout, repr(words))
@@ -308,6 +308,13 @@ class Stack(unittest.TestCase):
                                out=LOG, err=LOG))
         cls.procs.append(spawn("bot", "--core", "127.0.0.1:%d" % cls.fe, "--key", cls.keys + "/bot.key",
                                "--think", "0,0", "--pace", "0", "--poll", "0.3"))
+        # the bot signs in a moment after it starts, and a match against it needs it there
+        probe = Native(cls.core, "zprobe", password_for(cls.core, "zprobe"))
+        end = time.time() + 30
+        while not any(l.startswith("PLAYER\tbot\t") for l in probe.req("WHO")):
+            assert time.time() < end, "the bot did not sign in"
+            time.sleep(0.1)
+        probe.close()
 
     @classmethod
     def tearDownClass(cls):
@@ -393,8 +400,13 @@ class Stack(unittest.TestCase):
             else:
                 whole += len(path) > 2
                 c.drag(path[0], path[-1])
-            c.until(lambda l: (l.startswith("{Game") and RESULT.search(l)) or (l.startswith("<5>") and l[8] == "W"),
-                    what="the board after %r" % path)
+            ended = lambda l: l.startswith("{Game") and RESULT.search(l)      # noqa: E731
+            got = c.until(lambda l: ended(l) or (l.startswith("<5>") and l[8] == "W") or l.startswith("bot moves"),
+                          what="the board after %r" % path)
+            if got.startswith("bot moves"):
+                # the bot answered before the server sent the board of the move, which it then leaves out: the
+                # board with the bot's move is the next one
+                c.until(lambda l: ended(l) or l.startswith("<5>"), what="the board after the bot's move")
             self.assertFalse(any(l.startswith(REFUSALS) for l in c.lines[before:]), c.lines[before:])
         c.pos = 0
         end = c.until(lambda l: l.startswith("{Game") and RESULT.search(l), what="the end")
