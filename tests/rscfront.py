@@ -108,7 +108,7 @@ class Front:
                 self.terminal += data[:1]
                 data = data[1:]
                 if self.terminal.endswith(b"\x05\x05\x051") and self.flc:
-                    self.n = random.randint(0, 32767)
+                    self.n = random.Random(self.machine).randint(0, 32767)
                     self.s.sendall(b"FLC %d 9\r" % self.n)
                 elif getattr(self, "n", None) is not None and self.terminal.endswith(b"LAUNCH 1 %d\r\n" % self.n):
                     self.enter_graphics()
