@@ -8,14 +8,14 @@ Rulesets (the grid is 10 by 10 in both):
 - `batnav`: ten ships, four of 1 square, three of 2, two of 3 and one of 4 (the fleet of the batnav network game). Ships may not touch, not even at a corner.
 - `salvo`: the classic fleet, and each turn is a salvo of six shots, however many ships are still afloat. This is GameMaster's BattleShips rulebook. Under `salvo`, each player's own program receives the other player's fleet when shooting starts, because GameMaster works out the hits on the Mac: each seated player's view carries the other fleet (`OF` lines) once both fleets are ready. The web and telnet do not show those lines, but a program reading the view can.
 
-Every ship lies straight, across or down. Options: none; `NEW` with any game option is refused (`ERR BADOPT no options for this game`). `turn=`, `vis=` and `players=` are the server's (protocol.md). Planned: `salvo=1`, a salvo of one shot per ship still afloat each turn; it would add a staged turn (one `MOV` per shot, then `END`) and is not part of this version.
+Every ship lies straight, across or down. Options: none; `NEW` with any game option is refused (`ERROR BADOPT no options for this game`). `turn=`, `vis=` and `players=` are the server's (protocol.md). Planned: `salvo=1`, a salvo of one shot per ship still afloat each turn; it would add a staged turn (one `MOVE` per shot, then `END`) and is not part of this version.
 
 Seat 0 fires first. There is no draw: the game ends when one fleet is entirely sunk, or by the shared ends (`resign`, `timeout`, `abandoned`).
 
 ## Phases
 
 1. **Placing** (`Q place`). Both players place at the same time, each ship in the order of `FL` (largest first). A player may take back the last ship (`undo`), remove them all (`clear`) or have the server place the ships not yet placed at random (`random`; with the whole fleet placed, `random` places the whole fleet again). Once the fleet is complete the player sends `ready`; after that the fleet cannot change. Random placements come from the table's seed, so a game replays.
-2. **Shooting** (`Q shoot`) starts when both fleets are ready. One shot per turn, hit or miss; the turn then passes to the other player. Under `salvo` the same player fires six shots, each a `MOV` that is answered at once, and the turn passes after the sixth (or sooner, when no square of the other grid is left to fire at). Each shot of a salvo is followed by `NEXT` for the same seat, which starts its clock afresh.
+2. **Shooting** (`Q shoot`) starts when both fleets are ready. One shot per turn, hit or miss; the turn then passes to the other player. Under `salvo` the same player fires six shots, each a `MOVE` that is answered at once, and the turn passes after the sixth (or sooner, when no square of the other grid is left to fire at). Each shot of a salvo is followed by `NEXT` for the same seat, which starts its clock afresh.
 3. **Over** (`Q over`): every ship of one fleet is sunk.
 
 The turn clock: the game starts with `NEXT 0`, so seat 0 is on the clock while placing. When seat 0 is ready and seat 1 is not, `NEXT 1` puts seat 1 on the clock. When both are ready, `NEXT 0` starts the shooting with a fresh clock. A player who never places their fleet loses on time like any other.
@@ -60,7 +60,7 @@ The plugin gives each move as a list of strings. Every move here is a list of on
 - Placing: `from-to`, the two end squares of the next ship (`a1-e1` across, `a1-a5` down; either end first; a one-square ship is `c4-c4`). The length must be that of the next ship in `FL`. `random`, `undo`, `clear`, `ready` as above. `M` lists every legal place for the next ship (top or left end first), then `random`, `undo` and `clear` when a ship is placed, and `ready` once the fleet is complete.
 - Shooting: a square, `e5` (columns a-j, rows 1-10 from the top). `M` lists every square of the other grid not fired at yet, only to the player whose turn it is.
 
-`CHK` of a shot says only whether it may be fired (`OK`); it never tells hit or miss.
+`CHECK` of a shot says only whether it may be fired (`OK`); it never tells hit or miss.
 
 ## Events
 

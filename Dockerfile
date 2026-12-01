@@ -75,5 +75,5 @@ VOLUME /data
 # (-p 127.0.0.1:6522:6522), and the directory of your own analytics providers is mounted read-only at /custom.
 EXPOSE 6500 6501 6502 6503 6505 6507 4000 6508 6512 6513 6514 6515 6516 6517 6518 6519 6520 6521
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 6501), 3); s.sendall(b'PARLORNET/1\\r\\n'); assert s.recv(12) == b'PARLORNET/1 '"]
+    CMD ["python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 6501), 3); s.sendall(b'PARLORNET/1\\r\\n'); assert s.recv(11) == b'PARLORNET/1'"]
 CMD ["python", "/app/deploy/start.py"]

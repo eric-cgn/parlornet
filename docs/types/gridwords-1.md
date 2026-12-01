@@ -1,12 +1,12 @@
 # gridwords/1
 
-Grid Words is a crossword-building tile game for 2-4 players, each with a hidden rack. It has the flag `nomoves` (there is no legal-move list; a client builds a play and may preview it with `CHK`) and single-step moves (no `staged`). It has no table options; the table's seat count is the core's `players=2|3|4` on `NEW` (default 2), and the time per turn is the core's `turn=`.
+Grid Words is a crossword-building tile game for 2-4 players, each with a hidden rack. It has the flag `nomoves` (there is no legal-move list; a client builds a play and may preview it with `CHECK`) and single-step moves (no `staged`). It has no table options; the table's seat count is the core's `players=2|3|4` on `NEW` (default 2), and the time per turn is the core's `turn=`.
 
 ## Rulesets
 
 Each ruleset is a rules id of `gridwords/1`, the word every table has from `NEW type rules`. A ruleset sets what each letter is worth, how many of each letter the bag holds, where the bonus squares are, and how many turns in a row without a word played end the game. The board is always 15 by 15, the first word always covers the center square, racks always hold seven tiles, and the scoring is always as below.
 
-The plugin's own ruleset is `standard`, and it is the default. An operator may add rulesets as files in the site directory (Ruleset files, below). `GAM` lists `standard` first and then the operator's rulesets by id. A table's static geometry (`BRD`, `CTR`, `PRM`, `TIL`) is its ruleset's, so a client that draws the board and the tiles from it shows every ruleset as it is.
+The plugin's own ruleset is `standard`, and it is the default. An operator may add rulesets as files in the site directory (Ruleset files, below). `GAMES` lists `standard` first and then the operator's rulesets by id. A table's static geometry (`BRD`, `CTR`, `PRM`, `TIL`) is its ruleset's, so a client that draws the board and the tiles from it shows every ruleset as it is.
 
 ## Rules (`standard`)
 
@@ -46,7 +46,7 @@ The plugin's own ruleset is `standard`, and it is the default. An operator may a
 - Each player draws 7 tiles. Seat 0 moves first, then each seat in turn.
 - A play puts one or more tiles from the rack in one row or one column, so that together with the tiles already there they make one unbroken word (the main word: it must take in any tiles touching its two ends). The first play covers the center square and has two letters or more; every later play touches a tile already on the board.
 - Every word of two letters or more that the play makes is scored: the main word, and the word across the main word's line through each new tile. Letter premiums multiply the points of the new tile on them; word premiums multiply the whole word they are in. Premiums count only on the turn a tile is placed on them. A blank scores nothing. Placing all seven tiles of the rack in one play earns 50 more.
-- Every word made must be in the server's word list, or the play is refused (`ERR ILLEGAL not in the word list: ...`). There is no challenge round.
+- Every word made must be in the server's word list, or the play is refused (`ERROR ILLEGAL not in the word list: ...`). There is no challenge round.
 - After a play the player draws back up to seven tiles while the bag has any.
 - Instead of playing, a player may exchange 1 to 7 tiles (only while the bag holds at least 7) or pass.
 - The game ends when a player plays their last tile with the bag empty, or after two full rounds (twice the number of players, turns in a row) of passes and exchanges. Each player then loses the points still on their rack; a player who went out gains the total of the others' racks. The highest score wins; a shared top score is a draw.
@@ -73,11 +73,11 @@ A client that draws the board or scores plays with values of its own, rather tha
 
 ## A table marked integrity=false
 
-A server extension whose program receives every rack and the bag, as the Networdz extension's does (docs/protocols.md, Networdz), marks the table `integrity=false` and reads them with `VUE table O`: a seated player's view then also has `RK seat letters` for every seat (`RK seat -` for an empty rack) and the bag in draw order, the next tile first, in `BO letters` lines of up to 60 letters (`BO -` for an empty bag), for that extension only. Watchers never get them, and neither does a player's own program. The game is played exactly as at any other table: the table deals, checks every word against its list and ends the game, and the other players' views are as usual.
+A server extension whose program receives every rack and the bag, as the Networdz extension's does (docs/protocols.md, Networdz), marks the table `integrity=false` and reads them with `EVENTS table n flags=O`: a seated player's view then also has `RK seat letters` for every seat (`RK seat -` for an empty rack) and the bag in draw order, the next tile first, in `BO letters` lines of up to 60 letters (`BO -` for an empty bag), for that extension only. Watchers never get them, and neither does a player's own program. The game is played exactly as at any other table: the table deals, checks every word against its list and ends the game, and the other players' views are as usual.
 
 ## The word list
 
-The plugin reads a text file, one word per line (2-15 letters A-Z, any case; other lines are skipped), named by the operator's environment setting `GRIDWORDS_WORDS`, else `plugins/gridwords/words.txt`. It is read once and again when the file changes. Without one, `NEW` fails with `ERR BADOPT this server has no word list for Grid Words yet`. The list and its license are the operator's choice; the type contract does not depend on which. (This is the one file the plugin reads.)
+The plugin reads a text file, one word per line (2-15 letters A-Z, any case; other lines are skipped), named by the operator's environment setting `GRIDWORDS_WORDS`, else `plugins/gridwords/words.txt`. It is read once and again when the file changes. Without one, `NEW` fails with `ERROR BADOPT this server has no word list for Grid Words yet`. The list and its license are the operator's choice; the type contract does not depend on which. (This is the one file the plugin reads.)
 
 The server ships ENABLE 1.0 (1997, public domain) as `plugins/gridwords/words.txt`: 172,823 words, of which the plugin takes the 168,551 of 2-15 letters. `plugins/gridwords/SOURCES.md` records where it comes from and its checksums.
 
@@ -96,7 +96,7 @@ Each geometry line is a list of strings, like a view line (View lines, below).
 | `PRM kind x y x y ...` | Premium squares by kind: `TW` `DW` (triple and double word), `TL` `DL` (triple and double letter). Up to 10 squares a line; several lines per kind. The center is also listed as `DW`. |
 | `TIL letter points count` | One line per letter, `_` for the blank: `TIL Q 10 1`, `TIL _ 0 2`. |
 
-About 680 bytes, sent once and cached by the client for the table's ruleset. A table still waiting for players gives its geometry too when the view asks for it with `G`, and `GEO gridwords/1 rules` gives a ruleset's geometry without a table (docs/protocol.md).
+About 680 bytes, sent once and cached by the client for the table's ruleset. It is the table's first event, `RULES`, and `RULES gridwords/1 rules` gives a ruleset's geometry without a table (docs/protocol.md).
 
 ## View lines
 
@@ -122,7 +122,7 @@ Letters, the verb and the direction are case-insensitive.
 - `EXCH letters`: put those tiles back for as many new ones, `_` for a blank: `EXCH QV_`.
 - `PASS`.
 
-`M` is not provided (flag `nomoves`). `CHK table PLAY ...` answers `OK points word word ...` (the words as they would stand, blanks in lower case; cut to fit the line) or `ERR ILLEGAL reason`, the same reason `MOV` would give, including words not in the list. `CHK` works when it is not your turn too, so a player can plan while waiting. `CHK table EXCH ...` and `CHK table PASS` answer `OK 0` when they would be accepted.
+`M` is not provided (flag `nomoves`). `CHECK table PLAY ...` answers `OK points word word ...` (the words as they would stand, blanks in lower case; cut to fit the line) or `ERROR ILLEGAL reason`, the same reason `MOVE` would give, including words not in the list. `CHECK` works when it is not your turn too, so a player can plan while waiting. `CHECK table EXCH ...` and `CHECK table PASS` answer `OK 0` when they would be accepted.
 
 ## Events
 
@@ -132,7 +132,7 @@ Each event is a list of strings, written here as its fields with spaces.
 |---|---|
 | `PLAY seat x y H\|V word points` | A word played: the main word as it stands on the board, and the points scored for the whole play. |
 | `X x y c ...` | The new tiles of that play, as triples (the event after `PLAY`). |
-| `DRAW seat n` | The player drew n tiles; which ones only that player sees, in the next `VUE`. |
+| `DRAW seat n` | The player drew n tiles; which ones only that player sees, in the next `BOARD` event. |
 | `EXCH seat n` | The player exchanged n tiles. |
 | `PASS seat` | The player passed. |
 | `NEXT seat` | Whose turn it is now. |
@@ -141,7 +141,7 @@ Each event is a list of strings, written here as its fields with spaces.
 
 ## Size
 
-A play is four events of about 25, 40, 10 and 6 bytes (`PLAY`, `X`, `DRAW`, `NEXT`), at most 80 bytes each with the `EVT` prefix. Static geometry about 680 bytes (once). Full view about 600 bytes mid-game.
+A play is four events of about 25, 40, 10 and 6 bytes (`PLAY`, `X`, `DRAW`, `NEXT`), at most 80 bytes each with the `EVENT` prefix. Static geometry about 680 bytes (once). Full view about 600 bytes mid-game.
 
 ## Frontends
 
@@ -149,9 +149,9 @@ On the web and telnet a player types only the letters from their own rack, start
 
 Every frontend draws the bonus squares and the tiles' points from the table's static geometry, so each table shows its own ruleset.
 
-- Web: an HTML 3.2 board of 24 by 24 GIF squares (premium squares named in their images and alt texts, and each tile with its points at the table), the player's rack, and forms with three fields (the start square like `h8`, a select for across or down, and the letters): click the empty start square to fill them in (again: down), type the letters from the rack and press Play, or press Check score, which sends `CHK` (`/check.htm`) and shows the server's answer, the points and words or the reason the play is refused, with a link that plays it. Only when the server gives no answer about the play does the page show its own estimate, worked out from the view as the server would but without looking the words up. Exchange and Pass. The board is drawn in the player's colors (docs/design/gridwords-colours.md), chosen on the Grid Words colors page. The game's own page, `/games/gridwords.htm`, shows each ruleset the server has, with its letter values, its tiles and a picture of its board.
-- ParlorNet Play (docs/modern-client.md): tiles dragged from the rack to the board, or typed on it; the score of the tiles laid is asked with `CHK` as they are laid.
-- Telnet: the full board on the left in every glyph mode; arrows move a cursor to the next empty square, Enter sets the start square (again: down), typed letters show on the board and Enter plays them. Typed commands: `i4 a XY`, `i4 d XY` (the rack's letters from i4), `play 8 8 h WORD` (the whole word, as the protocol takes it), `check ...` (sends `CHK`), `pass`, `exchange ABC`, `colors` (or `colours`: the board's colors, kept for the next visit). The rack shows only the letters, and the help's second page lists every letter's points and the tiles the bag starts with. On your turn, with no word started, a line under the board says how to pass or exchange. An exchange with fewer than seven tiles in the bag is refused before it is sent, with the reason. The plain mode prints the board and takes the same typed commands, and it says how to pass or exchange once a turn.
+- Web: an HTML 3.2 board of 24 by 24 GIF squares (premium squares named in their images and alt texts, and each tile with its points at the table), the player's rack, and forms with three fields (the start square like `h8`, a select for across or down, and the letters): click the empty start square to fill them in (again: down), type the letters from the rack and press Play, or press Check score, which sends `CHECK` (`/check.htm`) and shows the server's answer, the points and words or the reason the play is refused, with a link that plays it. Only when the server gives no answer about the play does the page show its own estimate, worked out from the view as the server would but without looking the words up. Exchange and Pass. The board is drawn in the player's colors (docs/design/gridwords-colours.md), chosen on the Grid Words colors page. The game's own page, `/games/gridwords.htm`, shows each ruleset the server has, with its letter values, its tiles and a picture of its board.
+- ParlorNet Play (docs/modern-client.md): tiles dragged from the rack to the board, or typed on it; the score of the tiles laid is asked with `CHECK` as they are laid.
+- Telnet: the full board on the left in every glyph mode; arrows move a cursor to the next empty square, Enter sets the start square (again: down), typed letters show on the board and Enter plays them. Typed commands: `i4 a XY`, `i4 d XY` (the rack's letters from i4), `play 8 8 h WORD` (the whole word, as the protocol takes it), `check ...` (sends `CHECK`), `pass`, `exchange ABC`, `colors` (or `colours`: the board's colors, kept for the next visit). The rack shows only the letters, and the help's second page lists every letter's points and the tiles the bag starts with. On your turn, with no word started, a line under the board says how to pass or exchange. An exchange with fewer than seven tiles in the bag is refused before it is sent, with the reason. The plain mode prints the board and takes the same typed commands, and it says how to pass or exchange once a turn.
 
 ## Open
 

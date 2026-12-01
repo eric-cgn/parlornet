@@ -13,7 +13,7 @@ Colors are not part of the contract: seats 0 to 3, which a frontend shows as A, 
 
 Two, three or four seats, chosen with `players=n` on `NEW` (default 2); turns go round in seat order.
 
-With three or more seats still playing, a player who resigns (`RES`) or runs out of time leaves the game and the others play on (flag `drop`, protocol.md): the event `GONE seat resign|timeout`, then `NEXT` for the next seat still playing if it was that seat's turn. From then on its turn is skipped; the boxes it took stay its own and count in `C` and in the final scores, but it cannot win. If only one seat is left, that seat wins (`END win seat ...`). With two seats left, a resignation or a timeout ends the game for everyone as in any game (`END resign seat`, `END timeout seat`).
+With three or more seats still playing, a player who resigns (`RESIGN`) or runs out of time leaves the game and the others play on (flag `drop`, protocol.md): the event `GONE seat resign|timeout`, then `NEXT` for the next seat still playing if it was that seat's turn. From then on its turn is skipped; the boxes it took stay its own and count in `C` and in the final scores, but it cannot win. If only one seat is left, that seat wins (`END win seat ...`). With two seats left, a resignation or a timeout ends the game for everyone as in any game (`END resign seat`, `END timeout seat`).
 
 ## Static geometry (flag `G`)
 
@@ -41,9 +41,9 @@ The rows are a dense encoding: every line exists and fills in, so rows (about 20
 
 ## Move tokens
 
-A line is its two dots joined by `-`, the left or upper dot first: `a1-b1` (across), `c2-c3` (down). The server also takes the dots the other way round, in capitals, without the dash (`a1b1`), or as two tokens (`MOV 3 a1 b1`), and replies with the line in its own form in the event. `M` lists every open line on the mover's turn; every open line is legal, so a client short of bandwidth can leave out the `M` flag and read the open lines from `HL` and `VL` (60 lines on 5 by 5, 180 on 9 by 9). There is no pass.
+A line is its two dots joined by `-`, the left or upper dot first: `a1-b1` (across), `c2-c3` (down). The server also takes the dots the other way round, in capitals, without the dash (`a1b1`), or as two tokens (`MOVE 3 a1 b1`), and replies with the line in its own form in the event. `M` lists every open line on the mover's turn; every open line is legal, so a client short of bandwidth can leave out the `M` flag and read the open lines from `HL` and `VL` (60 lines on 5 by 5, 180 on 9 by 9). There is no pass.
 
-`CHK table line` answers `OK boxes n`: the boxes that line would close.
+`CHECK table line` answers `OK boxes n`: the boxes that line would close.
 
 ## Events
 

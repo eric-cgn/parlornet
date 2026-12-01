@@ -550,7 +550,7 @@ class Accounts:
         return n
 
     def sign_out(self, conn, everywhere=False):
-        """OUT (this session) or OUT all (every session of the player). Signing out always forgets the
+        """SIGNOUT (this session) or SIGNOUT all (every session of the player). Signing out always forgets the
         sign-in key the session signed in with or was given. SIGNOUT all forgets every key of the player."""
         rec = conn.signin
         if rec is None:
