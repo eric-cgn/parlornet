@@ -1112,5 +1112,107 @@ class Release(unittest.TestCase):
             self.assertNotIn("play.wasm", " ".join(asked))              # a file already there and checked is kept
 
 
+class FetchRetries(unittest.TestCase):
+    """tools/fetch_play.py against a server on this machine that fails as GitHub's release downloads sometimes do."""
+
+    BODY = b"the program"
+
+    def setUp(self):
+        import hashlib
+        import http.server
+        import threading
+        import urllib.request
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import fetch_play
+        self.F = fetch_play
+        self.m = {"repo": "eric-cgn/parlornet-opengl", "tag": "v9.9.9",
+                  "files": [{"file": "play.wasm", "sha256": hashlib.sha256(self.BODY).hexdigest()}]}
+        self.script = []            # what the next requests get: a status, "reset", "cut" or "ok" (the last repeats)
+        self.asked = []
+        self.waits = []
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                test.asked.append(self.path)
+                how = test.script.pop(0) if len(test.script) > 1 else test.script[0]
+                if how == "reset":
+                    self.close_connection = True
+                    return                          # hang up with no reply
+                if how in ("ok", "other", "cut"):
+                    body = b"something else" if how == "other" else test.BODY
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body) + (10 if how == "cut" else 0)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(how)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        base = "http://127.0.0.1:%d/" % self.server.server_address[1]
+        self.opener = lambda url, timeout: urllib.request.urlopen(base + url.rsplit("/", 1)[1], timeout=timeout)
+        self.out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.out, True)
+
+    def fetch(self):
+        return self.F.fetch(self.m, self.out, self.opener, self.waits.append)
+
+    def test_a_server_that_fails_twice_then_answers(self):
+        self.script = [618, "reset", "ok"]
+        self.assertEqual(self.fetch(), [])
+        self.assertEqual(len(self.asked), 3)
+        self.assertEqual(self.waits, [1, 2])
+        with open(os.path.join(self.out, "play.wasm"), "rb") as f:
+            self.assertEqual(f.read(), self.BODY)
+
+    def test_a_body_cut_short_is_fetched_again(self):
+        self.script = [503, "cut", "ok"]
+        self.assertEqual(self.fetch(), [])
+        self.assertEqual(len(self.asked), 3)
+        self.assertEqual(self.waits, [1, 2])
+
+    def test_a_server_that_always_fails(self):
+        self.script = [502]
+        problems = self.fetch()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("play.wasm", problems[0])
+        self.assertIn("HTTP 502, after 5 attempts", problems[0])
+        self.assertEqual(len(self.asked), 5)
+        self.assertEqual(self.waits, [1, 2, 4, 8])
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_a_connection_that_is_always_reset(self):
+        self.script = ["reset"]
+        problems = self.fetch()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("after 5 attempts", problems[0])
+        self.assertEqual(len(self.asked), 5)
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_a_file_that_is_not_there_is_asked_for_once(self):
+        self.script = [404]
+        problems = self.fetch()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("HTTP 404", problems[0])
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self.waits, [])
+
+    def test_a_wrong_file_is_never_kept_or_fetched_again(self):
+        self.script = [500, "other"]
+        problems = self.fetch()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("SHA-256", problems[0])
+        self.assertEqual(len(self.asked), 2)
+        self.assertEqual(os.listdir(self.out), [])
+
+
 if __name__ == "__main__":
     unittest.main()
