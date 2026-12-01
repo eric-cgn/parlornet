@@ -87,15 +87,15 @@ class Atz(unittest.TestCase):
         self.assertEqual(self.say(b"ATDT5551212\r", b"NO CARRIER\r\n"), b"\r\nNO CARRIER\r\n")
         # host:port dials the parlor; every byte passes as it is
         self.assertEqual(self.say(b"ATDT 127.0.0.1:%d\r" % self.port, b"CONNECT"), b"\r\nCONNECT 9600\r\n")
-        self.assertEqual(self.say(b"PARLORNET/1\r\n", b"\r\n"), b"PARLORNET/1 test AUTH=none SIGNUP=none CHAT=open\r\n")
-        self.assertTrue(self.say(b"\x03\x11\x13\r\n", b"\r\n").startswith(b"ERR "))
-        self.assertIn(b"GAM reversi/1", self.say(b"GAM\r\n", b"OK\r\n"))
+        self.assertEqual(self.say(b"PARLORNET/1\r\n", b"\r\n"), b"PARLORNET/1\ttest\tAUTH=none\tSIGNUP=none\tCHAT=open\r\n")
+        self.assertTrue(self.say(b"\x03\x11\x13\r\n", b"\r\n").startswith(b"ERROR\t"))
+        self.assertIn(b"GAME\treversi/1", self.say(b"GAMES\r\n", b"OK\r\n"))
         # the escape: a second's quiet, +++ and a second's quiet; the line stays up for ATO
         time.sleep(1.1)
         self.assertEqual(self.say(b"+++", b"OK\r\n", 4.0), b"\r\nOK\r\n")
         self.assertEqual(self.say(b"ATO\r", b"CONNECT"), b"\r\nCONNECT 9600\r\n")
-        self.assertTrue(self.say(b"+++\r\n", b"\r\n").startswith(b"ERR "))   # +++ with no quiet is data
-        self.assertIn(b"GAM reversi/1", self.say(b"GAM\r\n", b"OK\r\n"))    # the same session
+        self.assertTrue(self.say(b"+++\r\n", b"\r\n").startswith(b"ERROR\t"))   # +++ with no quiet is data
+        self.assertIn(b"GAME\treversi/1", self.say(b"GAMES\r\n", b"OK\r\n"))    # the same session
         got = self.say(b"BYE\r\n", b"NO CARRIER\r\n", 2.0)
         self.assertTrue(got.endswith(b"OK\r\n\r\nNO CARRIER\r\n"), got)
         # ATH hangs up after the escape
@@ -120,7 +120,7 @@ class Atz(unittest.TestCase):
         """After OK: the Apple II client's dial, CONNECT, and the parlor's greeting to its opening."""
         self.assertEqual(self.say(b"ATDT127.0.0.1:%d\r" % self.port, b"CONNECT"),
                          b"ATDT127.0.0.1:%d\r\n\r\nCONNECT 9600\r\n" % self.port)
-        self.assertEqual(self.say(b"PARLORNET/1\r\n", b"\r\n"), b"PARLORNET/1 test AUTH=none SIGNUP=none CHAT=open\r\n")
+        self.assertEqual(self.say(b"PARLORNET/1\r\n", b"\r\n"), b"PARLORNET/1\ttest\tAUTH=none\tSIGNUP=none\tCHAT=open\r\n")
 
     def test_from_the_shell(self):
         # installed on the PATH as ATZ: the shell echoes the program's ATZ and runs it, and it answers OK
