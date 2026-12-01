@@ -334,6 +334,7 @@ class NwGuest:
 
     def __init__(self, port, name):
         self.name = name
+        self.rng = random.Random(name)          # the same draws in every run
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=WAIT)
         self.reader = A.Reader()
         self.seat = None
@@ -433,7 +434,7 @@ class NwGuest:
         for slot in range(7):                   # at random among the places the bag holds, as the program does
             places = [p for p in range(100) if self.bag[p] != A.EMPTY and p not in draws]
             if rack[slot] == A.EMPTY and places:
-                draws[slot] = random.choice(places)
+                draws[slot] = self.rng.choice(places)
         for slot, p in enumerate(draws):
             if p != A.EMPTY:
                 rack[slot], self.bag[p] = self.bag[p], A.EMPTY
