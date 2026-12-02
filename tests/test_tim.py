@@ -11,6 +11,7 @@ import re
 import sys
 import time
 import unittest
+from unittest import mock
 
 from test_core import ROOT, make_keys
 from test_adapters import Client, TelnetBase
@@ -18,9 +19,10 @@ from wireclient import Client as WireClient
 
 sys.path.insert(0, ROOT)
 from adapters import chatcmd as CC  # noqa: E402
-from parlord import frontends  # noqa: E402
+from parlord import core, frontends  # noqa: E402
 from parlord.core import MAXLINE, Server  # noqa: E402
 from speed import slow, pending  # noqa: E402
+from virtual_time import VirtualTime, clock_of  # noqa: E402
 
 TIM_RE = re.compile(r"^TIME\t(\d+)\t(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\tleft=unl\tcall=unl\tmonth=unl\Z")    # no time limit here
 
@@ -38,7 +40,9 @@ class Ext(WireClient):
         return c
 
 
-class Tim(unittest.IsolatedAsyncioTestCase):
+class Plumbing:
+    """A core with a public port and an extension channel, and the connections that a test opens to them."""
+
     async def asyncSetUp(self):
         self.keys = make_keys("web")
         self.srv = Server(os.path.join(ROOT, "plugins"), "test", ":memory:", "none")
@@ -78,6 +82,8 @@ class Tim(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(data[0]), MAXLINE)
         return int(m.group(1)), calendar.timegm(time.strptime(m.group(2), "%Y-%m-%dT%H:%M:%SZ"))
 
+
+class Tim(Plumbing, unittest.IsolatedAsyncioTestCase):
     async def test_public_port_before_and_after_signing_in(self):
         c = await self.public()
         self.newest().opened -= 100                 # the connection opened 100 seconds ago
@@ -94,28 +100,6 @@ class Tim(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await c.req("SIGNOUT"))[-1], "OK\t1")
         secs, _ = await self.tim(c)                 # signing out ends the time signed in
         self.assertEqual(secs, 0)
-
-    async def test_nobody_sits_at_the_sign_in(self):
-        """A public-port connection that hasn't signed in within Limits.signin_secs of connecting, or of
-        signing out, is closed, whatever it sends. Signed in, it stays."""
-        from parlord.core import Limits
-        old = Limits.signin_secs
-        Limits.signin_secs = 1.0
-        idle = "ERROR\tIDLE\tclosing: sign in within 5 minutes of connecting"
-        try:
-            c = await self.public()
-            await self.tim(c)                       # talking doesn't keep it open
-            await asyncio.sleep(1.3)
-            self.assertEqual(await c.line(), idle)
-            d = await self.public()
-            self.assertEqual((await d.signin("ann"))[-1], "OK\t-")
-            await asyncio.sleep(1.3)
-            self.assertEqual((await d.req("TIME"))[-1], "OK")     # signed in: it stays
-            self.assertEqual((await d.req("SIGNOUT"))[-1], "OK\t1")
-            await asyncio.sleep(1.3)                # signed out: the limit starts again
-            self.assertEqual(await d.line(), idle)
-        finally:
-            Limits.signin_secs = old
 
     async def test_extension_channel_counts_from_the_session(self):
         x = await self.ext()
@@ -172,6 +156,40 @@ class Tim(unittest.IsolatedAsyncioTestCase):
         await c.req("ACTIVITY")                     # ACTIVITY does count
         data = await c.req("WHO")
         self.assertIn("PLAYER\tann\tidle=0", data)
+
+
+class SignInLimit(VirtualTime, Plumbing, unittest.IsolatedAsyncioTestCase):
+    """The limit on a connection that has not signed in. The loop's clock and the core's own are the same virtual
+    clock, so the test does not depend on how fast the machine runs it."""
+
+    async def test_nobody_sits_at_the_sign_in(self):
+        """A public-port connection that hasn't signed in within Limits.signin_secs of connecting, or of
+        signing out, is closed, whatever it sends. Signed in, it stays."""
+        from parlord.core import Limits
+        idle = "ERROR\tIDLE\tclosing: sign in within 5 minutes of connecting"
+        self.assertEqual(asyncio.get_running_loop().time(), 1000.0)         # the loop is a VirtualLoop
+        with mock.patch.object(Limits, "signin_secs", 1.0), clock_of(core, asyncio.get_running_loop()):
+            c = await self.public()
+            await self.tim(c)                       # talking doesn't keep it open
+            await asyncio.sleep(1.3)
+            self.assertEqual(await c.line(), idle)
+            d = await self.public()
+            self.assertEqual((await d.signin("ann"))[-1], "OK\t-")
+            await asyncio.sleep(1.3)
+            self.assertEqual((await d.req("TIME"))[-1], "OK")     # signed in: it stays
+            self.assertEqual((await d.req("SIGNOUT"))[-1], "OK\t1")
+            await asyncio.sleep(1.3)                # signed out: the limit starts again
+            self.assertEqual(await d.line(), idle)
+
+    async def test_a_stalled_loop_does_not_close_a_connection_early(self):
+        """The wait before the first request is measured on the same clock as the limit, so a stall of the
+        machine, which the loop's clock does not see, closes nothing."""
+        from parlord.core import Limits
+        with mock.patch.object(Limits, "signin_secs", 1.0), clock_of(core, asyncio.get_running_loop()):
+            c = await self.public()
+            time.sleep(1.5)                         # a real stall of 1.5 seconds
+            self.assertEqual((await self.tim(c))[0], 0)
+            self.assertEqual((await self.tim(c))[0], 0)     # and the connection is still open
 
 
 class TimeCommand(unittest.TestCase):

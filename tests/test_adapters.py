@@ -740,7 +740,9 @@ class NewTableWeb(Stack):
 
 @slow
 class WebExpiry(Stack):
-    """Sessions run out: a cookieless browser's s= stops working after the idle limit."""
+    """Sessions run out: a cookieless browser's s= stops working after the idle limit. The page is asked only
+    after the wait, so a slow machine can lengthen the wait and nothing else. That a link works inside the limit
+    is test_cookieless_browser's check, and the limit itself is checked on a fake clock in test_auth."""
     auth = "none"
 
     @classmethod
@@ -762,7 +764,6 @@ class WebExpiry(Stack):
         b = self.browser(cookies=False)
         b.login("ezra")
         lobby = b.link(r"/lobby\.htm\?s=")
-        self.assertIn("You are <b>ezra</b>", b.get(lobby)[3])
         time.sleep(3)
         self.assertIn("Your session has ended", b.get(lobby)[3])
 

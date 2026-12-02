@@ -10,6 +10,9 @@ suite. No test waits out the 15 seconds the extension has as built, since five o
 each. The window reaches the extension through its --window setting (the Namespace in asyncSetUp), and
 Built checks that the default is still 15 seconds.
 
+The tests run in a loop with a virtual clock (virtual_time.py), so a window and a wait inside it come in the same
+order on every machine, and a stall of the machine cannot move a byte across the end of a window.
+
     python3 -m unittest discover -s tests -p "test_dialin.py"
 """
 import asyncio
@@ -22,6 +25,7 @@ from unittest import mock
 from speed import slow
 from test_allowance import GATEWAY, NOV_30, Clock, header
 from test_core import ROOT, make_keys
+from virtual_time import VirtualTime
 
 sys.path.insert(0, ROOT)
 from adapters import dialin  # noqa: E402
@@ -71,12 +75,13 @@ class Line:
             self.got += data
 
 
-class Calls:
+class Calls(VirtualTime):
     """The tests, for a window of WINDOW seconds: a native opening EARLY and LATE in it, keys typed at TYPING."""
 
     async def asyncSetUp(self):
         self.srv = Server(os.path.join(ROOT, "plugins"), "test", ":memory:", "none")
         self.srv.keyring = frontends.Keyring(KEYS)
+        self.addCleanup(self.srv.store.db.close)
         self.srv.settings["dialin.gateways"] = GATEWAY
         self.clock = Clock(NOV_30 - 86400)
         self.srv.allowance.clock = self.clock
