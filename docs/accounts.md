@@ -584,6 +584,7 @@ While an account exists, its name stays in every text the server saves. The seat
 - The alerts' daily records: the new players, the players seen, the sentences that wait for the summary or for the next alert mail, and the keys that tell one problem from another.
 - The analytics events. The core changes the queued ones and tells the analytics extension, which changes the built-in database (docs/analytics.md). Providers the operator adds are not told.
 - The notices that wait for server extensions.
+- The files of the server extensions. The core tells each extension that keeps a player's name on disk, and the extension deletes what it holds under the name. The analytics extension replaces it in its database (above). The Play extension deletes every push subscription kept under the name, in `push.db`. No other extension keeps a name on disk (docs/protocol.md, Deleted accounts).
 
 The turns of the account, its scores and its record of the players it met were deleted with it already, so the saved text of the games has no other line of its own.
 
@@ -594,7 +595,7 @@ The turns of the account, its scores and its record of the players it met were d
 - **Backups** of the database and of the data folder, for as long as the operator keeps them.
 - **The log** of the container, which does not hold what players say but may hold a name in some lines.
 - **Table data** that server extensions keep with a table (`TABLEDATA`). Those hold marks that the extensions write and no name today.
-- **Play's push file.** The Play extension keeps a subscription's player name in `push.db` in its own data directory. The core does not tell it about a deletion.
+- **Push subscriptions the Play extension did not hear about.** The core tells the extension when it deletes an account (above), and the core holds the name until the extension asks. When the core restarts first, or when push is off, the extension does not hear. Its rows for the deleted account then stay in `push.db` until a new account of that name turns notifications on, which deletes them, or until the operator deletes `push.db`. They are never used in the meantime (docs/play-notifications.md, What happens when an account is deleted).
 
 ## Email
 
@@ -700,7 +701,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - The mail transport decides where mails go. With `smtp`, your relay receives each mail with its address and keeps whatever its own policy says. With `log`, which is the default when no relay is set, the server writes each mail's address and subject to its log.
 - `invites.mail` decides whether the server mails players about invitations. When it is on, the name of the player who invited goes in a mail to the invited player, with the game and the server's name. Nothing the inviter typed goes in it. Your relay sees it as it sees any mail.
 - The sign-up and sign-in methods decide what an account holds. Under `none` an account is a name and nothing more. Under `email` it holds an address.
-- Play's notifications, when a player turns them on, make the Play extension keep the push service's address and the browser's two public keys in `push.db` in its data directory, with the account's name, until the player turns the notifications off or the account is deleted.
+- Play's notifications, when a player turns them on, make the Play extension keep the push service's address and the browser's two public keys in `push.db` in its data directory, with the account's name, until the player turns the notifications off or the account is deleted. The core tells the extension about a deletion, and the extension deletes the account's subscriptions (Names in saved text, above).
 - The log of the container (`docker logs`) holds lines the programs print. They include wrong admin passwords with the client address, the names of the server extensions, counts of failed resumes, and, for the IOS and FIBS extensions, each command that a signed-in player types, though not what players say to each other. The host decides how long Docker keeps that log.
 - The web pages set the cookie `pn` for a session and `pnkey` for Stay signed in, and Play sets `pnplay` and `pnplaykey`, on the player's computer. Play also keeps a few settings, a hash of the message of the day and the layout of each Rummy Tile table in the browser's local storage. docs/cookies.md lists every one of them.
 - A reverse proxy, a firewall or a hosting provider in front of the server keeps its own logs, usually with every request's address. ParlorNet does not control them, and they are not in this list.

@@ -6,8 +6,12 @@ How the extension learns of them: the core keeps notices (docs/protocol.md, Noti
 listed the kinds they want under the PREFS key notify in this extension's namespace. One connection asks for
 them with NOTICES and waits for more, as the turn polls wait with EVENTS. Each notice names the player, the table,
 the other player concerned and the game, and carries the token this extension wrote into notify when the
-player subscribed; a subscription is used only while its token matches, so the subscriptions of a deleted
-account never reach whoever takes the name next.
+player subscribed; a subscription is used only while its token matches. The token is the mark of the account
+that owns a subscription. The core keeps it with the account's other saved settings, so it goes when the account
+goes. When the core deletes an account it also says so (the line NOTICES FORGET name, docs/protocol.md, Deleted
+accounts), and every subscription kept under that name is deleted. A name with no token in the core, as a new
+account has, never takes over the subscriptions of an earlier owner: they are deleted the first time it turns
+notifications on.
 
 What is sent: the kind, the table number, the game's name and the other player's name, and for a join what
 the one who sat down plays with, when the core says it (the NOTICEDETAIL CLIENT line after the notice, as the CLIENT
@@ -18,7 +22,8 @@ notification: the page tells them itself.
 Where it is kept: the subscriptions (the push service's address and the browser's two keys, per account) in
 push.db and the VAPID key in vapid.key, both in the extension's data directory (--data), owner only. The key
 is made on the first start and never printed or logged. A subscription the push service answers 404 or 410
-for is deleted; so is every subscription of an account when its owner turns notifications off everywhere.
+for is deleted; so is every subscription of an account when its owner turns notifications off everywhere or when
+the core says the account was deleted.
 
 Push is on only with a public https address (play.public_url), a contact (play.push_contact: the operator's
 mailto: or https: address, which push services may use to reach the operator) and a data directory. The
@@ -145,6 +150,16 @@ def with_clients(lines):
     return [tuple(x) for x in out]
 
 
+def forgotten(lines):
+    """The lines of NOTICES -> the names of the accounts the core says were deleted (NOTICES FORGET name)."""
+    out = []
+    for l in lines:
+        f = l.split("\t")
+        if f[:2] == ["NOTICES", "FORGET"] and len(f) == 3 and f[2]:
+            out.append(f[2])
+    return out
+
+
 class Store:
     """The subscriptions, in SQLite (push.db in the data directory, owner only)."""
 
@@ -185,10 +200,12 @@ class Store:
             self.db.commit()
             return self.db.execute("SELECT COUNT(*) FROM subs WHERE name=?", (key,)).fetchone()[0]
 
-    def retoken(self, name, token):
+    def forget(self, name):
+        """Delete every subscription kept under a name. How many went."""
         with self.lock:
-            self.db.execute("UPDATE subs SET token=? WHERE name=?", (token, name.lower()))
+            n = self.db.execute("DELETE FROM subs WHERE name=?", (name.lower(),)).rowcount
             self.db.commit()
+            return n
 
     def of(self, name, token):
         """The subscriptions of a player that carry this token: [(endpoint, p256dh, auth)]."""
@@ -268,6 +285,8 @@ class Push:
                     if not final.startswith("OK\t"):
                         raise CoreError("NOTICES")
                     seq = int(final.split("\t")[1])
+                    for name in forgotten(data):
+                        await asyncio.to_thread(self.forget, name)
                     for l, via in with_clients(data):
                         self.notice(l, via)
             except (OSError, CoreError, ssl.SSLError, asyncio.TimeoutError, asyncio.IncompleteReadError,
@@ -277,6 +296,13 @@ class Push:
                 if core is not None:
                     core.close()
             await asyncio.sleep(RETRY)
+
+    def forget(self, name):
+        """The core deleted the account name: its subscriptions go."""
+        n = self.store.forget(name)
+        if n:
+            print("play: push: %d subscription%s of a deleted account deleted" % (n, "" if n == 1 else "s"),
+                  flush=True)
 
     def notice(self, f, via=""):
         """The fields of NOTICE seq kind table name token who type/ver -> messages queued for that player's
@@ -379,8 +405,11 @@ class Push:
                     await core.req("PREFS", "DELETE", PREF)
                 return 200, {"ok": True, "kinds": "-" if not left else (words[0] if words else "-")}
             if token is None:
+                # This account has no token in the core, so nothing kept under the name is known to be its own.
+                # Subscriptions of an earlier account that the core's notice did not reach are deleted here, and
+                # the player's own devices send theirs again (the page does after each sign-in).
                 token = secrets.token_urlsafe(6)
-                self.store.retoken(name, token)
+                await asyncio.to_thread(self.store.forget, name)
             if op == "on":
                 if kinds == "-":
                     kinds = words[0] if words and words[0] != "-" else ",".join(DEFAULT_KINDS)
