@@ -20,7 +20,7 @@ It ships with ParlorNet and is always on unless the operator turns analytics off
 
 **It records network addresses.** Abuse monitoring needs them: who connected how often, who failed to sign in, who the limits refused. The address of each connection, sign-in and web request is in the database for `analytics.keep_days` days and then goes. docs/accounts.md, What this server records, lists this with the other things the server keeps. If you write a privacy statement, say so in it. It does not record passwords, keys, session ids, chat text or the text of a message.
 
-The admin menus' Analytics screen has a Clear button that deletes every event the built-in provider holds. The setting `analytics.keep_days` changes how long it keeps them.
+When an admin deletes an account, the core tells the extension (`ANALYTICS FORGET`), and the built-in provider replaces the name by `unknown` as the actor of the events it keeps. The providers the operator adds are not told, and what they keep is the operator's business. The admin menus' Analytics screen has a Clear button that deletes every event the built-in provider holds. The setting `analytics.keep_days` changes how long it keeps them.
 
 ## Your own providers
 

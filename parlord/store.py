@@ -16,6 +16,9 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
+
+from .events import UNKNOWN, unname_event
 
 MET_MAX = 200       # players met, kept for each account (met_add): past it, the one met longest ago is forgotten
 
@@ -115,6 +118,16 @@ class Rows:
         return iter(self.rows)
 
 
+class Inside:
+    """The statements of one transaction (OneAtATime.transaction), which already holds the lock."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, *args):
+        return Rows(self.conn.execute(*args).fetchall())
+
+
 class OneAtATime:
     """The connection, one statement at a time: sign-ins run in worker threads next to the event loop,
     and sqlite3 refuses two threads in one connection at once (InterfaceError). Each statement's rows are
@@ -130,6 +143,19 @@ class OneAtATime:
     def executescript(self, script):
         with self.lock:
             self.conn.executescript(script)
+
+    @contextmanager
+    def transaction(self):
+        """One transaction: every statement made through the object it gives is kept together, or none is. No
+        other statement of any thread runs until it ends, and an exception undoes all of it."""
+        with self.lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield Inside(self.conn)
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+            self.conn.execute("COMMIT")
 
     def close(self):
         with self.lock:
@@ -162,21 +188,58 @@ class Store:
                          p.email, int(p.verified), int(p.suspended), p.fails, p.locked_until, p.missed_at,
                          p.agreed_at or 0.0, p.agreed_hash or "", int(p.muted)))
 
-    def delete_player(self, name):
-        self.db.execute("DELETE FROM players WHERE key=?", (name.lower(),))
-        self.db.execute("DELETE FROM sessions WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM signin_keys WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM prefs WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM profiles WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM playstats WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM scores WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM scored WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM turns WHERE lower(name)=?", (name.lower(),))
-        self.db.execute("UPDATE events SET client='', machine='' WHERE lower(who)=?", (name.lower(),))
-        self.db.execute("DELETE FROM allowance WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM ignores WHERE player=? OR target=?", (name.lower(), name.lower()))
-        self.db.execute("DELETE FROM choices WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM met WHERE player=? OR other=?", (name.lower(), name.lower()))
+    def delete_player(self, name, unname=True):
+        """Everything the server keeps for an account goes, and its name in the text that others' records hold
+        is replaced by "unknown" (see unname), all in one transaction: a failure leaves the account as it was."""
+        key = name.lower()
+        with self.db.transaction() as tx:
+            tx.execute("DELETE FROM players WHERE key=?", (key,))
+            tx.execute("DELETE FROM sessions WHERE player=?", (key,))
+            tx.execute("DELETE FROM signin_keys WHERE player=?", (key,))
+            tx.execute("DELETE FROM prefs WHERE player=?", (key,))
+            tx.execute("DELETE FROM profiles WHERE player=?", (key,))
+            tx.execute("DELETE FROM playstats WHERE player=?", (key,))
+            tx.execute("DELETE FROM scores WHERE player=?", (key,))
+            tx.execute("DELETE FROM scored WHERE player=?", (key,))
+            tx.execute("DELETE FROM turns WHERE lower(name)=?", (key,))
+            tx.execute("UPDATE events SET client='', machine='' WHERE lower(who)=?", (key,))
+            tx.execute("DELETE FROM allowance WHERE player=?", (key,))
+            tx.execute("DELETE FROM ignores WHERE player=? OR target=?", (key, key))
+            tx.execute("DELETE FROM choices WHERE player=?", (key,))
+            tx.execute("DELETE FROM met WHERE player=? OR other=?", (key, key))
+            if unname:
+                self.unname(tx, name)
+
+    def unname(self, tx, name):
+        """Replace the name of a deleted account by "unknown" in the saved text of other records, so that a player
+        who takes the name later is not taken for the old one (docs/accounts.md, Names in saved text). tx: the
+        transaction of delete_player.
+
+        What changes. In a table's events: the name in a JOIN, INVITE or UNINVITE, and a whole occurrence of the
+        name in a chat line (events.unname_event), and who said a chat line. In a table: its seat list. The
+        invitations the account made, and the ones made to it, which go. The mail log's name and inviter.
+
+        What does not change. The reports and the copies of tables that reports keep (reports, report_events,
+        report_boards): they are for handling abuse, and the account's own deletion does not end them (they go
+        after reports.keep_days). The turns and scores of the account were deleted above. The tables' stored game
+        states and the tables' data hold no names."""
+        key = name.lower()
+        for tid, seq, text, who in tx.execute(
+                "SELECT table_id, seq, text, who FROM events WHERE instr(lower(text), ?) > 0 OR lower(who) = ?",
+                (key, key)).fetchall():
+            new_text, new_who = unname_event(text, name), UNKNOWN if who.lower() == key else who
+            if (new_text, new_who) != (text, who):
+                tx.execute("UPDATE events SET text=?, who=? WHERE table_id=? AND seq=?", (new_text, new_who, tid, seq))
+        for tid, seats, owner in tx.execute("SELECT id, seats, owner FROM tables").fetchall():
+            names = json.loads(seats)
+            new = [UNKNOWN if s and s.lower() == key else s for s in names]
+            if new != names or owner.lower() == key:
+                tx.execute("UPDATE tables SET seats=?, owner=? WHERE id=?",
+                           (json.dumps(new), "" if owner.lower() == key else owner, tid))
+        tx.execute("DELETE FROM invites WHERE key=?", (key,))
+        tx.execute("UPDATE invites SET inviter=? WHERE lower(inviter)=?", (UNKNOWN, key))
+        tx.execute("UPDATE email_log SET name=? WHERE name=?", (UNKNOWN, key))
+        tx.execute("UPDATE email_log SET inviter=? WHERE inviter=?", (UNKNOWN, key))
 
     # ---- what the server holds about connections and tables, read for the evidence export (parlord/evidence.py) -----
     def reports_about(self, name, most=200):
@@ -241,6 +304,12 @@ class Store:
             a.append(status)
         rows = self.db.execute(q + " ORDER BY id DESC LIMIT ?", a + [most]).fetchall()
         return [dict(zip(self.REPORT_COLS, r)) for r in rows]
+
+    def reports_naming(self, name):
+        """How many reports name a player, as the one who reported or the one reported."""
+        key = name.lower()
+        return self.db.execute("SELECT COUNT(*) FROM reports WHERE lower(reporter)=? OR lower(reported)=?",
+                               (key, key)).fetchone()[0]
 
     def report(self, rid):
         r = self.db.execute("SELECT %s FROM reports WHERE id=?" % ", ".join(self.REPORT_COLS), (rid,)).fetchone()

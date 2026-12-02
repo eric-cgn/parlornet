@@ -752,27 +752,37 @@ class Server:
         tables are given up, it no longer owns any table, and private tables
         it played at that are over are removed.
 
+        The name stays out of the saved text, too. In the database the deletion and the replacement of the
+        name by "unknown" are one transaction (Store.delete_player). Then every table in memory gets the
+        same replacement (unname_table) before anything is saved again, and so do the alerts' daily records,
+        the analytics events and the notices (docs/accounts.md, Names in saved text). The reports keep the
+        name, for they are the operator's record of what was done.
+
         notify: after the removal, mail the account's address (the one it had; the removal
         deletes it) that the account was deleted (MailOut.deleted). A failed mail leaves the
         deletion standing. Returns ("none", "") when no mail was asked for or the account had
         no address, ("sent", "") when it went, or ("failed", why)."""
         addr = (p.email or "") if notify else ""
         terms = self.terms_url()
+        key = p.name.lower()
+        held = {t.id: ([i for i, s in enumerate(t.seats) if s and s.lower() == key], t.owner.lower() == key)
+                for t in self.tables.values()}              # what the account held, before its name goes
         self.accounts.delete(p.name)
         self.allowance.forget_player(p.name)
         self.kick(p.name)
-        key = p.name.lower()
         for t in list(self.tables.values()):
-            seated = t.seat_of(p.name) >= 0 or any(s and s.lower() == key for s in t.seats)
-            if key not in t.invites and not seated and t.owner.lower() != key and p.name not in t.watchers:
+            self.unname_table(t, p.name)
+        self.unname_records(p.name)
+        for t in list(self.tables.values()):
+            seats, owned = held.get(t.id, ([], False))
+            if key not in t.invites and not seats and not owned and p.name not in t.watchers:
                 continue
             async with t.cond:
                 if key in t.invites:
                     self.drop_invite(t, key, "withdrawn")
                 t.watchers.discard(p.name)
-                if t.owner.lower() == key:
+                if owned:
                     t.owner = ""
-                seats = [i for i, s in enumerate(t.seats) if s and s.lower() == key]
                 self.forget_clients(t, seats)
                 if seats and t.status == "playing":
                     await self.abandon(t)
@@ -781,7 +791,7 @@ class Server:
                         t.seats[i] = None
                         t.clients.pop(i, None)
                         self.event(t, ["LEAVE", i])
-                    self.drop_invites_from(t, p.name)
+                    self.drop_invites_from(t, events.UNKNOWN)
                 gone = (t.status == "open" and not any(t.seats)) or (seats and t.status == "done" and t.vis == "private")
                 if gone:
                     del self.tables[t.id]
@@ -793,6 +803,38 @@ class Server:
             return "none", ""
         why = await asyncio.to_thread(self.auth.mail.deleted, p.name, addr, terms)
         return ("failed", why) if why else ("sent", "")
+
+    def unname_table(self, t, name):
+        """The name of a deleted account is replaced by "unknown" in a table held in memory, as the database has
+        it (Store.unname): the seat list, the events and the speakers of the chat lines, and the invitations the
+        account made. Whole names only (events.unname_event). The owner field is cleared by delete_player, and
+        the invitations to the account go with it there."""
+        key = name.lower()
+        for i, s in enumerate(t.seats):
+            if s and s.lower() == key:
+                t.seats[i] = events.UNKNOWN
+        for k, (seq, text) in enumerate(t.events):
+            new = events.unname_event(text, name)
+            if new != text:
+                t.events[k] = (seq, new)
+        for seq, who in list(t.speakers.items()):
+            if who == key:
+                t.speakers[seq] = events.UNKNOWN
+        for inv in t.invites.values():
+            if inv["from"].lower() == key:
+                inv["from"] = events.UNKNOWN
+            if inv["name"].lower() == key:
+                inv["name"] = events.UNKNOWN
+
+    def unname_records(self, name):
+        """The name of a deleted account in the records that are not tables: the notices that wait for the
+        extensions (those for the account go, and who started the others is "unknown"), the alerts' daily
+        records and the analytics events."""
+        key = name.lower()
+        self.notices[:] = [(seq, kind, tid, n, events.UNKNOWN if who.lower() == key else who, typ, say)
+                           for seq, kind, tid, n, who, typ, say in self.notices if n.lower() != key]
+        self.alerts.forget(name)
+        self.analytics.forget(name)
 
     async def abandon(self, t):
         """The game at a table ends because a player's account went or the operator ended it: END abandoned, and a
@@ -2012,8 +2054,10 @@ class Server:
             ANALYTICS bytes        the bytes after the line are events, one JSON object per line: a batch from
                                    any server extension. OK accepted refused. The core queues what it accepts.
             ANALYTICS GET [most]   (the analytics extension only) the queued events, at most most (100), each as
-                                   ANALYTICS json, and ANALYTICS CLEAR when the operator asked for the database to be
-                                   cleared; then OK count dropped
+                                   ANALYTICS json, ANALYTICS CLEAR when the operator asked for the database to be
+                                   cleared, and ANALYTICS FORGET name for each account deleted since the last
+                                   request (the extension replaces the name by "unknown" as the actor of the
+                                   events it keeps); then OK count dropped
             ANALYTICS STAT bytes   (the analytics extension only) the extension's status as a JSON object in
                                    the bytes after the line. OK since want: the start of the period the next daily
                                    summary covers, for the digest the status may carry, and 1 when the digest
@@ -2034,6 +2078,7 @@ class Server:
             out = [wire.join("ANALYTICS", json.dumps(e, separators=(",", ":"))) for e in events]
             if self.analytics.take_clear():
                 out.append(wire.join("ANALYTICS", "CLEAR"))
+            out += [wire.join("ANALYTICS", "FORGET", name) for name in self.analytics.take_forget()]
             return out + [ok(len(events), dropped)]
         if sub == "STAT" and len(pos) == 2 and re.match(r"^[0-9]{1,6}\Z", pos[1]):
             body = await self.anl_body(sess, int(pos[1]), analytics.STATUS_BYTES)

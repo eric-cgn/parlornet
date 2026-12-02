@@ -337,7 +337,7 @@ class Requests(Base):
         # deleting the invited player withdraws the invitation and frees the seat
         self.assertTrue((await self.req("delete", name="bob"))["ok"])
         self.assertEqual(srv.tables[tid].invites, {})
-        self.assertEqual(srv.tables[tid].events[-1][1], "UNINVITE\t1\tbob\twithdrawn")
+        self.assertEqual(srv.tables[tid].events[-1][1], "UNINVITE\t1\tunknown\twithdrawn")   # not bob's name
         self.assertEqual(srv.store.load_invites(tid), {})
 
 
@@ -551,7 +551,8 @@ class DeleteNotice(Base):
         self.assertTrue(self.questions[1][1])               # the copy is offered with Yes as the answer to start
         self.assertEqual(self.asked[-1], ("delete", {"name": "dot", "notify": False}))
         self.assertEqual(self.asked[0][0], "get")
-        self.assertEqual(self.shown[-1], "dot is deleted.")
+        self.assertEqual(self.shown[-1], "dot is deleted. The name is unknown in saved tables, events and chat lines. "
+                         "No report names dot.")
         await run("bob", [True, False, False])             # confirm, no copy of the evidence, then No
         self.assertEqual(self.questions[2], ("Email bob to say the account was deleted?", False))
         self.assertEqual(self.asked[-1], ("delete", {"name": "bob", "notify": False}))
@@ -561,7 +562,8 @@ class DeleteNotice(Base):
         await run("bob", [True, False, True])              # confirm, no copy, then Yes
         self.assertEqual(self.asked[-1], ("delete", {"name": "bob", "notify": True}))
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(self.shown[-1], "bob is deleted. The email was sent.")
+        self.assertEqual(self.shown[-1], "bob is deleted. The name is unknown in saved tables, events and chat lines. "
+                         "The email was sent. No report names bob.")
         mailer = self.srv.auth.mailer
         await self.player("bob")
         self.srv.player("bob").email = "bob@example.org"
@@ -571,7 +573,8 @@ class DeleteNotice(Base):
             return False
         mailer.send = fail
         await run("bob", [True, False, True])
-        self.assertEqual(self.shown[-1], "bob is deleted, but the email could not be sent: the relay is down.")
+        self.assertEqual(self.shown[-1], "bob is deleted, but the email could not be sent: the relay is down. The name is "
+                         "unknown in saved tables, events and chat lines. No report names bob.")
         await self.player("bob")
         await run("bob", [False])                          # not confirmed: no second question, no request
         self.assertEqual(len(self.questions), 1)

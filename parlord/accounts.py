@@ -616,7 +616,9 @@ class Accounts:
             other.ignored.discard(name.lower())
         self.end_all(name.lower())
         self.store.forget_trust(0, name.lower())
-        self.store.delete_player(name)
+        # An account nobody ever signed into (pending) sat at no table and wrote no line, so there is no saved
+        # text to change. The rest have their name replaced by "unknown" in the same transaction as the deletion.
+        self.store.delete_player(p.name, unname=not p.pending)
         return True
 
     async def reset(self, name):

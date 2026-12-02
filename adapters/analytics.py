@@ -96,6 +96,8 @@ class Link:
             fields = split_line(line)
             if fields == ["ANALYTICS", "CLEAR"]:
                 await self.clear()
+            elif fields[:2] == ["ANALYTICS", "FORGET"] and len(fields) == 3:
+                await self.forget(fields[2])
             elif fields[0] == "ANALYTICS" and len(fields) == 2:
                 try:
                     self.stack.emit(providers.Event.from_dict(json.loads(fields[1])))
@@ -113,6 +115,12 @@ class Link:
             n = await asyncio.to_thread(self.builtin.clear)
             self.cleared_at = self.clock()
             print("analytics: the operator cleared the built-in database (%d events)" % n, flush=True)
+
+    async def forget(self, name):
+        """The core deleted an account: its name is "unknown" in the built-in database from now on."""
+        if self.builtin is not None:
+            n = await asyncio.to_thread(self.builtin.forget, name)
+            print("analytics: a deleted account's name was replaced in %d events" % n, flush=True)
 
     def status(self):
         """What ANALYTICS STAT sends: JSON-ready."""

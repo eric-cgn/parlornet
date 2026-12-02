@@ -1096,7 +1096,8 @@ class F12DeletedName(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((t.status, ends, t.owner), ("done", [line("END", "abandoned")], ""))
             m = public()
             await signin(srv, m, "amy")
-            self.assertTrue((await say(srv, m, "RESIGN", tid)).startswith("ERROR\tNOGAME"))
+            self.assertEqual(t.seats, ["unknown", "ben"])      # the finished table does not name her any more
+            self.assertTrue((await say(srv, m, "RESIGN", tid)).startswith("ERROR\tNOTSEATED"))   # the new amy is not her
         finally:
             for p in srv.plugins.values():
                 p.stop()

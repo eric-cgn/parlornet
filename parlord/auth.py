@@ -48,6 +48,7 @@ import time
 from email.message import EmailMessage
 
 from . import agreement, inputcheck, invitemail
+from .events import UNKNOWN
 
 YES, NO = ("y", "yes"), ("n", "no")
 
@@ -118,10 +119,11 @@ CHECKS_PER_SOURCE = (30, 60)    # password checks (scrypt) one client address ma
 RECOVERY_PER_REQUESTER = 2      # recovery mails for one name asked from one client address in a day
 # Words some frontends take at their login prompt instead of a name: telnet's "new" starts a sign-up, and
 # so does FIBS's "guest". And names that would pass for the server or its staff in a chat: ParlorNet (the
-# name Networdz shows the parlor's lines under), the server's own name, and the usual titles. Nobody can
+# name Networdz shows the parlor's lines under), the server's own name, the usual titles, and unknown, which
+# stands for the name of a deleted account in saved text (docs/accounts.md, Names in saved text). Nobody can
 # sign up as one of them, through any frontend or the protocol.
 RESERVED_NAMES = frozenset(("new", "guest", "parlornet", "admin", "administrator", "sysop", "system", "server",
-                            "operator", "moderator", "staff", "root"))
+                            "operator", "moderator", "staff", "root", "unknown"))
 # A new account's name (docs/accounts.md): at least one letter, so no name reads as a table number (/join 12),
 # and a - or _ only between two letters or digits. Names from before the rule keep working; sign-in takes any
 # name of NAME_RE.
@@ -696,7 +698,7 @@ class MailOut:
         goes out at once, for the admin chose it. Returns None if it was sent, else why not."""
         if self.acc.store.email_blocked(addr):
             return "mail to that address cannot be delivered"
-        self.acc.store.email_sent(addr, name, False, DELETED_KIND)
+        self.acc.store.email_sent(addr, UNKNOWN, False, DELETED_KIND)       # the account is gone: no name in the log
         subject, body = self.deleted_text(name, terms_url)
         if self.mailer.send(addr, subject, body):
             return None

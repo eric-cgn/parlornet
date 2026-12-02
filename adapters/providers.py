@@ -254,6 +254,15 @@ class BuiltIn(Provider):
             self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             return n
 
+    def forget(self, name):
+        """An account was deleted: its name is the actor "unknown" in every event kept (whatever the case it was
+        written in). -> how many events changed."""
+        with self.lock:
+            self.flush()
+            n = self.con.execute("UPDATE events SET actor = 'unknown' WHERE lower(actor) = ?", (name.lower(),)).rowcount
+            self.con.commit()
+            return n
+
     def close(self):
         with self.lock:
             self.flush()

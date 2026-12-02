@@ -645,6 +645,7 @@ class Admin:
                 "locked": max(0, int(p.locked_until - time.time())),
                 "pending": max(0, int(p.pending - time.time())) if p.pending else 0,
                 "agreed_at": int(p.agreed_at), "agreed_hash": p.agreed_hash,
+                "reports": self.srv.store.reports_naming(p.name),
                 "prefs": self.pref_usage(p)}
 
     def pref_usage(self, p):
@@ -785,18 +786,24 @@ class Admin:
         return dict({"ok": True, "text": text}, **({"code": code} if code else {}))
 
     async def op_delete(self, conn, req):
+        """Delete an account. Everything the server keeps for it goes, and its name is replaced by "unknown" in
+        the saved text of tables, events, chat lines and the daily records (docs/accounts.md, Names in saved
+        text). The reports keep the name, until reports.keep_days ends them: reports_kept in the reply says how
+        many name the account. notify: mail the account's address that it was deleted."""
         p, e = self._player(req)
         if e:
             return e
         notify = req.get("notify", False)
         if not isinstance(notify, bool):
             return {"ok": False, "error": "notify is true or false"}
+        kept = self.srv.store.reports_naming(p.name)
         mail, why = await self.srv.delete_player(p, notify)
         print("admin: an admin deleted the account %s; %s" % (p.name, {
             "none": "no email was sent" if not notify else "no email was sent, the account has no address",
             "sent": "an email was sent", "failed": "an email was asked for but could not be sent"}[mail]),
             file=sys.stderr, flush=True)
-        return dict({"ok": True, "mail": mail}, **({"mail_error": why} if why else {}))
+        return dict({"ok": True, "mail": mail, "reports_kept": kept, "keep_days": self.srv.limit("reports.keep_days")},
+                    **({"mail_error": why} if why else {}))
 
     # ---- tables -----------------------------------------------------------------
     def op_tables(self, conn, req):
