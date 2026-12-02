@@ -1,6 +1,6 @@
 # Accessibility
 
-ParlorNet is a free game server that one person runs in the United States, and its players come from the United States, the United Kingdom and the European Union. This page says which accessibility laws could reach a server like that, what the plain web pages do about accessibility, what was tested on December 2, 2026, and what is still open.
+ParlorNet is a free game server that one person runs in the United States, and its players come from the United States, the United Kingdom and the European Union. This page says which accessibility laws could reach a server like that, what the plain web pages do about accessibility, what was tested on December 2, 2026, what is still open, and where ParlorNet Play stands.
 
 ## Which laws could reach the service
 
@@ -28,7 +28,7 @@ ParlorNet is a free game server that one person runs in the United States, and i
 
 ## What the plain pages already do
 
-The plain web pages are HTML 3.2 so that old browsers can use them, and they add only a few attributes that a screen reader and a keyboard need ([web sites](site.md)). Every page has a language and a title, one first heading, labels on form fields, alt text on pictures, header cells on data tables, and links that say where they go. The pages have no style sheets, so the browser draws its own focus ring and a person's own colors and text size work. Nothing plays sound or moves on its own, and the pages that reload themselves have a link that stops it.
+The plain web pages are ParlorNet's accessible interface. They are the ones that were tested, and they are the default basic interface of every parlor. They are HTML 3.2 so that old browsers can use them, and they add only a few attributes that a screen reader and a keyboard need ([web sites](site.md)). Every page has a language and a title, one first heading, labels on form fields, alt text on pictures, header cells on data tables, and links that say where they go. The pages have no style sheets, so the browser draws its own focus ring and a person's own colors and text size work. Nothing plays sound or moves on its own, and the pages that reload themselves have a link that stops it.
 
 ## What was tested
 
@@ -59,9 +59,12 @@ The change made the email step of the sign-up say that its box takes an email ad
 
 ## ParlorNet Play
 
-Play draws on a canvas in the browser. It has a screen reader interface in `pf_say`, `pf_label` and `pf_mirror` ([platform.md](https://github.com/eric-cgn/parlornet-opengl/blob/main/docs/platform.md) in the Play repository). The web build implements all three, and this was checked by running release v0.5.2 in Chromium with the server's own pages and reading what the page exposed.
+Play draws on a canvas in the browser, and it is not offered as accessible. The owner decided on December 2, 2026 that Play will not be made accessible, because making a canvas program meet accessibility standards is very complex. The plain web pages are the accessible version, and a screen reader user is directed to them. The first thing the keyboard reaches in Play, and the first thing a screen reader hears, is a link to the plain web pages ([modern client](modern-client.md#how-it-is-served)).
 
-- **What works.** The canvas has a role and a name that changes with the screen, "ParlorNet Play. Sign in." and then "ParlorNet Play. The lobby." A live region says "Signed in as ann" after a sign-in and says the name of the button that Tab reaches. A hidden list copies the widgets of the screen, 5 on the sign-in screen and 27 in the lobby. Each one is a button with a name, and the checkboxes and links have roles and states. The canvas draws a visible focus ring. The page has a language and a title, and axe-core finds only the best-practice landmark rule on it.
-- **What is missing.** The list is flat. It has no headings, groups or regions, so a screen reader cannot jump by section. The list has no kind for a chosen option, so the time per turn that the lobby draws as selected is not said. Focus stays on the canvas and Tab moves the program's own focus, which the live region announces, so keyboard use rests on that announcement. The lobby's text and its contrast inside the canvas were not measured. No person used a screen reader on it.
+Play has three calls that give a screen reader something to read, `pf_say`, `pf_label` and `pf_mirror` ([platform.md](https://github.com/eric-cgn/parlornet-opengl/blob/main/docs/platform.md) in the Play repository). The web build implements all three. This was checked by running release v0.5.2 in Chromium with the server's own pages and reading what the page exposed.
 
-Play was not changed.
+- The canvas has a role and a name that changes with the screen, "ParlorNet Play. Sign in." and then "ParlorNet Play. The lobby."
+- A live region says "Signed in as ann" after a sign-in and says the name of the button that Tab reaches.
+- A hidden list copies the widgets of the screen, 5 on the sign-in screen and 27 in the lobby. Each one is a button with a name, and the checkboxes and links have roles and states.
+- The canvas draws a visible focus ring, and focus stays on the canvas while Tab moves the program's own focus.
+- The page has a language and a title, and axe-core finds only the best-practice landmark rule on it.
