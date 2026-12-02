@@ -346,6 +346,7 @@ class CoreClient:
         self.chat = "open"       # chat.mode, from the greeting's CHAT=: open, preset or off
         self.input_at = self.act_at = 0.0     # the player's last input; the last ACTIVITY sent for it
         self.act_ok = True                     # False on a core without ACTIVITY
+        self.line_lock = asyncio.Lock()        # one request on the wire at a time: see _req()
 
     @classmethod
     async def connect(cls, host, port, key_file=None):
@@ -416,18 +417,22 @@ class CoreClient:
         return await self._req(*fields, len(body), body=body)
 
     async def _req(self, *fields, body=b""):
+        """One request and its whole reply. A session's commands and its poller share this connection, and a
+        second request that started before the first one's reply had come would read the same stream (the stream
+        reader allows one reader at a time and ends the session), so a request waits here for the one before it."""
         fields = [str(f) for f in fields]
         if not all(clean(f) for f in fields):
             raise CoreError("that has characters that cannot be used")
         line = "\t".join(check_line(fields))
-        self.w.write((line + "\r\n").encode("ascii", "replace") + body)
-        await self.w.drain()
-        out = []
-        while True:
-            line = await self.readline()
-            if line.split("\t", 1)[0] in FINALS:
-                return out, line
-            out.append(line)
+        async with self.line_lock:
+            self.w.write((line + "\r\n").encode("ascii", "replace") + body)
+            await self.w.drain()
+            out = []
+            while True:
+                line = await self.readline()
+                if line.split("\t", 1)[0] in FINALS:
+                    return out, line
+                out.append(line)
 
     def _signed(self, name, final, data=()):
         f = split_line(final)

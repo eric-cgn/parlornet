@@ -2277,12 +2277,13 @@ class ReversiService:
             self.send(bytes([RV_S_STATUS, pid, status]))
 
     def need_player(self, name):
-        """An id for a player the client must know (an opponent, an inviter): a full list makes room."""
+        """An id for a player the client must know (an opponent, an inviter): a full list makes room. The id is
+        None when every entry in the list has to stay."""
         pid = self.add_player(name, RV_WAITING)
         if pid is None:
-            spare = next((n for k, n in sorted(self.ids.items()) if k not in self.pinned
-                          and self.ids[k] not in (self.pid, self.server_id)), None)
-            if spare:
+            spare = next((self.names[i] for k, i in sorted(self.ids.items()) if k not in self.pinned
+                          and i not in (self.pid, self.server_id)), None)
+            if spare is not None:
                 self.drop_player(spare)
                 pid = self.add_player(name, RV_WAITING)
         return pid
@@ -2481,9 +2482,11 @@ class ReversiService:
             if other.busy() or other.asked:
                 self.send(rv_message(RV_M_NOT_FREE if other.busy() else 2))
                 return
+            if not other.offered(self.name, first):
+                self.send(rv_message(RV_M_NOT_FREE))
+                return
             self.hub.offers.add((self.name.lower(), target.lower()))
             self.outgoing = (target.lower(), first)
-            other.offered(self.name, first)
             self.hub.sync()
             return
         tab = await self.hub.open_table_now(self, target)
@@ -2501,10 +2504,14 @@ class ReversiService:
         await self.poll_game()
 
     def offered(self, inviter, first):
-        """Another Outland player's invitation: the client's dialog (bit 0: "You would move last")."""
+        """Another Outland player's invitation: the client's dialog (bit 0: "You would move last"). It returns
+        False when the client's list has no room for the inviter."""
         pid = self.need_player(inviter)
+        if pid is None:
+            return False
         self.asked = (inviter.lower(), "outland", first)
         self.send(bytes([RV_S_INVITE, pid, first]))
+        return True
 
     async def invite(self, target, first):
         """An invitation to a player who is not on Outland Reversi here and not waiting at an open table (a
@@ -2591,8 +2598,10 @@ class ReversiService:
                 continue
             if k in self.invited or k in self.hub.sessions or self.busy() or self.asked or self.invited:
                 continue
-            self.invited[k] = i["id"]
             pid = self.need_player(i["from"])
+            if pid is None:
+                continue
+            self.invited[k] = i["id"]
             self.asked = (k, "table", i["id"])
             self.send(bytes([RV_S_INVITE, pid, 0 if i["seat"] == 0 else 1]))
 

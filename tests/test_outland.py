@@ -462,6 +462,17 @@ class RvClient:
     def ids(self):
         return {n: pid for pid, (n, _) in self.players.items()}
 
+    def free(self, name):
+        """The list shows name as free to invite: waiting, or a bot that is always free."""
+        pid = self.ids().get(name)
+        return pid is not None and self.players[pid][1] in (O.RV_WAITING, O.RV_BOT_FREE)
+
+    def invite(self, name, first=1):
+        """Invite a player once the list says that they are free, as the client's menu does, and not in the
+        moment that the name first shows."""
+        self.wait(lambda: self.free(name))
+        self.send(bytes([0x15, self.ids()[name], first]))
+
 
 # ---- unit tests ------------------------------------------------------------------------------
 
@@ -622,6 +633,51 @@ class LobbyList(unittest.TestCase):
         self.assertIn("bot", everyone)
         game.opp = None
         self.assertNotIn("dan", hub.everyone())                  # no running game: offline players stay off
+
+
+class FullPlayerList(unittest.TestCase):
+    """The client's player list holds 24 names. A player it must know (an opponent, an inviter) makes room by
+    dropping a name nobody needs, even when the list is full."""
+
+    def service(self):
+        import types
+        svc = O.ReversiService(types.SimpleNamespace(name="ann"), O.Hub(1), None)
+        sent = svc.sent = []
+        svc.send = sent.append
+        svc.ids, svc.names, svc.status, svc.pid = {"ann": 0}, {0: "ann"}, {0: O.RV_WAITING}, 0
+        svc.server_id = svc.add_player(O.RV_SERVER, O.RV_PLAYING, meet=True)
+        for i in range(O.RV_PLAYERS - 2):
+            self.assertIsNotNone(svc.add_player("p%02d" % i, O.RV_WAITING))
+        self.assertIsNone(svc.add_player("zed", O.RV_WAITING))
+        sent.clear()
+        return svc
+
+    def test_a_full_list_drops_a_spare_name_for_a_player_it_needs(self):
+        svc = self.service()
+        pid = svc.need_player("zed")
+        self.assertIsNotNone(pid)
+        self.assertEqual(svc.names[pid], "zed")
+        self.assertEqual(len(svc.ids), O.RV_PLAYERS)
+        self.assertNotIn("p00", svc.ids)            # the first spare name went
+        self.assertEqual(svc.sent[0], bytes([O.RV_S_STATUS, pid, O.RV_GONE]))
+        for kept in ("ann", O.RV_SERVER.lower()):
+            self.assertIn(kept, svc.ids)
+
+    def test_the_opponent_and_the_server_stay_in_a_full_list(self):
+        svc = self.service()
+        svc.pinned.add("p00")
+        pid = svc.need_player("zed")
+        self.assertIn("p00", svc.ids)
+        self.assertNotIn("p01", svc.ids)
+        self.assertEqual(svc.names[pid], "zed")
+
+    def test_an_invitation_with_no_room_for_the_inviter_is_refused(self):
+        svc = self.service()
+        svc.pinned.update(k for k in svc.ids if k not in ("ann", O.RV_SERVER.lower()))
+        self.assertIsNone(svc.need_player("zed"))
+        self.assertFalse(svc.offered("zed", 0))
+        self.assertIsNone(svc.asked)
+        self.assertEqual(svc.sent, [])
 
 
 class LiveBase(WebPlayers, unittest.TestCase):
@@ -1262,8 +1318,7 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         tid = req("NEW", "reversi", "standard")[-1].split("\t")[1]
         req("JOIN", tid, "0")
         c = self.reversi("ron")
-        c.wait(lambda: "vin" in c.ids())
-        c.send(bytes([0x15, c.ids()["vin"], 1]))
+        c.invite("vin")
         c.wait(lambda: c.in_game)
         c.wait(lambda: any(t[2] == "vin plays with Xreversi 3." for t in c.talk))
         other = self.native("vin")
@@ -1288,9 +1343,8 @@ class LiveReversi(WebPlayers, unittest.TestCase):
 
     def test_two_outland_players_and_leaving(self):
         ann, bob = self.reversi("ann"), self.reversi("bob")
-        ann.wait(lambda: "bob" in ann.ids())
         # ann invites bob, bob moves first (ann's choice: move last)
-        ann.send(bytes([0x15, ann.ids()["bob"], 0]))
+        ann.invite("bob", 0)
         bob.wait(lambda: bob.invites)
         pid, flags = bob.invites.popleft()
         self.assertEqual((bob.players[pid][0], flags), ("ann", 0))    # "You would move first"
@@ -1507,8 +1561,7 @@ class LiveReversiNewTable(unittest.TestCase):
         tid = req("NEW", "reversi", "standard")[-1].split("\t")[1]
         req("JOIN", tid, "0")
         c = self.reversi("ron")
-        c.wait(lambda: "vin" in c.ids())
-        c.send(bytes([0x15, c.ids()["vin"], 1]))
+        c.invite("vin")
         c.wait(lambda: c.in_game)
         tables = [t for t in parse_tables(req("LIST")) if t["key"] == O.REVERSI and "vin" in t["names"]]
         self.assertEqual([(t["id"], t["names"]) for t in tables], [(tid, ["vin", "ron"])])
