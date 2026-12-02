@@ -1060,6 +1060,7 @@ An `ERROR` line is `ERROR code text`. The text is for the player and may change,
 | `SIGNEDOUT` | The session of the connection was ended elsewhere. |
 | `NOPLAYER` | No account has that name. |
 | `NAMEINUSE`, `RESERVED`, `NAMERULE` | The name is taken, is a reserved word, or does not follow the rule for names. |
+| `REFUSED` | The server's input check did not accept the text, such as a name that holds a word on the operator's list. The text is always `The input was not accepted by the server.` and never says why (docs/accounts.md, Blocked words). |
 | `WRONG`, `LOCKED` | A wrong answer, and a name that is locked after too many. `LOCKED` has `wait=N`. |
 | `NOKEY` | A sign-in key was refused, or a key to delete does not exist. |
 | `NOAUTH` | The server signs in without a password, so the request has nothing to do. |

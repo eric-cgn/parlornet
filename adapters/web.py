@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 from parlord import DOCS_URL, PROJECT_URL, agreement, sitetext
 from parlord.accounts import as_ip, proxy_list, trusted_proxy
 from parlord.auth import NEW_NAME_RULE
+from parlord.inputcheck import CODE as REFUSED, REFUSAL
 from parlord.frontends import read_key
 
 from .common import (BG_HOME_PREF, agreement_of, BG_HOMES, BoardReader, CoreClient, CoreError, NeedAuth, Refused,
@@ -2284,6 +2285,8 @@ class Web:
             core.close()
             if e.code == "NAMEINUSE":
                 return await self.signup_page(req, taken_name_html(name), raw=True)
+            if e.code == REFUSED:       # the same sentence for every refusal, and the text is not put back
+                return await self.signup_page(req, REFUSAL)
             return await self.signup_page(req, err_reason(str(e)), "" if e.code == "RESERVED" else name)
         core.close()
         return self.signed_in(req, sid)

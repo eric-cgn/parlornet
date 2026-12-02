@@ -121,7 +121,7 @@ class Join(Wire):
             log(self.sid, "first message is not a join request: %r" % first)
             return
         name, password, self.ptype = N.parse_join(first.body)
-        log(self.sid, "join %r, player type %d (password not logged)" % (name, self.ptype))
+        log(self.sid, "join, player type %d (the name is logged once it is signed in, the password never)" % self.ptype)
         why = await self.sign_in(name, password)
         if why is None and self.ticket is not None and not self.ticket.sign_in():
             why = "the server is full"
@@ -134,6 +134,7 @@ class Join(Wire):
             await self.sign_out()
             return
         self.name = self.core.name or name
+        log(self.sid, "signed in as %s" % self.name)
         game, f = await self.approve(self.name)
         if game is None:
             log(self.sid, "no game known by its first message: %r" % f)

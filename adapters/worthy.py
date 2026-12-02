@@ -866,7 +866,7 @@ class Session:
                             self.nick = fields[2].strip() or "?"
             if self.closing or not self.nick:
                 return
-            log(self.sid, "hello: %s, name %r" % (self.program, self.nick))
+            log(self.sid, "hello: %s" % self.program)
             self.send_text([VERSION, VERSION, HOST_NAME])
             try:
                 self.core = await CoreClient.connect(*self.svc.core_addr)

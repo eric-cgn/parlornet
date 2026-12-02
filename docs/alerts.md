@@ -60,6 +60,7 @@ The event `call.started` is told when the call makes its first request, so that 
 The summary goes out at `alerts.daily_hour` UTC and covers the time since the last one. Its subject is `ParlorNet: daily summary, ` and the date. It is a list of sections, and a section with nothing to say is left out:
 
 - Players and sign-ins: the new players and how many players signed in, and the accounts events of the day.
+- Refused input: how many texts the input check refused, by kind, such as `name` for a name on the blocked-words list (docs/accounts.md, Blocked words). It never has the text. It is left out when nothing was refused.
 - Games: each game's tables started and games finished.
 - Dial-in calls: the calls and their minutes, the pool used so far this month, and the call events of the day.
 - Reports and ignoring: the reports of the day and the players who hit the ignore limit.

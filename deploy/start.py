@@ -473,6 +473,9 @@ def main():
     phrases = os.path.join(SITE, "phrases.txt")
     if os.path.isfile(phrases):         # the site directory's phrases for chat.mode preset
         core += ["--phrases", phrases]
+    blocked = os.path.join(SITE, "blocked-words.txt")
+    if os.path.isfile(blocked):         # the words a player's name may not contain (docs/accounts.md, Blocked words)
+        core += ["--blocked-words", blocked]
     terms = os.path.join(SITE, "pages", "terms.htm")
     if os.path.isfile(terms):           # the terms page, which the core can show as text (GET terms)
         core += ["--terms", terms]

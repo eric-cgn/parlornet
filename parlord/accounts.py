@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 
-from . import agreement, auth, bots
+from . import agreement, auth, bots, inputcheck
 
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{22}\Z")
 SES_TRIES = 3               # failed SES on one connection before SES is refused there
@@ -160,6 +160,7 @@ class Accounts:
         self.terms = lambda: (False, "", "", None)  # the terms page: served, address, hash, text function: the core sets it
         from .alerts import Off
         self.alerts = Off()         # the admin alerts (parlord/alerts.py): the core gives its own
+        self.inputs = inputcheck.Inputs()       # the check of chosen text (parlord/inputcheck.py): the core gives its own
         self.analytics = Off()      # the analytics events (parlord/analytics.py): the core gives its own
         self.use_method()
 

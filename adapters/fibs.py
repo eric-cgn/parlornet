@@ -618,14 +618,14 @@ class Session:
             if first == "connect" and len(words) >= 2:
                 self.mode = "client"
                 name, password = words[1], " ".join(words[2:])
-                log(self.sid, "connect %r (password not logged)" % name)
+                log(self.sid, "connect (the name is logged once it is signed in, the password never)")
             elif first == "login" and len(words) >= 4 and words[2].isdigit():
                 self.mode, self.client = "clip", words[1][:20]
                 if words[1].startswith(ENGLISH_CLIP_LOGINS):
                     self.mode = "client"
                 name, password = words[3], " ".join(words[4:])
-                log(self.sid, "clip login %r client %r version %s (password not logged)" % (name, words[1],
-                                                                                             words[2]))
+                log(self.sid, "clip login client %r version %s (the name is logged once it is signed in, the password never)"
+                    % (words[1], words[2]))
             elif first == "guest" and len(words) == 1:
                 log(self.sid, "guest")
                 name = await self.register()
@@ -634,7 +634,7 @@ class Session:
             elif len(words) == 1:
                 self.mode = "telnet"
                 name = words[0]
-                log(self.sid, "login %r" % name)
+                log(self.sid, "login (the name is logged once it is signed in)")
                 w.write(b"\r\npassword: ")
                 await w.drain()
                 password = await self.login_line()
@@ -645,6 +645,7 @@ class Session:
                     await self.full()
                 if refusal is None:
                     self.name = name
+                    log(self.sid, "signed in as %s" % name)
                     self.toggles["telnet"] = self.mode == "telnet"
                     if self.core is not None:       # the turns say what they were played with (CLI)
                         self.prog = client_name(self.mode, words[1] if first == "login" else "")
@@ -730,7 +731,7 @@ class Session:
                 w.write(b"** Type 'name' and the name you want, or 'bye'.\r\n> ")
                 continue
             name = words[1]
-            log(self.sid, "register %r" % name)
+            log(self.sid, "register (the name is logged once it is signed up)")
             if not NAME_RE.match(name):
                 w.write(b"** Names are 1 to 12 letters, digits, - or _.\r\n> ")
                 continue
@@ -744,6 +745,7 @@ class Session:
             w.write(b"\r\nYou are registered.\r\n")
             await w.drain()
             self.name = name
+            log(self.sid, "signed up as %s" % name)
             return name
 
     async def welcome(self, notes):

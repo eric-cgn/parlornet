@@ -1,0 +1,16 @@
+# The words that a player's name may not contain.
+#
+# Copy this file to blocked-words.txt in your site directory and put your own words in it.
+# Without that file, or with a file that has no word, every name is allowed.
+#
+# One word or phrase on each line. Capitals, accents, look-alike digits and signs (0 for o, 1 for i or l,
+# 3 for e, 4 for a, 5 for s, 7 for t, 8 for b, @ for a, $ for s), spaces and the marks - and _ are ignored
+# when a name is compared with a word. A word of fewer than three letters is left out.
+#
+# A line that starts with + is an exception. A name or a piece of a name that it matches is taken out
+# before the name is compared with the words.
+#
+# These two lines are harmless examples. Take the # off to try them, with the server restarted.
+#
+# examplebad
+# +examplebadger

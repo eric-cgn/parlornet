@@ -47,7 +47,7 @@ import threading
 import time
 from email.message import EmailMessage
 
-from . import agreement, invitemail
+from . import agreement, inputcheck, invitemail
 
 YES, NO = ("y", "yes"), ("n", "no")
 
@@ -146,6 +146,14 @@ def new_name_refusal(name, server_name=None):
     if not NEW_NAME_RE.match(name or ""):
         return ("err", "NAMERULE", "names need a letter; - and _ go between letters or digits")
     return None
+
+
+def input_refusal(acc, kind, text):
+    """None when the input check (parlord/inputcheck.py) accepts text for a field of this kind, else the refusal.
+    Every refusal is the same sentence, and it names no word."""
+    if acc.inputs.check(kind, text):
+        return None
+    return ("err", inputcheck.CODE, inputcheck.REFUSAL)
 
 
 def transport(settings):
@@ -1067,6 +1075,9 @@ def create(acc, name, cred="", email=None, temp="", pending=0.0, agreed=None):
         return refusal
     if acc.player(name):
         return ("err", "NAMEINUSE", "that name was just taken")
+    refusal = input_refusal(acc, "name", name)
+    if refusal:
+        return refusal
     p = acc.player(name, create=True)
     p.cred, p.temp, p.email, p.pending = cred, temp, email, pending
     if agreed:
@@ -1332,6 +1343,9 @@ class Auth:
                                   "started %d in %d minutes." % (conn.source, SIGNUPS_PER_SOURCE[0], SIGNUPS_PER_SOURCE[1] // 60),
                                   "too many sign-ups from %s" % conn.source, "source " + conn.source)
             return ("err", "BUSY", "wait=600 Too many sign-ups from your address; try again later")
+        refusal = input_refusal(self.acc, "name", name)      # after the count above, so trying names is limited
+        if refusal:
+            return refusal
         if self.signup.name == "email":
             full = self.acc.signups.full()
             if full:

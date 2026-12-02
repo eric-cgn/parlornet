@@ -171,7 +171,7 @@ def at_time(sentence, at):
 
 def new_day(start):
     return {"start": start, "signups": [], "seen": [], "games": {}, "calls": [0, 0.0], "events": [], "held": [],
-            "sent": 0}
+            "sent": 0, "refused": {}}
 
 
 class Off:
@@ -345,6 +345,14 @@ class Alerts:
         with self.lock:
             g = self.day["games"].setdefault(gtype, [0, 0])
             g[which] += 1
+
+    def refused(self, kind):
+        """The input check (parlord/inputcheck.py) refused a text of this kind. The day counts it by kind, never
+        with the text."""
+        with self.lock:
+            counts = self.day["refused"]
+            if kind in counts or len(counts) < 20:
+                counts[kind] = counts.get(kind, 0) + 1
 
     def call(self, secs):
         with self.lock:
@@ -587,6 +595,15 @@ def players_section(al, day, now):
     return out + al.day_events(day, "accounts")
 
 
+def refused_section(al, day, now):
+    counts = sorted(day["refused"].items())
+    if not counts:
+        return []
+    n = sum(c for _, c in counts)
+    return ["%s %s refused by the input check (%s)." % (plural(n, "input"), "was" if n == 1 else "were",
+                                                        and_list("%s %d" % (kind, c) for kind, c in counts))]
+
+
 def games_section(al, day, now):
     out = []
     for gtype in sorted(day["games"]):
@@ -723,7 +740,7 @@ def setup_section(al, day, now):
             "connections and, for dial-in, call details. Add pages/terms.htm to your site directory."]
 
 
-SECTIONS = [("Players and sign-ins", players_section), ("Games", games_section), ("Dial-in calls", calls_section),
+SECTIONS = [("Players and sign-ins", players_section), ("Refused input", refused_section), ("Games", games_section), ("Dial-in calls", calls_section),
             ("Reports and ignoring", safety_section), ("Open reports", open_reports_section),
             ("Traffic", traffic_section), ("Play and players", play_section), ("Problems", problems_section), ("Alerts held back", held_section),
             ("Setup", setup_section)]
