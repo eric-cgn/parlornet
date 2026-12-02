@@ -215,6 +215,71 @@ The question's label is `Type yes to agree` for all three. A client that reads l
 | RSCARDS (6520) | a free name in the first field | the lines above the field on the sign-in screen, which holds five, so all four lines of every template show | no `show` |
 | Outland (6506), NetBoxes (6512), batnav (6514), Awale (6515), NetLuff (6517), Networdz (6516), Worthy Opponent (6519) | no, on the web or by telnet | unaffected, because they only sign in. Under sign-in `none` a free name would start a sign-up, and they would get `ERROR AGREE` with the pointer to the web or telnet | not offered |
 
+## Blocked words
+
+A server can refuse names that contain words the operator does not want. The feature is off until the site directory has a file named `blocked-words.txt` that lists at least one word. ParlorNet ships no list. `deploy/blocked-words.example.txt` is a sample that holds only comments, and the operator writes the words.
+
+**The file.** It is UTF-8 text with one word or phrase on each line.
+
+- A line that starts with `#` is a comment, and blank lines are skipped.
+- A line that starts with `+` is an exception. The rest of the line is a name or a piece of a name that is allowed.
+- An entry with fewer than three characters once it is folded is left out, because it would match almost every name. The log names the line number and never the text.
+- The file may be up to 512 KB and hold up to 20,000 entries.
+
+The core reads the file when it starts, so a change takes effect after a restart. With the container image the file is `blocked-words.txt` in the site directory (deploy/README.md), and the core must be able to read it. The admin menus have no action that reads it again. A file that cannot be read is named in the log, and then no word is blocked.
+
+**What is checked.** A name is checked when a player chooses it, which is at sign-up on every way in. The check runs after the name has passed the rules for names and before the sign-up asks for a password or an address. It comes after the limit on sign-ups from one client address (Sign-up limits), so every try counts against that limit and trying names is slow. The accounts component checks the name once more when it makes the account. A player who already has an account keeps it and signs in as before, even when a word is added to the list later. ParlorNet has no request to rename an account, so sign-up is the only place where a name is chosen.
+
+**How a name is compared.** The name and every entry in the file are folded the same way. A name is refused when its folded form contains the folded form of a blocked word.
+
+1. Accents go. The text is decomposed (NFKD) and the combining marks are dropped, so `ö` becomes `o`.
+2. Capitals become small letters.
+3. Look-alike digits and signs become the letter they stand for, from the table below.
+4. Every character that is not a letter or a digit goes. That includes `-`, `_`, spaces and dots, so the word `zork` is found in `z-o_r-k`.
+
+| Becomes | From |
+|---|---|
+| `a` | `4`, `@` |
+| `b` | `8` |
+| `e` | `3` |
+| `g` | `6`, `9` |
+| `i` | `1`, `l`, `!` |
+| `o` | `0` |
+| `s` | `5`, `$` |
+| `t` | `7`, `+` |
+| `z` | `2` |
+
+The letter `l` is in the `i` row because `1` and `!` look like both an `i` and an `l`, so the two letters count as one. The entries are folded the same way, so a word with an `l` matches a name that has an `i`, an `l` or a `1` in its place. A name here has only letters, digits, `-` and `_`, so the signs in the table matter for the entries and for any field that a later release checks.
+
+**Words inside longer names.** A name is short, so a word anywhere in it is a hit. That refuses innocent names that happen to contain a word, which is the Scunthorpe problem. The exceptions are the way out. Before a name is compared, every piece of it that matches an exception is cut out, the longest exception first, and nothing matches across the cut. With the exception `+scunthorpe`, the name `scunthorpe` passes even when the list holds a word that is part of it. The name `scunthorpecunt` still has the word left after the cut, so it is refused.
+
+**An example.** A site directory has this `blocked-words.txt`:
+
+```
+# words for this server
+zork
+plugh
++zorkmid
+```
+
+| Name | Result | Why |
+|---|---|---|
+| `ann` | accepted | it holds no word |
+| `Z0rk` | refused | it folds to `zork` |
+| `x-p-l-u-g-h` | refused | the separators go, and `xplugh` holds `plugh` |
+| `pIugh` | refused | a capital `I` folds to `i`, as the `l` in `plugh` does |
+| `zorkstone` | refused | the word is inside a longer name |
+| `zorkmid` | accepted | the exception is cut out first |
+| `zorkmid-zork` | refused | `zork` is left after the cut |
+
+**What the player sees.** Every refusal says "The input was not accepted by the server." and nothing else. On the public port and the extension channel it is `ERROR REFUSED The input was not accepted by the server.` (docs/protocol.md). The web, telnet and the line programs (IOS, FIBS, Outland, ICDS and the others) show that sentence alone, and Play and GameMaster pass the core's line on. The reply does not say which word matched, or that a list exists. A name that breaks the rules for names keeps its own specific error: the letters, digits, `-` and `_` that are allowed, the length, the letter every new name needs, a reserved word or a taken name.
+
+**What the check does not catch.** It does not catch a misspelling that the file does not list, a word with letters repeated or left out (`zoork`, `zrk`), a word in a language that the list lacks, or a name that only sounds like a word. It does not look at what players say in chat (docs/chat-commands.md describes the chat modes), at profiles or at any other text. The operator writes the list for the names that should be stopped.
+
+**Counts and logs.** The daily summary counts the refusals of the day by the kind of input, which is `name` for this list, and never shows the text (docs/alerts.md). The server logs no refused text. The IOS, FIBS, Outland, ICDS, NSP and NetLuff extensions used to log the name a client typed at login. They now log it only after the player is signed in.
+
+**One check for every kind of input.** The core has one function for it, `Inputs.check(kind, text)` in `parlord/inputcheck.py`. It asks each provider in turn. A provider is an object with a method `refuses(kind, text)`, and the list of blocked words is the built-in provider. A provider for another kind of field is one more object added to the check, and the places that call it stay as they are. Sign-up passes the kind `name`. No other field is checked now.
+
 ## Credentials and sessions
 
 After a successful check the accounts component creates a **session**, the same for every method including `none`:
@@ -553,6 +618,10 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - The counts that limit wrong answers, sign-ups, mail and connections per client address and for the whole server are kept in memory and are gone when the server restarts. The server uses the client addresses that the server extensions pass on.
 - The admin menus' wrong passwords are counted per client address, in memory.
 - The mail log's client address (above) is the client address the sign-up or recovery came from.
+
+**Blocked words.**
+
+- The refused names are not kept. The daily summary keeps a count of the refusals of the day by kind, in the database with the other counts of the day (docs/alerts.md), and never the text. The list itself is the operator's file in the site directory (Blocked words, above).
 
 **Analytics.**
 

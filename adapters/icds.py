@@ -373,7 +373,7 @@ class Session:
                 name, refusal = await self.register()
             elif len(words) == 1:
                 name = words[0]
-                log(self.sid, "login %r" % name)
+                log(self.sid, "login (the name is logged once it is signed in)")
                 w.write(b"\r\npassword: ")
                 await w.drain()
                 password = await self.login_line()
@@ -385,6 +385,7 @@ class Session:
                 refusal = "Server is full, try again soon."
                 tries = MAX_LOGIN_TRIES
             if refusal is None:
+                log(self.sid, "signed in as %s" % name)
                 break
             tries += 1
             log(self.sid, "refused: %s" % refusal)
@@ -432,7 +433,7 @@ class Session:
                         b"\r\nName you want (letters, digits, - and _, up to 12): ")
         await self.io.w.drain()
         name = await self.login_line()
-        log(self.sid, "sign-up name %r" % name)
+        log(self.sid, "sign-up (the name is logged once it is signed up)")
         return name, await self.sign_in(name, "", "signup")
 
     async def show(self, lines):

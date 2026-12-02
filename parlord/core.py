@@ -16,8 +16,8 @@ import sys
 import time
 import zlib
 
-from . import (DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, events, frontends, invitemail, native,
-               phrases, sitetext, wire)
+from . import (DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, events, frontends, inputcheck,
+               invitemail, native, phrases, sitetext, wire)
 from .wire import TAB, err, ok
 from . import auth as auth_module
 from .accounts import CAN_KINDS, KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
@@ -559,6 +559,8 @@ class Server:
         self.reports_swept = 0.0          # when the reports past reports.keep_days were last forgotten
         self.alerts = alerts.Alerts(self)       # the admin alerts and the daily summary (docs/alerts.md)
         self.accounts.alerts = self.alerts
+        self.inputs = inputcheck.Inputs(lambda kind: self.alerts.refused(kind))   # the check of chosen text (docs/accounts.md)
+        self.accounts.inputs = self.inputs
         self.analytics = analytics.Hub(self)    # the events for the analytics extension (docs/analytics.md)
         self.accounts.analytics = self.analytics
 
@@ -3684,7 +3686,7 @@ class Server:
 
 async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", auth_label=None, admin_port=None,
                 motd="", extra_settings=None, admin_telnet=None, frontend_host="127.0.0.1", frontend_port=None,
-                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms=""):
+                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms="", blocked_words_file=None):
     """frontend_port: the frontend channel (TLS 1.3, a pre-shared key per frontend
     from the keys directory); admin_port: the admin socket (parlord/admin.py), on
     127.0.0.1, also TLS 1.3 but only for keys with the admin role; admin_telnet:
@@ -3694,6 +3696,9 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     srv.default_motd = motd
     srv.default_terms = terms
     srv.phrases = phrases.load(phrases_file)
+    blocked = inputcheck.load(blocked_words_file)
+    if blocked:
+        srv.inputs.add(blocked)
     for k, v in (extra_settings or {}).items():
         srv.settings.setdefault(k, v)       # from a settings file (secrets): not written to the database
     srv.name = srv.accounts.server_name = srv.settings.get("server.name") or name

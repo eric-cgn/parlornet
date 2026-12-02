@@ -1013,7 +1013,7 @@ class Session:
             await self.refuse(1, "The login record could not be read.")
             return
         vers, name, password = parsed
-        log(self.sid, "login %r (Gateway version %08x; password not logged)" % (name, vers))
+        log(self.sid, "login (Gateway version %08x; the name is logged once it is signed in, the password never)" % vers)
         if not NAME_RE.match(name):
             await self.refuse(1, "Names here are 1 to 12 letters, digits, - or _, starting with a letter or "
                                  "digit. Use such a name as the Outland account name.")

@@ -473,7 +473,7 @@ class Session:
                 self.touch()
             except asyncio.TimeoutError:
                 raise Refused("no login")
-        log(self.sid, "login %r" % name)
+        log(self.sid, "login (the name is logged once it is signed in)")
         if not NAME_RE.match(name):
             await self.refuse("Names are 1 to 8 letters, digits, - or _, starting with a letter or digit.")
         if name.lower() in self.hub.sessions:
@@ -496,6 +496,7 @@ class Session:
         if self.ticket is not None and not self.ticket.sign_in():
             await self.refuse("Server is full, try again soon.")
         self.name = name
+        log(self.sid, "signed in as %s" % name)
         self.io.on_input = self.core.user_input     # every command typed from now on is activity
         await self.hub.enter(self)
         self.post(notes + ["Welcome, %s. Type help for the commands; games here are unrated." % name,

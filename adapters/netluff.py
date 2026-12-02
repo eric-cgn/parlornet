@@ -328,7 +328,7 @@ class Session:
             return
         for m in hello:
             await self.on_message(m)
-        log(self.sid, "hello: %s, name %r" % (self.program, self.nick))
+        log(self.sid, "hello: %s" % self.program)
         try:
             self.core = await CoreClient.connect(*self.svc.core_addr)
             await self.core.source(self.addr)
