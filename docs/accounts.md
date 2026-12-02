@@ -294,7 +294,7 @@ What server extensions do with sessions:
 
 | Server extension | Session |
 |---|---|
-| web | cookie `pn=<sid>; Path=/; HttpOnly; SameSite=Lax`, no expiry (ends with the browser); with Stay signed in, a second cookie for the sign-in key (below); for a browser that returns no cookie, `s=<sid>` in links, decided on the first page after sign-in (the redirect carries a one-time 60-second handle, not the session). Every page resumes with `SESSION`. Actions carry `x=` (an HMAC of the session id) against cross-site requests. "Sign out" (`SIGNOUT`) on every page, "Sign out everywhere" (`SIGNOUT all`) and "Change your password" in the lobby |
+| web | cookie `pn=<sid>; Path=/; HttpOnly; SameSite=Lax`, with `Secure` when the page came over https, no expiry (ends with the browser); with Stay signed in, a second cookie for the sign-in key (below); for a browser that returns no cookie, `s=<sid>` in links, decided on the first page after sign-in (the redirect carries a one-time 60-second handle, not the session). Every page resumes with `SESSION`. Actions carry `x=` (an HMAC of the session id) against cross-site requests. "Sign out" (`SIGNOUT`) on every page, "Sign out everywhere" (`SIGNOUT all`) and "Change your password" in the lobby |
 | telnet (and the dial-in extension's telnet calls), IOS, FIBS, Outland, DOoM, NetBoxes, batnav, Networdz, NetLuff, ICDS, Worthy Opponent, RSCARDS | the connection's own sign-in; `SIGNOUT` when the player leaves |
 | Play | cookie `pnplay=<sid>; Path=/play/; HttpOnly; SameSite=Strict`, with `Secure` when `play.public_url` is https; the page gets a one-time 60-second handle after signing in over its WebSocket and trades it for the cookie (`POST /play/session`), so the session id never reaches the page. A reload resumes with `SESSION`. With Stay signed in, a second cookie for the sign-in key (below) |
 | GameMaster | the sign-in on the ParlorNet rulebook's connection, which carries that Mac's games; each game's connections to the core resume it (`SESSION`). Sign out in the window (`SIGNOUT`), or closing it, ends it |
@@ -321,8 +321,8 @@ The server keeps only a key's SHA-256, as it does for session ids, and compares 
 | Client | Where it keeps the key |
 |---|---|
 | the 8-bit program (public port, docs/design.md) | its settings file on its disk, with the name |
-| web | `pnkey=name.key; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax`, with `Secure` when the page came over https. The web sets it when Stay signed in was checked at sign-in and clears it at sign-out. A visit with no session signs in with it. |
-| Play | `pnplaykey=name.key; Path=/play/; Max-Age=34560000; HttpOnly; SameSite=Strict`, with `Secure` when `play.public_url` is https. The page gets a one-time handle for it and never the key. A reload with no session signs in with it. |
+| web | `pnkey=name.key; Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax`, with `Secure` when the page came over https. The web sets it when Stay signed in was checked at sign-in and clears it at sign-out. A visit with no session signs in with it and sets the cookie again, so its 90 days start over, as the key's do on the server. |
+| Play | `pnplaykey=name.key; Path=/play/; Max-Age=7776000; HttpOnly; SameSite=Strict`, with `Secure` when `play.public_url` is https. The page gets a one-time handle for it and never the key. A reload with no session signs in with it, and the cookie is set again. |
 
 ## Who is online
 
@@ -647,7 +647,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - The sign-up and sign-in methods decide what an account holds. Under `none` an account is a name and nothing more. Under `email` it holds an address.
 - Play's notifications, when a player turns them on, make the Play extension keep the push service's address and the browser's two public keys in `push.db` in its data directory, with the account's name, until the player turns the notifications off or the account is deleted.
 - The log of the container (`docker logs`) holds lines the programs print. They include wrong admin passwords with the client address, the names of the server extensions, counts of failed resumes, and, for the IOS and FIBS extensions, each command that a signed-in player types, though not what players say to each other. The host decides how long Docker keeps that log.
-- The web pages set the cookie `pn` for a session and `pnkey` for Stay signed in, and Play sets `pnplay`, `pnplaykey` and `pnmotd`, on the player's computer. Play also keeps the layout of Rummy Tile tables in the browser's local storage.
+- The web pages set the cookie `pn` for a session and `pnkey` for Stay signed in, and Play sets `pnplay` and `pnplaykey`, on the player's computer. Play also keeps a few settings, a hash of the message of the day and the layout of each Rummy Tile table in the browser's local storage. docs/cookies.md lists every one of them.
 - A reverse proxy, a firewall or a hosting provider in front of the server keeps its own logs, usually with every request's address. ParlorNet does not control them, and they are not in this list.
 - The database is one file, and so are your backups of it. They keep everything above for as long as you keep them. The analytics database, `analytics/analytics.db`, is a second file, and a backup of the data directory keeps it too.
 
