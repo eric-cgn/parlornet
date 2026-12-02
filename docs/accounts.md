@@ -506,7 +506,7 @@ The cap for new addresses bounds how many bounces a flood of made-up addresses c
 
 ## What this server records
 
-This section lists what a ParlorNet server keeps and for how long, to help you write your own terms and privacy statement for your players. It is a list of facts and not legal text, and it does not say what the law asks of you. Several facts depend on how you set the server up, and the last part names them. Check each one against your own server.
+This section lists what a ParlorNet server keeps and for how long, to help you write your own terms and privacy statement for your players. Several facts depend on how you set the server up, and the last part names them. Check each one against your own server.
 
 **Accounts and email.**
 
