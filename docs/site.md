@@ -170,7 +170,7 @@ The pages stay HTML 3.2, with no CSS and no script that a page needs. They add t
 | `<label for>` | beside each form field | The field's name. A browser that does not know `<label>` shows its text as it is. |
 | `id` | form fields | The field a `<label for>` points at. Each `id` is unique on its page, and a field has exactly one label. |
 | `title` | form fields | A short description of the field, which a screen reader reads after its label. |
-| `autocomplete` | the name and password boxes of sign-in, sign-up and the password change | Lets a browser fill in a user name or a password. It has three values: `username` on a text box, `current-password` and `new-password` on a password box. The attribute comes from a later HTML version, and an old browser ignores it. |
+| `autocomplete` | the name and password boxes of sign-in, sign-up and the password change, and the email box of the sign-up | Lets a browser fill in a user name, an email address or a password. It has four values: `username` and `email` on a text box, `current-password` and `new-password` on a password box. The attribute comes from a later HTML version, and an old browser ignores it. |
 | `scope` | `<th>` | Which cells a header cell heads, `col` or `row`. |
 | `summary` | `<table>` of data | What the table holds, in a sentence. A layout table has none. |
 
