@@ -138,6 +138,7 @@ class OneAtATime:
 
 class Store:
     def __init__(self, path=":memory:"):
+        self.path = path
         # sign-in work (mail, hashing) runs in worker threads; statements are short and taken one at a time
         self.db = OneAtATime(sqlite3.connect(path, isolation_level=None, check_same_thread=False))
         if path != ":memory:":
@@ -176,6 +177,39 @@ class Store:
         self.db.execute("DELETE FROM ignores WHERE player=? OR target=?", (name.lower(), name.lower()))
         self.db.execute("DELETE FROM choices WHERE player=?", (name.lower(),))
         self.db.execute("DELETE FROM met WHERE player=? OR other=?", (name.lower(), name.lower()))
+
+    # ---- what the server holds about connections and tables, read for the evidence export (parlord/evidence.py) -----
+    def reports_about(self, name, most=200):
+        """The reports that name a player (as lower case or as typed), oldest first, as dicts of REPORT_COLS."""
+        rows = self.db.execute("SELECT %s FROM reports WHERE lower(reported)=? ORDER BY id LIMIT ?"
+                               % ", ".join(self.REPORT_COLS), (name.lower(), most)).fetchall()
+        return [dict(zip(self.REPORT_COLS, r)) for r in rows]
+
+    def event_rows(self, tid, most, copy=False):
+        """[(seq, text, at, who)] of a table's stored events, oldest first, the latest most of them. copy: the
+        events a report kept for the table (report_events) instead of the table's own."""
+        rows = self.db.execute("SELECT seq, text, at, who FROM %s WHERE table_id=? ORDER BY seq DESC LIMIT ?"
+                               % ("report_events" if copy else "events"), (tid, most)).fetchall()
+        return list(reversed(rows))
+
+    def sessions_of(self, key):
+        """[(frontend, method, created, used)] of a player's sessions (never the hash of an id)."""
+        return self.db.execute("SELECT frontend, method, created, used FROM sessions WHERE player=? ORDER BY created",
+                               (key,)).fetchall()
+
+    def trusted_of(self, key):
+        """[(client address, when)] of the addresses a player signed in from lately."""
+        return self.db.execute("SELECT source, at FROM trusted WHERE key=? ORDER BY at", (key,)).fetchall()
+
+    def mail_log_of(self, name):
+        """[(when, kind, asking address, inviter)] of the mails in the log about a name (never the address)."""
+        return self.db.execute("SELECT at, kind, source, inviter FROM email_log WHERE name=? ORDER BY at",
+                               (name.lower(),)).fetchall()
+
+    def allowance_of(self, player):
+        """[(month, class, seconds)] of the call time charged to a player."""
+        return self.db.execute("SELECT month, class, secs FROM allowance WHERE player=? ORDER BY month, class",
+                               (player,)).fetchall()
 
     # ---- ignores (docs/chat-commands.md, /ignore): the names a player does not want to hear from -------------
     def add_ignore(self, player, target, at=None):
