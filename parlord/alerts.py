@@ -38,6 +38,7 @@ import threading
 import time
 
 from . import auth, bots
+from .events import UNKNOWN, unname_text
 from .allowance import CLASSES, DIALIN, WORDS, month_of, setting
 
 # The events: name -> (group, what it is, for the docs and the admin menus).
@@ -171,7 +172,7 @@ def at_time(sentence, at):
 
 def new_day(start):
     return {"start": start, "signups": [], "seen": [], "games": {}, "calls": [0, 0.0], "events": [], "held": [],
-            "sent": 0}
+            "sent": 0, "refused": {}}
 
 
 class Off:
@@ -340,11 +341,38 @@ class Alerts:
             if p.name not in s and len(s) < 10000:
                 s.append(p.name)
 
+    def forget(self, name):
+        """An account was deleted: its name becomes "unknown" in the day's records that are still waiting, the
+        players who signed up or signed in, the sentences of the events held for the summary or for mail, and the
+        keys that tell one problem from another. Whole names only, as everywhere (events.unname_text). Reports are
+        left as they are, for the summary lists them as the reports do (Handling reports in docs/accounts.md)."""
+        key = name.lower()
+        with self.lock:
+            for group in ("signups", "seen"):
+                self.day[group] = [UNKNOWN if n.lower() == key else n for n in self.day[group]]
+            for group in ("events", "held"):
+                self.day[group] = [[at, kind, sentence if kind == "abuse.report" else unname_text(sentence, name)]
+                                   for at, kind, sentence in self.day[group]]
+            self.queue = [(at, kind, UNKNOWN if k.lower() == key else k, unname_text(subject, name),
+                           unname_text(sentence, name), [unname_text(m, name) for m in more])
+                          for at, kind, k, subject, sentence, more in self.queue]
+            self.last = {(k[:-len(key)] + UNKNOWN) if k.lower().endswith(" " + key) else k: v
+                         for k, v in self.last.items()}
+        self.save()
+
     def game(self, gtype, which):
         """A table of gtype started (which 0) or its game finished (1)."""
         with self.lock:
             g = self.day["games"].setdefault(gtype, [0, 0])
             g[which] += 1
+
+    def refused(self, kind):
+        """The input check (parlord/inputcheck.py) refused a text of this kind. The day counts it by kind, never
+        with the text."""
+        with self.lock:
+            counts = self.day["refused"]
+            if kind in counts or len(counts) < 20:
+                counts[kind] = counts.get(kind, 0) + 1
 
     def call(self, secs):
         with self.lock:
@@ -587,6 +615,15 @@ def players_section(al, day, now):
     return out + al.day_events(day, "accounts")
 
 
+def refused_section(al, day, now):
+    counts = sorted(day["refused"].items())
+    if not counts:
+        return []
+    n = sum(c for _, c in counts)
+    return ["%s %s refused by the input check (%s)." % (plural(n, "input"), "was" if n == 1 else "were",
+                                                        and_list("%s %d" % (kind, c) for kind, c in counts))]
+
+
 def games_section(al, day, now):
     out = []
     for gtype in sorted(day["games"]):
@@ -723,7 +760,7 @@ def setup_section(al, day, now):
             "connections and, for dial-in, call details. Add pages/terms.htm to your site directory."]
 
 
-SECTIONS = [("Players and sign-ins", players_section), ("Games", games_section), ("Dial-in calls", calls_section),
+SECTIONS = [("Players and sign-ins", players_section), ("Refused input", refused_section), ("Games", games_section), ("Dial-in calls", calls_section),
             ("Reports and ignoring", safety_section), ("Open reports", open_reports_section),
             ("Traffic", traffic_section), ("Play and players", play_section), ("Problems", problems_section), ("Alerts held back", held_section),
             ("Setup", setup_section)]

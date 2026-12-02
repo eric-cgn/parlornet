@@ -153,8 +153,8 @@ def ident(field_id, title):
 
 
 def autocomplete(value):
-    """The AUTOCOMPLETE attribute of a name or password box, so that a browser can fill it in. value is one of
-    username, current-password and new-password (tests/html32.py checks that nothing else is used)."""
+    """The AUTOCOMPLETE attribute of a name, email or password box, so that a browser can fill it in. value is one
+    of username, email, current-password and new-password (tests/html32.py checks that nothing else is used)."""
     return ' autocomplete="%s"' % value
 
 

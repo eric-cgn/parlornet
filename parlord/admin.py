@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import agreement, alerts, allowance, analytics, auth, invitemail, phrases
+from . import agreement, alerts, allowance, analytics, auth, datarequest, evidence, invitemail, phrases
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -197,6 +197,15 @@ def _points(v):
     return str(int(v))
 
 
+def _folder(v):
+    """export.dir: the private folder of the evidence exports, a full path of printable ASCII characters. Empty
+    clears it, so the folder is exports in the data folder."""
+    v = v.strip()
+    if v and (not v.startswith("/") or len(v) > 200 or any(not " " <= c <= "~" for c in v) or ".." in v.split("/")):
+        raise ValueError("a full path such as /data/exports, at most 200 printable ASCII characters, no ..")
+    return v
+
+
 def _gateways(v):
     """dialin.gateways: the dial-in gateways' addresses or networks, separated by commas. Empty clears it."""
     items = [x.strip() for x in v.split(",") if x.strip()]
@@ -234,6 +243,7 @@ SETTINGS = {
     "email.smtp_password": _text(200, ascii_only=False),
     "email.from": _addr,
     "email.blocked_file": _text(200),
+    evidence.EXPORT_KEY: _folder,
     "games.off": _list,
     "adapters.enabled": _list,
     "web.hosts": _list,
@@ -302,6 +312,7 @@ def banner(setup, port=ADMIN_TELNET_PORT):
 class AdminConn:
     def __init__(self):
         self.state = "new"      # new | setup (signed in with the setup password) | admin
+        self.source = ""        # the client address the admin adapter passed at the sign-in
 
 
 class Admin:
@@ -426,6 +437,7 @@ class Admin:
                     "error": "Wrong password; try again" + (" in %s" % auth.wait_text(secs) if secs else "")}
         self.fails.pop(source, None)
         conn.state = state
+        conn.source = source
         return {"ok": True, "setup": state == "setup"}
 
     async def op_set_password(self, conn, req):
@@ -466,7 +478,8 @@ class Admin:
                               invitemail.MAIL: "on" if self.srv.invites_mail_on() else "off",
                               invitemail.PER_DAY: str(invitemail.per_day(self.srv.settings)),
                               invitemail.TOTAL_PER_DAY: str(invitemail.total_per_day(self.srv.settings)),
-                              "email.transport": auth.transport(self.srv.settings)},
+                              "email.transport": auth.transport(self.srv.settings),
+                              evidence.EXPORT_KEY: self.export_folder()},
                 "limits": {k: [int(self.srv.settings.get("email.limit." + k, d)), d, top, label]
                            for k, (d, top, label) in auth.EMAIL_LIMITS.items()},
                 "signup_limits": {k: [self.srv.accounts.signups.setting(k), d, least, most, label]
@@ -632,6 +645,7 @@ class Admin:
                 "locked": max(0, int(p.locked_until - time.time())),
                 "pending": max(0, int(p.pending - time.time())) if p.pending else 0,
                 "agreed_at": int(p.agreed_at), "agreed_hash": p.agreed_hash,
+                "reports": self.srv.store.reports_naming(p.name),
                 "prefs": self.pref_usage(p)}
 
     def pref_usage(self, p):
@@ -684,6 +698,69 @@ class Admin:
             return e
         self.srv.mute_player(p.name, False)
         return {"ok": True}
+
+    # ---- the evidence export (docs/accounts.md, Saving evidence) -----------------------------------------------
+    def export_folder(self):
+        try:
+            return evidence.folder(self.srv)
+        except evidence.ExportError:
+            return ""
+
+    def op_export(self, conn, req):
+        """Copy a report (report: its number), or the reports about one player (name) with the events and chat
+        lines of the tables they name and the connection records of the accounts involved, into a file in the
+        private folder on the server host. Reply: the folder, the file's name and the counts. The log gets one
+        line, without any of the content."""
+        report, name = req.get("report"), req.get("name")
+        if (report is None) == (name is None):
+            return {"ok": False, "error": "name a report or a player"}
+        if report is not None and (isinstance(report, bool) or not isinstance(report, int)):
+            return {"ok": False, "error": "a report is a number"}
+        if name is not None and not isinstance(name, str):
+            return {"ok": False, "error": "a name is text"}
+        try:
+            r = evidence.export(self.srv, report=report, name=name)
+        except evidence.ExportError as e:
+            return {"ok": False, "error": str(e)}
+        print("admin: an admin saved the evidence for %s to the export folder as %s" % (
+            "report %d" % report if report is not None else "an account", r["file"]), file=sys.stderr, flush=True)
+        return dict({"ok": True}, **r)
+
+    # ---- data requests (docs/accounts.md, Data requests) -------------------------------------------------------
+    async def op_data_request(self, conn, req):
+        """Give a player the data the server holds about their account. The mail goes to the address on the
+        account, which the request cannot change. Without confirm the reply is a preview (preview: where it
+        goes, the extra address, how the data goes and its size), and nothing is sent. With confirm true the
+        mail is sent, with a copy to bcc when one is given, which is kept nowhere. An account with no verified
+        address is refused with no_address true. file true writes the data to the private folder of the
+        evidence exports instead, which any account may have. The log gets one line, without any content."""
+        p, e = self._player(req)
+        if e:
+            return e
+        bcc = req.get("bcc") or ""
+        if not isinstance(bcc, str):
+            return {"ok": False, "error": "the extra address is text"}
+        bcc = bcc.strip()
+        if bcc and datarequest.bcc_problem(bcc):
+            return {"ok": False, "error": "the extra address: %s" % datarequest.bcc_problem(bcc)}
+        if req.get("file") is True:
+            try:
+                r = datarequest.write(self.srv, p)
+            except evidence.ExportError as err:
+                return {"ok": False, "error": str(err)}
+            print("admin: a data request was made for the account %s; the data was written to the export folder"
+                  % p.name, file=sys.stderr, flush=True)
+            return dict({"ok": True, "where": "file"}, **r)
+        if not p.email or not p.verified:
+            return {"ok": False, "no_address": True, "error": "the account has no verified address"}
+        if req.get("confirm") is not True:
+            return {"ok": True, "preview": datarequest.preview(self.srv, p, bcc)}
+        why, how = await datarequest.send(self.srv, p, bcc, getattr(conn, "source", "") or "admin")
+        print("admin: a data request was made for the account %s; %s" % (
+            p.name, "the mail could not be sent" if why else "the mail was sent"), file=sys.stderr, flush=True)
+        if why:
+            return {"ok": False, "error": "not sent: %s" % why}
+        return {"ok": True, "where": "mail", "mode": how, "bcc": bool(bcc)}
 
     # ---- reports (docs/accounts.md, Handling reports) ----------------------------------------------------------
     REPORT_STATUSES = ("new", "acted", "dismissed")
@@ -745,18 +822,24 @@ class Admin:
         return dict({"ok": True, "text": text}, **({"code": code} if code else {}))
 
     async def op_delete(self, conn, req):
+        """Delete an account. Everything the server keeps for it goes, and its name is replaced by "unknown" in
+        the saved text of tables, events, chat lines and the daily records (docs/accounts.md, Names in saved
+        text). The reports keep the name, until reports.keep_days ends them: reports_kept in the reply says how
+        many name the account. notify: mail the account's address that it was deleted."""
         p, e = self._player(req)
         if e:
             return e
         notify = req.get("notify", False)
         if not isinstance(notify, bool):
             return {"ok": False, "error": "notify is true or false"}
+        kept = self.srv.store.reports_naming(p.name)
         mail, why = await self.srv.delete_player(p, notify)
         print("admin: an admin deleted the account %s; %s" % (p.name, {
             "none": "no email was sent" if not notify else "no email was sent, the account has no address",
             "sent": "an email was sent", "failed": "an email was asked for but could not be sent"}[mail]),
             file=sys.stderr, flush=True)
-        return dict({"ok": True, "mail": mail}, **({"mail_error": why} if why else {}))
+        return dict({"ok": True, "mail": mail, "reports_kept": kept, "keep_days": self.srv.limit("reports.keep_days")},
+                    **({"mail_error": why} if why else {}))
 
     # ---- tables -----------------------------------------------------------------
     def op_tables(self, conn, req):

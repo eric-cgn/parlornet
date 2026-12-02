@@ -47,7 +47,8 @@ import threading
 import time
 from email.message import EmailMessage
 
-from . import agreement, invitemail
+from . import agreement, inputcheck, invitemail
+from .events import UNKNOWN
 
 YES, NO = ("y", "yes"), ("n", "no")
 
@@ -118,10 +119,11 @@ CHECKS_PER_SOURCE = (30, 60)    # password checks (scrypt) one client address ma
 RECOVERY_PER_REQUESTER = 2      # recovery mails for one name asked from one client address in a day
 # Words some frontends take at their login prompt instead of a name: telnet's "new" starts a sign-up, and
 # so does FIBS's "guest". And names that would pass for the server or its staff in a chat: ParlorNet (the
-# name Networdz shows the parlor's lines under), the server's own name, and the usual titles. Nobody can
+# name Networdz shows the parlor's lines under), the server's own name, the usual titles, and unknown, which
+# stands for the name of a deleted account in saved text (docs/accounts.md, Names in saved text). Nobody can
 # sign up as one of them, through any frontend or the protocol.
 RESERVED_NAMES = frozenset(("new", "guest", "parlornet", "admin", "administrator", "sysop", "system", "server",
-                            "operator", "moderator", "staff", "root"))
+                            "operator", "moderator", "staff", "root", "unknown"))
 # A new account's name (docs/accounts.md): at least one letter, so no name reads as a table number (/join 12),
 # and a - or _ only between two letters or digits. Names from before the rule keep working; sign-in takes any
 # name of NAME_RE.
@@ -146,6 +148,14 @@ def new_name_refusal(name, server_name=None):
     if not NEW_NAME_RE.match(name or ""):
         return ("err", "NAMERULE", "names need a letter; - and _ go between letters or digits")
     return None
+
+
+def input_refusal(acc, kind, text):
+    """None when the input check (parlord/inputcheck.py) accepts text for a field of this kind, else the refusal.
+    Every refusal is the same sentence, and it names no word."""
+    if acc.inputs.check(kind, text):
+        return None
+    return ("err", inputcheck.CODE, inputcheck.REFUSAL)
 
 
 def transport(settings):
@@ -232,23 +242,41 @@ class Mailer:
     def __init__(self, settings):
         self.s = settings
 
-    def send(self, to, subject, body):
+    @staticmethod
+    def message(to, subject, body, bcc=None, attachment=None, sender=""):
+        """The mail as a message. bcc: one more address, which gets the mail without being named in it. attachment:
+        (file name, text), one plain text file, which is JSON when its name ends in .json."""
+        msg = EmailMessage()
+        msg["From"] = sender
+        msg["To"] = to
+        if bcc:
+            msg["Bcc"] = bcc
+        msg["Subject"] = subject
+        msg.set_content(body)
+        if attachment:
+            name, text = attachment
+            msg.add_attachment(text.encode("utf-8"), maintype="application" if name.endswith(".json") else "text",
+                               subtype="json" if name.endswith(".json") else "plain", filename=name)
+        return msg
+
+    def send(self, to, subject, body, bcc=None, attachment=None):
         kind = transport(self.s)
         self.error = ""
         self.last = {"to": to, "subject": subject, "body": body}
+        if bcc:
+            self.last["bcc"] = bcc
+        if attachment:
+            self.last["attachment"] = list(attachment)
         if kind in ("log", "test"):
-            print("mail to %s: %s" % (to, subject), flush=True)
+            print("mail to %s: %s%s%s" % (to, subject, " (with a bcc)" if bcc else "",
+                                          " (with an attachment)" if attachment else ""), flush=True)
             if kind == "test" and self.s.get("email.test_file"):
                 with open(self.s["email.test_file"], "a", encoding="utf-8") as f:
                     f.write(json.dumps(self.last) + "\n")
             return True
         host = self.s.get("email.smtp_host", "")
         port = int(self.s.get("email.smtp_port", "587"))
-        msg = EmailMessage()
-        msg["From"] = self.s.get("email.from", "")
-        msg["To"] = to
-        msg["Subject"] = subject
-        msg.set_content(body)
+        msg = self.message(to, subject, body, bcc, attachment, self.s.get("email.from", ""))
         self.permanent = False
         try:
             ctx = tls_context(self.s)
@@ -458,6 +486,9 @@ def choose_password(pend, field, value, first_label="New password", info=None, c
 
 DELETED_KIND = "deleted"        # the kind in email_log of the notice that an admin deleted an account
 DELETED_SUBJECT = "ParlorNet: your account was deleted"
+DATAREQUEST_KIND = "datarequest"    # the kind in email_log of the mail that gives a player the data held about them
+DATAREQUEST_PER_ADDRESS_DAY = 2     # data request mails to one address in a day
+DATAREQUEST_PER_DAY = 20            # data request mails from the whole server in a day
 SIGNUP_LAST = ("Nothing is kept until you sign in with this password. If you did not sign up for an account, "
                "you can ignore this message and it will expire shortly.")
 
@@ -561,7 +592,7 @@ class MailOut:
         # Invitation mail is left out of what counts to an address here, so that it cannot hold up the
         # address's own sign-up or recovery mail (it has caps of its own, invite_caps).
         ak = "recovery" if kind == "recovery" else None
-        skip = None if ak else (invitemail.KIND,)
+        skip = None if ak else (invitemail.KIND, DATAREQUEST_KIND)
         n, last = st.email_count(now - 3600, addr=addr, kind=ak, skip=skip)
         if now - last < 60:
             return ("err", "BUSY", "wait=%d An email just went to this address; try again in a minute"
@@ -688,7 +719,7 @@ class MailOut:
         goes out at once, for the admin chose it. Returns None if it was sent, else why not."""
         if self.acc.store.email_blocked(addr):
             return "mail to that address cannot be delivered"
-        self.acc.store.email_sent(addr, name, False, DELETED_KIND)
+        self.acc.store.email_sent(addr, UNKNOWN, False, DELETED_KIND)       # the account is gone: no name in the log
         subject, body = self.deleted_text(name, terms_url)
         if self.mailer.send(addr, subject, body):
             return None
@@ -708,6 +739,47 @@ class MailOut:
         if terms_url:
             lines.append("The terms and privacy page of the server is at %s." % terms_url)
         return DELETED_SUBJECT, "\n".join(lines) + "\n"
+
+    def datarequest_caps(self, addr, bcc=None):
+        """None if a data request mail to this address may go out now, else why not, as a short phrase. It has caps
+        of its own and uses none of the sign-up or recovery budgets: two a day to one address, DATAREQUEST_PER_DAY
+        from the server, and the day's total of mail (email.limit.total_per_day). Nothing goes out while sending
+        is paused or when the address, or the extra address, is on the blocked list."""
+        st, now = self.acc.store, time.time()
+        self.read_blocked_file()
+        if self.acc.settings.get("email.paused") == "1":
+            return "email is paused"
+        if st.email_blocked(addr):
+            return "the address is on the blocked list"
+        if bcc and st.email_blocked(bcc):
+            return "the extra address is on the blocked list"
+        if st.email_count(now - 86400, addr=addr, kind=DATAREQUEST_KIND)[0] >= DATAREQUEST_PER_ADDRESS_DAY:
+            return "this address had its data request mails for the day"
+        since = self.since(now, 86400)
+        if st.email_count(since, kind=DATAREQUEST_KIND)[0] >= DATAREQUEST_PER_DAY:
+            return "the server's data request mail for the day is used up"
+        if st.email_count(since)[0] >= self.lim("total_per_day"):
+            return "the server's mail for the day is used up"
+        return None
+
+    def datarequest(self, name, addr, subject, body, attachment=None, bcc=None, source=""):
+        """The mail that gives a player the data the server holds about them (parlord/datarequest.py), to the
+        address on their account and, when the admin gave one, with a copy to one more address that is named
+        nowhere in the mail. The caps are datarequest_caps. It is counted in the mail log under its own kind,
+        datarequest, with the player's name and the address that asked for it (source). The extra address is
+        not logged or kept. Returns None if it was sent, else why not."""
+        why = self.datarequest_caps(addr, bcc)
+        if why:
+            return why
+        self.acc.store.email_sent(addr, name, False, DATAREQUEST_KIND, source or "")
+        if self.mailer.send(addr, subject, body, bcc=bcc, attachment=attachment):
+            return None
+        why = self.mailer.error or "unknown error"
+        if getattr(self.mailer, "permanent", False):
+            self.acc.store.block_email(addr, "refused by the mail server")
+        self.acc.alerts.event("mail.failed", "A data request mail could not be sent: %s." % why,
+                              "mail could not be sent", DATAREQUEST_KIND)
+        return why
 
     def invite_caps(self, name, addr, inviter):
         """None if an invitation mail to this player (name, at addr) about this inviter may go out now, else why
@@ -1067,6 +1139,9 @@ def create(acc, name, cred="", email=None, temp="", pending=0.0, agreed=None):
         return refusal
     if acc.player(name):
         return ("err", "NAMEINUSE", "that name was just taken")
+    refusal = input_refusal(acc, "name", name)
+    if refusal:
+        return refusal
     p = acc.player(name, create=True)
     p.cred, p.temp, p.email, p.pending = cred, temp, email, pending
     if agreed:
@@ -1332,6 +1407,9 @@ class Auth:
                                   "started %d in %d minutes." % (conn.source, SIGNUPS_PER_SOURCE[0], SIGNUPS_PER_SOURCE[1] // 60),
                                   "too many sign-ups from %s" % conn.source, "source " + conn.source)
             return ("err", "BUSY", "wait=600 Too many sign-ups from your address; try again later")
+        refusal = input_refusal(self.acc, "name", name)      # after the count above, so trying names is limited
+        if refusal:
+            return refusal
         if self.signup.name == "email":
             full = self.acc.signups.full()
             if full:

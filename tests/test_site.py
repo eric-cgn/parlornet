@@ -800,7 +800,7 @@ class Site(Stack):
                     self.assertIsNone(value, (name, attrs.get("id")))
         self.assertEqual(seen, set(want))
 
-    def test_the_steps_of_the_password_flows_name_the_password_kind(self):
+    def test_the_steps_of_the_flows_name_what_a_browser_may_fill_in(self):
         from adapters import web as W
         from adapters.common import NeedAuth
 
@@ -814,7 +814,8 @@ class Site(Stack):
             (NeedAuth("current", "Current password", True), "current-password"),
             (NeedAuth("password", "Password", True, cred=True), "current-password"),
             (NeedAuth("password", "Password", True), None),        # the one a reset mailed: left alone
-            (NeedAuth("email", "Email address", False), None),
+            (NeedAuth("email", "Email address", False), "email"),   # the sign-up's email step
+            (NeedAuth("code", "Code", False), None),
         ]
         for ask, value in cases:
             html = box(ask)

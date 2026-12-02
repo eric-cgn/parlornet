@@ -90,13 +90,14 @@ class Rules(unittest.TestCase):
         self.assertEqual(check('<table><tr><td><table summary="s"><tr><th scope="col">A</th></tr></table>'
                                '</td></tr></table>'), [])
 
-    def test_autocomplete_has_three_values_each_on_its_own_kind_of_box(self):
+    def test_autocomplete_has_four_values_each_on_its_own_kind_of_box(self):
         box = '<input name="n" id="a" title="t"%s><label for="a">x</label>'
         pw = '<input type="password" name="n" id="a" title="t"%s><label for="a">x</label>'
         self.assertEqual(check(box % ' autocomplete="username"'), [])
+        self.assertEqual(check(box % ' autocomplete="email"'), [])
         self.assertEqual(check(pw % ' autocomplete="current-password"'), [])
         self.assertEqual(check(pw % ' autocomplete="new-password"'), [])
-        for bad in ("email", "name", "off", "on", "one-time-code", "given-name", "username "):
+        for bad in ("name", "off", "on", "one-time-code", "given-name", "username "):
             self.assertEqual(check(box % (' autocomplete="%s"' % bad)),
                              ["<input n> has autocomplete=%s" % bad], bad)
             self.assertEqual(check(pw % (' autocomplete="%s"' % bad)),
@@ -104,6 +105,7 @@ class Rules(unittest.TestCase):
         # a value on the wrong kind of box
         self.assertEqual(check(box % ' autocomplete="new-password"'), ["<input n> has autocomplete=new-password"])
         self.assertEqual(check(pw % ' autocomplete="username"'), ["<input n> has autocomplete=username"])
+        self.assertEqual(check(pw % ' autocomplete="email"'), ["<input n> has autocomplete=email"])
         self.assertEqual(check('<input type="checkbox" name="n" id="a" title="t" autocomplete="username">'
                                '<label for="a">x</label>'), ["<input n> has autocomplete=username"])
         # any other element

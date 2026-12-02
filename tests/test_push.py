@@ -16,11 +16,12 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 
 import procs
 from test_core import adapter_args, free_port, make_keys, stack_args
-from rig import Rig, never
+from rig import Rig, RigConn, never
 from test_adapters import Native, spawn
 from test_play import WS, kill_all
 
@@ -279,9 +280,204 @@ class Notices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out[:-1], ["\t".join(("NOTICE", "3", "join", tid, "ann", "-", "cy", "reversi/1")),
                                    "NOTICEDETAIL\tCLIENT\twith Lynx 2.8.9"])
 
+    async def test_the_play_extension_is_told_of_a_deleted_account(self):
+        feed, tel = await self.ext("feed"), await self.ext("tel", "telnet")
+        await self.ext("ann")
+        await self.ext("bob")
+        await self.rig.srv.delete_player(self.rig.srv.player("ann"))
+        # another extension's connection is told nothing: only the Play extension keeps names on disk
+        self.assertEqual(await tel.req("NOTICES", "0"), ["OK\t0"])
+        self.assertEqual(await feed.req("NOTICES", "0"), ["NOTICES\tFORGET\tann", "OK\t0"])
+        self.assertEqual(await feed.req("NOTICES", "0"), ["OK\t0"], "it is said once")
+        # asking with no number is not a read: the names wait
+        await self.rig.srv.delete_player(self.rig.srv.player("bob"))
+        self.assertEqual(await feed.req("NOTICES"), ["OK\t0"])
+        self.assertEqual(await feed.req("NOTICES", "0"), ["NOTICES\tFORGET\tbob", "OK\t0"])
+
+    async def test_a_wait_for_notices_ends_when_an_account_is_deleted(self):
+        feed = await self.ext("feed")
+        await self.ext("ann")
+        waiting = asyncio.ensure_future(feed.req("NOTICES", "0", "10"))
+        await asyncio.sleep(0.3)
+        self.assertFalse(waiting.done())
+        await self.rig.srv.delete_player(self.rig.srv.player("ann"))
+        self.assertEqual(await asyncio.wait_for(waiting, 5), ["NOTICES\tFORGET\tann", "OK\t0"])
+
+    async def test_names_wait_for_the_extension_and_are_not_held_twice(self):
+        feed = await self.ext("feed")
+        for n in ("ann", "bob"):
+            await self.ext(n)
+            await self.rig.srv.delete_player(self.rig.srv.player(n))
+        ann = await self.ext("Ann")                 # the name is taken again, then deleted again
+        await self.rig.srv.delete_player(self.rig.srv.player("ann"))
+        out = await feed.req("NOTICES", "0")
+        self.assertEqual(out, ["NOTICES\tFORGET\tann", "NOTICES\tFORGET\tbob", "OK\t0"])
+        self.assertIsNotNone(ann)
+
     async def test_refused_on_the_public_port(self):
         cy = await self.rig.player("cy")
         self.assertEqual((await cy.req("NOTICES"))[-1].split("\t")[:2], ["ERROR", "NOTFRONTEND"])
+
+
+# ---- a deleted account's subscriptions ---------------------------------------------------------------------
+class FakePlay:
+    """What Push needs of the Play extension: the core connection it asks for, which here is a player of the rig
+    signed in as the Play extension. A request's session id is the player's name."""
+    url = "https://play.example/play/"
+    bridge = types.SimpleNamespace(in_use=lambda name, secs: False)
+
+    def __init__(self, rig, feed):
+        self.rig, self.feed = rig, feed
+
+    def resume_allowed(self, addr, sid=None):
+        return True
+
+    def note_failed_resume(self, addr, sid):
+        pass
+
+    async def connect(self, req=None):
+        if req is None:
+            conn = RigConn(self.feed)
+            conn.close = lambda: None
+            return conn
+        conn = RigConn(self.rig.players[req["sid"]])
+        ask = conn.req
+
+        async def req_(*fields):
+            if fields[0] == "SESSION":
+                return [], "OK\t" + conn.player.name
+            return await ask(*fields)
+        conn.req, conn.close = req_, lambda: None
+        return conn
+
+
+class DeletedAccounts(unittest.IsolatedAsyncioTestCase):
+    """The Play extension and the core, in one process: deleting an account deletes its subscriptions, and a new
+    account of the same name never wakes the old one's browsers."""
+    ENDPOINT = "http://127.0.0.1:9/push/%s"
+
+    async def asyncSetUp(self):
+        self.rig = await Rig().start()
+        self.addAsyncCleanup(self.rig.stop)
+        self.dir = tempfile.mkdtemp(prefix="pnpushdata")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.feed = await self.rig.player("feed", frontend="play")
+        self.feed.sess.read = never
+        self.push = PP.Push(FakePlay(self.rig, self.feed), self.dir, "mailto:ops@play.example",
+                            extra_hosts=("127.0.0.1:9",))
+        self.assertTrue(self.push.on, self.push.why)
+        self.addCleanup(self.push.store.db.close)
+        self.db = os.path.join(self.dir, "push.db")
+
+    async def account(self, name):
+        p = await self.rig.player(name, frontend="play")
+        p.sess.read = never
+        return p
+
+    async def subscribe(self, name, label, kinds="turn,end"):
+        """The page's POST /play/push for name's browser: -> the browser."""
+        b = Browser(self.ENDPOINT % label)
+        form = {k: [v] for k, v in (("op", "on"), ("endpoint", b.endpoint), ("p256dh", C.b64u(C.public_bytes(b.d))),
+                                    ("auth", C.b64u(b.auth)), ("kinds", kinds))}
+        status, _ = await self.push.request({"sid": name, "src": "10.0.0.1"}, form)
+        self.assertEqual(status, 200)
+        return b
+
+    def kept(self, name):
+        return sorted(r[0] for r in sqlite3.connect(self.db).execute("SELECT endpoint FROM subs WHERE name=?",
+                                                                      (name.lower(),)))
+
+    async def until_kept(self, name, want, secs=5):
+        end = time.time() + secs
+        while time.time() < end and self.kept(name) != want:
+            await asyncio.sleep(0.05)
+        self.assertEqual(self.kept(name), want)
+
+    def run_notices(self):
+        self.push.queue = asyncio.Queue(50)
+        self.task = asyncio.ensure_future(self.push.notices())
+        self.addCleanup(self.task.cancel)
+
+    async def test_deleting_the_account_deletes_its_subscriptions(self):
+        await self.account("ann")
+        await self.account("bob")
+        a1, a2, b1 = await self.subscribe("ann", "ann1"), await self.subscribe("ann", "ann2"), \
+            await self.subscribe("bob", "bob1")
+        self.assertEqual(len(self.kept("ann")), 2)
+        self.run_notices()
+        await self.rig.srv.delete_player(self.rig.srv.player("ann"))
+        await self.until_kept("ann", [])
+        self.assertEqual(self.kept("bob"), [b1.endpoint], "another player's are not touched")
+        self.assertIsNotNone((a1, a2))
+
+    async def test_a_new_account_of_the_same_name_gets_none_and_wakes_nobody(self):
+        await self.account("ann")
+        old = await self.subscribe("ann", "old")
+        self.run_notices()
+        await self.rig.srv.delete_player(self.rig.srv.player("ann"))
+        await self.until_kept("ann", [])
+        await self.account("ann")                   # a different person takes the name
+        new = await self.subscribe("ann", "new")
+        self.assertEqual(self.kept("ann"), [new.endpoint])
+        self.assertNotIn(old.endpoint, self.kept("ann"))
+
+    async def test_a_notice_that_never_came_does_not_leave_the_old_browser_awake(self):
+        """The extension was not running when the account went (or the core restarted): the old rows are still on
+        disk, and the new account's first subscription deletes them instead of taking them over."""
+        await self.account("ann")
+        old = await self.subscribe("ann", "old")
+        await self.rig.srv.delete_player(self.rig.srv.player("ann"))      # nobody was asking for notices
+        self.assertEqual(self.kept("ann"), [old.endpoint])
+        ann = await self.account("ann")
+        self.assertEqual(self.push.store.of("ann", "-"), [], "no token, so nothing matches")
+        new = await self.subscribe("ann", "new")
+        self.assertEqual(self.kept("ann"), [new.endpoint])
+        token = (await ann.req("PREFS", "GET", "notify"))[0].split("\t")[2].split()[1]
+        self.assertEqual([e for e, _, _ in self.push.store.of("ann", token)], [new.endpoint])
+        # a turn notice for the new account reaches the new browser only
+        self.push.queue = asyncio.Queue(10)
+        self.push.notice(["NOTICE", "1", "turn", "7", "ann", token, "bob", "reversi/1"])
+        queued = []
+        while not self.push.queue.empty():
+            queued.append(self.push.queue.get_nowait()[0])
+        self.assertEqual(queued, [new.endpoint])
+
+    async def test_a_player_keeps_their_own_subscriptions_across_devices_and_sign_ins(self):
+        ann = await self.account("ann")
+        phone = await self.subscribe("ann", "phone")
+        laptop = await self.subscribe("ann", "laptop", kinds="turn")
+        token = (await ann.req("PREFS", "GET", "notify"))[0].split("\t")[2].split()[1]
+        self.assertEqual(self.kept("ann"), sorted([phone.endpoint, laptop.endpoint]))
+        self.assertEqual(len(self.push.store.of("ann", token)), 2, "one token for every device")
+        # signing out of the laptop turns that device off, and the phone keeps its subscription and the token
+        form = {"op": ["off"], "endpoint": [laptop.endpoint]}
+        self.assertEqual((await self.push.request({"sid": "ann", "src": "10.0.0.1"}, form))[0], 200)
+        self.assertEqual(self.kept("ann"), [phone.endpoint])
+        self.assertEqual(len(self.push.store.of("ann", token)), 1)
+        # the same account signs in again on a new browser: the same token, and the phone is still there
+        tablet = await self.subscribe("ann", "tablet")
+        self.assertEqual(self.kept("ann"), sorted([phone.endpoint, tablet.endpoint]))
+        self.assertEqual(len(self.push.store.of("ann", token)), 2)
+        # off on every device ends the notify key; turning it on later starts again
+        for b in (phone, tablet):
+            form = {"op": ["off"], "endpoint": [b.endpoint]}
+            await self.push.request({"sid": "ann", "src": "10.0.0.1"}, form)
+        self.assertEqual(self.kept("ann"), [])
+        self.assertEqual(await ann.req("PREFS", "GET", "notify"), ["OK"])
+        again = await self.subscribe("ann", "again")
+        self.assertEqual(self.kept("ann"), [again.endpoint])
+        self.assertEqual(len((await ann.req("PREFS", "GET", "notify"))), 2)
+
+    async def test_the_store_forgets_a_name_in_any_case(self):
+        st = PP.Store(os.path.join(self.dir, "other.db"))
+        self.addCleanup(st.db.close)
+        b = Browser(self.ENDPOINT % "x")
+        st.add(b.endpoint, "Ann", C.b64u(C.public_bytes(b.d)), C.b64u(b.auth), "tok12345")
+        st.add(b.endpoint + "2", "bob", C.b64u(C.public_bytes(b.d)), C.b64u(b.auth), "tok12345")
+        self.assertEqual(st.forget("ANN"), 1)
+        self.assertEqual(st.count(), 1)
+        self.assertEqual(PP.forgotten(["NOTICE\t1\tturn\t7\tann\t-\tbob\treversi/1", "NOTICES\tFORGET\tann",
+                                       "NOTICES\tFORGET", "NOTICES\tFORGET\ta\tb"]), ["ann"])
 
 
 # ---- the whole path, with a local push service -------------------------------------------------------------

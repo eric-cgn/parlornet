@@ -330,7 +330,7 @@ class FakeRelay:
         self.ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         self.ctx.load_cert_chain(cert, key)
         self.starttls = starttls
-        self.creds, self.mails = [], []
+        self.creds, self.mails, self.rcpts = [], [], []
         self.loop = asyncio.new_event_loop()
         ready = threading.Event()
 
@@ -384,6 +384,8 @@ class FakeRelay:
                     await say("221 bye")
                     return
                 else:
+                    if u.startswith("RCPT TO:"):
+                        self.rcpts.append(l[8:].strip().strip("<>").lower())
                     await say("250 ok")
         except (OSError, ssl.SSLError):
             return
@@ -1096,7 +1098,8 @@ class F12DeletedName(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((t.status, ends, t.owner), ("done", [line("END", "abandoned")], ""))
             m = public()
             await signin(srv, m, "amy")
-            self.assertTrue((await say(srv, m, "RESIGN", tid)).startswith("ERROR\tNOGAME"))
+            self.assertEqual(t.seats, ["unknown", "ben"])      # the finished table does not name her any more
+            self.assertTrue((await say(srv, m, "RESIGN", tid)).startswith("ERROR\tNOTSEATED"))   # the new amy is not her
         finally:
             for p in srv.plugins.values():
                 p.stop()

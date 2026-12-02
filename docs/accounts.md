@@ -51,7 +51,7 @@ Every wrong answer counts toward the name's lockout: a wrong password, a wrong t
 
 ## The dialog: sign-in, sign-up, recovery
 
-**Sign in and New account are separate.** `SIGNIN name` signs in a name that has an account and refuses one that has not (`ERROR NOPLAYER`); `REGISTER name` makes a new account and refuses a taken name (`ERROR NAMEINUSE`). So a mistyped name at a sign-in never becomes an account. There is no request that does either. The words `new` and `guest` are reserved: some frontends take them at their login prompt to start a sign-up (telnet's `new`, FIBS's `guest`), so the core refuses them as names under every method (`ERROR RESERVED`), whichever request asks. So are names that would pass for the server or its staff in a chat: `parlornet` (Networdz shows the parlor's lines under ParlorNet), the server's own name, `admin`, `administrator`, `sysop`, `system`, `server`, `operator`, `moderator`, `staff` and `root`.
+**Sign in and New account are separate.** `SIGNIN name` signs in a name that has an account and refuses one that has not (`ERROR NOPLAYER`); `REGISTER name` makes a new account and refuses a taken name (`ERROR NAMEINUSE`). So a mistyped name at a sign-in never becomes an account. There is no request that does either. The words `new` and `guest` are reserved: some frontends take them at their login prompt to start a sign-up (telnet's `new`, FIBS's `guest`), so the core refuses them as names under every method (`ERROR RESERVED`), whichever request asks. So are names that would pass for the server or its staff in a chat: `parlornet` (Networdz shows the parlor's lines under ParlorNet), the server's own name, `admin`, `administrator`, `sysop`, `system`, `server`, `operator`, `moderator`, `staff`, `root` and `unknown`.
 
 **New names.** A name is 1 to 12 letters, digits, `-` and `_`, and a new account's name also has at least one letter and has `-` and `_` only between letters or digits: `amy`, `Amy-Lee`, `r2_d2` and `9lives`, but not `1234`, `_amy`, `amy-` or `a--b`. The letter keeps a name from reading as a table number in commands that take either (`/join 12`, FIBS's `join`), and the rule for `-` and `_` keeps names tidy, and the web, telnet and FIBS sign-ups say so (`auth.NEW_NAME_RULE`). A name outside the rule is refused at the sign-up and again when the account is made (`ERROR NAMERULE`). Accounts made before the rule keep their names and sign in as always.
 
@@ -215,6 +215,71 @@ The question's label is `Type yes to agree` for all three. A client that reads l
 | RSCARDS (6520) | a free name in the first field | the lines above the field on the sign-in screen, which holds five, so all four lines of every template show | no `show` |
 | Outland (6506), NetBoxes (6512), batnav (6514), Awale (6515), NetLuff (6517), Networdz (6516), Worthy Opponent (6519) | no, on the web or by telnet | unaffected, because they only sign in. Under sign-in `none` a free name would start a sign-up, and they would get `ERROR AGREE` with the pointer to the web or telnet | not offered |
 
+## Blocked words
+
+A server can refuse names that contain words the operator does not want. The feature is off until the site directory has a file named `blocked-words.txt` that lists at least one word. ParlorNet ships no list. `deploy/blocked-words.example.txt` is a sample that holds only comments, and the operator writes the words.
+
+**The file.** It is UTF-8 text with one word or phrase on each line.
+
+- A line that starts with `#` is a comment, and blank lines are skipped.
+- A line that starts with `+` is an exception. The rest of the line is a name or a piece of a name that is allowed.
+- An entry with fewer than three characters once it is folded is left out, because it would match almost every name. The log names the line number and never the text.
+- The file may be up to 512 KB and hold up to 20,000 entries.
+
+The core reads the file when it starts, so a change takes effect after a restart. With the container image the file is `blocked-words.txt` in the site directory (deploy/README.md), and the core must be able to read it. The admin menus have no action that reads it again. A file that cannot be read is named in the log, and then no word is blocked.
+
+**What is checked.** A name is checked when a player chooses it, which is at sign-up on every way in. The check runs after the name has passed the rules for names and before the sign-up asks for a password or an address. It comes after the limit on sign-ups from one client address (Sign-up limits), so every try counts against that limit and trying names is slow. The accounts component checks the name once more when it makes the account. A player who already has an account keeps it and signs in as before, even when a word is added to the list later. ParlorNet has no request to rename an account, so sign-up is the only place where a name is chosen.
+
+**How a name is compared.** The name and every entry in the file are folded the same way. A name is refused when its folded form contains the folded form of a blocked word.
+
+1. Accents go. The text is decomposed (NFKD) and the combining marks are dropped, so `ö` becomes `o`.
+2. Capitals become small letters.
+3. Look-alike digits and signs become the letter they stand for, from the table below.
+4. Every character that is not a letter or a digit goes. That includes `-`, `_`, spaces and dots, so the word `zork` is found in `z-o_r-k`.
+
+| Becomes | From |
+|---|---|
+| `a` | `4`, `@` |
+| `b` | `8` |
+| `e` | `3` |
+| `g` | `6`, `9` |
+| `i` | `1`, `l`, `!` |
+| `o` | `0` |
+| `s` | `5`, `$` |
+| `t` | `7`, `+` |
+| `z` | `2` |
+
+The letter `l` is in the `i` row because `1` and `!` look like both an `i` and an `l`, so the two letters count as one. The entries are folded the same way, so a word with an `l` matches a name that has an `i`, an `l` or a `1` in its place. A name here has only letters, digits, `-` and `_`, so the signs in the table matter for the entries and for any field that a later release checks.
+
+**Words inside longer names.** A name is short, so a word anywhere in it is a hit. That refuses innocent names that happen to contain a word, which is the Scunthorpe problem. The exceptions are the way out. Before a name is compared, every piece of it that matches an exception is cut out, the longest exception first, and nothing matches across the cut. With the exception `+scunthorpe`, the name `scunthorpe` passes even when the list holds a word that is part of it. The name `scunthorpecunt` still has the word left after the cut, so it is refused.
+
+**An example.** A site directory has this `blocked-words.txt`:
+
+```
+# words for this server
+zork
+plugh
++zorkmid
+```
+
+| Name | Result | Why |
+|---|---|---|
+| `ann` | accepted | it holds no word |
+| `Z0rk` | refused | it folds to `zork` |
+| `x-p-l-u-g-h` | refused | the separators go, and `xplugh` holds `plugh` |
+| `pIugh` | refused | a capital `I` folds to `i`, as the `l` in `plugh` does |
+| `zorkstone` | refused | the word is inside a longer name |
+| `zorkmid` | accepted | the exception is cut out first |
+| `zorkmid-zork` | refused | `zork` is left after the cut |
+
+**What the player sees.** Every refusal says "The input was not accepted by the server." and nothing else. On the public port and the extension channel it is `ERROR REFUSED The input was not accepted by the server.` (docs/protocol.md). The web, telnet and the line programs (IOS, FIBS, Outland, ICDS and the others) show that sentence alone, and Play and GameMaster pass the core's line on. The reply does not say which word matched, or that a list exists. A name that breaks the rules for names keeps its own specific error: the letters, digits, `-` and `_` that are allowed, the length, the letter every new name needs, a reserved word or a taken name.
+
+**What the check does not catch.** It does not catch a misspelling that the file does not list, a word with letters repeated or left out (`zoork`, `zrk`), a word in a language that the list lacks, or a name that only sounds like a word. It does not look at what players say in chat (docs/chat-commands.md describes the chat modes), at profiles or at any other text. The operator writes the list for the names that should be stopped.
+
+**Counts and logs.** The daily summary counts the refusals of the day by the kind of input, which is `name` for this list, and never shows the text (docs/alerts.md). The server logs no refused text. The IOS, FIBS, Outland, ICDS, NSP and NetLuff extensions used to log the name a client typed at login. They now log it only after the player is signed in.
+
+**One check for every kind of input.** The core has one function for it, `Inputs.check(kind, text)` in `parlord/inputcheck.py`. It asks each provider in turn. A provider is an object with a method `refuses(kind, text)`, and the list of blocked words is the built-in provider. A provider for another kind of field is one more object added to the check, and the places that call it stay as they are. Sign-up passes the kind `name`. No other field is checked now.
+
 ## Credentials and sessions
 
 After a successful check the accounts component creates a **session**, the same for every method including `none`:
@@ -229,7 +294,7 @@ What server extensions do with sessions:
 
 | Server extension | Session |
 |---|---|
-| web | cookie `pn=<sid>; Path=/; HttpOnly; SameSite=Lax`, no expiry (ends with the browser); with Stay signed in, a second cookie for the sign-in key (below); for a browser that returns no cookie, `s=<sid>` in links, decided on the first page after sign-in (the redirect carries a one-time 60-second handle, not the session). Every page resumes with `SESSION`. Actions carry `x=` (an HMAC of the session id) against cross-site requests. "Sign out" (`SIGNOUT`) on every page, "Sign out everywhere" (`SIGNOUT all`) and "Change your password" in the lobby |
+| web | cookie `pn=<sid>; Path=/; HttpOnly; SameSite=Lax`, with `Secure` when the page came over https, no expiry (ends with the browser); with Stay signed in, a second cookie for the sign-in key (below); for a browser that returns no cookie, `s=<sid>` in links, decided on the first page after sign-in (the redirect carries a one-time 60-second handle, not the session). Every page resumes with `SESSION`. Actions carry `x=` (an HMAC of the session id) against cross-site requests. "Sign out" (`SIGNOUT`) on every page, "Sign out everywhere" (`SIGNOUT all`) and "Change your password" in the lobby |
 | telnet (and the dial-in extension's telnet calls), IOS, FIBS, Outland, DOoM, NetBoxes, batnav, Networdz, NetLuff, ICDS, Worthy Opponent, RSCARDS | the connection's own sign-in; `SIGNOUT` when the player leaves |
 | Play | cookie `pnplay=<sid>; Path=/play/; HttpOnly; SameSite=Strict`, with `Secure` when `play.public_url` is https; the page gets a one-time 60-second handle after signing in over its WebSocket and trades it for the cookie (`POST /play/session`), so the session id never reaches the page. A reload resumes with `SESSION`. With Stay signed in, a second cookie for the sign-in key (below) |
 | GameMaster | the sign-in on the ParlorNet rulebook's connection, which carries that Mac's games; each game's connections to the core resume it (`SESSION`). Sign out in the window (`SIGNOUT`), or closing it, ends it |
@@ -256,8 +321,8 @@ The server keeps only a key's SHA-256, as it does for session ids, and compares 
 | Client | Where it keeps the key |
 |---|---|
 | the 8-bit program (public port, docs/design.md) | its settings file on its disk, with the name |
-| web | `pnkey=name.key; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax`, with `Secure` when the page came over https. The web sets it when Stay signed in was checked at sign-in and clears it at sign-out. A visit with no session signs in with it. |
-| Play | `pnplaykey=name.key; Path=/play/; Max-Age=34560000; HttpOnly; SameSite=Strict`, with `Secure` when `play.public_url` is https. The page gets a one-time handle for it and never the key. A reload with no session signs in with it. |
+| web | `pnkey=name.key; Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax`, with `Secure` when the page came over https. The web sets it when Stay signed in was checked at sign-in and clears it at sign-out. A visit with no session signs in with it and sets the cookie again, so its 90 days start over, as the key's do on the server. |
+| Play | `pnplaykey=name.key; Path=/play/; Max-Age=7776000; HttpOnly; SameSite=Strict`, with `Secure` when `play.public_url` is https. The page gets a one-time handle for it and never the key. A reload with no session signs in with it, and the cookie is set again. |
 
 ## Who is online
 
@@ -367,11 +432,14 @@ A server with no web address says "sign in to the server" and "on the profile se
 
 Blue-screen menus over telnet, in the manner of dialog and whiptail (a blue screen, gray dialog boxes with shadows, highlighted buttons; arrow keys, Tab, Enter and Esc), served by their own operator extension (`adapters/admin.py`) on the admin port, **6510**. They are 80x24, in the pc (CP437), utf8 and ASCII character sets with ANSI color. The menus are:
 
-- **Server**: chat (what players may say: open, preset or off; Chat modes in docs/chat-commands.md), name (in the greeting and in the mail the server sends), message of the day (a small text editor; its placeholders, such as `{contribute}` for the contribute address, are filled in as deploy/README.md, A site of your own, describes), the contribute address (`site.contribute_url`, below), the docs address (`site.docs_url`: the docs site the web pages link to, for Docs and each protocol's key; the setting, else `PARLOR_DOCS_URL`, else http://docs.parlornet.org/; empty: the web links no docs, and the old documentation addresses answer Not found), default time per turn, and the names the web answers to (`web.hosts`; a redirect for any other Host goes to the first; empty: any; read when the container starts). It also sets the idle time after which a player no longer counts as online (`presence.idle`, described under "Who is online" above), and the most players signed in at once (`players.online_max`, below). While the site has no terms and privacy page, the Server and Status screens show the notice "No terms or privacy page is set up. This server keeps sign-up emails, the addresses of recent connections and, for dial-in, call details." It is only a notice, and it goes away once `pages/terms.htm` is loaded. The core's `Server.terms_page_missing()` says whether the page is missing.
+- **Server**: chat (what players may say: open, preset or off; Chat modes in docs/chat-commands.md), name (in the greeting and in the mail the server sends), message of the day (a small text editor; its placeholders, such as `{contribute}` for the contribute address, are filled in as deploy/README.md, A site of your own, describes), the contribute address (`site.contribute_url`, below), the docs address (`site.docs_url`: the docs site the web pages link to, for Docs and each protocol's key; the setting, else `PARLOR_DOCS_URL`, else http://docs.parlornet.org/; empty: the web links no docs, and the old documentation addresses answer Not found), default time per turn, and the names the web answers to (`web.hosts`; a redirect for any other Host goes to the first; empty: any; read when the container starts). It also sets the idle time after which a player no longer counts as online (`presence.idle`, described under "Who is online" above), and the most players signed in at once (`players.online_max`, below). The Export folder item sets `export.dir`, the private folder of the evidence exports (Saving evidence, below). While the site has no terms and privacy page, the Server and Status screens show the notice "No terms or privacy page is set up. This server keeps sign-up emails, the addresses of recent connections and, for dial-in, call details." It is only a notice, and it goes away once `pages/terms.htm` is loaded. The core's `Server.terms_page_missing()` says whether the page is missing.
 - **Sign-in**: the sign-in method (`none`, `password`) and the sign-up method (`none`, `password`, `email`), each explained, the label, and Age and terms, a list of 0 (no age rule), 13, 16 and 18 for `signup.min_age` (The agreement step); for sign-up `email`, the SMTP relay (host, port, user, a password typed hidden and never shown, From), the caps below with their counters, the sign-up limits (below), the Invitation mail screen (Invitation mail, above), pause and resume sending, and a test email to an address the operator types.
 - **Games**: which installed games and rulesets are offered (Offered: `GAMES` lists only those and `NEW` refuses the others; running tables play on), and the limits on tables and games (below).
 - **Adapters**: which server extensions the container starts (web 6500, telnet 6502, IOS 6503, FIBS 6505, Outland 6506, DOoM 6507, GameMaster 6508, admin 6510, NetSprocket 6512, Play 6513, batnav 6514, Awale 6515, Networdz 6516, NetLuff 6517, ICDS 6518, Worthy Opponent 6519, RSCARDS 6520, dial-in 6521, and the bot, which has no port); a change takes effect when the container restarts.
-- **Accounts**: search by name or address; suspend (ends every session) and unsuspend; mute and unmute (the player's chat is refused, below); reset (`password`: a temporary password shown to the operator to give the player, who signs in with it within 24 hours and chooses a new password, while the old password stops working at once; any method: the lockout is cleared, every session ends and every sign-in key is forgotten); delete (every session ends, and the player's profile, its counts, their recorded turns, their score, the programs and machines kept with their moves, and what the tables were told they played with are deleted too). All of these go through the accounts component.
+- **Accounts**: search by name or address; suspend (ends every session) and unsuspend; mute and unmute (the player's chat is refused, below); reset (`password`: a temporary password shown to the operator to give the player, who signs in with it within 24 hours and chooses a new password, while the old password stops working at once; any method: the lockout is cleared, every session ends and every sign-in key is forgotten); delete (every session ends, and the player's profile, its counts, their recorded turns, their score, the programs and machines kept with their moves, and what the tables were told they played with are deleted too), and the name becomes `unknown` in saved text, which Names in saved text, below, describes). All of these go through the accounts component.
+  - **Data request.** The Accounts screen's Data request item mails the player everything the server holds about the account, to the address on the account (Data requests, below). It shows that address and asks for one more address to put in blind copy, which may be empty. Then it asks before it sends.
+  - **Saving evidence first.** Suspend and Delete offer to save a copy of the evidence before they act, and the offer starts as Yes. The screen says what the copy holds and where it went (Saving evidence, below).
+  - **Reports keep the name.** The question that asks for the confirmation says that saved tables, events and chat lines show the name as `unknown` afterwards. It also says how many reports name the account, which keep the name for `reports.keep_days`. The message after the deletion says the same. The admin socket's `delete` reply has `reports_kept` and `keep_days` for this, and each account in the `accounts` reply has `reports`.
   - **Telling the player.** After the confirmation, the menus ask one more question when the account has an address: "Email NAME to say the account was deleted?" The answer starts as No, so the mail is opt-in. The admin socket's `delete` request takes the same choice as `notify`, `true` or `false`, and it is `false` when left out. The reply has `mail`, which is `sent`, `failed` or `none` (no mail was asked for, or the account has no address), and `mail_error` with the reason when it is `failed`. The server takes the address before the deletion removes it and sends the mail after the deletion is done. If the mail cannot be sent, the account stays deleted, and the menus say that the account was deleted but the email could not be sent. The server log gets one line, `admin: an admin deleted the account NAME; ...`, that says whether an email was sent. It never holds the address.
   - **What the mail says.** It is one fixed text in the core (`MailOut.deleted_text` in `parlord/auth.py`), and nobody can add words of their own to it. The subject is `ParlorNet: your account was deleted`. The body says that the account NAME on the ParlorNet server SERVER was deleted and that its profile, scores and game record were deleted as well. These are what `Accounts.delete` and the store remove with the account (its profile and saved settings, its scores, its played turns and play counts). The mail does not mention a running game that ends. It says to contact the operator of the server if the reader did not expect this, and it gives the address of the terms and privacy page when the server has one. It holds no password, key or other private data. It goes out at once, to the address the account had, and the server counts it in the mail log under its own kind, `deleted`. It uses none of the sign-up or recovery budgets. A blocked address gets no mail.
 - **Tables**: list; end a table (a running game ends with `END abandoned`, an open table is removed).
@@ -444,7 +512,7 @@ The two player limits on games are checked when a player sits down (`JOIN`, taki
 
 A player tells the operator about another player, or about anything else, with `/report [NAME] [TEXT]` at a table (docs/chat-commands.md), with `REPORT` from a program (docs/protocol.md, Reports) or, as a last resort, with the form at `/report.htm`. **A report is invisible to the other players.** No event, view, list or turn record shows it, and the player reported is never told. The reporter gets one private line, "Your report was sent."
 
-**What the server keeps.** Each report is a row of the `reports` table: its number, the time, the reporter (or the address of someone who sent the form without signing in), the player reported if the report named one, the table and its game, the reason, the last 30 chat lines of the table with who said each and when, and a status. The chat is taken when the report is made, so it is there even after the table is gone. A report sent away from a table uses the table the reporter was at last. The server deletes a report after `reports.keep_days` days (90 by default, set under Server in the admin menus or in the settings file), and the sweep that does it runs about once an hour. Deleting a player's account does not delete a report about them, so the operator can still act on what was said.
+**What the server keeps.** Each report is a row of the `reports` table: its number, the time, the reporter (or the address of someone who sent the form without signing in), the player reported if the report named one, the table and its game, the reason, the last 30 chat lines of the table with who said each and when, and a status. The chat is taken when the report is made, so it is there even after the table is gone. A report sent away from a table uses the table the reporter was at last. The server deletes a report after `reports.keep_days` days (90 by default, set under Server in the admin menus or in the settings file), and the sweep that does it runs about once an hour. Deleting a player's account does not delete or change a report that names them, as the reporter or as the player reported, so the operator can still act on what was said. The report keeps the name, the reason, the chat lines and the copy of the table's events as they were (Names in saved text, below).
 
 **The report reaches you at once.** Each report is mailed as a mail of its own to the addresses in `alerts.to`, as the alert `abuse.report` (docs/alerts.md). The mail says who reported whom, where, when and why, shows the chat lines, and names the way to act on it. There is no hold of an hour for a problem, as other alerts have. Report mail has its own daily cap, `alerts.max_reports_per_day` (50 by default), apart from `alerts.max_per_day`. A report the cap holds back is still kept, and the daily summary lists it. A report may be sent 10 times an hour by a player. A visitor's form is limited to five an hour for an address.
 
@@ -453,15 +521,81 @@ A player tells the operator about another player, or about anything else, with `
 | Action | What it does |
 |---|---|
 | Mute, Unmute | turns the reported player's chat off or on again (below) |
-| Suspend, Unsuspend | the account's own suspend (Account management): every session ends and the player cannot sign in |
+| Suspend, Unsuspend | the account's own suspend (Account management): every session ends and the player cannot sign in. Suspend offers to save the evidence first (Saving evidence, below) |
 | Dismiss | marks the report dismissed and keeps it until `reports.keep_days` runs out |
-| Delete | removes the report and its chat lines at once |
+| Delete | removes the report and its chat lines at once. It offers to save the evidence first |
 
 Mute and Suspend mark the report as acted on. Mute and Unmute are also in the Accounts screen.
 
 **Mute.** A muted player stays signed in and plays on, and everything else works. A chat line from them, at any table, is refused with `ERROR MUTED Your chat is turned off.`, and nobody sees it. It covers the chat through the core (`CHAT`, `/say` and every chat box that sends them), and the chat boxes and tells that a server extension carries itself, which ask the core first (`CHAT -`, docs/chat-commands.md, Chat modes). The flag is kept with the account.
 
 **Ignoring.** A player may ignore as many players as they like with `/ignore NAME`, up to `ignore.max` (200 by default). Their chat and invitations no longer reach the one who ignores, and nobody else sees a difference. The list is kept with the account and is deleted with it, and with the account of anyone on it, so a name that is taken later starts clean. A player who hits the limit gets a plain refusal and the operator gets the alert `ignore.limit`, at most once an hour for each account. The server never suspends or mutes anyone for hitting it.
+
+## Saving evidence
+
+Suspending a player ends their sessions. Deleting an account removes what the server holds about it, and deleting a report removes its chat lines. Before any of these, the admin menus offer to save a copy of the evidence. The offer starts as Yes, and the screen says what was saved and where. The same action is the admin socket's `export` request, with either `report` (a report's number) or `name` (an account). It asks for exactly one of them.
+
+**What the copy holds.** The copy is one JSON file. Its `manifest` says what the file is, when it was made (UTC), which server made it, how many reports, tables, chat lines and accounts it holds, and what it leaves out. The rest of the file has three parts.
+
+- The `reports` part holds the report, or every report about the account. Each one has its time, who reported, who was reported, the table, the reason and the chat lines the server kept with it.
+- The `tables` part holds each table the reports name, and for an account saved by its name, the tables where the account sits now. Each table has its game, its seats while it exists, its events and its chat lines with who said each. A report keeps its own copy of a table's events, so the events are here after the table is gone. While the table exists, its own events replace that copy.
+- The `accounts` part holds the connection records of the accounts involved, which are the player reported, the reporter and, for an account saved by its name, that account. Each account has its dates, whether it is suspended or muted, whether it has a verified address, its sessions (the extension, the method and the times), its sign-in keys (the extension, the label and the times), the client addresses it signed in from lately, the lines about it in the mail log (the kind, the time and the address that asked for the mail), and its dial-in minutes. An account that was deleted since is listed with what the server still holds under its name.
+
+The file leaves out passwords, temporary passwords, session ids, the secrets of sign-in keys, email addresses and the stored game states of the tables. It also leaves out the analytics extension's own database, which keeps client addresses in a file of its own.
+
+**Where it goes.** The folder is the setting `export.dir`, which the Server menu shows as Export folder. When the setting is empty, the folder is `exports` in the data folder, beside the database (`/data/exports` in the container). The server makes the folder with mode 0700 and sets that mode each time it saves. Each file has mode 0600. The folder is outside every directory that a server extension serves, as long as the setting does not point into one. The settings file can set it as well. A file is named with the date and the report or account, as `2026-12-02-report-17.json` or `2026-12-02-account-bob.json`. A second export on the same day gets `-2`, `-3` and so on after the name.
+
+**What the server does not do.** It never deletes an export. The folder holds chat and client addresses for as long as the operator keeps the files, so treat it like the database and its backups (What this server records, below). The log gets one line for each export, with the file's name and nothing of the content.
+
+## Data requests
+
+A player may ask the operator for the data the server holds about their account. The terms page says that a player asks by mail from the address of the account. The operator then makes the data with the Data request item on the Accounts screen. The admin socket's request is `data_request` (`parlord/datarequest.py` makes the data).
+
+**Who asks.** The server mails the data only to the address on the account. The admin cannot type another destination, and a `to` in the request is ignored. So a request from someone else gets the data to the account's holder and to nobody else. The operator should still check that a request comes from the account holder before acting on it. The sender's address must be the address that the Accounts screen shows for the account. A sender's address in a mail is easy to fake, so when there is any doubt, reply to the address on the account and ask the holder to confirm. An account with no address cannot be checked this way, and the operator needs another way to be sure who is asking.
+
+**What the mail holds.** The mail holds the account (name, email address, when it was made and last used, and the agreement record: when the player agreed and the hash of the terms text), the profile and the settings that server extensions keep, the privacy options, the scores and statistics, the results of the games played, the tables where the player sits now with their seats, the turns the server still keeps, the chat lines the player said at tables that still exist, the players met, the ignore list, the reports the player filed, the invitations that wait, the mail the server sent (its time and kind), and the connection records (sessions, sign-in keys by number and label, the client addresses the player signed in from lately, and dial-in minutes).
+
+**What it leaves out.** The other players' email addresses and client addresses, and what other players said, are not the requester's data and stay out. So do the scrambled password, a temporary password, session ids, the secrets of sign-in keys and the token of a Play notification subscription. The client address that asked for a mail, in the mail log, is left out too, since a stranger may have asked. The mail lists the reports about the account only as a number, "N reports exist", and gives no text and no status. Giving out what players said in a report, or what the operator did about it, would harm how the operator handles abuse, and the player's own record of what they filed is complete without it. The mail also says that the analytics extension and the Play extension keep files of their own, which the core cannot read.
+
+**In the body or as a file.** Up to 20,000 characters, the data is plain text in the body, in titled sections. A longer record goes as one attached file, `parlornet-data-NAME-DATE.json`, with a short body that says so. The file is plain text in JSON format. A record that is larger than 8 MB is not mailed. The action says so and offers the private folder instead.
+
+**The mail facility's limits.** The mail passes through the same facility as every other mail. Nothing goes while sending is paused, or to an address on the blocked list. A data request has caps of its own and uses none of the sign-up or recovery budgets. One address gets two a day. The server sends 20 a day. All mail together stays within `email.limit.total_per_day`. The mail log keeps one line, as for any mail: a keyed hash of the address, the account's name, the time, the kind `datarequest` and the client address that asked for it, which is the admin console's. The line goes after 3 days like the others. It does not count against an address's own sign-up or recovery mail.
+
+**The extra address.** The admin may type one more address, for example the operator's own. It gets a blind copy, so the player's mail does not name it. It is checked like an address in a settings field, it is refused when it is on the blocked list, and the server keeps it nowhere. It is not in the mail log, in the database or in the server's log. It means that the operator reads everything in the mail, so use it only when the operator needs to keep a record.
+
+**The confirmation.** The action first shows where the mail goes and how big it is. After the extra address is typed, it shows both addresses and the number of reports about the account, and asks before it sends. Without `confirm: true` the socket's request only returns that preview and sends nothing.
+
+**No verified address.** An account that signed up by name or by password has no address, and an address that its owner never used to sign in is not verified. The action says so and offers to write the same data to the private folder of the evidence exports (Saving evidence, above) as `DATE-data-NAME.json`, with mode 0600. The operator then passes it on in a way the operator trusts, and deletes the file afterward, since the server never does.
+
+**The log.** The server's log gets one line for each data request, which says that one was made for the account and whether the mail was sent, could not be sent or was written to the folder. It holds no address and none of the data.
+
+## Names in saved text
+
+While an account exists, its name stays in every text the server saves. The seat lists of tables, the events, the chat lines, the invitations and the daily records name the players, so a saved text stays readable and a person can see who did what. When an admin deletes the account, the server replaces its name with `unknown` in that text. A player who takes the name later is then not taken for the old one. `unknown` is a reserved word, so nobody signs up under it.
+
+**One transaction.** The deletion of the account and the replacement in the database are one transaction. When it fails, the account stays as it was. The tables the server holds in memory get the same replacement right afterward, before anything is saved again. An account that nobody ever signed into (a pending sign-up) sat at no table and wrote no line, so its deletion changes no text.
+
+**What changes.**
+
+- The seat list of every table, finished tables included. The owner of a table is cleared, which is what the deletion has always done.
+- The events of every table. A `JOIN`, `INVITE` or `UNINVITE` event holds the name in a field of its own, and that field becomes `unknown` when it is the name, in any case, since one account has one name. A chat line is free text. In a chat line the server replaces only a whole word that is the name exactly as it was stored, capitals included, so `bob` in "thanks bob." and "bob's turn" is replaced, while `bobby`, `bob-2` and `Bob` are not. A letter, a digit, `-` or `_` next to the name makes it part of a longer word. The speaker that the table keeps with each chat line becomes `unknown` too.
+- The invitations. Those made to the account are withdrawn, and the event that says so names `unknown`. Those the account made show `unknown` as the inviter.
+- The mail log's name and inviter, which the log keeps for 3 days. The line for the mail that tells the address the account was deleted has `unknown` as its name.
+- The alerts' daily records: the new players, the players seen, the sentences that wait for the summary or for the next alert mail, and the keys that tell one problem from another.
+- The analytics events. The core changes the queued ones and tells the analytics extension, which changes the built-in database (docs/analytics.md). Providers the operator adds are not told.
+- The notices that wait for server extensions.
+- The files of the server extensions. The core tells each extension that keeps a player's name on disk, and the extension deletes what it holds under the name. The analytics extension replaces it in its database (above). The Play extension deletes every push subscription kept under the name, in `push.db`. No other extension keeps a name on disk (docs/protocol.md, Deleted accounts).
+
+The turns of the account, its scores and its record of the players it met were deleted with it already, so the saved text of the games has no other line of its own.
+
+**What does not change.**
+
+- **The reports.** A report is the operator's record for handling abuse, and the server deletes it after `reports.keep_days` (90 days by default). A report keeps the names of the reporter and of the player reported, the reason, the chat lines kept with it, the copy of the table's events and the sentence of the report's alert. The reason is that a report must still say who did what while the operator acts on it. The admin menus say so before the deletion and after it, with the number of reports that name the account.
+- **The evidence files** that Saving evidence wrote, which are kept until the operator deletes them.
+- **Backups** of the database and of the data folder, for as long as the operator keeps them.
+- **The log** of the container, which does not hold what players say but may hold a name in some lines.
+- **Table data** that server extensions keep with a table (`TABLEDATA`). Those hold marks that the extensions write and no name today.
+- **Push subscriptions the Play extension did not hear about.** The core tells the extension when it deletes an account (above), and the core holds the name until the extension asks. When the core restarts first, or when push is off, the extension does not hear. Its rows for the deleted account then stay in `push.db` until a new account of that name turns notifications on, which deletes them, or until the operator deletes `push.db`. They are never used in the meantime (docs/play-notifications.md, What happens when an account is deleted).
 
 ## Email
 
@@ -502,15 +636,15 @@ The cap for new addresses bounds how many bounces a flood of made-up addresses c
 
 **Never send again** to an address in parlord's `email_blocked` table. It is filled by permanent failures at submission (SMTP 5xx for that recipient) and from a plain file named by the setting `email.blocked_file` (one address a line, `#` for comments), read when it changes. The public release only reads the file; filling it from a provider's bounce and complaint list is the operator's own, separate service. Bounces are counted by who asked for the mail: the client address that asked for the latest mail to a blocked address, or the address itself when that is not known. One client address whose sign-ups bounce is refused sign-up mail for the day (above). If bounces come from more than 3 such requesters in 24 hours, parlord holds sign-up mail until the operator resumes sending in the admin menus; recovery mail to addresses on file is never held.
 
-**Message content** is fixed. A sign-up's mail gives the server name, the account's name and its temporary password, where to sign in (the web and telnet addresses the server speaks at the time, under its name), that the password works for 24 hours and that the first sign-in asks for a password of the player's own, and ends: "Nothing is kept until you sign in with this password. If you did not sign up for an account, you can ignore this message and it will expire shortly." A forgotten password's mail gives the same, says the old password keeps working until then, and that nothing changes if the reader did not ask. Of what the requester typed, a message holds only the name (at most 12 letters, digits, `-` and `_`) and the address it goes to, so the sign-up form cannot be used to send someone a message. One recipient per message, in plain text. The notice that an admin deleted an account (Admin panel, Accounts) is fixed in the same way. It gives the account's name, the server's name and the terms page's address, and nothing else. The invitation mail (Invitation mail, above) is fixed too, and it holds the inviter's name, the game, the server's name and the web address.
+**Message content** is fixed. A sign-up's mail gives the server name, the account's name and its temporary password, where to sign in (the web and telnet addresses the server speaks at the time, under its name), that the password works for 24 hours and that the first sign-in asks for a password of the player's own, and ends: "Nothing is kept until you sign in with this password. If you did not sign up for an account, you can ignore this message and it will expire shortly." A forgotten password's mail gives the same, says the old password keeps working until then, and that nothing changes if the reader did not ask. Of what the requester typed, a message holds only the name (at most 12 letters, digits, `-` and `_`) and the address it goes to, so the sign-up form cannot be used to send someone a message. One recipient per message, in plain text. The notice that an admin deleted an account (Admin panel, Accounts) is fixed in the same way. The data request mail (Data requests, above) is fixed around the player's own data, with one sentence before it and one after it. It gives the account's name, the server's name and the terms page's address, and nothing else. The invitation mail (Invitation mail, above) is fixed too, and it holds the inviter's name, the game, the server's name and the web address.
 
 ## What this server records
 
-This section lists what a ParlorNet server keeps and for how long, to help you write your own terms and privacy statement for your players. It is a list of facts and not legal text, and it does not say what the law asks of you. Several facts depend on how you set the server up, and the last part names them. Check each one against your own server.
+This section lists what a ParlorNet server keeps and for how long, to help you write your own terms and privacy statement for your players. Several facts depend on how you set the server up, and the last part names them. Check each one against your own server.
 
 **Accounts and email.**
 
-- An account is a name, a password hash (scrypt, with its salt), when it was made and last seen, whether it is suspended, a count of wrong answers with the time its lock ends, and, when the server asked the agreement question at sign-up, when the player agreed and a short hash of the terms page's text then. Names are kept in the clear. The account stays until a player or an operator deletes it. Deleting it removes its sessions, sign-in keys, saved settings, privacy options, the record of players it has met, profile, scores, played turns and time used.
+- An account is a name, a password hash (scrypt, with its salt), when it was made and last seen, whether it is suspended, a count of wrong answers with the time its lock ends, and, when the server asked the agreement question at sign-up, when the player agreed and a short hash of the terms page's text then. Names are kept in the clear. The account stays until a player or an operator deletes it. Deleting it removes its sessions, sign-in keys, saved settings, privacy options, the record of players it has met, profile, scores, played turns and time used. It also replaces the name by `unknown` in the saved text of tables, events, chat lines, invitations, the mail log and the daily records (Names in saved text), and it leaves the reports as they are.
 - With sign-up by email, the account also holds the player's email address, in the clear, for as long as the account exists. An account that nobody signs into within 24 hours of its sign-up mail is deleted, and its address with it. With sign-up by password or by name alone, no address is asked for or kept.
 - Each mail the server sends adds a line to the mail log with a keyed hash of the address, the account name, the time, the kind of mail and the client address that asked for it. The log keeps a line for 3 days. A mail that tells a player an admin deleted the account is one of them, with the kind `deleted`. An invitation mail has the kind `invite`, and its line also holds the name of the player who invited, because the server allows one such mail a day for each pair. That name goes into a mail to someone else, and it is kept like the other names in the log, for 3 days. The server does not keep the address itself after the deletion. A hash cannot be turned back into an address, but a copy of the database can test an address it is given.
 - An address that the mail relay refuses is kept as a keyed hash with the reason and the time. That list has no end date.
@@ -537,12 +671,24 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - The admin menus' wrong passwords are counted per client address, in memory.
 - The mail log's client address (above) is the client address the sign-up or recovery came from.
 
+**Blocked words.**
+
+- The refused names are not kept. The daily summary keeps a count of the refusals of the day by kind, in the database with the other counts of the day (docs/alerts.md), and never the text. The list itself is the operator's file in the site directory (Blocked words, above).
+
 **Analytics.**
 
 - The analytics extension's built-in provider keeps one row for each event: its name, its time, the player's name where it has one, the client address and a few properties. The events are sign-ins and failed sign-ins (with the method, whether the name has an account and why it failed, never the password), connections opened and connections that failed their opening, requests that a per-address limit refused, web pages served (the path without its query, the status and whether a known crawler asked), tables started (with whether a bot sat at them and whether the table is public), every turn played (with the game, the number of seats and whether a bot made it), games finished (with how many turns they took, how they came out, their length in minutes and whether a bot sat at them), a `presence` sample every 5 minutes (how many players are signed in, how many tables are in play, and the count through each way in), sign-ups refused (with the reason, age, terms, taken or limit), reports filed, and dial-in calls started and ended (with their minutes, never the caller ID). A turn, a sign-in and a game's end carry the player's name as the event's actor, and the daily summary uses names only to count distinct players. No event has a name in a property, and none holds a password, key, session id, chat text, reason of a report or caller ID.
 - It keeps client addresses, because abuse monitoring needs them. It keeps a row for `analytics.keep_days` days, 7 by default, from 1 to 90, and deletes it then. The admin menus' Analytics screen clears them all at once. Analytics is on unless the operator turns it off with `analytics.enabled`. The database is `analytics/analytics.db` in the data directory.
 - The core holds events in memory for a moment before the extension takes them. A restart loses them.
 - Providers the operator adds, and the intake for the operator's own tools, get these events as well. What they do with them is the operator's business (docs/analytics.md).
+
+**Data requests.**
+
+- A data request (Data requests, above) adds a line to the mail log with the kind `datarequest`, like any mail. When the account has no verified address, the data goes into a file in the export folder instead, which stays until the operator deletes it. A file holds the account's address, its scores, its turns and its chat lines.
+
+**Saved evidence.**
+
+- The admin menus' Saving evidence action (Saving evidence, above) copies reports, the events and chat lines of their tables and the connection records of the accounts involved into files in the folder `export.dir`, `exports` in the data folder by default. A file stays until the operator deletes it. It holds the player names, the chat lines and the client addresses that the server held when it was made, and it is not covered by `reports.keep_days`.
 
 **Dial-in calls.**
 
@@ -555,9 +701,9 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - The mail transport decides where mails go. With `smtp`, your relay receives each mail with its address and keeps whatever its own policy says. With `log`, which is the default when no relay is set, the server writes each mail's address and subject to its log.
 - `invites.mail` decides whether the server mails players about invitations. When it is on, the name of the player who invited goes in a mail to the invited player, with the game and the server's name. Nothing the inviter typed goes in it. Your relay sees it as it sees any mail.
 - The sign-up and sign-in methods decide what an account holds. Under `none` an account is a name and nothing more. Under `email` it holds an address.
-- Play's notifications, when a player turns them on, make the Play extension keep the push service's address and the browser's two public keys in `push.db` in its data directory, with the account's name, until the player turns the notifications off or the account is deleted.
+- Play's notifications, when a player turns them on, make the Play extension keep the push service's address and the browser's two public keys in `push.db` in its data directory, with the account's name, until the player turns the notifications off or the account is deleted. The core tells the extension about a deletion, and the extension deletes the account's subscriptions (Names in saved text, above).
 - The log of the container (`docker logs`) holds lines the programs print. They include wrong admin passwords with the client address, the names of the server extensions, counts of failed resumes, and, for the IOS and FIBS extensions, each command that a signed-in player types, though not what players say to each other. The host decides how long Docker keeps that log.
-- The web pages set the cookie `pn` for a session and `pnkey` for Stay signed in, and Play sets `pnplay`, `pnplaykey` and `pnmotd`, on the player's computer. Play also keeps the layout of Rummy Tile tables in the browser's local storage.
+- The web pages set the cookie `pn` for a session and `pnkey` for Stay signed in, and Play sets `pnplay` and `pnplaykey`, on the player's computer. Play also keeps a few settings, a hash of the message of the day and the layout of each Rummy Tile table in the browser's local storage. docs/cookies.md lists every one of them.
 - A reverse proxy, a firewall or a hosting provider in front of the server keeps its own logs, usually with every request's address. ParlorNet does not control them, and they are not in this list.
 - The database is one file, and so are your backups of it. They keep everything above for as long as you keep them. The analytics database, `analytics/analytics.db`, is a second file, and a backup of the data directory keeps it too.
 

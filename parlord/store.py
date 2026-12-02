@@ -16,6 +16,9 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
+
+from .events import UNKNOWN, unname_event
 
 MET_MAX = 200       # players met, kept for each account (met_add): past it, the one met longest ago is forgotten
 
@@ -115,6 +118,16 @@ class Rows:
         return iter(self.rows)
 
 
+class Inside:
+    """The statements of one transaction (OneAtATime.transaction), which already holds the lock."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, *args):
+        return Rows(self.conn.execute(*args).fetchall())
+
+
 class OneAtATime:
     """The connection, one statement at a time: sign-ins run in worker threads next to the event loop,
     and sqlite3 refuses two threads in one connection at once (InterfaceError). Each statement's rows are
@@ -131,6 +144,19 @@ class OneAtATime:
         with self.lock:
             self.conn.executescript(script)
 
+    @contextmanager
+    def transaction(self):
+        """One transaction: every statement made through the object it gives is kept together, or none is. No
+        other statement of any thread runs until it ends, and an exception undoes all of it."""
+        with self.lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield Inside(self.conn)
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+            self.conn.execute("COMMIT")
+
     def close(self):
         with self.lock:
             self.conn.close()
@@ -138,6 +164,7 @@ class OneAtATime:
 
 class Store:
     def __init__(self, path=":memory:"):
+        self.path = path
         # sign-in work (mail, hashing) runs in worker threads; statements are short and taken one at a time
         self.db = OneAtATime(sqlite3.connect(path, isolation_level=None, check_same_thread=False))
         if path != ":memory:":
@@ -161,21 +188,146 @@ class Store:
                          p.email, int(p.verified), int(p.suspended), p.fails, p.locked_until, p.missed_at,
                          p.agreed_at or 0.0, p.agreed_hash or "", int(p.muted)))
 
-    def delete_player(self, name):
-        self.db.execute("DELETE FROM players WHERE key=?", (name.lower(),))
-        self.db.execute("DELETE FROM sessions WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM signin_keys WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM prefs WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM profiles WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM playstats WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM scores WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM scored WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM turns WHERE lower(name)=?", (name.lower(),))
-        self.db.execute("UPDATE events SET client='', machine='' WHERE lower(who)=?", (name.lower(),))
-        self.db.execute("DELETE FROM allowance WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM ignores WHERE player=? OR target=?", (name.lower(), name.lower()))
-        self.db.execute("DELETE FROM choices WHERE player=?", (name.lower(),))
-        self.db.execute("DELETE FROM met WHERE player=? OR other=?", (name.lower(), name.lower()))
+    def delete_player(self, name, unname=True):
+        """Everything the server keeps for an account goes, and its name in the text that others' records hold
+        is replaced by "unknown" (see unname), all in one transaction: a failure leaves the account as it was."""
+        key = name.lower()
+        with self.db.transaction() as tx:
+            tx.execute("DELETE FROM players WHERE key=?", (key,))
+            tx.execute("DELETE FROM sessions WHERE player=?", (key,))
+            tx.execute("DELETE FROM signin_keys WHERE player=?", (key,))
+            tx.execute("DELETE FROM prefs WHERE player=?", (key,))
+            tx.execute("DELETE FROM profiles WHERE player=?", (key,))
+            tx.execute("DELETE FROM playstats WHERE player=?", (key,))
+            tx.execute("DELETE FROM scores WHERE player=?", (key,))
+            tx.execute("DELETE FROM scored WHERE player=?", (key,))
+            tx.execute("DELETE FROM turns WHERE lower(name)=?", (key,))
+            tx.execute("UPDATE events SET client='', machine='' WHERE lower(who)=?", (key,))
+            tx.execute("DELETE FROM allowance WHERE player=?", (key,))
+            tx.execute("DELETE FROM ignores WHERE player=? OR target=?", (key, key))
+            tx.execute("DELETE FROM choices WHERE player=?", (key,))
+            tx.execute("DELETE FROM met WHERE player=? OR other=?", (key, key))
+            tx.execute("DELETE FROM trusted WHERE key=?", (key,))
+            if unname:
+                self.unname(tx, name)
+
+    def unname(self, tx, name):
+        """Replace the name of a deleted account by "unknown" in the saved text of other records, so that a player
+        who takes the name later is not taken for the old one (docs/accounts.md, Names in saved text). tx: the
+        transaction of delete_player.
+
+        What changes. In a table's events: the name in a JOIN, INVITE or UNINVITE, and a whole occurrence of the
+        name in a chat line (events.unname_event), and who said a chat line. In a table: its seat list. The
+        invitations the account made, and the ones made to it, which go. The mail log's name and inviter.
+
+        What does not change. The reports and the copies of tables that reports keep (reports, report_events,
+        report_boards): they are for handling abuse, and the account's own deletion does not end them (they go
+        after reports.keep_days). The turns and scores of the account were deleted above. The tables' stored game
+        states and the tables' data hold no names."""
+        key = name.lower()
+        for tid, seq, text, who in tx.execute(
+                "SELECT table_id, seq, text, who FROM events WHERE instr(lower(text), ?) > 0 OR lower(who) = ?",
+                (key, key)).fetchall():
+            new_text, new_who = unname_event(text, name), UNKNOWN if who.lower() == key else who
+            if (new_text, new_who) != (text, who):
+                tx.execute("UPDATE events SET text=?, who=? WHERE table_id=? AND seq=?", (new_text, new_who, tid, seq))
+        for tid, seats, owner in tx.execute("SELECT id, seats, owner FROM tables").fetchall():
+            names = json.loads(seats)
+            new = [UNKNOWN if s and s.lower() == key else s for s in names]
+            if new != names or owner.lower() == key:
+                tx.execute("UPDATE tables SET seats=?, owner=? WHERE id=?",
+                           (json.dumps(new), "" if owner.lower() == key else owner, tid))
+        tx.execute("DELETE FROM invites WHERE key=?", (key,))
+        tx.execute("UPDATE invites SET inviter=? WHERE lower(inviter)=?", (UNKNOWN, key))
+        tx.execute("UPDATE email_log SET name=? WHERE name=?", (UNKNOWN, key))
+        tx.execute("UPDATE email_log SET inviter=? WHERE inviter=?", (UNKNOWN, key))
+
+    # ---- what the server holds about connections and tables, read for the evidence export (parlord/evidence.py) -----
+    def reports_about(self, name, most=200):
+        """The reports that name a player (as lower case or as typed), oldest first, as dicts of REPORT_COLS."""
+        rows = self.db.execute("SELECT %s FROM reports WHERE lower(reported)=? ORDER BY id LIMIT ?"
+                               % ", ".join(self.REPORT_COLS), (name.lower(), most)).fetchall()
+        return [dict(zip(self.REPORT_COLS, r)) for r in rows]
+
+    def event_rows(self, tid, most, copy=False):
+        """[(seq, text, at, who)] of a table's stored events, oldest first, the latest most of them. copy: the
+        events a report kept for the table (report_events) instead of the table's own."""
+        rows = self.db.execute("SELECT seq, text, at, who FROM %s WHERE table_id=? ORDER BY seq DESC LIMIT ?"
+                               % ("report_events" if copy else "events"), (tid, most)).fetchall()
+        return list(reversed(rows))
+
+    def sessions_of(self, key):
+        """[(frontend, method, created, used)] of a player's sessions (never the hash of an id)."""
+        return self.db.execute("SELECT frontend, method, created, used FROM sessions WHERE player=? ORDER BY created",
+                               (key,)).fetchall()
+
+    def trusted_of(self, key):
+        """[(client address, when)] of the addresses a player signed in from lately."""
+        return self.db.execute("SELECT source, at FROM trusted WHERE key=? ORDER BY at", (key,)).fetchall()
+
+    def mail_log_of(self, name):
+        """[(when, kind, asking address, inviter)] of the mails in the log about a name (never the address)."""
+        return self.db.execute("SELECT at, kind, source, inviter FROM email_log WHERE name=? ORDER BY at",
+                               (name.lower(),)).fetchall()
+
+    def allowance_of(self, player):
+        """[(month, class, seconds)] of the call time charged to a player."""
+        return self.db.execute("SELECT month, class, secs FROM allowance WHERE player=? ORDER BY month, class",
+                               (player,)).fetchall()
+
+    # ---- what the server holds about one player, read for a data request (parlord/datarequest.py) ---------------
+    def scored_of(self, key):
+        """[(table, game, points, result, when)] of the games that gave a player points, oldest first."""
+        return self.db.execute("SELECT table_id, gtype, points, reason, at FROM scored WHERE player=? ORDER BY at, table_id",
+                               (key,)).fetchall()
+
+    def turns_of(self, name):
+        """The turns a player played that the server still keeps, oldest first, as dicts of TURN_COLS."""
+        return self._turn_rows(self.db.execute("SELECT %s FROM turns WHERE lower(name)=? ORDER BY at, rowid"
+                                               % ", ".join(self.TURN_COLS), (name.lower(),)).fetchall())
+
+    def score_last(self, key):
+        """When a player's latest game was scored, as a time, or 0."""
+        r = self.db.execute("SELECT last FROM scores WHERE player=?", (key,)).fetchone()
+        return r[0] if r else 0.0
+
+    def stats_of(self, key):
+        """[(kind, value, n, last)] of every count kept for a player (game, prog, mach)."""
+        return self.db.execute("SELECT kind, value, n, last FROM playstats WHERE player=? ORDER BY kind, n DESC, value",
+                               (key,)).fetchall()
+
+    def prefs_of(self, key):
+        """[(namespace, key, value)] of everything server extensions keep for a player."""
+        return self.db.execute("SELECT ns, key, value FROM prefs WHERE player=? ORDER BY ns, key", (key,)).fetchall()
+
+    def choices_of(self, key):
+        """{option: "on" or "off"} of the options a player chose (the ones that differ from the default)."""
+        return dict(self.db.execute("SELECT key, value FROM choices WHERE player=?", (key,)).fetchall())
+
+    def met_of(self, key):
+        """[(name as a key, when)] of the players a player has shared a table with."""
+        return self.db.execute("SELECT other, at FROM met WHERE player=? ORDER BY at, other", (key,)).fetchall()
+
+    def ignores_of(self, key):
+        """[(name as a key, when)] of the players a player ignores."""
+        return self.db.execute("SELECT target, at FROM ignores WHERE player=? ORDER BY at, target", (key,)).fetchall()
+
+    def reports_by(self, name, most=1000):
+        """The reports a player filed, oldest first, as dicts of REPORT_COLS."""
+        rows = self.db.execute("SELECT %s FROM reports WHERE lower(reporter)=? ORDER BY id LIMIT ?"
+                               % ", ".join(self.REPORT_COLS), (name.lower(), most)).fetchall()
+        return [dict(zip(self.REPORT_COLS, r)) for r in rows]
+
+    def invites_involving(self, key):
+        """[(table, invited name, inviter, seat, when)] of the waiting invitations made to or by a player."""
+        return self.db.execute("SELECT table_id, name, inviter, seat, at FROM invites WHERE key=? OR lower(inviter)=?"
+                               " ORDER BY at", (key, key)).fetchall()
+
+    def chat_by(self, name, most=5000):
+        """[(table, when, text)] of the chat lines a player said at tables that still exist, oldest first."""
+        rows = self.db.execute("SELECT table_id, at, text FROM events WHERE lower(who)=? AND text LIKE 'CHAT%' "
+                               "ORDER BY at, seq LIMIT ?", (name.lower(), most)).fetchall()
+        return [(tid, at, (text.split("\t", 2) + ["", "", ""])[2]) for tid, at, text in rows]
 
     # ---- ignores (docs/chat-commands.md, /ignore): the names a player does not want to hear from -------------
     def add_ignore(self, player, target, at=None):
@@ -207,6 +359,12 @@ class Store:
             a.append(status)
         rows = self.db.execute(q + " ORDER BY id DESC LIMIT ?", a + [most]).fetchall()
         return [dict(zip(self.REPORT_COLS, r)) for r in rows]
+
+    def reports_naming(self, name):
+        """How many reports name a player, as the one who reported or the one reported."""
+        key = name.lower()
+        return self.db.execute("SELECT COUNT(*) FROM reports WHERE lower(reporter)=? OR lower(reported)=?",
+                               (key, key)).fetchone()[0]
 
     def report(self, rid):
         r = self.db.execute("SELECT %s FROM reports WHERE id=?" % ", ".join(self.REPORT_COLS), (rid,)).fetchone()

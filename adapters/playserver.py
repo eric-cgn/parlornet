@@ -23,7 +23,7 @@ It answers under /play/ only:
 - POST /play/session, which trades the one-time handle a sign-in over the WebSocket gave (HANDLE) for this
   extension's own session cookie, pnplay (Path=/play/, HttpOnly, SameSite=Strict), so a reload resumes with
   SESSION alone. The handle KEY NEW gave (Stay signed in) sets the key cookie, pnplaykey, the same way but kept
-  long. out=1 clears both. The web extension's cookies (pn, pnkey) are never read or set here.
+  90 days, and a session made while that cookie is there sets it again, so its 90 days start over. out=1 clears both. The web extension's cookies (pn, pnkey) are never read or set here.
 
 It speaks plain HTTP and is meant to sit behind a reverse proxy that terminates TLS (deploy/README.md):
 
@@ -89,7 +89,7 @@ HEADERS = ("Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm
            "Referrer-Policy: no-referrer\r\n")
 COOKIE = "pnplay"
 KEY_COOKIE = "pnplaykey"    # Stay signed in: name.key, the core's sign-in key for this browser
-KEY_COOKIE_SECS = 400 * 86400    # the longest a browser keeps a cookie (the core forgets a key unused 90 days)
+KEY_COOKIE_SECS = 90 * 86400     # as long as the core keeps a key unused (keys.idle_secs); each sign-in with it starts them again
 KEY_COOKIE_RE = re.compile(r"^([A-Za-z0-9_-]{1,12})\.([A-Za-z0-9_-]{22})\Z")
 COOKIE_PATH = "/play/"
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{22}\Z")
@@ -281,7 +281,7 @@ class Play:
         return "Set-Cookie: %s=%s; Max-Age=0\r\n" % (COOKIE, attrs)
 
     def key_cookie(self, req, value):
-        """Stay signed in: name.key in a cookie of its own, kept long, for /play/ only (None: cleared)."""
+        """Stay signed in: name.key in a cookie of its own, kept 90 days, for /play/ only (None: cleared)."""
         attrs = "; Path=%s; HttpOnly; SameSite=Strict%s" % (COOKIE_PATH, "; Secure" if self.secure(req) else "")
         if value:
             return "Set-Cookie: %s=%s; Max-Age=%d%s\r\n" % (KEY_COOKIE, value, KEY_COOKIE_SECS, attrs)
@@ -388,7 +388,9 @@ class Play:
         if kind == "key":
             return respond(200, "ok", extra=self.key_cookie(req, sid) + "Cache-Control: no-store\r\n")
         self.note_resumed(sid)
-        return respond(200, "ok", extra=self.cookie(req, sid) + "Cache-Control: no-store\r\n")
+        kept = self.cookie_key(req["headers"])     # a sign-in with the key made this session: its 90 days start again
+        again = self.key_cookie(req, "%s.%s" % kept) if kept else ""
+        return respond(200, "ok", extra=self.cookie(req, sid) + again + "Cache-Control: no-store\r\n")
 
     async def push_request(self, req):
         """POST /play/push (playpush.Push.request), from this site's pages only: a JSON answer."""

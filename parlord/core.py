@@ -16,8 +16,8 @@ import sys
 import time
 import zlib
 
-from . import (DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, events, frontends, invitemail, native,
-               phrases, sitetext, wire)
+from . import (DOCS_URL, PROJECT_URL, alerts, allowance, analytics, bots, commands, events, frontends, inputcheck,
+               invitemail, native, phrases, sitetext, wire)
 from .wire import TAB, err, ok
 from . import auth as auth_module
 from .accounts import CAN_KINDS, KEY_LABEL_LEN, STEP_KINDS, Accounts, Player, as_ip, source_key  # noqa: F401  (Player: for code that imports it from here)
@@ -32,6 +32,11 @@ SRC_RE = re.compile(r"^[0-9A-Fa-f:.]{2,45}\Z")       # an IPv4 or IPv6 address (
 PREF_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")   # and at most Limits.pref_key_len
 NATIVE_NS = ":native"     # the public port's namespace for PREFS: never an extension's key name (no colon there)
 PREF_SHARED = {"play": "web"}  # extensions whose PREFS data is kept under another's name (pref_ns)
+# The server extensions that keep a player's name on their own disk, and so are told when an account is deleted
+# (docs/protocol.md, Deleted accounts). The analytics extension is told in the reply to ANALYTICS GET. These are
+# told in the reply to NOTICES: the key names, with the most names the core holds for each until it asks.
+NOTICE_FORGET = ("play",)
+FORGET_MOST = 100
 SIGNIN_VERBS = ("SIGNIN", "REGISTER", "ANSWER", "SESSION", "SOURCE", "BYE", "STOP", "MORE", "GET", "GAMES",  # before signing in
                 "RULES", "SERVICE", "SERVICES", "NOTICES", "IDENTIFY", "TOP", "TIME", "PAGE", "REPORT", "REPORTTEXT",
                 "CHATMODE", "ANALYTICS")
@@ -552,6 +557,7 @@ class Server:
         self.notices = []                 # [(seq, kind, table, name, who, type/ver, client)] for NOTICES, oldest first
         self.notice_seq = 0
         self.notice_cond = asyncio.Condition()
+        self.notice_forget = {k: [] for k in NOTICE_FORGET}   # key name -> names of deleted accounts it is to forget
         self.allowance = allowance.Allowance(self.settings, self.store)
         self.allowance_month = None       # the month the allowance last forgot old months in
         self.phrases = phrases.DEFAULT    # the preset phrases (chat.mode preset); the site's phrases.txt replaces them
@@ -559,6 +565,8 @@ class Server:
         self.reports_swept = 0.0          # when the reports past reports.keep_days were last forgotten
         self.alerts = alerts.Alerts(self)       # the admin alerts and the daily summary (docs/alerts.md)
         self.accounts.alerts = self.alerts
+        self.inputs = inputcheck.Inputs(lambda kind: self.alerts.refused(kind))   # the check of chosen text (docs/accounts.md)
+        self.accounts.inputs = self.inputs
         self.analytics = analytics.Hub(self)    # the events for the analytics extension (docs/analytics.md)
         self.accounts.analytics = self.analytics
 
@@ -750,27 +758,37 @@ class Server:
         tables are given up, it no longer owns any table, and private tables
         it played at that are over are removed.
 
+        The name stays out of the saved text, too. In the database the deletion and the replacement of the
+        name by "unknown" are one transaction (Store.delete_player). Then every table in memory gets the
+        same replacement (unname_table) before anything is saved again, and so do the alerts' daily records,
+        the analytics events and the notices (docs/accounts.md, Names in saved text). The reports keep the
+        name, for they are the operator's record of what was done.
+
         notify: after the removal, mail the account's address (the one it had; the removal
         deletes it) that the account was deleted (MailOut.deleted). A failed mail leaves the
         deletion standing. Returns ("none", "") when no mail was asked for or the account had
         no address, ("sent", "") when it went, or ("failed", why)."""
         addr = (p.email or "") if notify else ""
         terms = self.terms_url()
+        key = p.name.lower()
+        held = {t.id: ([i for i, s in enumerate(t.seats) if s and s.lower() == key], t.owner.lower() == key)
+                for t in self.tables.values()}              # what the account held, before its name goes
         self.accounts.delete(p.name)
         self.allowance.forget_player(p.name)
         self.kick(p.name)
-        key = p.name.lower()
         for t in list(self.tables.values()):
-            seated = t.seat_of(p.name) >= 0 or any(s and s.lower() == key for s in t.seats)
-            if key not in t.invites and not seated and t.owner.lower() != key and p.name not in t.watchers:
+            self.unname_table(t, p.name)
+        self.unname_records(p.name)
+        for t in list(self.tables.values()):
+            seats, owned = held.get(t.id, ([], False))
+            if key not in t.invites and not seats and not owned and p.name not in t.watchers:
                 continue
             async with t.cond:
                 if key in t.invites:
                     self.drop_invite(t, key, "withdrawn")
                 t.watchers.discard(p.name)
-                if t.owner.lower() == key:
+                if owned:
                     t.owner = ""
-                seats = [i for i, s in enumerate(t.seats) if s and s.lower() == key]
                 self.forget_clients(t, seats)
                 if seats and t.status == "playing":
                     await self.abandon(t)
@@ -779,7 +797,7 @@ class Server:
                         t.seats[i] = None
                         t.clients.pop(i, None)
                         self.event(t, ["LEAVE", i])
-                    self.drop_invites_from(t, p.name)
+                    self.drop_invites_from(t, events.UNKNOWN)
                 gone = (t.status == "open" and not any(t.seats)) or (seats and t.status == "done" and t.vis == "private")
                 if gone:
                     del self.tables[t.id]
@@ -791,6 +809,45 @@ class Server:
             return "none", ""
         why = await asyncio.to_thread(self.auth.mail.deleted, p.name, addr, terms)
         return ("failed", why) if why else ("sent", "")
+
+    def unname_table(self, t, name):
+        """The name of a deleted account is replaced by "unknown" in a table held in memory, as the database has
+        it (Store.unname): the seat list, the events and the speakers of the chat lines, and the invitations the
+        account made. Whole names only (events.unname_event). The owner field is cleared by delete_player, and
+        the invitations to the account go with it there."""
+        key = name.lower()
+        for i, s in enumerate(t.seats):
+            if s and s.lower() == key:
+                t.seats[i] = events.UNKNOWN
+        for k, (seq, text) in enumerate(t.events):
+            new = events.unname_event(text, name)
+            if new != text:
+                t.events[k] = (seq, new)
+        for seq, who in list(t.speakers.items()):
+            if who == key:
+                t.speakers[seq] = events.UNKNOWN
+        for inv in t.invites.values():
+            if inv["from"].lower() == key:
+                inv["from"] = events.UNKNOWN
+            if inv["name"].lower() == key:
+                inv["name"] = events.UNKNOWN
+
+    def unname_records(self, name):
+        """The name of a deleted account in the records that are not tables: the notices that wait for the
+        extensions (those for the account go, and who started the others is "unknown"), the alerts' daily
+        records and the analytics events."""
+        key = name.lower()
+        self.notices[:] = [(seq, kind, tid, n, events.UNKNOWN if who.lower() == key else who, typ, say)
+                           for seq, kind, tid, n, who, typ, say in self.notices if n.lower() != key]
+        for names in self.notice_forget.values():       # the extensions that keep the name on disk are told
+            if key not in (n.lower() for n in names):
+                names[:] = (names + [name])[-FORGET_MOST:]
+        try:
+            asyncio.get_running_loop().create_task(self._notices_ready())
+        except RuntimeError:                            # no loop (a test calling this directly): nobody is waiting
+            pass
+        self.alerts.forget(name)
+        self.analytics.forget(name)
 
     async def abandon(self, t):
         """The game at a table ends because a player's account went or the operator ended it: END abandoned, and a
@@ -2010,8 +2067,10 @@ class Server:
             ANALYTICS bytes        the bytes after the line are events, one JSON object per line: a batch from
                                    any server extension. OK accepted refused. The core queues what it accepts.
             ANALYTICS GET [most]   (the analytics extension only) the queued events, at most most (100), each as
-                                   ANALYTICS json, and ANALYTICS CLEAR when the operator asked for the database to be
-                                   cleared; then OK count dropped
+                                   ANALYTICS json, ANALYTICS CLEAR when the operator asked for the database to be
+                                   cleared, and ANALYTICS FORGET name for each account deleted since the last
+                                   request (the extension replaces the name by "unknown" as the actor of the
+                                   events it keeps); then OK count dropped
             ANALYTICS STAT bytes   (the analytics extension only) the extension's status as a JSON object in
                                    the bytes after the line. OK since want: the start of the period the next daily
                                    summary covers, for the digest the status may carry, and 1 when the digest
@@ -2032,6 +2091,7 @@ class Server:
             out = [wire.join("ANALYTICS", json.dumps(e, separators=(",", ":"))) for e in events]
             if self.analytics.take_clear():
                 out.append(wire.join("ANALYTICS", "CLEAR"))
+            out += [wire.join("ANALYTICS", "FORGET", name) for name in self.analytics.take_forget()]
             return out + [ok(len(events), dropped)]
         if sub == "STAT" and len(pos) == 2 and re.match(r"^[0-9]{1,6}\Z", pos[1]):
             body = await self.anl_body(sess, int(pos[1]), analytics.STATUS_BYTES)
@@ -3600,8 +3660,9 @@ class Server:
         """NOTICES: the current notice number. NOTICES n [secs]: the notices after n (waiting up to secs, at most
         Limits.notice_wait, while there are none, or until the client sends another line) for the players who
         listed their kind under the PREFS key notify in this connection's namespace: NOTICE seq kind table name
-        token who type/ver, then OK seq. Extension channel only; a number past the last (the core restarted)
-        counts from 0."""
+        token who type/ver, then OK seq. An extension in NOTICE_FORGET (the Play extension) also gets a line
+        NOTICES FORGET name for each account deleted since it last asked, before the notices, and a wait ends
+        when there is one. Extension channel only; a number past the last (the core restarted) counts from 0."""
         if not sess.frontend:
             return [err("NOTFRONTEND", "NOTICES is only for server extensions")]
         if not pos:
@@ -3612,9 +3673,12 @@ class Server:
             return [err("SYNTAX", "NOTICES [n [secs]]")]
         if n > self.notice_seq:
             n = 0
-        if secs and self.notice_seq <= n:
-            await self.wait_for_change(sess, self.notice_cond, lambda: self.notice_seq > n, secs)
-        ns, wants, out = self.pref_ns(sess), {}, []
+        told = self.notice_forget.get(sess.frontend, [])        # the names this extension is to forget (one list)
+        if secs and self.notice_seq <= n and not told:
+            await self.wait_for_change(sess, self.notice_cond, lambda: self.notice_seq > n or bool(told), secs)
+        ns, wants = self.pref_ns(sess), {}
+        out = [wire.join("NOTICES", "FORGET", name) for name in told]
+        told.clear()
         for seq, kind, tid, name, who, typ, say in self.notices:
             if seq <= n:
                 continue
@@ -3684,7 +3748,7 @@ class Server:
 
 async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", auth_label=None, admin_port=None,
                 motd="", extra_settings=None, admin_telnet=None, frontend_host="127.0.0.1", frontend_port=None,
-                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms=""):
+                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms="", blocked_words_file=None):
     """frontend_port: the frontend channel (TLS 1.3, a pre-shared key per frontend
     from the keys directory); admin_port: the admin socket (parlord/admin.py), on
     127.0.0.1, also TLS 1.3 but only for keys with the admin role; admin_telnet:
@@ -3694,6 +3758,9 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     srv.default_motd = motd
     srv.default_terms = terms
     srv.phrases = phrases.load(phrases_file)
+    blocked = inputcheck.load(blocked_words_file)
+    if blocked:
+        srv.inputs.add(blocked)
     for k, v in (extra_settings or {}).items():
         srv.settings.setdefault(k, v)       # from a settings file (secrets): not written to the database
     srv.name = srv.accounts.server_name = srv.settings.get("server.name") or name

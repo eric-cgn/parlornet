@@ -58,6 +58,7 @@ import time
 import traceback
 
 from parlord.auth import NEW_NAME_RULE
+from parlord.inputcheck import CODE as REFUSED, REFUSAL
 from parlord.replies import parse_tim
 
 from . import declare
@@ -3591,6 +3592,8 @@ async def sign_in(io, args, ticket=None, core=None):
             except CoreError as e:
                 if e.code == "NOPLAYER":
                     say(io, "There is no account named %s here. To make one, type new at the Login prompt." % name)
+                elif e.code == REFUSED:
+                    say(io, REFUSAL)
                 elif new:
                     say(io, "Can't sign up: %s." % re.sub(r"^wait=\d+ ", "", str(e)).rstrip("."))
                 else:

@@ -42,9 +42,9 @@ EXTENSIONS = {
     "th": {"scope"},                                 # which cells a header cell heads
     "table": {"summary"},                               # what a table of data holds
 }
-# The only values AUTOCOMPLETE may have, each on one kind of field: a text box takes username, a password box
-# current-password or new-password. A later HTML version has the attribute; an old browser ignores it.
-AUTOCOMPLETE_VALUES = {"username": "text", "current-password": "password", "new-password": "password"}
+# The only values AUTOCOMPLETE may have, each on one kind of field: a text box takes username or email, a password
+# box current-password or new-password. A later HTML version has the attribute; an old browser ignores it.
+AUTOCOMPLETE_VALUES = {"username": "text", "email": "text", "current-password": "password", "new-password": "password"}
 ALLOWED = {tag: HTML32.get(tag, set()) | EXTENSIONS.get(tag, set()) for tag in {*HTML32, *EXTENSIONS}}
 
 FIELDS = ("input", "select", "textarea")
@@ -98,7 +98,7 @@ class Reader(HTMLParser):
 def problems(page):
     """What is wrong with a page, for a screen reader or a keyboard: it has a language, every form field has an
     ID, a TITLE and one LABEL whose FOR is that ID, every header cell has a SCOPE, every table with header cells has
-    a SUMMARY, and every picture and map area has an ALT, and AUTOCOMPLETE appears only as username on a text box or as
+    a SUMMARY, and every picture and map area has an ALT, and AUTOCOMPLETE appears only as username or email on a text box or as
     current-password or new-password on a password box. -> a list of sentences, empty for a page that keeps
     the rules."""
     r = Reader()

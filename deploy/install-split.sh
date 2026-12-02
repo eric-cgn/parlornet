@@ -103,7 +103,7 @@ SETTINGS=
 [ -f /etc/parlornet/settings.conf ] && SETTINGS="-v /etc/parlornet/settings.conf:/run/parlornet/settings.conf:ro"
 SETTINGS_ARG=
 [ -n "$SETTINGS" ] && SETTINGS_ARG="--settings-file /run/parlornet/settings.conf"
-SITE= MOTD=/app/deploy/motd.txt PHRASES_ARG=
+SITE= MOTD=/app/deploy/motd.txt PHRASES_ARG= BLOCKED_ARG=
 if [ -n "${PARLOR_SITE_DIR:-}" ]; then
 	case $PARLOR_SITE_DIR in
 	/*[!A-Za-z0-9/._-]* | [!/]*)
@@ -114,6 +114,7 @@ if [ -n "${PARLOR_SITE_DIR:-}" ]; then
 	SITE="-v $PARLOR_SITE_DIR:/run/parlornet/site:ro"
 	[ -f "$PARLOR_SITE_DIR/motd.txt" ] && MOTD=/run/parlornet/site/motd.txt
 	[ -f "$PARLOR_SITE_DIR/phrases.txt" ] && PHRASES_ARG="--phrases /run/parlornet/site/phrases.txt"
+	[ -f "$PARLOR_SITE_DIR/blocked-words.txt" ] && BLOCKED_ARG="--blocked-words /run/parlornet/site/blocked-words.txt"
 fi
 # The core: the database; 6501 on its public address, 6590 and 6599 on its internal one only.
 # shellcheck disable=SC2086
@@ -124,7 +125,7 @@ docker create --name "$PREFIX-core" --restart unless-stopped --network "$NET" --
 	-m parlord --host "$CORE_PUB" --port 6501 --db /data/parlord.db --name "${PARLOR_NAME:-parlornet}" \
 	--auth "${PARLOR_AUTH:-password}" --signup "${PARLOR_SIGNUP:-email}" --motd "$MOTD" \
 	--frontend-host "$CORE_INT" --frontend-port 6590 --keys /data/frontends \
-	--admin-host "$CORE_INT" --admin-port 6599 --admin-telnet 6510 $SETTINGS_ARG $PHRASES_ARG >/dev/null
+	--admin-host "$CORE_INT" --admin-port 6599 --admin-telnet 6510 $SETTINGS_ARG $PHRASES_ARG $BLOCKED_ARG >/dev/null
 docker network connect --ip "$CORE_INT" --alias parlord "$NET-int" "$PREFIX-core"
 docker start "$PREFIX-core" >/dev/null
 
