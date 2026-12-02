@@ -545,18 +545,20 @@ class DeleteNotice(Base):
             self.asked, self.questions, self.shown, self.answers = [], [], [], answers
             await A.Admin(UI(), Core()).account(next(a for a in (await self.req("accounts"))["accounts"]
                                                      if a["name"] == name))
-        await run("dot", [True])                           # the confirmation only
-        self.assertEqual(len(self.questions), 1)
+        await run("dot", [True, False])                    # the confirmation, then no copy of the evidence
+        self.assertEqual(len(self.questions), 2)
+        self.assertTrue(self.questions[1][0].startswith("Before deleting dot, save a copy of the reports about dot"))
+        self.assertTrue(self.questions[1][1])               # the copy is offered with Yes as the answer to start
         self.assertEqual(self.asked[-1], ("delete", {"name": "dot", "notify": False}))
         self.assertEqual(self.asked[0][0], "get")
         self.assertEqual(self.shown[-1], "dot is deleted.")
-        await run("bob", [True, False])                    # confirm, then No
-        self.assertEqual(self.questions[1], ("Email bob to say the account was deleted?", False))
+        await run("bob", [True, False, False])             # confirm, no copy of the evidence, then No
+        self.assertEqual(self.questions[2], ("Email bob to say the account was deleted?", False))
         self.assertEqual(self.asked[-1], ("delete", {"name": "bob", "notify": False}))
         self.assertEqual(self.sent, [])
         await self.player("bob")
         self.srv.player("bob").email = "bob@example.org"
-        await run("bob", [True, True])                     # confirm, then Yes
+        await run("bob", [True, False, True])              # confirm, no copy, then Yes
         self.assertEqual(self.asked[-1], ("delete", {"name": "bob", "notify": True}))
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.shown[-1], "bob is deleted. The email was sent.")
@@ -568,7 +570,7 @@ class DeleteNotice(Base):
             mailer.error = "the relay is down"
             return False
         mailer.send = fail
-        await run("bob", [True, True])
+        await run("bob", [True, False, True])
         self.assertEqual(self.shown[-1], "bob is deleted, but the email could not be sent: the relay is down.")
         await self.player("bob")
         await run("bob", [False])                          # not confirmed: no second question, no request

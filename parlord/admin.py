@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import agreement, alerts, allowance, analytics, auth, invitemail, phrases
+from . import agreement, alerts, allowance, analytics, auth, evidence, invitemail, phrases
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -197,6 +197,15 @@ def _points(v):
     return str(int(v))
 
 
+def _folder(v):
+    """export.dir: the private folder of the evidence exports, a full path of printable ASCII characters. Empty
+    clears it, so the folder is exports in the data folder."""
+    v = v.strip()
+    if v and (not v.startswith("/") or len(v) > 200 or any(not " " <= c <= "~" for c in v) or ".." in v.split("/")):
+        raise ValueError("a full path such as /data/exports, at most 200 printable ASCII characters, no ..")
+    return v
+
+
 def _gateways(v):
     """dialin.gateways: the dial-in gateways' addresses or networks, separated by commas. Empty clears it."""
     items = [x.strip() for x in v.split(",") if x.strip()]
@@ -234,6 +243,7 @@ SETTINGS = {
     "email.smtp_password": _text(200, ascii_only=False),
     "email.from": _addr,
     "email.blocked_file": _text(200),
+    evidence.EXPORT_KEY: _folder,
     "games.off": _list,
     "adapters.enabled": _list,
     "web.hosts": _list,
@@ -302,6 +312,7 @@ def banner(setup, port=ADMIN_TELNET_PORT):
 class AdminConn:
     def __init__(self):
         self.state = "new"      # new | setup (signed in with the setup password) | admin
+        self.source = ""        # the client address the admin adapter passed at the sign-in
 
 
 class Admin:
@@ -426,6 +437,7 @@ class Admin:
                     "error": "Wrong password; try again" + (" in %s" % auth.wait_text(secs) if secs else "")}
         self.fails.pop(source, None)
         conn.state = state
+        conn.source = source
         return {"ok": True, "setup": state == "setup"}
 
     async def op_set_password(self, conn, req):
@@ -466,7 +478,8 @@ class Admin:
                               invitemail.MAIL: "on" if self.srv.invites_mail_on() else "off",
                               invitemail.PER_DAY: str(invitemail.per_day(self.srv.settings)),
                               invitemail.TOTAL_PER_DAY: str(invitemail.total_per_day(self.srv.settings)),
-                              "email.transport": auth.transport(self.srv.settings)},
+                              "email.transport": auth.transport(self.srv.settings),
+                              evidence.EXPORT_KEY: self.export_folder()},
                 "limits": {k: [int(self.srv.settings.get("email.limit." + k, d)), d, top, label]
                            for k, (d, top, label) in auth.EMAIL_LIMITS.items()},
                 "signup_limits": {k: [self.srv.accounts.signups.setting(k), d, least, most, label]
@@ -684,6 +697,33 @@ class Admin:
             return e
         self.srv.mute_player(p.name, False)
         return {"ok": True}
+
+    # ---- the evidence export (docs/accounts.md, Saving evidence) -----------------------------------------------
+    def export_folder(self):
+        try:
+            return evidence.folder(self.srv)
+        except evidence.ExportError:
+            return ""
+
+    def op_export(self, conn, req):
+        """Copy a report (report: its number), or the reports about one player (name) with the events and chat
+        lines of the tables they name and the connection records of the accounts involved, into a file in the
+        private folder on the server host. Reply: the folder, the file's name and the counts. The log gets one
+        line, without any of the content."""
+        report, name = req.get("report"), req.get("name")
+        if (report is None) == (name is None):
+            return {"ok": False, "error": "name a report or a player"}
+        if report is not None and (isinstance(report, bool) or not isinstance(report, int)):
+            return {"ok": False, "error": "a report is a number"}
+        if name is not None and not isinstance(name, str):
+            return {"ok": False, "error": "a name is text"}
+        try:
+            r = evidence.export(self.srv, report=report, name=name)
+        except evidence.ExportError as e:
+            return {"ok": False, "error": str(e)}
+        print("admin: an admin saved the evidence for %s to the export folder as %s" % (
+            "report %d" % report if report is not None else "an account", r["file"]), file=sys.stderr, flush=True)
+        return dict({"ok": True}, **r)
 
     # ---- reports (docs/accounts.md, Handling reports) ----------------------------------------------------------
     REPORT_STATUSES = ("new", "acted", "dismissed")

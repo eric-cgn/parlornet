@@ -610,6 +610,29 @@ class Admin:
     async def set(self, key, value):
         return await self.call("set", key=key, value=value) is not None
 
+    async def offer_export(self, action, **who):
+        """Before an action that removes something, offer to save the evidence to the server's private folder
+        (docs/accounts.md, Saving evidence). who: report=NUMBER, or name=NAME. The answer starts as Yes.
+        -> True when the action may go on: the evidence was saved, the admin chose not to save it, or saving it
+        failed and the admin chose to go on."""
+        ui = self.ui
+        what = ("report %d" % who["report"]) if "report" in who else "the reports about %s" % who["name"]
+        if not await ui.yesno("Save evidence", "Before %s, save a copy of %s to a private folder on the server "
+                              "host? The copy holds the chat lines and events of the tables the reports name, and "
+                              "the connection records the server keeps for the accounts involved. The server never "
+                              "deletes it." % (action, what), default_yes=True):
+            return True
+        r = await self.call("export", **who)
+        if not r:
+            return await ui.yesno("Save evidence", "The copy was not saved. Go on with %s anyway?" % action)
+        c = r["counts"]
+        await ui.msgbox("Save evidence", "Saved as %s in %s on the server host. It holds %d report%s, %d table%s, "
+                        "%d chat line%s and %d account%s." % (
+                            r["file"], r["folder"], c["reports"], "" if c["reports"] == 1 else "s", c["tables"],
+                            "" if c["tables"] == 1 else "s", c["chat_lines"], "" if c["chat_lines"] == 1 else "s",
+                            c["accounts"], "" if c["accounts"] == 1 else "s"))
+        return True
+
     # ---- sign-in ------------------------------------------------------------------------
     async def sign_in(self, configured):
         ui = self.ui
@@ -701,7 +724,8 @@ class Admin:
                      ("Turn time", next((d for _, s, d in TURNS if s == turn), fmt_secs(turn)) + " per turn"),
                      ("Web names", g["settings"].get("web.hosts") or "(any)"),
                      ("Idle time", length_text(int(e.get("presence.idle") or 1800)) + " until a player is idle"),
-                     ("Chat", CHAT_MODES[e.get("chat.mode", "open")][0])]
+                     ("Chat", CHAT_MODES[e.get("chat.mode", "open")][0]),
+                     ("Export folder", (e.get("export.dir") or "(not set)")[:40])]
             items += self.count_items(g, self.SERVER_COUNTS)
             tag = await ui.menu("Server", TERMS_NUDGE if g.get("terms_missing") else "", items, sel)
             if tag is None:
@@ -759,6 +783,13 @@ class Admin:
                     await self.set("chat.mode", v)
             elif tag in [c[0] for c in self.COUNTS if c[1] in self.SERVER_COUNTS]:
                 await self.count(g, tag)
+            elif tag == "Export folder":
+                v = await ui.inputbox("Export folder", "The private folder on the server host where Save evidence "
+                                      "puts its files. The server makes it with mode 0700 and never serves it. "
+                                      "A full path. Empty: the folder exports in the data folder.",
+                                      g["settings"].get("export.dir", ""), maxlen=200)
+                if v is not None:
+                    await self.set("export.dir", v)
             elif tag == "Web names":
                 v = await ui.inputbox("Web names", "The names the web pages answer to, comma-separated, like "
                                       "games.example.org:6500,www.games.example.org:6500. A redirect for any other name "
@@ -1143,6 +1174,8 @@ class Admin:
                                                            for n, (k, b) in sorted(kept.items()))
         tag = await ui.menu(a["name"], text, items)
         if tag in ("Suspend", "Unsuspend"):
+            if tag == "Suspend" and not await self.offer_export("suspending %s" % a["name"], name=a["name"]):
+                return
             if await self.call(tag.lower(), name=a["name"]):
                 await ui.msgbox(a["name"], "%s is %s." % (a["name"], "suspended" if tag == "Suspend" else
                                                           "no longer suspended"))
@@ -1158,6 +1191,8 @@ class Admin:
         elif tag == "Delete":
             if await ui.yesno("Delete", "Delete the account %s? This cannot be undone; the name becomes free."
                               % a["name"]):
+                if not await self.offer_export("deleting %s" % a["name"], name=a["name"]):
+                    return
                 notify = bool(a["email"]) and await ui.yesno(
                     "Delete", "Email %s to say the account was deleted?" % a["name"])         # No unless chosen
                 r = await self.call("delete", name=a["name"], notify=notify)
@@ -1418,6 +1453,8 @@ class Admin:
                   ("Delete", "remove the report and its chat lines")]
         tag = await ui.menu("Report %d" % x["id"], "What to do%s." % (" about %s" % name if name else ""), items)
         if tag in ("Mute", "Unmute", "Suspend", "Unsuspend"):
+            if tag == "Suspend" and not await self.offer_export("suspending %s" % name, report=x["id"]):
+                return
             if await self.call(tag.lower(), name=name):
                 await self.call("report_status", id=x["id"], status="acted")
                 await ui.msgbox("Report %d" % x["id"], "Done. The report is marked acted on.")
@@ -1426,6 +1463,8 @@ class Admin:
                 await ui.msgbox("Report %d" % x["id"], "The report is dismissed.")
         elif tag == "Delete":
             if await ui.yesno("Delete", "Delete report %d and its chat lines? This cannot be undone." % x["id"]):
+                if not await self.offer_export("deleting report %d" % x["id"], report=x["id"]):
+                    return
                 if await self.call("delete_report", id=x["id"]):
                     await ui.msgbox("Report %d" % x["id"], "The report is deleted.")
 
