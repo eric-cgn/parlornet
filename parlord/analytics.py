@@ -22,6 +22,7 @@ import time
 from collections import deque
 
 from .allowance import setting
+from .events import UNKNOWN
 
 ENABLED, KEEP, INTAKE, INTAKE_KEY = "analytics.enabled", "analytics.keep_days", "analytics.intake", "analytics.intake_key"
 SETTINGS = (ENABLED, KEEP, INTAKE, INTAKE_KEY)
@@ -37,6 +38,7 @@ AHEAD_SECS = 86400                  # or more than a day ahead of the clock
 BATCH_EVENTS = 200                  # at most this many events in one ANL batch or one HTTP post
 BATCH_BYTES = 65536                 # and at most this many bytes
 STATUS_BYTES = 16384                # the extension's status report
+FORGET_MOST = 100                   # deleted names the core holds for the extension to forget
 QUEUE_MOST = 5000                   # events the core holds for the extension; more are dropped and counted
 PRESENCE_SECS = 300                 # the core samples who is here this often
 STALE_SECS = 60                     # an extension that has not reported for this long is not running
@@ -204,6 +206,7 @@ class Hub:
         self.taken_at = 0.0         # when the extension last took events
         self.status, self.status_at = None, 0.0
         self.clear_wanted = False   # the operator asked for the built-in database to be cleared
+        self.forget_wanted = []     # names of deleted accounts the extension is to replace by "unknown"
 
     def enabled(self):
         return is_enabled(self.srv.settings)
@@ -264,6 +267,22 @@ class Hub:
         """The operator wants the built-in database cleared: the extension is told at its next ANL GET."""
         with self.lock:
             self.clear_wanted = True
+
+    def forget(self, name):
+        """An account was deleted: its name becomes "unknown" as the actor of the events still queued, and the
+        extension is told, at its next ANALYTICS GET, to do the same in the built-in database."""
+        key = name.lower()
+        with self.lock:
+            for e in self.queue:
+                if (e.get("actor") or "").lower() == key:
+                    e["actor"] = UNKNOWN
+            self.forget_wanted = (self.forget_wanted + [name])[-FORGET_MOST:]
+
+    def take_forget(self):
+        """The names the extension has not been told to forget yet, once."""
+        with self.lock:
+            names, self.forget_wanted = self.forget_wanted, []
+            return names
 
     def take_clear(self):
         """True once for each clear the operator asked for."""

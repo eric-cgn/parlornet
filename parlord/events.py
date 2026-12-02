@@ -14,6 +14,39 @@ RESERVED_KINDS = (BOARD, RULES, TURN)       # no plugin may use these as the kin
 FLAG_LETTERS = "MCO"
 KIND_RE = re.compile(r"^[A-Za-z0-9]{1,12}\Z")
 
+# What stands for the name of a deleted account in the text that tables, events, chat lines and the daily records
+# keep (docs/accounts.md, Names in saved text). The word is reserved, so nobody can sign up under it.
+UNKNOWN = "unknown"
+NAME_CHARS = "A-Za-z0-9_-"          # the characters of a name: a name is whole only between two others
+
+
+def name_pattern(name):
+    """The pattern for a whole name in free text: exactly the name's own letters and cases, and no name
+    character right before or after it (so bob matches in "thanks bob." and "bob's", not in "bobby" or "bob-2")."""
+    return re.compile(r"(?<![%s])%s(?![%s])" % (NAME_CHARS, re.escape(name), NAME_CHARS))
+
+
+def unname_text(text, name):
+    """The text with every whole occurrence of the name replaced by UNKNOWN."""
+    return name_pattern(name).sub(UNKNOWN, text) if name and name in text else text
+
+
+def unname_event(text, name):
+    """A stored event with the name of a deleted account replaced. JOIN, INVITE and UNINVITE hold a name as their
+    third field, which is replaced when it is the name (in any case, for names are one account whatever their
+    case). A CHAT line holds free text as its third field, where only whole occurrences of the name, with its
+    own cases, are replaced. The other fields and the other events are never touched, so a seat number or a
+    kind that looks like the name stays."""
+    f = text.split(TAB)
+    if len(f) < 3:
+        return text
+    if f[0] in ("JOIN", "INVITE", "UNINVITE"):
+        if f[2].lower() == name.lower():
+            f[2] = UNKNOWN
+    elif f[0] == CHAT:
+        f[2:] = [unname_text(x, name) for x in f[2:]]
+    return TAB.join(f)
+
 
 class Range:
     """The numbers first to last, none of which the reader gets."""

@@ -587,6 +587,14 @@ def compact(secs):
     return str(secs)
 
 
+def reports_kept(name, n, days):
+    """What the menus say about the reports that name an account being deleted: they keep the name."""
+    if not n:
+        return "No report names %s." % name
+    return "%d report%s %s %s and %s the name for up to %s days." % (
+        n, "" if n == 1 else "s", "names" if n == 1 else "name", name, "keeps" if n == 1 else "keep", days)
+
+
 class Admin:
     def __init__(self, ui, core):
         self.ui, self.core = ui, core
@@ -1158,7 +1166,7 @@ class Admin:
                  ("Suspend", "refuse sign-in; signs the player out now"),
                  ("Unmute", "turn the player's chat back on") if a.get("muted") else
                  ("Mute", "turn the player's chat off; they play on"),
-                 ("Reset", reset), ("Delete", "remove the account (tables keep the name)")]
+                 ("Reset", reset), ("Delete", "remove the account (its name becomes unknown in saved text)")]
         text = "Address: %s%s. Created %s; last seen %s.%s" % (
             a["email"] or "none", "" if a["verified"] or not a["email"] else " (unverified)", ago(a["created"]),
             ago(a["last_seen"]), " Locked for %s after wrong answers." % fmt_secs(a["locked"]) if a["locked"] else "")
@@ -1189,20 +1197,23 @@ class Admin:
                 if r:
                     await ui.msgbox("Reset", r.get("text", "Done."))
         elif tag == "Delete":
-            if await ui.yesno("Delete", "Delete the account %s? This cannot be undone; the name becomes free."
-                              % a["name"]):
+            days = (g or {}).get("effective", {}).get("reports.keep_days", "90")
+            if await ui.yesno("Delete", "Delete the account %s? This cannot be undone, and the name becomes free. "
+                              "Saved tables, events and chat lines show the name as unknown afterwards. %s"
+                              % (a["name"], reports_kept(a["name"], a.get("reports", 0), days))):
                 if not await self.offer_export("deleting %s" % a["name"], name=a["name"]):
                     return
                 notify = bool(a["email"]) and await ui.yesno(
                     "Delete", "Email %s to say the account was deleted?" % a["name"])         # No unless chosen
                 r = await self.call("delete", name=a["name"], notify=notify)
                 if r:
-                    text = "%s is deleted." % a["name"]
+                    text = "%s is deleted. The name is unknown in saved tables, events and chat lines." % a["name"]
                     if r.get("mail") == "sent":
                         text += " The email was sent."
                     elif r.get("mail") == "failed":
-                        text = "%s is deleted, but the email could not be sent: %s." % (
-                            a["name"], r.get("mail_error") or "unknown error")
+                        text = ("%s is deleted, but the email could not be sent: %s. The name is unknown in saved "
+                                "tables, events and chat lines." % (a["name"], r.get("mail_error") or "unknown error"))
+                    text += " " + reports_kept(a["name"], r.get("reports_kept", 0), r.get("keep_days", days))
                     await ui.msgbox("Delete", text)
 
     # ---- tables ------------------------------------------------------------------------------------

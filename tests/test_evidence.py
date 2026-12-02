@@ -132,7 +132,8 @@ class Export(Setup):
         n = self.srv.store.add_key("bob", "keyhash-0123", "web", "Firefox", time.time())
         self.assertTrue(n)
         r = await self.req("export", name="bob")
-        text = open(os.path.join(r["folder"], r["file"]), encoding="utf-8").read()
+        with open(os.path.join(r["folder"], r["file"]), encoding="utf-8") as f:
+            text = f.read()
         for secret in ("bob@example.org", "scrypt$secret-hash", "until$temp-hash", "keyhash-0123"):
             self.assertNotIn(secret, text)
         b = json.loads(text)
