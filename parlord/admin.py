@@ -38,7 +38,7 @@ import secrets
 import sys
 import time
 
-from . import agreement, alerts, allowance, analytics, auth, evidence, invitemail, phrases
+from . import agreement, alerts, allowance, analytics, auth, datarequest, evidence, invitemail, phrases
 from .accounts import proxy_list
 from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
@@ -725,6 +725,42 @@ class Admin:
         print("admin: an admin saved the evidence for %s to the export folder as %s" % (
             "report %d" % report if report is not None else "an account", r["file"]), file=sys.stderr, flush=True)
         return dict({"ok": True}, **r)
+
+    # ---- data requests (docs/accounts.md, Data requests) -------------------------------------------------------
+    async def op_data_request(self, conn, req):
+        """Give a player the data the server holds about their account. The mail goes to the address on the
+        account, which the request cannot change. Without confirm the reply is a preview (preview: where it
+        goes, the extra address, how the data goes and its size), and nothing is sent. With confirm true the
+        mail is sent, with a copy to bcc when one is given, which is kept nowhere. An account with no verified
+        address is refused with no_address true. file true writes the data to the private folder of the
+        evidence exports instead, which any account may have. The log gets one line, without any content."""
+        p, e = self._player(req)
+        if e:
+            return e
+        bcc = req.get("bcc") or ""
+        if not isinstance(bcc, str):
+            return {"ok": False, "error": "the extra address is text"}
+        bcc = bcc.strip()
+        if bcc and datarequest.bcc_problem(bcc):
+            return {"ok": False, "error": "the extra address: %s" % datarequest.bcc_problem(bcc)}
+        if req.get("file") is True:
+            try:
+                r = datarequest.write(self.srv, p)
+            except evidence.ExportError as err:
+                return {"ok": False, "error": str(err)}
+            print("admin: a data request was made for the account %s; the data was written to the export folder"
+                  % p.name, file=sys.stderr, flush=True)
+            return dict({"ok": True, "where": "file"}, **r)
+        if not p.email or not p.verified:
+            return {"ok": False, "no_address": True, "error": "the account has no verified address"}
+        if req.get("confirm") is not True:
+            return {"ok": True, "preview": datarequest.preview(self.srv, p, bcc)}
+        why, how = await datarequest.send(self.srv, p, bcc, getattr(conn, "source", "") or "admin")
+        print("admin: a data request was made for the account %s; %s" % (
+            p.name, "the mail could not be sent" if why else "the mail was sent"), file=sys.stderr, flush=True)
+        if why:
+            return {"ok": False, "error": "not sent: %s" % why}
+        return {"ok": True, "where": "mail", "mode": how, "bcc": bool(bcc)}
 
     # ---- reports (docs/accounts.md, Handling reports) ----------------------------------------------------------
     REPORT_STATUSES = ("new", "acted", "dismissed")

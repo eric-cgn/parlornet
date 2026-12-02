@@ -1166,7 +1166,8 @@ class Admin:
                  ("Suspend", "refuse sign-in; signs the player out now"),
                  ("Unmute", "turn the player's chat back on") if a.get("muted") else
                  ("Mute", "turn the player's chat off; they play on"),
-                 ("Reset", reset), ("Delete", "remove the account (its name becomes unknown in saved text)")]
+                 ("Reset", reset), ("Data request", "mail the player the data held about the account"),
+                 ("Delete", "remove the account (its name becomes unknown in saved text)")]
         text = "Address: %s%s. Created %s; last seen %s.%s" % (
             a["email"] or "none", "" if a["verified"] or not a["email"] else " (unverified)", ago(a["created"]),
             ago(a["last_seen"]), " Locked for %s after wrong answers." % fmt_secs(a["locked"]) if a["locked"] else "")
@@ -1196,6 +1197,8 @@ class Admin:
                 r = await self.call("reset", name=a["name"])
                 if r:
                     await ui.msgbox("Reset", r.get("text", "Done."))
+        elif tag == "Data request":
+            await self.data_request(a)
         elif tag == "Delete":
             days = (g or {}).get("effective", {}).get("reports.keep_days", "90")
             if await ui.yesno("Delete", "Delete the account %s? This cannot be undone, and the name becomes free. "
@@ -1215,6 +1218,47 @@ class Admin:
                                 "tables, events and chat lines." % (a["name"], r.get("mail_error") or "unknown error"))
                     text += " " + reports_kept(a["name"], r.get("reports_kept", 0), r.get("keep_days", days))
                     await ui.msgbox("Delete", text)
+
+    async def data_request(self, a):
+        """Mail a player the data the server holds about their account (docs/accounts.md, Data requests). The mail
+        goes to the address on the account. The admin may type one more address for a blind copy. The screen
+        shows both and asks before anything is sent. An account with no verified address can have the data
+        written to the private folder instead."""
+        ui, name = self.ui, a["name"]
+        r = await self.core.req("data_request", name=name)
+        if r.get("no_address"):
+            if await ui.yesno("Data request", "%s has no verified email address, so the data cannot be mailed. "
+                              "Write it to the private folder on the server host instead?" % name):
+                r = await self.call("data_request", name=name, file=True)
+                if r:
+                    await ui.msgbox("Data request", "Written as %s in %s on the server host." % (r["file"], r["folder"]))
+            return
+        if not r.get("ok"):
+            await ui.msgbox("Not done", r.get("error", "refused"))
+            return
+        bcc = await ui.inputbox("Data request", "The data goes to the address on the account of %s, which is %s. "
+                                "You may type one more address, which gets a blind copy. The server keeps it "
+                                "nowhere. Leave it empty for none." % (name, r["preview"]["to"]), "", maxlen=120)
+        if bcc is None:
+            return
+        r = await self.call("data_request", name=name, bcc=bcc.strip())
+        if not r:
+            return
+        pv = r["preview"]
+        how = ("as an attached file, %d KB" % max(1, pv["size"] // 1024) if pv["mode"] == "attachment" else
+               "in the mail, %d KB" % max(1, pv["size"] // 1024))
+        text = "Mail the data held about %s to %s%s, %s? " % (
+            name, pv["to"], " and a blind copy to %s" % pv["bcc"] if pv["bcc"] else "", how)
+        text += ("%d report%s about the account exist%s. Their text is not in it, because sharing it could harm how "
+                 "abuse is handled." % (pv["reports_about"], "" if pv["reports_about"] == 1 else "s",
+                                        "s" if pv["reports_about"] == 1 else "")) if pv["reports_about"] else \
+            "No report about the account exists."
+        if not await ui.yesno("Data request", text):
+            return
+        r = await self.call("data_request", name=name, bcc=pv["bcc"], confirm=True)
+        if r:
+            await ui.msgbox("Data request", "The data was sent to %s%s." % (
+                pv["to"], " and a blind copy to the extra address" if r.get("bcc") else ""))
 
     # ---- tables ------------------------------------------------------------------------------------
     async def tables(self):

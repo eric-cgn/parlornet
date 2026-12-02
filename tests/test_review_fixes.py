@@ -330,7 +330,7 @@ class FakeRelay:
         self.ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         self.ctx.load_cert_chain(cert, key)
         self.starttls = starttls
-        self.creds, self.mails = [], []
+        self.creds, self.mails, self.rcpts = [], [], []
         self.loop = asyncio.new_event_loop()
         ready = threading.Event()
 
@@ -384,6 +384,8 @@ class FakeRelay:
                     await say("221 bye")
                     return
                 else:
+                    if u.startswith("RCPT TO:"):
+                        self.rcpts.append(l[8:].strip().strip("<>").lower())
                     await say("250 ok")
         except (OSError, ssl.SSLError):
             return

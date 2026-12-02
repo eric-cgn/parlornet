@@ -275,6 +275,60 @@ class Store:
         return self.db.execute("SELECT month, class, secs FROM allowance WHERE player=? ORDER BY month, class",
                                (player,)).fetchall()
 
+    # ---- what the server holds about one player, read for a data request (parlord/datarequest.py) ---------------
+    def scored_of(self, key):
+        """[(table, game, points, result, when)] of the games that gave a player points, oldest first."""
+        return self.db.execute("SELECT table_id, gtype, points, reason, at FROM scored WHERE player=? ORDER BY at, table_id",
+                               (key,)).fetchall()
+
+    def turns_of(self, name):
+        """The turns a player played that the server still keeps, oldest first, as dicts of TURN_COLS."""
+        return self._turn_rows(self.db.execute("SELECT %s FROM turns WHERE lower(name)=? ORDER BY at, rowid"
+                                               % ", ".join(self.TURN_COLS), (name.lower(),)).fetchall())
+
+    def score_last(self, key):
+        """When a player's latest game was scored, as a time, or 0."""
+        r = self.db.execute("SELECT last FROM scores WHERE player=?", (key,)).fetchone()
+        return r[0] if r else 0.0
+
+    def stats_of(self, key):
+        """[(kind, value, n, last)] of every count kept for a player (game, prog, mach)."""
+        return self.db.execute("SELECT kind, value, n, last FROM playstats WHERE player=? ORDER BY kind, n DESC, value",
+                               (key,)).fetchall()
+
+    def prefs_of(self, key):
+        """[(namespace, key, value)] of everything server extensions keep for a player."""
+        return self.db.execute("SELECT ns, key, value FROM prefs WHERE player=? ORDER BY ns, key", (key,)).fetchall()
+
+    def choices_of(self, key):
+        """{option: "on" or "off"} of the options a player chose (the ones that differ from the default)."""
+        return dict(self.db.execute("SELECT key, value FROM choices WHERE player=?", (key,)).fetchall())
+
+    def met_of(self, key):
+        """[(name as a key, when)] of the players a player has shared a table with."""
+        return self.db.execute("SELECT other, at FROM met WHERE player=? ORDER BY at, other", (key,)).fetchall()
+
+    def ignores_of(self, key):
+        """[(name as a key, when)] of the players a player ignores."""
+        return self.db.execute("SELECT target, at FROM ignores WHERE player=? ORDER BY at, target", (key,)).fetchall()
+
+    def reports_by(self, name, most=1000):
+        """The reports a player filed, oldest first, as dicts of REPORT_COLS."""
+        rows = self.db.execute("SELECT %s FROM reports WHERE lower(reporter)=? ORDER BY id LIMIT ?"
+                               % ", ".join(self.REPORT_COLS), (name.lower(), most)).fetchall()
+        return [dict(zip(self.REPORT_COLS, r)) for r in rows]
+
+    def invites_involving(self, key):
+        """[(table, invited name, inviter, seat, when)] of the waiting invitations made to or by a player."""
+        return self.db.execute("SELECT table_id, name, inviter, seat, at FROM invites WHERE key=? OR lower(inviter)=?"
+                               " ORDER BY at", (key, key)).fetchall()
+
+    def chat_by(self, name, most=5000):
+        """[(table, when, text)] of the chat lines a player said at tables that still exist, oldest first."""
+        rows = self.db.execute("SELECT table_id, at, text FROM events WHERE lower(who)=? AND text LIKE 'CHAT%' "
+                               "ORDER BY at, seq LIMIT ?", (name.lower(), most)).fetchall()
+        return [(tid, at, (text.split("\t", 2) + ["", "", ""])[2]) for tid, at, text in rows]
+
     # ---- ignores (docs/chat-commands.md, /ignore): the names a player does not want to hear from -------------
     def add_ignore(self, player, target, at=None):
         self.db.execute("INSERT OR IGNORE INTO ignores (player, target, at) VALUES (?,?,?)",
