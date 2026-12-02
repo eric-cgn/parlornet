@@ -82,7 +82,7 @@ SES_FAIL_LIMIT = (10, 600)  # failed resumes per client address in that many sec
 MAX_BODY = 2048
 COOKIE = "pn"
 KEY_COOKIE = "pnkey"        # Stay signed in: name.key, the core's sign-in key for this browser
-KEY_COOKIE_SECS = 400 * 86400    # the longest a browser keeps a cookie (the core forgets a key unused 90 days)
+KEY_COOKIE_SECS = 90 * 86400     # as long as the core keeps a key unused (keys.idle_secs); each sign-in with it starts them again
 KEY_COOKIE_RE = re.compile(r"^([A-Za-z0-9_-]{1,12})\.([A-Za-z0-9_-]{22})\Z")
 KEY_LABEL_LEN = 32          # a key's label, as the core keeps it (parlord.accounts.KEY_LABEL_LEN)
 AUTO_PATHS = ("/seq.htm", "/board.gif")    # what a page asks for on its own: not the player's activity
@@ -728,16 +728,35 @@ def host_ok(h):
     return len(h) <= 260 and bool(HOST_RE.match(h)) and allowed_host(h) == h
 
 
+def origin_ok(req):
+    """Whether a POST comes from this site's own pages. A browser names the page's origin in the Origin header of
+    a POST, and it must be this site's host (the Host header, a name in web.hosts or the host of web.public_url).
+    A request with no Origin header, such as an old browser's, passes. A form on another site sends its own
+    origin, or null, so it cannot sign a player in to another account, sign someone up or send a report."""
+    origin = req["headers"].get("origin")
+    if origin is None:
+        return True
+    m = re.match(r"^https?://([^/]+)\Z", origin.strip().lower())
+    if not m:
+        return False
+    host = m.group(1)
+    ours = {req["headers"].get("host", "").strip().lower(), urlsplit(PUBLIC_URL[0]).netloc.lower()}
+    ours.update(x.lower() for x in HOSTS)
+    ours.discard("")
+    return host in ours or any(":" not in x and host.split(":")[0] == x for x in ours)
+
+
 def respond(status, body, ctype="text/html", extra=""):
     if isinstance(body, str):
         body = body.encode("ascii", "replace")
     if ctype == "text/html":     # pages are per player: never cached (and a cookieless page has s= in it)
-        extra = "Cache-Control: no-store\r\nPragma: no-cache\r\n" + extra
+        extra = "Cache-Control: no-store\r\nPragma: no-cache\r\nX-Frame-Options: DENY\r\n" + extra
     reasons = {200: "OK", 301: "Moved Permanently", 302: "Found", 304: "Not Modified", 400: "Bad Request",
                403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 426: "Upgrade Required",
                503: "Service Unavailable"}
     head = ("HTTP/1.0 %d %s\r\nServer: parlornet-web\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
-            "Connection: close\r\n%s\r\n" % (status, reasons.get(status, "OK"), ctype, len(body), extra))
+            "Connection: close\r\nReferrer-Policy: same-origin\r\n%s\r\n"
+            % (status, reasons.get(status, "OK"), ctype, len(body), extra))
     return head.encode("ascii") + body
 
 
@@ -763,17 +782,19 @@ def redirect(req, path, extra=""):
                    extra="Location: %s\r\n%s" % (loc, extra))
 
 
-def set_cookie(sid):
-    """The session cookie: no expiry (it ends with the browser), not readable by
-    scripts. Old browsers ignore the attributes they do not know."""
-    return "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Lax\r\n" % (COOKIE, sid)
+def set_cookie(req, sid):
+    """The session cookie: no expiry (it ends with the browser), not readable by scripts, sent with links from
+    other sites only for a plain visit (Lax), and only over https when the page came that way. Old browsers
+    ignore the attributes they do not know."""
+    return "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Lax%s\r\n" % (
+        COOKIE, sid, "; Secure" if req.get("proto") == "https" else "")
 
 
 CLEAR_COOKIE = "Set-Cookie: %s=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT\r\n" % COOKIE
 
 
 def set_key_cookie(req, name, key):
-    """Stay signed in: the sign-in key in a cookie of its own for a long time, never readable by scripts, sent
+    """Stay signed in: the sign-in key in a cookie of its own that lasts 90 days, never readable by scripts, sent
     with links from other sites only for a plain visit (Lax), and only over https when the page came that way."""
     return "Set-Cookie: %s=%s.%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax%s\r\n" % (
         KEY_COOKIE, name, key, KEY_COOKIE_SECS, "; Secure" if req.get("proto") == "https" else "")
@@ -2260,7 +2281,7 @@ class Web:
                                           extra=extra + (CLEAR_KEY if gone else ""))
         finally:
             core.close()
-        return self.signed_in(req, sid)
+        return self.signed_in(req, sid, set_key_cookie(req, name, key))      # the key worked: its 90 days start again
 
     async def signup(self, req, q):
         """A new account (POST /signup.htm): the name, then the server's sign-up steps (REGISTER), a page each,
@@ -2309,7 +2330,7 @@ class Web:
         h = secrets.token_urlsafe(12)
         self.handoffs[h] = (sid, time.time() + HANDOFF_SECS)
         self.good[hashlib.sha256(sid.encode("ascii", "replace")).hexdigest()] = time.time()   # it resumes even past the address's limit
-        return redirect(req, url("/lobby.htm", h=h), set_cookie(sid) + extra)
+        return redirect(req, url("/lobby.htm", h=h), set_cookie(req, sid) + extra)
 
     def linker(self, sid, cookieless, rate, js):
         """The link maker for a signed-in page: a link keeps the session (only for browsers without
@@ -2358,7 +2379,9 @@ class Web:
                 return error_page(err_reason(str(e)), lobby)
         if path == "/seq.htm":
             tid = arg("t")
-            if arg("w") == "1":
+            if arg("w") == "1":         # watching a table is a change, so it needs the action check as well
+                if not hmac.compare_digest(arg("x"), self.csrf(sid)):
+                    return error_page("That link is out of date.", lobby)
                 await core.req("WATCH", tid)
             _, final = await core.req("EVENTS", tid, 0, "kinds=-")      # the table's newest number, in one line
             return respond(200, split_line(final)[1] if final.startswith("OK") else "0", "text/plain")
@@ -2858,7 +2881,11 @@ class Web:
                "headers": headers, "method": parts[0], "form": form, "proto": proto,
                "peer": client, "src": addr_key(client), "ismap": ismap}
         try:
-            out = await self.route(req)
+            if req["method"] == "POST" and not origin_ok(req):
+                out = notice("No", "That request did not come from this site.", links=[("/welcome.htm", "Welcome")],
+                             status=403)
+            else:
+                out = await self.route(req)
         except (CoreError, OSError, asyncio.TimeoutError):
             out = notice("Busy", "The game server isn't answering.", links=[("/welcome.htm", "Try again")],
                          status=503)

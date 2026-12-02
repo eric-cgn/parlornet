@@ -549,7 +549,7 @@ class Web(Stack):
                                     self.ua)
         self.assertEqual(st, 302)
         key_cookie = [v for v in cookies if v.startswith("pnkey=")][0]
-        self.assertRegex(key_cookie, r"^pnkey=wen\.[A-Za-z0-9_-]{22}; Path=/; Max-Age=34560000; HttpOnly; "
+        self.assertRegex(key_cookie, r"^pnkey=wen\.[A-Za-z0-9_-]{22}; Path=/; Max-Age=7776000; HttpOnly; "
                                      r"SameSite=Lax$")       # no Secure: this page came by http
         value = key_cookie.split(";")[0].split("=", 1)[1]
         key = value.split(".")[1]
@@ -625,7 +625,7 @@ class PlayKeys(PlayStack):
         self.assertEqual(len(hnd), 1)
         resp, _ = self.http("POST", "/play/session", "h=" + hnd[0], {"Origin": self.origin})
         cookie = resp.getheader("Set-Cookie")
-        self.assertRegex(cookie, r"^pnplaykey=plo\.[A-Za-z0-9_-]{22}; Max-Age=34560000; Path=/play/; HttpOnly; "
+        self.assertRegex(cookie, r"^pnplaykey=plo\.[A-Za-z0-9_-]{22}; Max-Age=7776000; Path=/play/; HttpOnly; "
                                  r"SameSite=Strict\Z")
         value = re.match(r"pnplaykey=([^;]+);", cookie).group(1)
         key = value.split(".")[1]
