@@ -32,6 +32,11 @@ SRC_RE = re.compile(r"^[0-9A-Fa-f:.]{2,45}\Z")       # an IPv4 or IPv6 address (
 PREF_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")   # and at most Limits.pref_key_len
 NATIVE_NS = ":native"     # the public port's namespace for PREFS: never an extension's key name (no colon there)
 PREF_SHARED = {"play": "web"}  # extensions whose PREFS data is kept under another's name (pref_ns)
+# The server extensions that keep a player's name on their own disk, and so are told when an account is deleted
+# (docs/protocol.md, Deleted accounts). The analytics extension is told in the reply to ANALYTICS GET. These are
+# told in the reply to NOTICES: the key names, with the most names the core holds for each until it asks.
+NOTICE_FORGET = ("play",)
+FORGET_MOST = 100
 SIGNIN_VERBS = ("SIGNIN", "REGISTER", "ANSWER", "SESSION", "SOURCE", "BYE", "STOP", "MORE", "GET", "GAMES",  # before signing in
                 "RULES", "SERVICE", "SERVICES", "NOTICES", "IDENTIFY", "TOP", "TIME", "PAGE", "REPORT", "REPORTTEXT",
                 "CHATMODE", "ANALYTICS")
@@ -552,6 +557,7 @@ class Server:
         self.notices = []                 # [(seq, kind, table, name, who, type/ver, client)] for NOTICES, oldest first
         self.notice_seq = 0
         self.notice_cond = asyncio.Condition()
+        self.notice_forget = {k: [] for k in NOTICE_FORGET}   # key name -> names of deleted accounts it is to forget
         self.allowance = allowance.Allowance(self.settings, self.store)
         self.allowance_month = None       # the month the allowance last forgot old months in
         self.phrases = phrases.DEFAULT    # the preset phrases (chat.mode preset); the site's phrases.txt replaces them
@@ -833,6 +839,13 @@ class Server:
         key = name.lower()
         self.notices[:] = [(seq, kind, tid, n, events.UNKNOWN if who.lower() == key else who, typ, say)
                            for seq, kind, tid, n, who, typ, say in self.notices if n.lower() != key]
+        for names in self.notice_forget.values():       # the extensions that keep the name on disk are told
+            if key not in (n.lower() for n in names):
+                names[:] = (names + [name])[-FORGET_MOST:]
+        try:
+            asyncio.get_running_loop().create_task(self._notices_ready())
+        except RuntimeError:                            # no loop (a test calling this directly): nobody is waiting
+            pass
         self.alerts.forget(name)
         self.analytics.forget(name)
 
@@ -3647,8 +3660,9 @@ class Server:
         """NOTICES: the current notice number. NOTICES n [secs]: the notices after n (waiting up to secs, at most
         Limits.notice_wait, while there are none, or until the client sends another line) for the players who
         listed their kind under the PREFS key notify in this connection's namespace: NOTICE seq kind table name
-        token who type/ver, then OK seq. Extension channel only; a number past the last (the core restarted)
-        counts from 0."""
+        token who type/ver, then OK seq. An extension in NOTICE_FORGET (the Play extension) also gets a line
+        NOTICES FORGET name for each account deleted since it last asked, before the notices, and a wait ends
+        when there is one. Extension channel only; a number past the last (the core restarted) counts from 0."""
         if not sess.frontend:
             return [err("NOTFRONTEND", "NOTICES is only for server extensions")]
         if not pos:
@@ -3659,9 +3673,12 @@ class Server:
             return [err("SYNTAX", "NOTICES [n [secs]]")]
         if n > self.notice_seq:
             n = 0
-        if secs and self.notice_seq <= n:
-            await self.wait_for_change(sess, self.notice_cond, lambda: self.notice_seq > n, secs)
-        ns, wants, out = self.pref_ns(sess), {}, []
+        told = self.notice_forget.get(sess.frontend, [])        # the names this extension is to forget (one list)
+        if secs and self.notice_seq <= n and not told:
+            await self.wait_for_change(sess, self.notice_cond, lambda: self.notice_seq > n or bool(told), secs)
+        ns, wants = self.pref_ns(sess), {}
+        out = [wire.join("NOTICES", "FORGET", name) for name in told]
+        told.clear()
         for seq, kind, tid, name, who, typ, say in self.notices:
             if seq <= n:
                 continue

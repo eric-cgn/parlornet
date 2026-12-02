@@ -244,7 +244,7 @@ These requests are `ERROR NOTFRONTEND` on the public port and on the WebSocket. 
 | Request | Fields | Reply |
 |---|---|---|
 | `SERVICE` | key port name `[description]` | Declares a service on a port (Services, below). `OK`. `SYNTAX`, `NOPROTO`, `LIMIT`. |
-| `NOTICES` | `[n [secs]]` | `NOTICE` lines, then `OK seq` (Notices, below). |
+| `NOTICES` | `[n [secs]]` | `NOTICES FORGET` lines for the Play extension (Deleted accounts, below), `NOTICE` lines, then `OK seq` (Notices, below). |
 | `TABLEDATA` | `LIST table`, `SET table key value` or `DELETE table key` | `TABLEDATA key value` lines then `OK`, or `OK` (Data kept with a table, below). `NOTABLE`, `PRIVATE`, `BADKEY`, `BADVALUE`, `LIMIT`. |
 | `INTEGRITY` | table `false` text | Marks a table `integrity=false`. `OK`. `NOTABLE`, `NOTSEATED`, `STATE`, `BADVALUE`. |
 | `ANALYTICS` | `bytes`, `GET [most]` or `STAT bytes` | Analytics events (below). `OK accepted refused`, or `ANALYTICS json` lines then `OK count dropped`, or `OK since want`. |
@@ -543,6 +543,17 @@ A server extension that tells players about their games while they are away, suc
 - **Who gets them.** A player gets a kind from an extension only if they listed it under the `PREFS` key `notify` in that extension's namespace (the extension sets it for them when they turn notices on). The value is the kinds, comma-separated (`turn,end,join`), then a space and a token of 1 to 8 of `[A-Za-z0-9_-]` that the extension chose. Each notice line carries the token as it is when the notice is read, or `-` if there is none, so the extension can tell a later account of the same name from the one that asked. Deleting an account deletes the key, and its notices stop.
 - **Reading them.** `NOTICES` gives the current number as `OK seq`. Then `NOTICES n secs` waits up to `secs` (at most 30) for notices after `n`, or until the extension sends another line, and returns them with the number to ask from next (`OK seq`). The numbers count from 1 since the core started. An `n` past the latest (the core restarted) is read from 0. The core keeps the latest 1000 notices in memory only, so notices made while no extension was asking, or before a restart, are not kept for later.
 - **Lines.** `NOTICE seq kind table name token who type/ver`, such as `NOTICE 41 turn 12 ann Xq3_k9Lm bob reversi/1`. A `join` notice is followed by `NOTICEDETAIL CLIENT text` when the player who sat down said what they play with, in the words of the `CLIENT` event (Clients and machines, below). The notice goes to a player seated at the table, who may see it. An extension that does not know `NOTICEDETAIL` ignores it. Every line fits the 127-character line, and one that would not is left out.
+- **Deleted accounts.** The Play extension also gets a line `NOTICES FORGET name` for each account deleted since it last asked (Deleted accounts, below). The lines come before the `NOTICE` lines, and no other extension gets them.
+
+## Deleted accounts (what server extensions are told)
+
+Deleting an account removes everything the core keeps for it, and the core replaces the name with `unknown` in saved text (docs/accounts.md, Names in saved text). A server extension that keeps a player's name on its own disk cannot see any of that, so the core tells it. There is one rule for every such extension. The extension hears of a deletion in the reply to the request it already uses to follow the core, in a line that is that request's word, `FORGET` and the name. The extension then deletes what it keeps under the name.
+
+- The core holds the names in memory, at most 100 for each extension, and says each name once, at the extension's next ask. A name waits while the extension is not running. A restart of the core drops the names it still holds.
+- A request that waits (`NOTICES n secs`) ends at once when a name arrives.
+- **The analytics extension** hears `ANALYTICS FORGET name` in the reply to `ANALYTICS GET` (Analytics, below). It replaces the name with `unknown` as the actor of the events it keeps.
+- **The Play extension** hears `NOTICES FORGET name` in the reply to `NOTICES n secs`. It deletes every push subscription kept under the name (docs/play-notifications.md).
+- No other server extension keeps a player's name on disk. The web, telnet, IOS, FIBS, Outland, ICDS, NSP, Networdz, NetLuff, Awale, batnav, DOoM, GameMaster, RSCARDS, Worthy Opponent, dial-in and admin extensions and the bot keep what they remember of a player in memory, for the length of a session or a connection, or in the core with `PREFS` (Data kept per extension and player, below), which goes with the account. An extension that starts to keep a player's name on disk must be told in the same way. It goes into `NOTICE_FORGET` in `parlord/core.py`, or its own request's reply gets a `FORGET` line, and this section names it.
 
 ## Clients and machines (`IDENTIFY`)
 
