@@ -536,6 +536,23 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await say(srv, c, "LIST"), T("ERROR", "NOHELO", "sign in first"))
         self.assertTrue((await say(srv, frontend(), "SESSION", sid)).startswith("ERROR\tNOSESSION"))
 
+    async def test_a_session_runs_out_after_the_idle_limit_on_the_accounts_clock(self):
+        """A session that is used again within session.idle_secs lives on, and one that is left alone for longer
+        ends. The accounts' clock is a fake one, so no wait is needed and no stall of the machine can matter."""
+        from unittest import mock
+        from parlord import accounts
+        now = [1_800_000_000.0]
+        clock = mock.Mock(wraps=time, time=lambda: now[0])
+        with mock.patch.object(accounts, "time", clock):
+            srv = server("none")
+            srv.settings["session.idle_secs"] = "2"
+            _, sid = await self.signed_in(srv, "ezra")
+            for _ in range(3):
+                now[0] += 1.9                           # each use is inside the limit, and the limit restarts
+                self.assertEqual(await say(srv, frontend(), "SESSION", sid), T("OK", "ezra"))
+            now[0] += 2.1                               # left alone for longer than the limit
+            self.assertTrue((await say(srv, frontend(), "SESSION", sid)).startswith("ERROR\tNOSESSION"))
+
     async def test_signout_and_signout_all(self):
         srv = server("none")
         a, sid_a = await self.signed_in(srv, "una")
