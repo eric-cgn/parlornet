@@ -615,7 +615,6 @@ class Accounts:
         for other in self.players.values():      # nobody keeps the name on a list for whoever takes it next
             other.ignored.discard(name.lower())
         self.end_all(name.lower())
-        self.store.forget_trust(0, name.lower())
         # An account nobody ever signed into (pending) sat at no table and wrote no line, so there is no saved
         # text to change. The rest have their name replaced by "unknown" in the same transaction as the deletion.
         self.store.delete_player(p.name, unname=not p.pending)

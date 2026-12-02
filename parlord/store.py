@@ -207,6 +207,7 @@ class Store:
             tx.execute("DELETE FROM ignores WHERE player=? OR target=?", (key, key))
             tx.execute("DELETE FROM choices WHERE player=?", (key,))
             tx.execute("DELETE FROM met WHERE player=? OR other=?", (key, key))
+            tx.execute("DELETE FROM trusted WHERE key=?", (key,))
             if unname:
                 self.unname(tx, name)
 
