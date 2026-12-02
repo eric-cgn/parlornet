@@ -1,7 +1,7 @@
 {
  "about": "ParlorNet Play's files, pinned: each file of the GitHub Release of eric-cgn/parlornet-opengl at this tag, with its SHA-256. tools/fetch_play.py fetches them and checks each one, and the Play extension (adapters/playserver.py) serves them at /play/. A new release of Play reaches the parlor when its tag and SHA-256s are recorded here.",
  "repo": "eric-cgn/parlornet-opengl",
- "tag": "v0.5.1",
+ "tag": "v0.5.2",
  "files": [
   {
    "file": "index.html",
@@ -9,15 +9,15 @@
   },
   {
    "file": "play.js",
-   "sha256": "2e697154e81a179281c0e9b18f543e277f1af981fd9e4eba67e9f96f90ae38ac"
+   "sha256": "c8f6366ca4dd2fb47cc5fa61c00cb7420aa2d47e088b5585213c1ff132aa1349"
   },
   {
    "file": "play.wasm",
-   "sha256": "01e185918204b623cbc4725a18eafa9953ba76039352aa06cc65c752b88da41a"
+   "sha256": "27e25ebf4cfb35356fccf908d1ee66651c48075eafdc792faca03d57a092e3d2"
   },
   {
    "file": "play.css",
-   "sha256": "13f44d4b6afd9dc105622d3864857a362aae07ea8ff9e92cbba8cd27362d1bdf"
+   "sha256": "ffb1ba0b6eba1ab821212d0e0604552ecd092933fb4f9e8b245ceb526daea3f0"
   },
   {
    "file": "sw.js",
