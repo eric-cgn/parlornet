@@ -462,6 +462,17 @@ class RvClient:
     def ids(self):
         return {n: pid for pid, (n, _) in self.players.items()}
 
+    def free(self, name):
+        """The list shows name as free to invite: waiting, or a bot that is always free."""
+        pid = self.ids().get(name)
+        return pid is not None and self.players[pid][1] in (O.RV_WAITING, O.RV_BOT_FREE)
+
+    def invite(self, name, first=1):
+        """Invite a player once the list says that they are free, as the client's menu does, and not in the
+        moment that the name first shows."""
+        self.wait(lambda: self.free(name))
+        self.send(bytes([0x15, self.ids()[name], first]))
+
 
 # ---- unit tests ------------------------------------------------------------------------------
 
@@ -1307,8 +1318,7 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         tid = req("NEW", "reversi", "standard")[-1].split("\t")[1]
         req("JOIN", tid, "0")
         c = self.reversi("ron")
-        c.wait(lambda: "vin" in c.ids())
-        c.send(bytes([0x15, c.ids()["vin"], 1]))
+        c.invite("vin")
         c.wait(lambda: c.in_game)
         c.wait(lambda: any(t[2] == "vin plays with Xreversi 3." for t in c.talk))
         other = self.native("vin")
@@ -1333,9 +1343,8 @@ class LiveReversi(WebPlayers, unittest.TestCase):
 
     def test_two_outland_players_and_leaving(self):
         ann, bob = self.reversi("ann"), self.reversi("bob")
-        ann.wait(lambda: "bob" in ann.ids())
         # ann invites bob, bob moves first (ann's choice: move last)
-        ann.send(bytes([0x15, ann.ids()["bob"], 0]))
+        ann.invite("bob", 0)
         bob.wait(lambda: bob.invites)
         pid, flags = bob.invites.popleft()
         self.assertEqual((bob.players[pid][0], flags), ("ann", 0))    # "You would move first"
@@ -1552,8 +1561,7 @@ class LiveReversiNewTable(unittest.TestCase):
         tid = req("NEW", "reversi", "standard")[-1].split("\t")[1]
         req("JOIN", tid, "0")
         c = self.reversi("ron")
-        c.wait(lambda: "vin" in c.ids())
-        c.send(bytes([0x15, c.ids()["vin"], 1]))
+        c.invite("vin")
         c.wait(lambda: c.in_game)
         tables = [t for t in parse_tables(req("LIST")) if t["key"] == O.REVERSI and "vin" in t["names"]]
         self.assertEqual([(t["id"], t["names"]) for t in tables], [(tid, ["vin", "ron"])])
