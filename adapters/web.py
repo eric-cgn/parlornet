@@ -1023,6 +1023,8 @@ def ask_page(lid, ask, message="", kind="signin"):
                 fill = S.autocomplete("new-password")
             elif ask.cred or ask.field == "current":
                 fill = S.autocomplete("current-password")
+        elif ask.field == "email":
+            fill = S.autocomplete("email")            # the sign-up's email address step
         field = '<input type="%s" name="v" size="24" maxlength="64"%s%s>' % (
             "password" if ask.secret else "text", ident("v", ask.label.rstrip(":")), fill)
     info = "".join(p(esc(l)) for l in ask.info if l)
