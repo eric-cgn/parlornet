@@ -38,6 +38,8 @@ The tiles are ParlorNet's own design, described with the palette and the reasons
 
 ## Accessibility
 
+Play is a canvas program and is not offered as accessible. The plain web pages, the server's classic HTML pages, are the accessible interface, they are the tested ones, and they are the default basic interface. A screen reader user is directed to them, as the link described under How it is served shows. What Play does for the keyboard and for screen readers is listed here as fact, and [accessibility.md](accessibility.md#parlornet-play) has the details.
+
 - Everything is reachable with the keyboard, with a visible focus ring, and Tab moves through the screen's buttons and fields.
 - A hidden copy of the screen's buttons and fields, kept up to date, lets a screen reader reach and press each one.
 - The board has a label that says the game's state and the legal moves; moves made by anyone are announced, and so is your turn.
