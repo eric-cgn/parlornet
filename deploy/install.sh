@@ -29,6 +29,7 @@
 #                     for the plain web pages too, with no port
 #   PARLOR_WEB_PROXIES  the proxy's address as the container sees it, whose X-Forwarded-For the web
 #                     believes: 172.30.4.1 (this network's gateway) for a proxy on the host
+#   PARLOR_WEB_REPORT_LINK  on (the default) or off: whether the footer of every web page links the report form
 #   PARLOR_PLAY_URL   the address players open for ParlorNet Play, through the proxy, such as
 #                     https://games.example.org/play/; the web's /play answers 301 there
 #   PARLOR_PLAY_PROXIES  the proxy's address as the container sees it, whose X-Forwarded-For the Play
@@ -144,7 +145,7 @@ docker run -d --name parlornet --restart unless-stopped --network parlor \
 	$([ -n "${PARLOR_FRONTEND_PUBLISH:-}" ] && echo "-p $PARLOR_FRONTEND_PUBLISH:6590:6590 -e PARLOR_FRONTEND_HOST=0.0.0.0") \
 	-e PARLOR_MOTD_FILE=/app/deploy/motd.txt \
 	$(for v in PARLOR_NAME PARLOR_AUTH PARLOR_SIGNUP PARLOR_SIGNUP_MIN_AGE PARLOR_ADAPTERS PARLOR_WEB_HOSTS PARLOR_WEB_URL \
-		PARLOR_WEB_PROXIES PARLOR_PLAY_URL PARLOR_PLAY_PROXIES \
+		PARLOR_WEB_PROXIES PARLOR_WEB_REPORT_LINK PARLOR_PLAY_URL PARLOR_PLAY_PROXIES \
 		PARLOR_PLAY_PUSH_CONTACT PARLOR_DIALIN_GATEWAYS PARLOR_DIALIN_CALL_MINS PARLOR_DIALIN_USER_MONTH_MINS \
 		PARLOR_DIALIN_POOL_MONTH_MINS PARLOR_DEFAULT_CALL_MINS PARLOR_DEFAULT_USER_MONTH_MINS \
 		PARLOR_DEFAULT_POOL_MONTH_MINS PARLOR_ALERTS_TO PARLOR_ALERTS_NOW PARLOR_ALERTS_DAILY \

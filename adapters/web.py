@@ -1523,9 +1523,10 @@ REPORT_WHAT_MAX = 500
 
 def report_page(message="", me=None, csrf="", values=None, nav=None):
     """/report.htm: tell the operator about a player or a problem, as /report does at the table. Reports are
-    easier from the table, where the server sees the table's chat, so this page says so first and is only
-    linked from the site's terms page. me: the signed-in player's name, or None for a visitor, whose address
-    is kept with the report. csrf: the signed-in player's action check, a hidden field of the form."""
+    easier from the table, where the server sees the table's chat, so this page says so first. Every page's
+    footer links it, and so may the site's terms page. me: the signed-in player's name, or None for a visitor,
+    whose address is kept with the report. csrf: the signed-in player's action check, a hidden field of the
+    form. values: what the form held, when it is shown again (the checkbox "This may be illegal" is illegal)."""
     values = values or {}
     rows = "".join('<p>%s<br>\n<input name="%s" size="%d" maxlength="%d" value="%s"%s> %s</p>\n'
                    % (font(S.label("rp-" + name, label + ":")), name, min(size, 24), size, esc(values.get(name, "")),
@@ -1537,9 +1538,14 @@ def report_page(message="", me=None, csrf="", values=None, nav=None):
     check = '<input type="hidden" name="x" value="%s">' % esc(csrf) if me else ""
     form = ('<form action="%s" method="post">\n%s%s'
             '<p>%s<br>\n<textarea name="what" rows="6" cols="30"%s>%s</textarea></p>\n'
+            '<p><input type="checkbox" name="illegal" value="yes"%s%s> %s<br>\n%s</p>\n'
             '<input type="submit" value="Send the report"></form>\n'
             % (REPORT_PAGE, check, rows, font(S.label("rp-what", "What happened:")),
-               ident("rp-what", "What happened, in a few words"), esc(values.get("what", ""))))
+               ident("rp-what", "What happened, in a few words"), esc(values.get("what", "")),
+               " checked" if values.get("illegal") else "", ident("rp-illegal", "This may be illegal"),
+               font(S.label("rp-illegal", "This may be illegal")),
+               font("Tick this if what you report may be against the law. The operator sees these reports first.",
+                    2)))
     body = (h1("Report a problem") + (p("<b>%s</b>" % esc(message)) if message else "") +
             callout(p("<b>Reports are easier if you type /report at the table.</b> The server then sees what was "
                       "said at that table, and this page cannot show it. Type <b>/report</b>, the name of the "
@@ -1943,6 +1949,7 @@ class Web:
             field = lambda k, n: "".join(c for c in typed_text((q.get(k) or [""])[0]) if " " <= c <= "~").strip()[:n]  # noqa: E731
             values = {k: field(k, size) for k, _, size, _ in REPORT_FIELDS}
             values["what"] = field("what", REPORT_WHAT_MAX)
+            values["illegal"] = (q.get("illegal") or [""])[0] == "yes"
             if me and not hmac.compare_digest((q.get("x") or [""])[0], self.csrf(sid)):
                 return report_page("That page was out of date. Please send the report again.", me, token, values, nav)
             say = []
@@ -1958,7 +1965,8 @@ class Web:
                     return report_page(err_reason(err_text(final)), me, token, values, nav)
             tables = [tid, "-"] if me and tid else ["-"]
             for table in tables:
-                _, final = await core.req("REPORT", table, *([values["who"]] if values["who"] else []))
+                _, final = await core.req("REPORT", table, *([values["who"], "", "illegal"] if values["illegal"] else
+                                                             [values["who"]] if values["who"] else []))
                 if final.startswith("OK") or split_line(final)[:2] not in (["ERROR", "NOTABLE"], ["ERROR", "NOTAT"]):
                     break
             if not final.startswith("OK"):
@@ -2948,6 +2956,9 @@ def parse_args(argv=None):
                          "/play/ answer 301 there, and the welcome page links it while Play runs")
     ap.add_argument("--contribute-url", default=os.environ.get("PARLOR_CONTRIBUTE_URL", PROJECT_URL),
                     help="site.contribute_url: the address {contribute} stands for in the site directory's files")
+    ap.add_argument("--report-link", default=os.environ.get("PARLOR_WEB_REPORT_LINK", "on"),
+                    help="web.report_link: on (the default) or off. While it is on, the footer of every page "
+                         "links the report form, /report.htm")
     ap.add_argument("--site", default=os.environ.get("PARLOR_SITE", ""),
                     help="the operator's site directory: welcome.htm, shown on the welcome page, and "
                          "pages/<name>.htm, served at /<name>.htm (deploy/README.md, A site of your own)")
@@ -2961,6 +2972,9 @@ def parse_args(argv=None):
     if PUBLIC_URL[0] and not re.match(r"^https?://[A-Za-z0-9.:\[\]-]+(/[^\s<>\"]*)?\Z", PUBLIC_URL[0]):
         raise ValueError("web.public_url is an http:// or https:// address: %r" % PUBLIC_URL[0])
     PLAY_URL[0] = a_.play_url.strip()
+    if a_.report_link.strip().lower() not in ("on", "off"):
+        raise ValueError("web.report_link is on or off: %r" % a_.report_link)
+    S.REPORT[0] = a_.report_link.strip().lower() == "on"
     a_.core_host, _, p = a_.core.rpartition(":")
     a_.core_port = int(p)
     return a_

@@ -31,6 +31,7 @@
 #                     Play keeps its push subscriptions and its VAPID key in play/ there.
 #   PARLOR_WEB_HOSTS, PARLOR_WEB_URL, PARLOR_WEB_PROXIES  the web's names, its own address behind a proxy,
 #                     and the proxies it believes, as for deploy/install.sh
+#   PARLOR_WEB_REPORT_LINK  on (the default) or off: whether the footer of every web page links the report form
 #   PARLOR_PLAY_URL, PARLOR_PLAY_PROXIES, PARLOR_PLAY_PUSH_CONTACT  the same for ParlorNet Play. The web
 #                     also takes PARLOR_PLAY_URL, for its links to Play, and Play also takes
 #                     PARLOR_WEB_URL, for its links to the plain web pages.
@@ -157,7 +158,7 @@ EOF
 	if [ "$declare" != - ]; then extra="--public-port $declare"; fi
 	if [ "$name" = dialin ] && [ -n "${PARLOR_NATIVE:-}" ]; then extra="$extra --native $PARLOR_NATIVE"; fi
 	vars=
-	if [ "$name" = web ]; then vars="PARLOR_WEB_HOSTS PARLOR_WEB_URL PARLOR_WEB_PROXIES PARLOR_PLAY_URL PARLOR_CONTRIBUTE_URL"; fi
+	if [ "$name" = web ]; then vars="PARLOR_WEB_HOSTS PARLOR_WEB_URL PARLOR_WEB_PROXIES PARLOR_WEB_REPORT_LINK PARLOR_PLAY_URL PARLOR_CONTRIBUTE_URL"; fi
 	if [ "$name" = play ]; then vars="PARLOR_PLAY_URL PARLOR_WEB_URL PARLOR_PLAY_PROXIES PARLOR_PLAY_PUSH_CONTACT"; fi
 	if [ "$name" = analytics ]; then
 		vars="PARLOR_ANALYTICS_KEEP_DAYS PARLOR_ANALYTICS_INTAKE PARLOR_ANALYTICS_INTAKE_KEY PARLOR_CUSTOM_DIR"

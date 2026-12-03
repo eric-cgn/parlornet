@@ -873,7 +873,7 @@ class F08Containment(unittest.TestCase):
             self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1]), {"names": ["web", "telnet"], "settings": None,
                                                                           "contribute_url": None,
                                                                           "web_hosts": "", "web_url": "",
-                                                                          "web_proxies": "", "play_url": "",
+                                                                          "web_proxies": "", "web_report_link": "", "play_url": "",
                                                                           "play_proxies": "", "play_push_contact": "",
                                                                           "play_dir": os.path.join(d, "play"),
                                                                           "idle": {},

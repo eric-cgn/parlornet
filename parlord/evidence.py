@@ -79,7 +79,8 @@ def table_record(srv, tid, game=""):
 def report_record(r):
     return {"id": r["id"], "time": utc(r["at"]), "reporter": r["reporter"], "client_address": r["source"],
             "reported": r["reported"], "table": r["table_id"], "game": r["game"], "reason": r["reason"],
-            "status": r["status"], "chat_kept_with_the_report": [l for l in r["evidence"].split("\n") if l]}
+            "status": r["status"], "marked_as_possibly_illegal": bool(r.get("illegal")),
+            "chat_kept_with_the_report": [l for l in r["evidence"].split("\n") if l]}
 
 
 def account_record(srv, name):

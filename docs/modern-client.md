@@ -114,7 +114,7 @@ This section lists what the client program (`core/pn_proto.c` and the page's scr
 | `CHECK table token ...` | `OK info`, or `ERROR ILLEGAL reason` |
 | `CHAT table text` | `OK` |
 | `COMMAND [table] [YES] /line` | `INFO` lines, then `OK`, or a `DIALOG kind [table]` first |
-| `REPORT table [name] [text]`, `REPORTTEXT text` | `OK` |
+| `REPORT table [name] [text] [illegal]`, `REPORTTEXT text` | `OK` |
 | `IGNORE ADD name`, `IGNORE DELETE name`, `IGNORE LIST` | `OK name`, `OK`, or `IGNORE name` lines then `OK n` |
 
 - Each token of a move is its own field, so `MOVE 12 d3` and `MOVE 12 PLAY 8 8 H QUIZ` are lines of three and six fields. A read word such as `@21/BOARD,PUT,CHAT/M` is one field that starts with `@` and comes right after the table. With it the reply to a move carries the new board, so the client does not ask for it again.

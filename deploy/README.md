@@ -231,7 +231,7 @@ ignore.max=200
 alerts.max_reports_per_day=50
 ```
 
-`reports.keep_days` is how many days a report is kept before the server deletes it. `ignore.max` is how many players one player may ignore. `alerts.max_reports_per_day` is the most report mails in a day, apart from the cap on other alerts. The environment name of the last is `PARLOR_ALERTS_MAX_REPORTS_PER_DAY`. The report form at `/report.htm` is a last resort that works for people who are not signed in. Link to it from your terms page if you have one, for example `<a href="/report.htm">report a problem</a>`.
+`reports.keep_days` is how many days a report is kept before the server deletes it. `ignore.max` is how many players one player may ignore. `alerts.max_reports_per_day` is the most report mails in a day, apart from the cap on other alerts. The environment name of the last is `PARLOR_ALERTS_MAX_REPORTS_PER_DAY`. The report form at `/report.htm` is a last resort that works for people who are not signed in. The footer of every web page links to it. Set `PARLOR_WEB_REPORT_LINK=off` (in the settings file, `web.report_link=off`) to leave that link out. The form has a checkbox, "This may be illegal". A report with the box checked is marked in the admin menus and in the evidence export, and the Reports screen lists it before the others.
 
 ## Chat modes
 

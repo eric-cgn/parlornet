@@ -289,19 +289,24 @@ class Alerts:
     @classmethod
     def report_sentence(cls, row, game_name):
         who = row["reporter"] or ("someone at the address %s" % row["source"] if row["source"] else "someone")
-        return "%s reported %s %s (report %d)." % (
-            who, row["reported"] or "no player by name", cls.report_where(row, game_name), row["id"])
+        return "%s reported %s %s (report %d)%s." % (
+            who, row["reported"] or "no player by name", cls.report_where(row, game_name), row["id"],
+            ", marked as possibly illegal" if row.get("illegal") else "")
 
     def report_mail(self, row, game_name, now):
         """The subject and the text of the mail for one report."""
         who = row["reporter"] or ("someone at the address %s" % row["source"] if row["source"] else "someone")
         about = row["reported"] or "no one by name"
         where = self.report_where(row, game_name)
-        subject = "%s from %s about %s %s" % (REPORT_TAG, row["reporter"] or "a visitor", about, where)
+        subject = "%s from %s about %s %s%s" % (REPORT_TAG, row["reporter"] or "a visitor", about, where,
+                                                 " (may be illegal)" if row.get("illegal") else "")
         lines = ["This report comes from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
                                                                                   date_text(now)), "",
                  "%s reported %s %s at %s on %s." % (who, about, where, clock_text(row["at"]), date_text(row["at"])),
-                 "Reason: %s" % (row["reason"] or "none was given"), ""]
+                 "Reason: %s" % (row["reason"] or "none was given")]
+        if row.get("illegal"):
+            lines += ["The reporter marked this report as something that may be illegal."]
+        lines += [""]
         chat = [l for l in row["evidence"].split("\n") if l]
         if chat:
             lines += ["The last %s at that table, oldest first and in UTC:" % plural(len(chat), "chat line")]

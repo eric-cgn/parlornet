@@ -231,7 +231,7 @@ The tables below name each request, its fields (an optional field is in brackets
 | `CHATMODE` | none | `CHATMODE MODE mode`, in preset mode `CHATMODE n text` for each phrase, then `OK n`. |
 | `COMMAND` | `[table]` `[YES]` /line | Runs a slash command line (Commands, below). `INFO` lines, then `OK`, or a `DIALOG` first. `NOTABLE`, `NOTAT`. |
 | `ACTIVITY` | none | Tells the server the player did something. `OK`. |
-| `REPORT` | table `[name]` `[text]` | Reports a player or a problem (Reports and ignoring, below). `OK`. `LIMIT`, `NOTAT`, `NOTABLE`, `NOPLAYER`. |
+| `REPORT` | table `[name]` `[text]` `[illegal]` | Reports a player or a problem (Reports and ignoring, below). `OK`. `LIMIT`, `NOTAT`, `NOTABLE`, `NOPLAYER`. |
 | `REPORTTEXT` | text | One more line of the reason for the next `REPORT`. `OK`. `LIMIT`. |
 | `IGNORE` | `ADD name`, `DELETE name` or `LIST` | `OK name`, `OK`, or `IGNORE name` lines then `OK n`. `NOPLAYER`, `SELF`, `STATE`, `LIMIT`, `NOIGNORE`. |
 | `PROFILE` | `SET key value` | Changes one of the player's own fields (Profiles and Privacy options, below). `OK`. `BADKEY`, `BADVALUE`. |
@@ -639,7 +639,7 @@ Each player has a profile. It holds what they chose to say about themselves, whi
 
 - `PROFILE name` reads a player's profile, and `PROFILE` alone your own. A name with no account is `ERROR NOPLAYER`. The lines are `PROFILE field value`:
   - `PROFILE NAME name` is the name as the account has it.
-  - `PROFILE PREFERRED text` is the preferred machine, when the player gave one.
+  - `PROFILE PREFERRED text` is the preferred machine, when the player gave one. A suspended account has no `PREFERRED` line, and every other line of its profile is as usual.
   - In your own profile, `PROFILE option on` or `PROFILE option off` for each privacy option (Privacy options, above).
   - `PROFILE SCORE points wins draws losses resigns rank` (Scores, below). `rank` is `-` before the player's first scored game. There is no `SCORE` line for a bot or when the operator turned the leaderboard off.
   - `PROFILE GAME type/ver n` for each game they played to its end at a public table.
@@ -821,10 +821,11 @@ S< ERROR^IPRESET^IChat here uses set phrases. Type /phrases to see them.
 
 ## Reports and ignoring (`REPORT`, `IGNORE`)
 
-**Reports.** `REPORT table [name] [text]` tells the operator about a player or a problem. The reply is `OK`, and nothing else happens in public. The report is no event, shows in no board, activity list or turn record, and no one at the table, the reported player included, is told. The only other effects are a row in the operator's reports list (docs/accounts.md, Handling reports) and a mail to the operator (docs/alerts.md).
+**Reports.** `REPORT table [name] [text] [illegal]` tells the operator about a player or a problem. The reply is `OK`, and nothing else happens in public. The report is no event, shows in no board, activity list or turn record, and no one at the table, the reported player included, is told. The only other effects are a row in the operator's reports list (docs/accounts.md, Handling reports) and a mail to the operator (docs/alerts.md).
 
 - `table` is a table where the player sits or watches (`ERROR NOTAT` otherwise, `ERROR NOTABLE` for one that is not there), or `-` for the table the player sat at or watched most recently, which is none for a player who has been at no table. The server keeps the last 30 chat lines of that table as evidence, with who said each and when.
 - The text is optional. If its first word is the name of a player, in any case and with a comma or colon after it if you like, that player is the one reported and the rest is the reason. If the first word names no player, the whole text is the reason and the report names no one. A player's own name never counts as a name. The name and the reason are the second and third fields of the request, and a request with only a reason leaves the name empty.
+- The fourth field is the word `illegal`, or empty, or left out. With `illegal` the reporter says that the report may be about something illegal. The server stores that mark with the report and shows it to the operator (docs/accounts.md, Handling reports). Nobody else sees it. Any other word is `ERROR SYNTAX`. A client that cannot send it leaves the field out, and the report is stored without the mark. To send it with no name and no text, leave those two fields empty: the fields of the request are `REPORT`, `-`, an empty field, an empty field and `illegal`.
 - A request is at most 127 characters, so a long reason is sent first as `REPORTTEXT text` lines, up to ten, each at most 67 characters. The next `REPORT` on the connection adds them after its own text and forgets them. The reason is kept to 600 characters.
 - A player may send 10 reports an hour. The eleventh is `ERROR LIMIT you sent 10 reports in the last hour; try again later`.
 - A server extension may send `REPORT - [name] [text]` before a person signs in, after `SOURCE`, for a report form. The report then keeps the person's address and no table, and is limited to five an hour for an address and 100 a day in all (`ERROR LIMIT`). On the public port, `REPORT` before signing in is `ERROR NOHELO`.
