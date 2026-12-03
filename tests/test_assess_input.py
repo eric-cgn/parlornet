@@ -29,8 +29,10 @@ class Replaced(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(setattr, inputcheck, "assess_user_input", inputcheck.BUILT_IN)
-        self.addCleanup(setattr, inputcheck, "_logged", [0.0])
-        inputcheck._logged[0] = 0.0
+        self.addCleanup(setattr, inputcheck, "failures", inputcheck.failures)
+        inputcheck.failures = inputcheck.FailureReports()
+        self.told = []
+        inputcheck.failures.notify = lambda why, count: self.told.append((why, count))
         self.lines = []
 
     def use(self, fn):
@@ -93,40 +95,89 @@ class AReplacement(Replaced):
         self.assertFalse(self.ask("machine", "a zork"))
         self.assertTrue(self.ask("machine", "Apple IIe"))
 
-    def test_an_exception_lets_the_text_through_and_is_logged_once_without_the_text(self):
+    def test_an_exception_refuses_the_text_and_is_logged_each_time_without_the_text(self):
         def hook(kind, text):
             raise ValueError("secret " + text)
         self.use(hook)
-        self.assertTrue(self.ask("machine", "my-secret-text"))
-        self.assertTrue(self.ask("machine", "my-secret-text"))
-        self.assertEqual(len(self.lines), 1)
-        self.assertIn("ValueError", self.lines[0])
-        self.assertNotIn("secret", self.lines[0])
+        self.assertFalse(self.ask("machine", "my-secret-text"))
+        self.assertFalse(self.ask("machine", "my-secret-text"))
+        self.assertEqual(len(self.lines), 2)
+        for line in self.lines:
+            self.assertIn("failed (error), so the text is refused", line)
+            self.assertNotIn("secret", line)
+        self.assertEqual(self.told, [("error", 1)])
 
-    def test_a_slow_function_is_waited_for_only_so_long(self):
+    def test_a_slow_function_is_waited_for_only_so_long_and_its_text_is_refused(self):
         release = threading.Event()
         self.addCleanup(release.set)
-        self.use(lambda kind, text: release.wait(10) and False)
+        self.use(lambda kind, text: release.wait(10) or True)
         with mock.patch.object(inputcheck, "ASSESS_SECS", 0.2):
             start = time.monotonic()
-            self.assertTrue(self.ask())
+            self.assertFalse(self.ask())
             self.assertLess(time.monotonic() - start, 2)
         self.assertEqual(len(self.lines), 1)
-        self.assertIn("no answer", self.lines[0])
+        self.assertIn("failed (timeout)", self.lines[0])
         self.assertNotIn("Apple", self.lines[0])
+        self.assertEqual(self.told, [("timeout", 1)])
 
-    def test_when_every_place_is_taken_the_call_is_skipped_at_once(self):
+    def test_when_every_place_is_taken_the_text_is_refused_at_once(self):
         release = threading.Event()
         self.addCleanup(release.set)
-        self.use(lambda kind, text: release.wait(10) and False)
+        self.use(lambda kind, text: release.wait(10) or True)
         with mock.patch.object(inputcheck, "ASSESS_SECS", 0.05):
             for _ in range(inputcheck.ASSESS_BUSY):
-                self.assertTrue(self.ask())
-            inputcheck._logged[0] = 0.0
+                self.assertFalse(self.ask())
+            self.lines.clear()
             start = time.monotonic()
-            self.assertTrue(self.ask())
+            self.assertFalse(self.ask())
             self.assertLess(time.monotonic() - start, 0.04)
-        self.assertIn("busy", self.lines[-1])
+        self.assertIn("failed (busy)", self.lines[-1])
+        self.assertIn(("busy", 1), self.told)
+
+    def test_a_function_reports_its_own_failure_and_the_operator_is_told_once_an_hour_with_a_count(self):
+        clock = [1000.0]
+        inputcheck.failures = inputcheck.FailureReports(lambda: clock[0])
+        inputcheck.failures.notify = lambda why, count: self.told.append((why, count))
+
+        def hook(kind, text):
+            inputcheck.assess_failed("Rate limit!")
+            return False
+        self.use(hook)
+        for _ in range(5):
+            self.assertFalse(self.ask())
+        self.assertEqual(self.told, [("rate limit", 1)])            # the first at once, the rest counted
+        inputcheck.failures.flush()
+        self.assertEqual(self.told, [("rate limit", 1)])
+        clock[0] += 3599
+        inputcheck.failures.flush()
+        self.assertEqual(len(self.told), 1)
+        clock[0] += 2
+        inputcheck.failures.flush()                                 # an hour after the telling, with the count since
+        self.assertEqual(self.told, [("rate limit", 1), ("rate limit", 4)])
+        clock[0] += 7200
+        inputcheck.failures.flush()
+        self.assertEqual(len(self.told), 2)                         # nothing new, nothing told
+        self.assertFalse(self.ask())
+        self.assertEqual(self.told[-1], ("rate limit", 1))
+
+    def test_each_reason_has_its_own_hour(self):
+        for why in ("timeout", "http error", "bad answer", "timeout", "http error"):
+            inputcheck.assess_failed(why)
+        self.assertEqual(self.told, [("timeout", 1), ("http error", 1), ("bad answer", 1)])
+
+    def test_the_reasons_are_kept_few_and_short(self):
+        for i in range(30):
+            inputcheck.assess_failed("reason %d" % i)
+        self.assertEqual(len(inputcheck.failures.counts), 21)       # 20 reasons and "other"
+        inputcheck.assess_failed("x" * 100)
+        self.assertTrue(all(len(w) <= 24 for w in inputcheck.failures.counts))
+
+    def test_a_broken_notify_does_not_break_the_check(self):
+        def broken(why, count):
+            raise RuntimeError("no")
+        inputcheck.failures.notify = broken
+        self.use(lambda kind, text: 1 / 0)
+        self.assertFalse(self.ask())
 
     def test_a_place_is_free_again_when_the_function_returns(self):
         self.use(lambda kind, text: True)
@@ -134,13 +185,16 @@ class AReplacement(Replaced):
             self.assertTrue(self.ask())
         self.assertEqual(self.lines, [])
 
-    def test_a_refusal_is_counted_by_kind_and_a_skipped_check_is_not(self):
+    def test_a_refusal_is_counted_by_kind_and_so_is_a_failure(self):
         counted = []
         inputs = inputcheck.Inputs(counted.append)
         self.use(lambda kind, text: kind != "machine")
         self.assertTrue(inputs.check("name", "ann"))
         self.assertFalse(inputs.check("machine", "Apple IIe"))
         self.assertEqual(counted, ["machine"])
+        self.use(lambda kind, text: 1 / 0)
+        self.assertFalse(inputs.check("name", "ann"))
+        self.assertEqual(counted, ["machine", "name"])
 
     def test_the_providers_ask_first(self):
         asked = []
@@ -199,6 +253,8 @@ class AtTheCore(RigCase):
     def setUp(self):
         super().setUp()
         self.addCleanup(setattr, inputcheck, "assess_user_input", inputcheck.BUILT_IN)
+        self.addCleanup(setattr, inputcheck, "failures", inputcheck.failures)
+        inputcheck.failures = inputcheck.FailureReports()
         self.calls = []
 
         def hook(kind, text):
@@ -273,6 +329,42 @@ class AtTheCore(RigCase):
         self.assertEqual(rig.srv.store.profile_machine("ann"), "")
         self.assertEqual(self.calls, [])
 
+    async def test_a_failing_hook_refuses_with_the_one_sentence_and_the_operator_is_told(self):
+        rig = await self.start()
+        ann = await rig.player("ann")
+        inputcheck.assess_user_input = lambda kind, text: 1 / 0
+        now = []
+        rig.srv.alerts.event = lambda *a, **k: now.append((a, k))
+        events = []
+        rig.srv.analytics.report = lambda name, **props: events.append((name, props))
+        self.assertEqual(await ann.req("PROFILE", "SET", "machine", "Apple IIe"), [REFUSED])
+        self.assertEqual(await ann.req("PROFILE", "SET", "machine", "Mac Plus"), [REFUSED])
+        self.assertEqual(rig.srv.store.profile_machine("ann"), "")
+        self.assertEqual(events, [("input.check_failed", {"reason": "error", "count": 1})])
+        self.assertEqual(len(now), 1)
+        name, sentence, subject, key = now[0][0]
+        self.assertEqual((name, key), ("input.check_failed", "error"))
+        self.assertIn("1 input was refused", sentence)
+        for text in (sentence, subject):
+            self.assertNotIn("Apple", text)
+            self.assertNotIn("Mac Plus", text)
+        self.assertEqual(await say(rig.srv, public(), "REGISTER", "bob"), REFUSED)
+
+    async def test_the_count_is_told_by_the_sweep_after_an_hour(self):
+        rig = await self.start()
+        ann = await rig.player("ann")
+        clock = [5000.0]
+        inputcheck.failures = inputcheck.FailureReports(lambda: clock[0])
+        inputcheck.failures.notify = rig.srv.input_check_failed
+        inputcheck.assess_user_input = lambda kind, text: 1 / 0
+        events = []
+        rig.srv.analytics.report = lambda name, **props: events.append((name, props))
+        for _ in range(4):
+            await ann.req("PROFILE", "SET", "machine", "Apple IIe")
+        clock[0] += 3601
+        await rig.srv.sweep()
+        self.assertEqual([e[1]["count"] for e in events if e[0] == "input.check_failed"], [1, 3])
+
     async def test_a_slow_hook_does_not_stop_the_other_players(self):
         release = threading.Event()
         self.addCleanup(release.set)
@@ -286,7 +378,7 @@ class AtTheCore(RigCase):
             start = time.monotonic()
             self.assertEqual((await bob.req("PROFILE"))[-1], "OK")
             self.assertLess(time.monotonic() - start, 0.3)
-            self.assertEqual(await slow, ["OK"])           # no answer in time, so the line is accepted
+            self.assertEqual(await slow, [REFUSED])        # no answer in time, so the line is refused
 
     async def test_a_report_never_goes_through_the_hook(self):
         rig = await self.start()

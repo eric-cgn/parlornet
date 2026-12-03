@@ -13,7 +13,8 @@ off until the file holds at least one word.
 
 After the providers, check() calls assess_user_input(field_type, input_value), the hook that a deployment may
 replace (docs/accounts.md, Judging input with your own code). The hook is optional. The one built in does only the
-default check, default_assess_user_input.
+default check, default_assess_user_input. A hook that fails refuses the text, as a hook that says no does. The
+failures are told to the operator through failures (FailureReports), at most once an hour for each reason.
 
 Every refusal has the same answer for the player, REFUSAL, and says nothing about the provider or the word
 that matched. The count of refusals by kind goes to the daily summary (docs/alerts.md) through on_refused,
@@ -26,7 +27,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
-REFUSAL = "The input was not accepted by the server."
+REFUSAL = "The system did not accept that input."
 CODE = "REFUSED"                # the ERROR code that carries REFUSAL
 
 FILE_BYTES = 512 * 1024        # a list file is read up to this size
@@ -36,7 +37,7 @@ SHORTEST = 3                   # an entry shorter than this after folding is lef
 MACHINE_MOST = 40              # the most characters of a "machine" text: the same number as Limits.claim_len in core.py
 ASSESS_SECS = 5                # the longest check() waits for assess_user_input before it accepts the text
 ASSESS_BUSY = 4                # the most calls to a replaced assess_user_input that run at once
-LOG_EVERY = 60                 # the most often a skipped check is logged, in seconds
+FAIL_HOLD = 3600               # a failure of one reason is told to the operator at most this often, in seconds
 
 
 def default_assess_user_input(field_type, input_value):
@@ -51,38 +52,83 @@ def default_assess_user_input(field_type, input_value):
 def assess_user_input(field_type, input_value):
     """The hook. A deployment replaces this name, either by assigning a function to inputcheck.assess_user_input
     or by naming a file with the setting PARLOR_ASSESS_FILE (load_assessor). The function takes the type of the
-    field ("name" or "machine") and the text, and returns True to accept the text or False to refuse it. Any other
-    result, an exception or a call that takes longer than ASSESS_SECS accepts the text. A replacement should call
-    default_assess_user_input first. The function runs on a worker thread, never on the event loop, so it may wait
-    for a network answer, and it should give up well before ASSESS_SECS."""
+    field ("name" or "machine") and the text, and returns False to refuse the text. Any other result accepts it. An
+    exception or a call that takes longer than ASSESS_SECS refuses it, as a failure (assess). A replacement should
+    call default_assess_user_input first, and call assess_failed when it could not judge a text and returns False.
+    The function runs on a worker thread, never on the event loop, so it may wait for a network answer, and it
+    should give up well before ASSESS_SECS."""
     return default_assess_user_input(field_type, input_value)
 
 
 BUILT_IN = assess_user_input
 _slots = threading.BoundedSemaphore(ASSESS_BUSY)
 _pool = ThreadPoolExecutor(ASSESS_BUSY, thread_name_prefix="assess")
-_logged = [0.0]
 
 
-def _skipped(why, log):
-    """One line in the log, at most one a minute, that a check was skipped. It never has the text."""
-    now = time.monotonic()
-    if now - _logged[0] >= LOG_EVERY:
-        _logged[0] = now
-        log("input check: assess_user_input was skipped, so the text is accepted (%s)" % why)
+class FailureReports:
+    """What the operator is told about a hook that failed. failed(why) counts one refused text for the reason
+    why, a few words such as "timeout". The first failure of a reason is told at once, with the count 1. Later ones
+    are counted, and the count is told once FAIL_HOLD seconds after the last telling, by the next failure or by
+    flush(), which the core's sweep calls. notify(why, count) is the core's, which mails the operator and reports
+    an analytics event. Neither the text nor anything about the player is ever in it."""
+
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self.notify = None
+        self.lock = threading.Lock()
+        self.counts = {}            # reason -> failures not yet told
+        self.told = {}              # reason -> when it was last told
+
+    def failed(self, why):
+        why = " ".join("".join(c if c.isalnum() else " " for c in str(why).lower()).split())[:24] or "error"
+        with self.lock:
+            if why not in self.counts and len(self.counts) >= 20:
+                why = "other"
+            self.counts[why] = self.counts.get(why, 0) + 1
+        self.flush(why)
+
+    def flush(self, only=None):
+        now = self.clock()
+        due = []
+        with self.lock:
+            for why, n in list(self.counts.items()):
+                if (only is None or why == only) and n and now - self.told.get(why, -FAIL_HOLD) >= FAIL_HOLD:
+                    due.append((why, n))
+                    self.counts[why], self.told[why] = 0, now
+        for why, n in due:
+            if self.notify:
+                try:
+                    self.notify(why, n)
+                except Exception as e:
+                    print("input check: telling the operator of a failure did not work (%s)" % type(e).__name__,
+                          file=sys.stderr, flush=True)
+
+
+failures = FailureReports()
+
+
+def assess_failed(why):
+    """For a hook to call when it could not judge a text and so refuses it: why is a few words, such as "timeout",
+    "rate limit", "http error" or "bad answer". The failure is counted and told to the operator (FailureReports).
+    The hook logs its own line, with no text in it."""
+    failures.failed(why)
 
 
 def assess(field_type, input_value, log=lambda text: print(text, file=sys.stderr, flush=True)):
-    """False when assess_user_input refuses the text, else True. A replaced hook runs in a pool of its own and is
-    waited for at most ASSESS_SECS. A hook that raises, runs too long or finds all ASSESS_BUSY places taken lets
-    the text through, and one line says so. Call it from a worker thread or with asyncio.to_thread, because it
-    can wait."""
+    """False when the text is refused, else True. A replaced hook runs in a pool of its own and is waited for at
+    most ASSESS_SECS. A hook that raises, runs too long or finds all ASSESS_BUSY places taken could not judge the
+    text, so the text is refused, one line goes to the log with no text in it and the failure is counted
+    (assess_failed). Call it from a worker thread or with asyncio.to_thread, because it can wait."""
     hook = assess_user_input
     if hook is BUILT_IN:
-        return default_assess_user_input(field_type, input_value)
+        return default_assess_user_input(field_type, input_value) is not False
+
+    def failed(why):
+        log("input check: assess_user_input failed (%s), so the text is refused" % why)
+        assess_failed(why)
+        return False
     if not _slots.acquire(blocking=False):
-        _skipped("all %d places are busy" % ASSESS_BUSY, log)
-        return True
+        return failed("busy")
     try:
         future = _pool.submit(hook, field_type, input_value)
     except BaseException:
@@ -92,10 +138,9 @@ def assess(field_type, input_value, log=lambda text: print(text, file=sys.stderr
     try:
         return future.result(ASSESS_SECS) is not False
     except FutureTimeout:
-        _skipped("no answer in %d seconds" % ASSESS_SECS, log)
-    except Exception as e:
-        _skipped("it raised %s" % type(e).__name__, log)
-    return True
+        return failed("timeout")
+    except Exception:
+        return failed("error")
 
 
 def load_assessor(path, log=lambda text: print(text, file=sys.stderr, flush=True)):

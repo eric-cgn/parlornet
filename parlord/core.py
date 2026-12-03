@@ -567,6 +567,7 @@ class Server:
         self.accounts.alerts = self.alerts
         self.inputs = inputcheck.Inputs(lambda kind: self.alerts.refused(kind))   # the check of chosen text (docs/accounts.md)
         self.accounts.inputs = self.inputs
+        inputcheck.failures.notify = self.input_check_failed
         self.analytics = analytics.Hub(self)    # the events for the analytics extension (docs/analytics.md)
         self.accounts.analytics = self.analytics
 
@@ -1351,6 +1352,15 @@ class Server:
         return out
 
     # ---- housekeeping -------------------------------------------------
+    def input_check_failed(self, why, count):
+        """The hook assess_user_input (parlord/inputcheck.py) failed and so refused texts: why is its reason and
+        count how many since the last time this was told. It goes to the operator as an alert and to analytics.
+        The failures object holds this back to once an hour for each reason."""
+        self.alerts.event("input.check_failed", "The check of names and machine lines failed (%s), so %s %s refused "
+                          "since the last alert." % (why, count, "input was" if count == 1 else "inputs were"),
+                          "the check of names and machine lines failed (%s)" % why, why)
+        self.analytics.report("input.check_failed", reason=why, count=count)
+
     async def sweep_forever(self):
         while True:
             await asyncio.sleep(Limits.sweep_secs)
@@ -1365,6 +1375,7 @@ class Server:
         if now - self.reports_swept >= 3600:
             self.reports_swept = now
             self.store.forget_reports(now - self.limit("reports.keep_days") * 86400)
+        inputcheck.failures.flush()
         self.allowance.charge_all()
         if allowance.month_of(now) != self.allowance_month:
             self.allowance.forget_old(now)

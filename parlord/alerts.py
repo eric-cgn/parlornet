@@ -58,9 +58,10 @@ EVENTS = {
     "mail.failed": ("problems", "mail could not be sent"),
     "abuse.report": ("safety", "a player sent a report (/report or the report form), mailed one by one"),
     "ignore.limit": ("safety", "a player tried to ignore more players than ignore.max allows"),
+    "input.check_failed": ("problems", "the operator's check of names and machine lines failed, so texts were refused"),
 }
 NOW_DEFAULT = ("signup.limit", "signin.wrong", "signin.locked", "mail.blocked", "call.pool", "call.refused",
-               "extension.restarted", "plugin.failed", "abuse.report", "ignore.limit")
+               "extension.restarted", "plugin.failed", "abuse.report", "ignore.limit", "input.check_failed")
 DAILY_DEFAULT = ("signup.confirmed", "call.started", "call.ended", "server.started", "mail.failed")
 TO, NOW, DAILY, HOUR, CAP = "alerts.to", "alerts.now", "alerts.daily", "alerts.daily_hour", "alerts.max_per_day"
 REPORT_CAP = "alerts.max_reports_per_day"
