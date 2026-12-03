@@ -1,6 +1,6 @@
 # Bandwidth budget (draft 0)
 
-Games should be playable at 2400 baud, comfortable from 14.4k and not wasteful on LocalTalk-class links (about 20 KB/s). Few real machines are that limited: an Apple II with a serial card can run 19200 (1920 B/s), which is the practical floor to design around, with 2400 as the stretch.
+Games should be playable at 2400 baud, comfortable from 14.4k and not wasteful on LocalTalk-class links (about 20 KB/s). Few real machines are that limited: an Apple IIe with a serial card can run 19200 (1920 B/s), which is the practical floor to design around, with 2400 as the stretch.
 
 | Link | Bytes/s | 80-byte line | 2000 bytes (full 80x25) |
 |---|---|---|---|

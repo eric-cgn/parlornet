@@ -292,7 +292,7 @@ S< OK^I-
 
 ## Commands (`COMMAND`)
 
-Every frontend has a command line, where a player types a command after a slash, such as `/who` or `/invite bot`, or a move, such as `/d3`. `COMMAND` runs that line on the server. Every frontend then has the same commands with the same words, and a small machine such as the Apple II or the Commodore 64 needs no code of its own for each command ([design.md](design.md), What the server provides). The commands are the shared ones of [chat-commands.md](chat-commands.md), with the same names, arguments and words. The core and the chat consoles of the server extensions run them from one implementation (parlord/commands.py).
+Every frontend has a command line, where a player types a command after a slash, such as `/who` or `/invite bot`, or a move, such as `/d3`. `COMMAND` runs that line on the server. Every frontend then has the same commands with the same words, and a small machine such as the Apple IIe or the Commodore 64 needs no code of its own for each command ([design.md](design.md), What the server provides). The commands are the shared ones of [chat-commands.md](chat-commands.md), with the same names, arguments and words. The core and the chat consoles of the server extensions run them from one implementation (parlord/commands.py).
 
 **The request.** `COMMAND [table] /line` sends `line` as the player typed it, from its slash on. `table` is the table it was typed at, where the player sits or watches. A table where the player does neither is `ERROR NOTAT`. Without a table the command runs as in the lobby. The request is one line like any other, at most 127 characters. A frontend's command line of up to 100 characters fits with any table number and the confirmed form. A line without a slash is `ERROR SYNTAX`.
 

@@ -17,7 +17,7 @@ Pre-TCP networks and the machines that used them. None is designed yet.
 |---|---|---|---|
 | Serial / RS-232 | everything | stream | A null-modem cable or a Pi serial port. |
 | Dial-up modem | 70s-90s | stream | A modem pool or a Hayes emulator in front of the bridge; BBS-style login. |
-| AppleTalk (LocalTalk, EtherTalk) | Mac, Apple II with a card, IIgs | stream via ADSP; transaction via ATP | NBP registers the server by name and zone so it appears in the network browser. |
+| AppleTalk (LocalTalk, EtherTalk) | Mac, Apple IIe with a card, IIgs | stream via ADSP; transaction via ATP | NBP registers the server by name and zone so it appears in the network browser. |
 | GlobalTalk | AppleTalk over the internet by AURP | as AppleTalk | See below. |
 | IPX/SPX | DOS and Novell, late 80s | stream via SPX | The common DOS LAN game transport. |
 | DECnet | VAX, PDP-11 | stream | Still found at museum events. |
@@ -26,7 +26,7 @@ Pre-TCP networks and the machines that used them. None is designed yet.
 | AX.25 packet radio | amateur radio, 80s TNCs | transaction or stream | Callsign as identity. |
 | FidoNet and BBS mail | pre-internet store and forward | async | Works for slow correspondence games using the `EVENTS` model. |
 | Minitel and videotex | Minitel, Prestel | stream | Terminal-class, 40x24: a narrow rendering per type in the telnet extension. |
-| Device-side adapters (FujiNet, DriveWire, Uthernet, WiFi modems) | Atari, CoCo, Apple II, C64 | stream | These present TCP or serial to the machine. They need no bridge of ours; they reach the plain port. |
+| Device-side adapters (FujiNet, DriveWire, Uthernet, WiFi modems) | Atari, CoCo, Apple IIe, C64 | stream | These present TCP or serial to the machine. They need no bridge of ours; they reach the plain port. |
 
 Players whose machine has only a serial port can reach a parlor today through a WiFi modem, a Unix login or a bridge: [serial.md](serial.md).
 

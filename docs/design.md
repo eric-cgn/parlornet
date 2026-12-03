@@ -69,7 +69,7 @@ An action appears only while it applies. On another player's turn, a frontend sh
 
 ### One meaning per letter
 
-These are the shortcut letters. Telnet and ParlorNet Play use the letter alone in game mode. The 8-bit program uses the letter with Open-Apple on the Apple II or the Commodore key on the C64, written OA here.
+These are the shortcut letters. Telnet and ParlorNet Play use the letter alone in game mode. The 8-bit program uses the letter with Open-Apple on the Apple IIe or the Commodore key on the C64, written OA here.
 
 | Letter | 8-bit form | What it does | Games | Command |
 |---|---|---|---|---|
@@ -412,17 +412,17 @@ A client may add commands of its own, such as one that redraws the screen or one
 
 - The screen is 40 columns. The title row holds the game, the table, the players and the time signed in. Under the board come the message line, the status line and a row of buttons. The status line holds the first sentence and the clock, as "Your turn. You have 4m left." The message line holds the second sentence, refusals, the other player's last move as it arrives, and chat as it comes.
 - The arrows hop the pointer from target to target. Return or Space clicks the target under the pointer, so the message line says what Return does there.
-- Shortcuts take OA, which is Open-Apple on the Apple II and the Commodore key on the C64. Plain letters type only in Grid Words' entry mode and on the command line.
+- Shortcuts take OA, which is Open-Apple on the Apple IIe and the Commodore key on the C64. Plain letters type only in Grid Words' entry mode and on the command line.
 - `?` opens help, and on both machines `?` is Shift and the `/` key. Help is a full page drawn over the board. The program fetches the pages from the parlor.
-- Esc is the Esc key on the Apple II. On the C64 it is RUN/STOP or the left-arrow key, and the screen names RUN/STOP.
-- `/` opens the command line on the message line, with the slash typed. OA-T opens the chat screen, and on the Apple II Tab does too.
+- Esc is the Esc key on the Apple IIe. On the C64 it is RUN/STOP or the left-arrow key, and the screen names RUN/STOP.
+- `/` opens the command line on the message line, with the slash typed. OA-T opens the chat screen, and on the Apple IIe Tab does too.
 - A dialog is a box drawn over the board. Y and N answer it without OA, and Esc cancels it.
 - The buttons along the bottom are Chat, Help, Resign and Lobby. The display choice lives on the start screen and the lobby's Display button. The line console opens with OA-C from the lobby, since the console belongs to the connection and not to a game.
-- **The joystick and the mouse.** A joystick hops the pointer as the arrows do, and a mouse moves it freely. The first button clicks, exactly as Return does. That is the fire button, button 0 of an Apple joystick and the left mouse button. The second button cancels, as Esc does, but it never leaves the table. That is button 1 of an Apple joystick and the 1351 mouse's right button. On the Apple II, the joystick's buttons are the same switches as Open-Apple and Closed-Apple, so the joystick is turned on in the settings. While it is on, a press of button 0 with no key during it is a click, and a key pressed while it is held is an OA shortcut.
+- **The joystick and the mouse.** A joystick hops the pointer as the arrows do, and a mouse moves it freely. The first button clicks, exactly as Return does. That is the fire button, button 0 of an Apple joystick and the left mouse button. The second button cancels, as Esc does, but it never leaves the table. That is button 1 of an Apple joystick and the 1351 mouse's right button. On the Apple IIe, the joystick's buttons are the same switches as Open-Apple and Closed-Apple, so the joystick is turned on in the settings. While it is on, a press of button 0 with no key during it is a click, and a key pressed while it is held is an OA shortcut.
 - Every action has a button on screen, so a joystick or a mouse alone can play every game. Grid Words can be played by clicking the rack's tiles.
 - The tutorial is an overlay loaded from the disk, so none of it stays in memory during a real game.
 - The program handles `/tutorial`, `/help` and `/leave` itself, because they open its own screens. Every other `/` line goes to the server.
-- **Stay signed in** is one of the settings, beside the line's. With it on, the program keeps the name and the sign-in key with its settings, where they last across a power-off (from ProDOS on the Apple II), and signs in with them when it connects. Signing out with OA-Q forgets the key there. A disk image made to share is made signed out, so it carries no key.
+- **Stay signed in** is one of the settings, beside the line's. With it on, the program keeps the name and the sign-in key with its settings, where they last across a power-off (from ProDOS on the Apple IIe), and signs in with them when it connects. Signing out with OA-Q forgets the key there. A disk image made to share is made signed out, so it carries no key.
 
 ### The browser (ParlorNet Play)
 
