@@ -225,7 +225,8 @@ class TermsLinks(unittest.TestCase):
 
     def test_with_a_terms_page(self):
         foot, form = self.render(True)
-        self.assertIn('<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.', foot)
+        self.assertIn('<a href="/terms.htm">Terms and privacy</a> | <a href="/report.htm">Report a problem</a> | '
+                      'ParlorNet is free software.', foot)
         self.assertIn('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
                       '<label for="up-agree">I agree</label>', form)
         self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
@@ -237,6 +238,32 @@ class TermsLinks(unittest.TestCase):
         """The link adds a fixed number of bytes to every page of the site (docs/site.md, Rules the pages keep)."""
         with_, without = self.render(True)[0], self.render(False)[0]
         self.assertEqual(len(with_) - len(without), 45)
+
+
+class ReportLink(unittest.TestCase):
+    """The footer links the report form unless web.report_link is off (docs/site.md, The footer)."""
+
+    def test_the_footer_links_the_form_by_default_and_not_when_it_is_off(self):
+        self.assertTrue(W.S.REPORT[0])
+        self.assertIn('<a href="/report.htm">Report a problem</a> | ParlorNet is free software.', W.S.footer())
+        with mock.patch.object(W.S, "REPORT", [False]):
+            self.assertNotIn("report", W.S.footer().lower())
+
+    def test_the_setting_reads_on_or_off_and_nothing_else(self):
+        with mock.patch.object(W.S, "REPORT", [True]):
+            W.parse_args(["--report-link", "off"])
+            self.assertFalse(W.S.REPORT[0])
+            W.parse_args(["--report-link", "ON"])
+            self.assertTrue(W.S.REPORT[0])
+            with self.assertRaises(ValueError):
+                W.parse_args(["--report-link", "maybe"])
+
+    def test_the_environment_and_the_start_script_carry_it(self):
+        with mock.patch.dict(os.environ, {"PARLOR_WEB_REPORT_LINK": "off"}), mock.patch.object(W.S, "REPORT", [True]):
+            W.parse_args([])
+            self.assertFalse(W.S.REPORT[0])
+        for name in ("compose.yaml", "install.sh", "install-extensions.sh", "env.example"):
+            self.assertIn("PARLOR_WEB_REPORT_LINK", read("deploy", name), name)
 
 
 class StartScript(unittest.TestCase):
@@ -279,6 +306,11 @@ class StartScript(unittest.TestCase):
         got = self.started({"PARLOR_SITE": os.path.join(site, "missing"), "PARLOR_MOTD_FILE": "/m.txt"})
         self.assertNotIn("--site", got["web"])
         self.assertEqual(got["parlord"][got["parlord"].index("--motd") + 1], "/m.txt")
+
+    def test_the_report_link_setting_reaches_the_web(self):
+        got = self.started({"PARLOR_WEB_REPORT_LINK": "off"})
+        self.assertEqual(got["web"][got["web"].index("--report-link") + 1], "off")
+        self.assertNotIn("--report-link", self.started({})["web"])
 
     def test_install_scripts_mount_it_read_only(self):
         for name in ("install.sh", "install-extensions.sh", "install-split.sh"):
@@ -389,7 +421,8 @@ class Live(Stack):
         self.assertIn("<title>ParlorNet: Terms and privacy</title>", page)
         self.assertIn('<a href="/welcome.htm">Welcome</a> &gt; Terms and privacy</p>\n<h1>Terms and privacy</h1>\n'
                       "<p>parlornet keeps sign-up emails", plain(page))
-        foot = '<a href="/terms.htm">Terms and privacy</a> | ParlorNet is free software.'
+        foot = ('<a href="/terms.htm">Terms and privacy</a> | <a href="/report.htm">Report a problem</a> | '
+                'ParlorNet is free software.')
         for path in ("/terms.htm", "/welcome.htm", "/login.htm", "/signup.htm", "/dial-in.htm"):
             self.assertIn(foot, self.get(path)[3][-700:], path)
         line = ('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '

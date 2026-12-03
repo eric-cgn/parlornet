@@ -1837,7 +1837,7 @@ class Server:
         "WATCH": wire.Spec(1, 1), "INVITE": wire.Spec(2, 3), "UNINVITE": wire.Spec(2, 2),
         "MOVE": wire.Spec(2, None), "CHECK": wire.Spec(2, None), "UNDO": wire.Spec(1, 2), "END": wire.Spec(1, 2),
         "RESIGN": wire.Spec(1, 2), "CHAT": wire.Spec(2, 2), "CHATMODE": wire.Spec(), "COMMAND": wire.Spec(1, 3),
-        "ACTIVITY": wire.Spec(), "REPORT": wire.Spec(1, 3), "REPORTTEXT": wire.Spec(1, 1), "IGNORE": wire.Spec(1, 2),
+        "ACTIVITY": wire.Spec(), "REPORT": wire.Spec(1, 4), "REPORTTEXT": wire.Spec(1, 1), "IGNORE": wire.Spec(1, 2),
         "PAGE": wire.Spec(1, 1), "SERVICE": wire.Spec(3, 4), "NOTICES": wire.Spec(0, 2), "TABLEDATA": wire.Spec(2, 4),
         "INTEGRITY": wire.Spec(3, 3), "ANALYTICS": wire.Spec(1, 2),
     }
@@ -3309,15 +3309,17 @@ class Server:
         return [ok()]
 
     async def cmd_report(self, sess, pos, opts):
-        """REPORT table [name] [text]: report a player, or something else, to the operator. Nobody at the table is
-        told, and nothing about it is an event. table is a table the player sits at or watches, or - for the
-        table the player was at most recently (none is fine). name is the player reported, or empty. text is the
-        reason, and may be empty. The server keeps the last Limits.report_chat_lines chat lines of the table as
-        evidence, with who said each, copies the table's stored states and events for the operator (reports of
-        one table share the copy), and mails the operator at once (docs/alerts.md). A server extension may send it
-        before signing in, after SOURCE, for a person who is not signed in (the report form): the address is
-        kept, no table is looked at, and the table must be -. OK, or ERROR LIMIT when the player (or the address)
-        has sent too many in the last hour."""
+        """REPORT table [name] [text] [illegal]: report a player, or something else, to the operator. Nobody at
+        the table is told, and nothing about it is an event. table is a table the player sits at or watches, or -
+        for the table the player was at most recently (none is fine). name is the player reported, or empty. text
+        is the reason, and may be empty. illegal is the word illegal when the reporter marks the report as
+        something that may be illegal (the operator's reports list shows those first), and empty or left out
+        otherwise. The server keeps the last Limits.report_chat_lines chat lines of the table as evidence, with
+        who said each, copies the table's stored states and events for the operator (reports of one table share
+        the copy), and mails the operator at once (docs/alerts.md). A server extension may send it before signing
+        in, after SOURCE, for a person who is not signed in (the report form): the address is kept, no table is
+        looked at, and the table must be -. OK, or ERROR LIMIT when the player (or the address) has sent too many
+        in the last hour."""
         me = sess.player
         if me is None and not (sess.frontend and sess.source):
             return [err("NOHELO", "sign in first")]
@@ -3330,10 +3332,13 @@ class Server:
                         % Limits.reports_per_source_hour)]
         elif self.store.report_count(now - 86400, reporter="") >= Limits.reports_visitors_per_day:
             return [err("LIMIT", "the form has had many reports today; try again tomorrow")]
+        illegal = pos[3].strip().lower() if len(pos) > 3 else ""
+        if illegal not in ("", "illegal"):
+            return [err("SYNTAX", "REPORT table [name] [text] [illegal]")]
         t = None
         if pos[0] != "-":
             if me is None:
-                return [err("SYNTAX", "REPORT - [name] [text]")]
+                return [err("SYNTAX", "REPORT - [name] [text] [illegal]")]
             t, e = self.table_for(pos)
             if e:
                 return e
@@ -3354,16 +3359,16 @@ class Server:
         sess.report_more = []
         game = "%s/%d" % (t.type, t.ver) if t else ""
         self.keep_report(now, me.name if me else "", sess.source if me is None else "", reported,
-                         t.id if t else "", game, text, self.chat_evidence(t) if t else "")
+                         t.id if t else "", game, text, self.chat_evidence(t) if t else "", bool(illegal))
         # the event holds neither the reason nor the chat, and not whom the report names
         self.analytics.report("report.filed", actor=me.name if me else None, addr=sess.source,
                               game=t.type if t else None, named=bool(reported))
         return [ok()]
 
-    def keep_report(self, now, reporter, source, reported, tid, game, reason, evidence):
+    def keep_report(self, now, reporter, source, reported, tid, game, reason, evidence, illegal=False):
         """Store a report (a row of the reports table, kept for reports.keep_days) with a copy of the table's stored
         states and events, and tell the operator."""
-        rid = self.store.add_report(now, reporter, source or "", reported, tid, game, reason, evidence)
+        rid = self.store.add_report(now, reporter, source or "", reported, tid, game, reason, evidence, illegal)
         if tid:
             self.store.copy_for_report(tid)
         plugin = self.plugins.get(game)
@@ -3504,7 +3509,7 @@ class Server:
         tables, by type), PROGRAM n text and MACHINE n text (the programs and machines they played turns with at
         public tables, by turns), SCORE, the most first, at most Limits.profile_top of each; then OK. Your own profile
         also lists the privacy options, as PROFILE option on|off. A player who chose stats.hidden has only NAME,
-        PREFERRED and HIDDEN for everyone else. PROFILE SET key value changes one of your own fields: machine (the
+        PREFERRED and HIDDEN for everyone else. A suspended player's profile has no PREFERRED line. PROFILE SET key value changes one of your own fields: machine (the
         preferred machine, cleaned as IDENTIFY's; PROFILE SET machine with no value forgets it) and the privacy options
         on or off."""
         if pos[:1] and pos[0].upper() == "SET" and (len(pos) == 3 or (len(pos) == 2 and pos[1].lower() == "machine")):
@@ -3525,7 +3530,7 @@ class Server:
         if p is None or getattr(p, "pending", 0):
             return [err("NOPLAYER", "no player by that name")]
         out = [wire.join("PROFILE", "NAME", p.name)]
-        pref = self.store.profile_machine(p.name)
+        pref = "" if getattr(p, "suspended", False) else self.store.profile_machine(p.name)
         if pref:
             out.append(wire.join("PROFILE", "PREFERRED", pref))
         hidden = self.store.choice(p.name, "stats.hidden")

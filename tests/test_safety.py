@@ -87,6 +87,26 @@ class Reports(Base):
         self.assertTrue(lines[0].endswith(" bob: you are slow"), lines)
         self.assertTrue(lines[1].endswith(" ann: stop that"), lines)
 
+    async def test_the_fourth_field_marks_a_report_as_possibly_illegal(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        tid = await self.game(ann, bob)
+        self.assertEqual(await ann.req("REPORT", tid, "bob", "worse", "illegal"), ["OK"])
+        self.assertEqual(await ann.req("REPORT", "-", "", "", "illegal"), ["OK"])
+        self.assertEqual(await ann.req("REPORT", tid, "bob", "plain", ""), ["OK"])
+        self.assertEqual(await ann.req("REPORT", tid, "bob", "plainer"), ["OK"])
+        marks = {r["reason"]: r["illegal"] for r in self.reports()}
+        self.assertEqual(marks, {"worse": 1, "": 1, "plain": 0, "plainer": 0})
+        self.assertEqual((await ann.req("REPORT", tid, "bob", "x", "maybe"))[0][:12], "ERROR\tSYNTAX")
+        self.assertEqual(len(self.reports()), 4)
+
+    async def test_a_visitors_report_can_carry_the_mark_and_the_text_lines_keep_their_place(self):
+        sess = Session(Writer(), frontend="web", fingerprint="f")
+        sess.source = "203.0.113.9"
+        self.assertEqual(await self.srv.dispatch(sess, "REPORTTEXT\tfirst line"), ["OK"])
+        self.assertEqual(await self.srv.dispatch(sess, "REPORT\t-\t\t\tillegal"), ["OK"])
+        (r,) = self.reports()
+        self.assertEqual((r["reason"], r["illegal"], r["source"]), ("first line", 1, "203.0.113.9"))
+
     async def test_the_slash_command_sends_a_report_at_the_table(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.game(ann, bob)
@@ -256,6 +276,16 @@ class ReportMail(Base):
         self.assertIn("choose Reports, then report %d" % self.reports()[0]["id"], body)
         self.assertIn("mute or suspend bob", body)
         self.assertIn("was not told", body)
+
+    async def test_a_report_marked_as_possibly_illegal_says_so_in_its_mail(self):
+        await self.ann.ok("REPORT", self.tid, "bob", "he sells fakes", "illegal")
+        await self.ann.ok("REPORT", self.tid, "bob", "he swore")
+        await self.flush()
+        marked, plain = sorted(self.report_mail(), key=lambda m: "illegal" not in m[1])
+        self.assertTrue(marked[1].endswith("(Reversi) (may be illegal)"), marked[1])
+        self.assertIn("The reporter marked this report as something that may be illegal.", marked[2])
+        self.assertNotIn("illegal", plain[1])
+        self.assertNotIn("illegal", plain[2])
 
     async def test_there_is_no_hold_of_an_hour_and_each_report_has_its_own_mail(self):
         for text in ("one", "two", "three"):
@@ -671,6 +701,20 @@ class AdminReports(Base):
                          {"ok": False, "error": "no such status"})
         self.assertEqual(await self.op("mute", name="zed"), {"ok": False, "error": "no such player"})
 
+    async def test_marked_reports_come_first_while_they_are_new_and_show_the_mark(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        await self.game(ann, bob)
+        await ann.ok("REPORT", "-", "", "one")
+        await ann.ok("REPORT", "-", "", "two", "illegal")
+        await ann.ok("REPORT", "-", "", "three")
+        r = (await self.op("reports"))["reports"]
+        self.assertEqual([(x["reason"], x["illegal"]) for x in r], [("two", True), ("three", False), ("one", False)])
+        two = r[0]["id"]
+        await self.op("report_status", id=two, status="dismissed")
+        r = (await self.op("reports"))["reports"]
+        self.assertEqual([x["reason"] for x in r], ["three", "two", "one"])
+        self.assertTrue(r[1]["illegal"])
+
     async def test_the_settings_are_in_the_admin_menus(self):
         for key, good, bad in (("ignore.max", "50", "9999"), ("reports.keep_days", "30", "5000"),
                                ("alerts.max_reports_per_day", "10", "0")):
@@ -678,6 +722,49 @@ class AdminReports(Base):
             self.assertFalse((await self.op("set", key=key, value=bad))["ok"], key)
         self.assertEqual(self.srv.limit("ignore.max"), 50)
         self.assertEqual((await self.op("get"))["effective"]["reports.keep_days"], "30")
+
+
+class Seen(Base):
+    """What other players see of an account that is suspended, and of one that was deleted
+    (docs/accounts.md, What other players see of a suspended or a deleted account)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.ann, self.bob = await self.player("ann"), await self.player("bob")
+        self.tid = await self.game(self.ann, self.bob)
+        await self.ann.ok("PROFILE", "SET", "machine", "Mac Plus, System 6")
+        await self.ann.ok("CHAT", self.tid, "hello from ann")
+
+    async def profile(self, name="ann"):
+        return [l.split("\t")[1:] for l in await self.bob.ok("PROFILE", name)]
+
+    async def test_the_machine_line_shows_until_the_account_is_suspended_and_after_it_is_lifted(self):
+        self.assertIn(["PREFERRED", "Mac Plus, System 6"], await self.profile())
+        self.srv.suspend_player("ann")
+        shown = await self.profile()
+        self.assertIn(["NAME", "ann"], shown)
+        self.assertNotIn("PREFERRED", [f[0] for f in shown])
+        self.assertIn("SCORE", [f[0] for f in shown])         # what the server counted stays
+        self.srv.suspend_player("ann", False)
+        self.assertIn(["PREFERRED", "Mac Plus, System 6"], await self.profile())
+
+    async def test_a_suspended_account_keeps_its_name_in_the_saved_chat_and_the_seats(self):
+        self.srv.suspend_player("ann")
+        self.assertIn("ann", self.srv.tables[self.tid].seats)
+        text = "\n".join(await self.bob.ok("EVENTS", self.tid, "0"))
+        self.assertIn("hello from ann", text)
+        self.assertIn("JOIN\t0\tann", text)
+
+    async def test_a_deleted_account_has_no_profile_and_its_name_is_unknown(self):
+        await self.srv.delete_player(self.srv.players["ann"])
+        self.assertEqual((await self.bob.req("PROFILE", "ann"))[0][:14], "ERROR\tNOPLAYER")
+        self.assertEqual(self.srv.store.profile_machine("ann"), "")
+        self.assertEqual(self.srv.store.db.execute("SELECT COUNT(*) FROM profiles").fetchone()[0], 0)
+        self.assertNotIn("ann", self.srv.tables[self.tid].seats)
+        self.assertIn("unknown", self.srv.tables[self.tid].seats)
+        text = "\n".join(await self.bob.ok("EVENTS", self.tid, "0"))
+        self.assertIn("JOIN\t0\tunknown", text)
+        self.assertNotIn("JOIN\t0\tann", text)
 
 
 class ReportForm(Base):
@@ -746,6 +833,34 @@ class ReportForm(Base):
         self.assertEqual(r["reason"], "Game and table: Reversi, table 4. When: just now. "
                          "What happened: She kept swearing in the chat.")
         self.assertEqual(self.srv.players["ann"].name, ann.sess.player.name)
+
+    async def test_the_checkbox_marks_the_report_and_stays_checked_when_the_form_comes_back(self):
+        page = await self.post({})
+        self.assertIn('<input type="checkbox" name="illegal" value="yes" id="rp-illegal" title="This may be illegal">',
+                      page)
+        self.assertIn('<label for="rp-illegal">This may be illegal</label>', page)
+        self.assertNotIn(" checked", page)
+        out = await self.post({"what": "Selling fakes.", "illegal": "yes"})
+        self.assertIn("Your report was sent.", out)
+        (r,) = self.reports()
+        self.assertEqual(r["illegal"], 1)
+        out = await self.post({"what": "No box."})
+        self.assertIn("Your report was sent.", out)
+        self.assertEqual([x["illegal"] for x in self.reports()], [1, 0])
+        for i in range(3):      # five an hour from one address: the limit comes back with the box still checked
+            await self.post({"what": "more %d" % i})
+        out = await self.post({"what": "again", "illegal": "yes"})
+        self.assertIn("This address sent 5 reports", out)
+        self.assertIn('value="yes" checked id="rp-illegal"', out)
+
+    async def test_a_signed_in_report_can_carry_the_mark_too(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        tid = await self.game(ann, bob)
+        out = await self.post({"who": "bob", "where": "table %s" % tid, "what": "Rude.", "illegal": "yes"},
+                              who=ann, sid="A" * 22)
+        self.assertIn("Your report was sent.", out)
+        (r,) = self.reports()
+        self.assertEqual((r["reporter"], r["reported"], r["table_id"], r["illegal"]), ("ann", "bob", tid, 1))
 
     async def test_a_visitor_may_send_five_an_hour_from_one_address(self):
         for i in range(5):
