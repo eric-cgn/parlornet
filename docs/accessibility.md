@@ -30,6 +30,8 @@ ParlorNet is a free game server that one person runs in the United States, and i
 
 The plain web pages are ParlorNet's accessible interface. They are the ones that were tested, and they are the default basic interface of every parlor. They are HTML 3.2 so that old browsers can use them, and they add only a few attributes that a screen reader and a keyboard need ([web sites](site.md)). Every page has a language and a title, one first heading, labels on form fields, alt text on pictures, header cells on data tables, and links that say where they go. The pages have no style sheets, so the browser draws its own focus ring and a person's own colors and text size work. Nothing plays sound or moves on its own, and the pages that reload themselves have a link that stops it.
 
+The footer of every page links to the report form, so a person who meets a problem can report it from wherever they are. The form is a few labeled fields and a checkbox, "This may be illegal", which has its own label like every other field. A person can send it with the keyboard alone.
+
 ## What was tested
 
 On December 2, 2026 axe-core 4.14.1 ran in Chromium against 88 pages from a test server. The pages cover every kind of page the server makes: signed out and signed in, the lobby, a table of each of the ten games, profiles, the report form, the sign-in and sign-up steps, error pages, the leaderboard and a terms page. A second script read the same pages with scripts off for the language, titles, headings, alt text, header cells, focus rings, and width at 320 pixels (reflow) and at 640 pixels (200 percent zoom). The 17 public pages of the live server also went through axe-core.

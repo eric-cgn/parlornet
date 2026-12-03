@@ -256,5 +256,31 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(split(out[0])[:2], ["ERROR", "NOHELO"])
 
 
+class OlderDatabase(unittest.TestCase):
+    """A reports table made before the illegal flag gets the column when the database is opened."""
+
+    def test_the_column_is_added_and_old_rows_are_not_marked(self):
+        import os
+        import sqlite3
+        import tempfile
+        from parlord import store as store_module
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "old.db")
+            db = sqlite3.connect(path)
+            db.executescript(store_module.SCHEMA.replace(", illegal INTEGER NOT NULL DEFAULT 0", ""))
+            db.execute("INSERT INTO reports (at, reason) VALUES (1, 'old')")
+            db.commit()
+            self.assertNotIn("illegal", [r[1] for r in db.execute("PRAGMA table_info(reports)")])
+            db.close()
+            for _ in range(2):          # opening it twice changes nothing more
+                st = store_module.Store(path)
+                (old,) = st.reports()
+                self.assertEqual((old["reason"], old["illegal"]), ("old", 0))
+                rid = st.add_report(2, "ann", "", "", "", "", "new one", "", True)
+                self.assertEqual(st.report(rid)["illegal"], 1)
+                st.delete_report(rid)
+                st.db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

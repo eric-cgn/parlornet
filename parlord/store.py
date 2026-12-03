@@ -4,7 +4,8 @@ which machine), the players' profiles and their scores, and the sign-in keys of 
 stay signed in. Passwords (temporary ones too) are stored as scrypt hashes, session ids and sign-in keys as
 SHA-256 hashes, and the mail tables' addresses as keyed hashes (docs/security-design.md, data at rest).
 
-The schema is made once, in an empty database file. Nothing reads an older format.
+The schema is made once, in an empty database file. Nothing reads an older format, with one exception: a
+reports table made before reports had the "illegal" flag gets that column when the database is opened.
 
 Write-through: every change is saved when it happens, and the server loads
 everything back on start, so a restart loses nothing."""
@@ -90,7 +91,7 @@ CREATE TABLE reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, reporter TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT '', reported TEXT NOT NULL DEFAULT '', table_id TEXT NOT NULL DEFAULT '',
     game TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'new');
+    status TEXT NOT NULL DEFAULT 'new', illegal INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX reports_at ON reports (at);
 CREATE TABLE report_boards (
     table_id TEXT NOT NULL, seq INTEGER NOT NULL, state TEXT NOT NULL, quiet TEXT NOT NULL DEFAULT '',
@@ -173,6 +174,8 @@ class Store:
         self.db.execute("PRAGMA secure_delete=ON")     # a deleted row (a pending account's address) is overwritten
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='players'").fetchall():
             self.db.executescript(SCHEMA)
+        elif "illegal" not in [r[1] for r in self.db.execute("PRAGMA table_info(reports)").fetchall()]:
+            self.db.execute("ALTER TABLE reports ADD COLUMN illegal INTEGER NOT NULL DEFAULT 0")
 
     # ---- players --------------------------------------------------------
     def save_player(self, p):
@@ -342,22 +345,27 @@ class Store:
         return self.db.execute("SELECT player, target FROM ignores ORDER BY at, rowid").fetchall()
 
     # ---- reports (docs/accounts.md, Handling reports): kept for reports.keep_days ---------------------------
-    REPORT_COLS = ("id", "at", "reporter", "source", "reported", "table_id", "game", "reason", "evidence", "status")
+    REPORT_COLS = ("id", "at", "reporter", "source", "reported", "table_id", "game", "reason", "evidence", "status",
+                   "illegal")
 
-    def add_report(self, at, reporter, source, reported, table_id, game, reason, evidence):
-        """One report, with its status "new" -> its id. evidence: the chat lines, as text."""
-        self.db.execute("INSERT INTO reports (at, reporter, source, reported, table_id, game, reason, evidence)"
-                        " VALUES (?,?,?,?,?,?,?,?)", (at, reporter, source, reported, table_id, game, reason, evidence))
+    def add_report(self, at, reporter, source, reported, table_id, game, reason, evidence, illegal=False):
+        """One report, with its status "new" -> its id. evidence: the chat lines, as text. illegal: the reporter
+        marked it as something that may be illegal."""
+        self.db.execute("INSERT INTO reports (at, reporter, source, reported, table_id, game, reason, evidence, illegal)"
+                        " VALUES (?,?,?,?,?,?,?,?,?)",
+                        (at, reporter, source, reported, table_id, game, reason, evidence, int(bool(illegal))))
         return self.db.execute("SELECT MAX(id) FROM reports").fetchone()[0]
 
     def reports(self, most=50, status=None):
-        """The latest reports, newest first, as dicts of REPORT_COLS (status: only those with it)."""
+        """The latest reports as dicts of REPORT_COLS (status: only those with it). The new reports marked as
+        possibly illegal come first, then the rest, newest first."""
         q = "SELECT %s FROM reports" % ", ".join(self.REPORT_COLS)
         a = []
         if status:
             q += " WHERE status=?"
             a.append(status)
-        rows = self.db.execute(q + " ORDER BY id DESC LIMIT ?", a + [most]).fetchall()
+        rows = self.db.execute(q + " ORDER BY (illegal = 1 AND status = 'new') DESC, id DESC LIMIT ?",
+                               a + [most]).fetchall()
         return [dict(zip(self.REPORT_COLS, r)) for r in rows]
 
     def reports_naming(self, name):

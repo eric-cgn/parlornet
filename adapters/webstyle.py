@@ -72,6 +72,8 @@ MOTD_LINK = "/welcome.htm#motd"
 MOTD = [False]              # whether the server has a message of the day (web.py keeps it current)
 TERMS_LINK = "/terms.htm"
 TERMS = [False]             # whether the site has a terms and privacy page (web.py sets it when it starts)
+REPORT_LINK = "/report.htm"
+REPORT = [True]             # whether the footer links the report form (web.report_link; web.py sets it when it starts)
 
 DOCS = ["http://docs.parlornet.org/"]     # site.docs_url, the docs site ("" when cleared; web.py keeps it current)
 
@@ -280,13 +282,15 @@ def masthead(nav, compact=False, name="ParlorNet"):
 
 
 def footer(html=None):
-    """The footer bar: the server's name, the message of the day's link and the terms page's, each only when
-    the server has one, or html (the docs site's)."""
+    """The footer bar: the server's name, the message of the day's link, the terms page's and the report form's,
+    each only when the server has one (the report form's unless the operator turned it off), or html (the docs
+    site's)."""
     c = colors()
     if html is None:
-        html = "Server: <b>%s</b> | %s%sParlorNet is free software." % (
+        html = "Server: <b>%s</b> | %s%s%sParlorNet is free software." % (
             esc(LABEL[0]), a(MOTD_LINK, "Message of the day") + " | " if MOTD[0] else "",
-            a(TERMS_LINK, "Terms and privacy") + " | " if TERMS[0] else "")
+            a(TERMS_LINK, "Terms and privacy") + " | " if TERMS[0] else "",
+            a(REPORT_LINK, "Report a problem") + " | " if REPORT[0] else "")
     return ('<br>\n<table width="100%%" border="0" cellpadding="6" cellspacing="0"><tr>'
             '<td bgcolor="%s" width="%d">&nbsp;</td><td bgcolor="%s">%s</td></tr></table>\n'
             % (c.edge, EMBLEM_SIZE, c.bar, font(html, 2)))

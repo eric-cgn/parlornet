@@ -73,6 +73,8 @@ Environment (all optional):
                        the plain web pages is this one plus the page, with no port
     PARLOR_WEB_PROXIES  web.proxies until the settings file sets it: the addresses of reverse proxies in front
                        of the web site (port 6500), whose X-Forwarded-For and X-Forwarded-Proto it believes
+    PARLOR_WEB_REPORT_LINK  web.report_link until the settings file sets it: on (the default) or off. While it
+                       is on, the footer of every web page links the report form, /report.htm
     PARLOR_PLAY_URL    play.public_url until the settings file sets it: the address of ParlorNet Play behind
                        a TLS proxy, such as https://games.example.org/play/ (the web's /play answers 301 there)
     PARLOR_PLAY_PROXIES  play.proxies until the settings file sets it: the proxies' addresses, whose
@@ -306,7 +308,8 @@ def prepare(per_user=False):
             "settings": settings if os.access(settings, os.R_OK) else None,
             "contribute_url": conf.get("site.contribute_url") if contribute is None else contribute,
             "web_hosts": setting("web.hosts"), "web_url": setting("web.public_url"),
-            "web_proxies": setting("web.proxies"), "play_url": setting("play.public_url"),
+            "web_proxies": setting("web.proxies"), "web_report_link": setting("web.report_link"),
+            "play_url": setting("play.public_url"),
             "play_proxies": setting("play.proxies"), "play_push_contact": setting("play.push_contact"),
             "play_dir": play_dir,
             "idle": {k: setting(k) for k in ("%s.%s" % (n, f) for n in IDLE_NOTES for f, _ in IDLE_FLAGS)
@@ -441,6 +444,8 @@ def main():
                 web_url = ready.get("web_url") or env("PARLOR_WEB_URL") or ""
                 web_proxies = ready.get("web_proxies") or env("PARLOR_WEB_PROXIES") or ""
                 extra += (["--public-url", web_url] if web_url else []) + (["--proxies", web_proxies] if web_proxies else [])
+                report_link = ready.get("web_report_link") or env("PARLOR_WEB_REPORT_LINK") or ""
+                extra += ["--report-link", report_link] if report_link else []
                 contribute = ready.get("contribute_url")
                 extra += ["--contribute-url", env("PARLOR_CONTRIBUTE_URL", PROJECT_URL) if contribute is None
                           else contribute]

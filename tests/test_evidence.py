@@ -72,6 +72,14 @@ class Export(Setup):
         self.assertIn(["JOIN", "1", "bob"], [e["event"] for e in t["events"]])
         self.assertEqual(sorted(a["name"] for a in b["accounts"]), ["ann", "bob"])
 
+    async def test_the_export_shows_whether_a_report_was_marked_as_possibly_illegal(self):
+        await self.p["ann"].ok("REPORT", self.tid, "bob", "fakes", "illegal")
+        marks = {}
+        for n in (1, 2):
+            (rep,) = self.bundle(await self.req("export", report=n))["reports"]
+            marks[rep["reason"]] = rep["marked_as_possibly_illegal"]
+        self.assertEqual(marks, {"he was rude": False, "fakes": True})
+
     async def test_a_player_is_saved_with_every_report_about_them(self):
         await self.p["cy"].ok("WATCH", self.tid)
         await self.p["cy"].ok("REPORT", self.tid, "bob", "again")

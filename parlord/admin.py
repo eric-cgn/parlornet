@@ -768,7 +768,8 @@ class Admin:
     def op_reports(self, conn, req):
         """The latest reports, newest first: the 50 latest, or only those with a status (new, acted, dismissed).
         Each has its id, time, reporter (or the address of a report form's sender), the player reported (or
-        empty), table, game, reason and the chat lines kept as evidence, and the reported player's state."""
+        empty), table, game, reason and the chat lines kept as evidence, whether the reporter marked it as possibly
+        illegal, and the reported player's state. The new reports marked as possibly illegal come first."""
         status = str(req.get("status", ""))
         if status and status not in self.REPORT_STATUSES:
             return {"ok": False, "error": "no such status"}
@@ -780,6 +781,7 @@ class Admin:
                         "reported": r["reported"], "table": r["table_id"], "game": r["game"],
                         "game_name": plugin.info["name"] if plugin else r["game"], "reason": r["reason"],
                         "evidence": [l for l in r["evidence"].split("\n") if l], "status": r["status"],
+                        "illegal": bool(r["illegal"]),
                         "reported_state": {"exists": p is not None, "muted": bool(p and p.muted),
                                            "suspended": bool(p and p.suspended)}})
         return {"ok": True, "reports": out, "keep_days": self.srv.limit("reports.keep_days")}

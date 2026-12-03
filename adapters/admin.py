@@ -1469,10 +1469,11 @@ class Admin:
                 when = time.strftime("%m-%d %H:%M", time.gmtime(x["at"]))
                 who = x["reporter"] or ("visitor " + x["source"] if x["source"] else "someone")
                 status = "" if x["status"] == "new" else " (%s)" % x["status"]
-                items.append((str(x["id"]), "%s %-12s about %-12s %s%s" % (
-                    when, who[:12], (x["reported"] or "no one")[:12], ("table " + x["table"]) if x["table"] else
-                    "no table", status)))
-            tag = await ui.menu("Reports", "The latest reports, newest first, in UTC. A report is kept for %d "
+                items.append((str(x["id"]), "%s%s %-12s about %-12s %s%s" % (
+                    "ILLEGAL? " if x.get("illegal") else "", when, who[:12], (x["reported"] or "no one")[:12],
+                    ("table " + x["table"]) if x["table"] else "no table", status)))
+            tag = await ui.menu("Reports", "The latest reports, in UTC. New reports marked ILLEGAL? by their "
+                                "reporter come first, then the rest, newest first. A report is kept for %d "
                                 "days. Choose one to read it and act on it." % r["keep_days"], items, sel)
             if tag is None:
                 return
@@ -1486,7 +1487,10 @@ class Admin:
         where = "table %s (%s)" % (x["table"], x["game_name"]) if x["table"] else "away from any table"
         lines = ["%s reported %s." % (who, x["reported"] or "no one by name"),
                  "When: %s UTC. Where: %s." % (time.strftime("%Y-%m-%d %H:%M", time.gmtime(x["at"])), where),
-                 "Status: %s." % x["status"], ""]
+                 "Status: %s." % x["status"]]
+        if x.get("illegal"):
+            lines += ["The reporter marked this report as something that may be illegal."]
+        lines += [""]
         lines += wrap("Reason: " + (x["reason"] or "none was given"), 66) + [""]
         if x["evidence"]:
             lines += ["The last %d chat lines, oldest first (UTC):" % len(x["evidence"])]

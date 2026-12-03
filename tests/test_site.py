@@ -28,18 +28,20 @@ SIGNED_NAV = ["Welcome", "Lobby", "Docs", "Sign Out"]
 
 # Byte budgets: the target modems run at 2400 to 14,400 bit/s. (page, most bytes of HTML)
 # The site's terms page adds a link to every page's footer, and the agreement box to the welcome page and the
-# new-account page (docs/site.md, Rules the pages keep). The test server has a terms page, so each budget has
-# room for them.
+# new-account page, and the report form's link is in every page's footer (docs/site.md, Rules the pages keep).
+# The test server has a terms page, so each budget has room for them.
 TERMS_FOOTER = 45       # bytes: <a href="/terms.htm">Terms and privacy</a> | in the footer
+REPORT_FOOTER = 45      # bytes: <a href="/report.htm">Report a problem</a> | in the footer
+FOOTER_LINKS = TERMS_FOOTER + REPORT_FOOTER
 TERMS_SIGNUP = 160      # bytes: the box "I am 13 or older and agree" (the longest) with its link to the terms page
 # welcome: the forms and the guide by machine, with each machine's picture; credits: the pictures' sources
-BUDGETS = {"/welcome.htm": 24 * 1024 + TERMS_FOOTER + TERMS_SIGNUP, "/credits.htm": 6 * 1024 + TERMS_FOOTER}
-GAME_PAGE_BUDGET = 8 * 1024 + TERMS_FOOTER         # a game's page
-SMALL_BUDGET = 3 * 1024 + TERMS_FOOTER             # sign-in steps, notices, the resign question
-LOBBY_BUDGET = (22 * 1024 + TERMS_FOOTER, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
-TABLE_FRAME_BUDGET = 3 * 1024 + TERMS_FOOTER       # a table page less the game's own parts
-PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + TERMS_FOOTER, "/player.htm": 6 * 1024 + TERMS_FOOTER,
-                "/profile.htm": 4 * 1024 + TERMS_FOOTER}   # the activity, a profile, your profile settings
+BUDGETS = {"/welcome.htm": 24 * 1024 + FOOTER_LINKS + TERMS_SIGNUP, "/credits.htm": 6 * 1024 + FOOTER_LINKS}
+GAME_PAGE_BUDGET = 8 * 1024 + FOOTER_LINKS         # a game's page
+SMALL_BUDGET = 3 * 1024 + FOOTER_LINKS             # sign-in steps, notices, the resign question
+LOBBY_BUDGET = (22 * 1024 + FOOTER_LINKS, 600)     # the lobby, with a form for each game: bytes, plus this for each table it lists
+TABLE_FRAME_BUDGET = 3 * 1024 + FOOTER_LINKS       # a table page less the game's own parts
+PAGE_BUDGETS = {"/activity.htm": 9 * 1024 + FOOTER_LINKS, "/player.htm": 6 * 1024 + FOOTER_LINKS,
+                "/profile.htm": 4 * 1024 + FOOTER_LINKS}   # the activity, a profile, your profile settings
 
 # The test server's message of the day: characters HTML must escape, an indented line, the contribute marker.
 MOTD = ("Welcome to the <test> parlor: Ann & Bob's \"club\".\n"
@@ -245,6 +247,7 @@ class Site(Stack):
             for h in re.findall(r"<h2>(.*?)</h2>", page, re.S):
                 at = content.index(text(h), at)
             self.assertTrue(footer.startswith("Server:"), name)
+            self.assertIn("Report a problem | ParlorNet is free software.", footer, name)     # the report form's link
 
     @staticmethod
     def crumbs(page):
@@ -376,7 +379,7 @@ class Site(Stack):
                 self.assertRegex(page, r'<label for="%s">' % a["id"], (name, a))
         self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m", "ik", "sh"])
         for page in (self.get("/report.htm")[3], self.ann.get("/report.htm")[3]):      # the report form
-            self.assertEqual([a["id"] for _, a in self.fields(page)], ["rp-who", "rp-where", "rp-when", "rp-what"])
+            self.assertEqual([a["id"] for _, a in self.fields(page)], ["rp-who", "rp-where", "rp-when", "rp-what", "rp-illegal"])
         self.assertEqual([a["id"] for _, a in self.fields(self.act("/bghome.htm")[3])], ["h-right", "h-left"])
         colours = self.fields(self.act("/colours.htm")[3])
         self.assertGreater(len(colours), 10)
@@ -561,7 +564,7 @@ class Site(Stack):
         # nothing technical: no ports, no protocol keys, no list of protocols
         for word in ("port", "protocol", "PARLORNET/1", "HTTP", "protocols.htm", str(self.tel_port),
                      str(self.web_port), str(self.core)):
-            self.assertNotIn(word, re.sub(r"<[^>]+>", "", page), word)
+            self.assertNotRegex(re.sub(r"<[^>]+>", "", page), r"\b%s\b" % re.escape(word), word)
         self.assertNotIn("protocols.htm", page)
 
     def test_sign_out_from_the_bar(self):

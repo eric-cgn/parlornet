@@ -51,7 +51,7 @@ The event `call.started` is told when the call makes its first request, so that 
 
 **The daily cap.** Alert mail has its own count in the server's mail log, apart from the mail that sign-up needs, so alerts never use up the budget for sign-up mail. Mail at once stops one short of `alerts.max_per_day`, so the daily summary always has a place. What the cap holds back is listed in the summary under "Alerts held back". A test alert counts too. Invitation mail (docs/accounts.md, Invitation mail) is not an alert. It has a kind and caps of its own, so it never uses up this cap, and a failure to send one is told as the event `mail.failed`.
 
-**Reports.** `abuse.report` works differently from the rest. Each report goes out in a mail of its own at the next sweep, so within 10 seconds, and the hour of hold that other problems have does not apply. Report mail has its own count in the mail log and its own cap, `alerts.max_reports_per_day`, so a flood of reports never uses up the other alerts' cap and the other alerts never use up the reports'. A report the cap holds back is kept in the reports table and in the admin menus, and the summary lists it under "Alerts held back". The mail's subject starts with `[ParlorNet report]`, so a mail filter can pick the reports out and send them to a phone, and then says who reported whom and where. It names the admin menus' Reports screen, where the operator can mute or suspend the player, dismiss the report or delete it (docs/accounts.md, Handling reports). A report mail never goes to the reported player or to anyone at the table.
+**Reports.** `abuse.report` works differently from the rest. Each report goes out in a mail of its own at the next sweep, so within 10 seconds, and the hour of hold that other problems have does not apply. Report mail has its own count in the mail log and its own cap, `alerts.max_reports_per_day`, so a flood of reports never uses up the other alerts' cap and the other alerts never use up the reports'. A report the cap holds back is kept in the reports table and in the admin menus, and the summary lists it under "Alerts held back". The mail's subject starts with `[ParlorNet report]`, so a mail filter can pick the reports out and send them to a phone, and then says who reported whom and where. A report that its sender marked as something that may be illegal has "(may be illegal)" at the end of the subject and one sentence in the text that says so. The mail names the admin menus' Reports screen, where the operator can mute or suspend the player, dismiss the report or delete it (docs/accounts.md, Handling reports). A report mail never goes to the reported player or to anyone at the table.
 
 **A restart.** The day's counts and the hour already used for each problem are saved to the database every five minutes and with each summary. A restart loses at most a few minutes of counts. A server that was down at the summary hour sends the summary when it is back.
 
@@ -140,7 +140,7 @@ At 14:03 UTC, a sign-up mail to dee@example.org could not be sent: the relay is 
 You get these alerts because your address is in the setting alerts.to. The Alerts screen of the admin menus says which alerts come at once and which wait for the daily summary.
 ```
 
-A report mail:
+A report mail (one marked as possibly illegal has a line "The reporter marked this report as something that may be illegal." after the reason):
 
 ```
 Subject: [ParlorNet report] from ann about bob at table 12 (Reversi)
