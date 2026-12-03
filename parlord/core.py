@@ -567,6 +567,7 @@ class Server:
         self.accounts.alerts = self.alerts
         self.inputs = inputcheck.Inputs(lambda kind: self.alerts.refused(kind))   # the check of chosen text (docs/accounts.md)
         self.accounts.inputs = self.inputs
+        inputcheck.failures.notify = self.input_check_failed
         self.analytics = analytics.Hub(self)    # the events for the analytics extension (docs/analytics.md)
         self.accounts.analytics = self.analytics
 
@@ -1351,6 +1352,15 @@ class Server:
         return out
 
     # ---- housekeeping -------------------------------------------------
+    def input_check_failed(self, why, count):
+        """The hook assess_user_input (parlord/inputcheck.py) failed and so refused texts: why is its reason and
+        count how many since the last time this was told. It goes to the operator as an alert and to analytics.
+        The failures object holds this back to once an hour for each reason."""
+        self.alerts.event("input.check_failed", "The check of names and machine lines failed (%s), so %s %s refused "
+                          "since the last alert." % (why, count, "input was" if count == 1 else "inputs were"),
+                          "the check of names and machine lines failed (%s)" % why, why)
+        self.analytics.report("input.check_failed", reason=why, count=count)
+
     async def sweep_forever(self):
         while True:
             await asyncio.sleep(Limits.sweep_secs)
@@ -1365,6 +1375,7 @@ class Server:
         if now - self.reports_swept >= 3600:
             self.reports_swept = now
             self.store.forget_reports(now - self.limit("reports.keep_days") * 86400)
+        inputcheck.failures.flush()
         self.allowance.charge_all()
         if allowance.month_of(now) != self.allowance_month:
             self.allowance.forget_old(now)
@@ -3510,12 +3521,15 @@ class Server:
         public tables, by turns), SCORE, the most first, at most Limits.profile_top of each; then OK. Your own profile
         also lists the privacy options, as PROFILE option on|off. A player who chose stats.hidden has only NAME,
         PREFERRED and HIDDEN for everyone else. A suspended player's profile has no PREFERRED line. PROFILE SET key value changes one of your own fields: machine (the
-        preferred machine, cleaned as IDENTIFY's; PROFILE SET machine with no value forgets it) and the privacy options
-        on or off."""
+        preferred machine, cleaned as IDENTIFY's, and ERROR REFUSED when the input check (parlord/inputcheck.py) does not
+        accept the cleaned text; PROFILE SET machine with no value forgets it) and the privacy options on or off."""
         if pos[:1] and pos[0].upper() == "SET" and (len(pos) == 3 or (len(pos) == 2 and pos[1].lower() == "machine")):
             key, value = pos[1].lower(), pos[2] if len(pos) == 3 else ""     # an empty value is no field at all
             if key == "machine":
-                self.store.set_profile_machine(sess.player.name, clean_claim(value))
+                text = clean_claim(value)           # the text as it is kept and shown, which is what the check judges
+                if text and not await asyncio.to_thread(self.inputs.check, "machine", text):
+                    return [err(inputcheck.CODE, inputcheck.REFUSAL)]
+                self.store.set_profile_machine(sess.player.name, text)
                 return [ok()]
             options = self.privacy_options()
             if key not in options:
@@ -3753,7 +3767,8 @@ class Server:
 
 async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", auth_label=None, admin_port=None,
                 motd="", extra_settings=None, admin_telnet=None, frontend_host="127.0.0.1", frontend_port=None,
-                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms="", blocked_words_file=None):
+                keys=None, signup=None, admin_host="127.0.0.1", phrases_file=None, terms="", blocked_words_file=None,
+                assess_file=None):
     """frontend_port: the frontend channel (TLS 1.3, a pre-shared key per frontend
     from the keys directory); admin_port: the admin socket (parlord/admin.py), on
     127.0.0.1, also TLS 1.3 but only for keys with the admin role; admin_telnet:
@@ -3766,6 +3781,7 @@ async def serve(host, port, plugin_dir, name, db=":memory:", auth="password", au
     blocked = inputcheck.load(blocked_words_file)
     if blocked:
         srv.inputs.add(blocked)
+    inputcheck.load_assessor(assess_file)       # a deployment's own assess_user_input, if the setting names a file
     for k, v in (extra_settings or {}).items():
         srv.settings.setdefault(k, v)       # from a settings file (secrets): not written to the database
     srv.name = srv.accounts.server_name = srv.settings.get("server.name") or name

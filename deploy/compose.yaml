@@ -93,6 +93,7 @@ services:
       - PARLOR_ANALYTICS_KEEP_DAYS
       - PARLOR_ANALYTICS_INTAKE
       - PARLOR_CUSTOM_DIR
+      - PARLOR_ASSESS_FILE
       - PARLOR_CONTRIBUTE_URL
       - PARLOR_DOCS_URL
     # The data directory belongs to uid 10042. The settings file is readable only by that uid, and the site

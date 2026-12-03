@@ -1614,7 +1614,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `PROTOCOL` | The connection did not start with `PARLORNET/1` within 20 seconds, or it started with a PROXY header from an address that is not a dial-in gateway. The connection is closed. |
 | `RANGE` | `EVENTS` with an `n` greater than the table's newest event. |
 | `RATE` | Too many requests too fast, so the request was not done, or three failed `SESSION` on one connection. |
-| `REFUSED` | `REGISTER` with a name that the server's input check does not accept, such as a name that holds a word on the operator's blocked list. The text is always `The input was not accepted by the server.` and never says why (docs/accounts.md, Blocked words). |
+| `REFUSED` | `REGISTER` with a name that the server's input check does not accept, such as a name that holds a word on the operator's blocked list. The text is always `The system did not accept that input.` and never says why (docs/accounts.md, Blocked words). |
 | `RESERVED` | `REGISTER` with a reserved word. These are `new` and `guest`, and a name that would pass for the server or its staff, such as `parlornet`, the server's own name, `admin`, `sysop`, `system`, `server`, `operator`, `moderator`, `staff`, `root` and `unknown`. `SIGNIN` or `REGISTER` with a bot's name (`bot`, `bot1` to `bot3`) is `RESERVED` too. |
 | `SELF` | `IGNORE ADD` with the player's own name. |
 | `SIGNEDOUT` | This connection's session was ended elsewhere. Sign in again. |
