@@ -290,7 +290,7 @@ class AtTheCore(RigCase):
 
     async def test_a_report_never_goes_through_the_hook(self):
         rig = await self.start()
-        ann = await rig.player("ann")
+        ann, _ = await rig.player("ann"), await rig.player("bob")
         inputcheck.assess_user_input = lambda kind, text: self.calls.append((kind, text)) or False     # refuses all
         self.calls.clear()
         self.assertEqual(await ann.req("REPORTTEXT", "and more of the reason"), ["OK"])
