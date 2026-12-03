@@ -288,6 +288,17 @@ class AtTheCore(RigCase):
             self.assertLess(time.monotonic() - start, 0.3)
             self.assertEqual(await slow, ["OK"])           # no answer in time, so the line is accepted
 
+    async def test_a_report_never_goes_through_the_hook(self):
+        rig = await self.start()
+        ann = await rig.player("ann")
+        inputcheck.assess_user_input = lambda kind, text: self.calls.append((kind, text)) or False     # refuses all
+        self.calls.clear()
+        self.assertEqual(await ann.req("REPORTTEXT", "and more of the reason"), ["OK"])
+        self.assertEqual(await ann.req("REPORT", "-", "", "a reason with zork in it", "illegal"), ["OK"])
+        self.assertEqual(await ann.req("REPORT", "-", "bob", "caf zork", ""), ["OK"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(len(rig.srv.store.reports(10)), 2)
+
     async def test_the_refusal_is_in_the_daily_counts_by_kind(self):
         rig = await self.start()
         ann = await rig.player("ann")
