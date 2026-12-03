@@ -51,7 +51,7 @@ FTP = "ftp://ftp.parlornet.org/"         # ParlorNet's own FTP site, which serve
 # ask about is listed, whether or not a client runs there yet: an empty answer shows a gap.
 PLATFORMS = [("mac", "Mac OS"), ("win", "Windows"), ("dos", "MS-DOS"), ("unix", "Unix/X11"), ("linux", "Linux"),
              ("macos", "macOS"), ("amiga", "Amiga"), ("atari", "Atari ST"), ("c64", "Commodore 64"),
-             ("apple2", "Apple II")]
+             ("apple2", "Apple IIe and IIgs")]
 ARCHS = [("68000", "68000"), ("68020", "68020+"), ("ppc", "PowerPC"), ("x86", "x86"), ("x64", "x86-64"),
          ("arm", "ARM"), ("sparc", "SPARC"), ("6502", "6502")]
 PLATFORM_NAMES, ARCH_NAMES = dict(PLATFORMS), dict(ARCHS)
@@ -1029,7 +1029,7 @@ def runs_text(c):
 # ---- the summary grid ---------------------------------------------------------------------------------
 # Example machines, each tied to the filter's values: (label, platform, processor). The grid at the top of
 # the Clients page has a row each; a machine nothing runs on yet still has its row when it is a common
-# one (the Commodore 64, the Apple II), so the gap shows.
+# one (the Commodore 64, the Apple IIe), so the gap shows.
 MACHINES = [
     ("Mac Plus (68000, System 6-7)", "mac", "68000"),
     ("Mac Quadra 800 (68040, System 7.1-8.1)", "mac", "68020"),

@@ -117,7 +117,7 @@ class Atz(unittest.TestCase):
         self.assertEqual(os.waitstatus_to_exitcode(self.status), 130)
 
     def dial_parlor(self):
-        """After OK: the Apple II client's dial, CONNECT, and the parlor's greeting to its opening."""
+        """After OK: the Apple IIe client's dial, CONNECT, and the parlor's greeting to its opening."""
         self.assertEqual(self.say(b"ATDT127.0.0.1:%d\r" % self.port, b"CONNECT"),
                          b"ATDT127.0.0.1:%d\r\n\r\nCONNECT 9600\r\n" % self.port)
         self.assertEqual(self.say(b"PARLORNET/1\r\n", b"\r\n"), b"PARLORNET/1\ttest\tAUTH=none\tSIGNUP=none\tCHAT=open\r\n")
