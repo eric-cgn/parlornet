@@ -24,12 +24,12 @@ from test_auth import T, first_sign_in, frontend, inf, mail_password, public, re
 from test_site import check  # noqa: E402
 
 ADDRESS = "https://games.example.org/terms.htm"
-LABEL = "Type yes to agree"
+LABEL = "Type yes to agree to the terms"
 BOTH_LINES = ["You must be 13 or older and agree", "to the terms and privacy statement.",
               "You can read them at:", ADDRESS]
 TERMS_LINES = ["You must agree to the terms and", "privacy statement.", "You can read them at:", ADDRESS]
 AGE_LINES = ["You must be 16 or older."]
-LABEL_SHOW = "Type yes to agree, or show"
+LABEL_SHOW = "Type yes to agree to the terms or show"
 TERMS_HTML = ("<title>Terms and privacy</title>\n<h2>What we keep</h2>\n<p>%s</p>\n<ul><li>The name you chose."
               "</li><li>The time you agreed.</li></ul>\n" % " ".join("Sentence %d of the example terms." % i
                                                                       for i in range(40)))
@@ -53,13 +53,13 @@ class Wording(unittest.TestCase):
     def test_three_templates(self):
         both = agreement.Agreement(13, True, ADDRESS)
         self.assertEqual(both.lines, BOTH_LINES)
-        self.assertEqual(both.label, "Type yes to agree")
-        self.assertEqual(both.box, "I am 13 or older and agree")
+        self.assertEqual(both.label, "Type yes to agree to the terms")
+        self.assertEqual(both.box, "I am 13 or older and agree to the terms")
         terms = agreement.Agreement(0, True, ADDRESS)
         self.assertEqual(terms.lines, TERMS_LINES)
-        self.assertEqual((terms.label, terms.box), ("Type yes to agree", "I agree"))
+        self.assertEqual((terms.label, terms.box), ("Type yes to agree to the terms", "I agree to the terms"))
         age = agreement.Agreement(16, False)
-        self.assertEqual((age.lines, age.label, age.box), (AGE_LINES, "Type yes to agree", "I am 16 or older"))
+        self.assertEqual((age.lines, age.label, age.box), (AGE_LINES, "Type yes to agree to the terms", "I am 16 or older"))
 
     def test_a_terms_page_without_an_address(self):
         """No address: the line that leads to it goes too."""
@@ -611,7 +611,7 @@ class WebForm(unittest.TestCase):
     def test_the_box_with_a_terms_page_and_an_age(self):
         form = self.form(agreement.Agreement(13, True), True)
         self.assertIn('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account">'
-                      ' <label for="up-agree">I am 13 or older and agree</label>', form)
+                      ' <label for="up-agree">I am 13 or older and agree to the terms</label>', form)
         self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
         self.assertNotIn("By creating an account", form)
         self.assertEqual(check("<body>%s</body>" % form).problems, [])
