@@ -272,13 +272,40 @@ plugh
 | `zorkmid` | accepted | the exception is cut out first |
 | `zorkmid-zork` | refused | `zork` is left after the cut |
 
-**What the player sees.** Every refusal says "The input was not accepted by the server." and nothing else. On the public port and the extension channel it is `ERROR REFUSED The input was not accepted by the server.` (docs/protocol.md). The web, telnet and the line programs (IOS, FIBS, Outland, ICDS and the others) show that sentence alone, and Play and GameMaster pass the core's line on. The reply does not say which word matched, or that a list exists. A name that breaks the rules for names keeps its own specific error: the letters, digits, `-` and `_` that are allowed, the length, the letter every new name needs, a reserved word or a taken name.
+**What the player sees.** Every refusal says "The system did not accept that input." and nothing else. On the public port and the extension channel it is `ERROR REFUSED The system did not accept that input.` (docs/protocol.md). The web, telnet and the line programs (IOS, FIBS, Outland, ICDS and the others) show that sentence alone, and Play and GameMaster pass the core's line on. The reply does not say which word matched, or that a list exists. A name that breaks the rules for names keeps its own specific error: the letters, digits, `-` and `_` that are allowed, the length, the letter every new name needs, a reserved word or a taken name.
 
 **What the check does not catch.** It does not catch a misspelling that the file does not list, a word with letters repeated or left out (`zoork`, `zrk`), a word in a language that the list lacks, or a name that only sounds like a word. It does not look at what players say in chat (docs/chat-commands.md describes the chat modes), at profiles or at any other text. The operator writes the list for the names that should be stopped.
 
 **Counts and logs.** The daily summary counts the refusals of the day by the kind of input, which is `name` for this list, and never shows the text (docs/alerts.md). The server logs no refused text. The IOS, FIBS, Outland, ICDS, NSP and NetLuff extensions used to log the name a client typed at login. They now log it only after the player is signed in.
 
-**One check for every kind of input.** The core has one function for it, `Inputs.check(kind, text)` in `parlord/inputcheck.py`. It asks each provider in turn. A provider is an object with a method `refuses(kind, text)`, and the list of blocked words is the built-in provider. A provider for another kind of field is one more object added to the check, and the places that call it stay as they are. Sign-up passes the kind `name`. No other field is checked now.
+**One check for every kind of input.** The core has one function for it, `Inputs.check(kind, text)` in `parlord/inputcheck.py`. It asks each provider in turn. A provider is an object with a method `refuses(kind, text)`, and the list of blocked words is the built-in provider. A provider for another kind of field is one more object added to the check, and the places that call it stay as they are. Sign-up passes the kind `name`, and `PROFILE SET machine` passes the kind `machine`. No other field is checked now. After the providers, the same function calls the hook `assess_user_input`, which the next section describes.
+
+## Judging input with your own code
+
+A server can hand the names and machine lines that players enter to a function of its own, for example one that asks a moderation service. The function is optional, and ParlorNet ships none.
+
+**The function.** It is `assess_user_input(field_type, input_value)` in `parlord/inputcheck.py`. `field_type` is `name` for a new account's name or `machine` for the machine line of a profile. `input_value` is the text. The function returns `False` to refuse the text, and anything else accepts it. A refusal is the same as any other refusal of the input check: `ERROR REFUSED The system did not accept that input.`, counted by kind in the daily summary and never logged with the text. The core calls the function only after the blocked-words list has accepted the text. For a name it runs after the rules for names and the sign-up limit, as the blocked-words list does.
+
+**The built-in function** does only the default check, `default_assess_user_input`. For the type `machine` the text must be at most 40 printable ASCII characters, which is `Limits.claim_len`. Every other type is accepted. `PROFILE SET machine` cleans the text as before and cuts it at 40 characters (tabs and unprintable characters become spaces, runs of spaces become one), and then checks the text that it would keep. So the check sees what other players would see, and the built-in check accepts every machine line that reaches it. The limit of 40 characters is unchanged.
+
+**Replacing it.** A deployment may do either of these.
+
+- Set `PARLOR_ASSESS_FILE` (or give the core `--assess-file`) to a Python file inside the container, such as `/custom/_assess.py` in the directory that `PARLOR_CUSTOM_HOST_DIR` mounts. The core loads the file when it starts and uses its function `assess_user_input` in place of the built-in one. A file that cannot be loaded, or that has no such function, is named in the log, and the built-in function stays. The analytics extension skips file names that start with `_`, so a file named that way is only for the core.
+- Assign a function to `parlord.inputcheck.assess_user_input` before the core starts serving, as a patch does.
+
+A replacement should call `inputcheck.default_assess_user_input(field_type, input_value)` first and return `False` when it does.
+
+**An extension in `PARLOR_ADAPTERS` does not replace it.** The server extensions are separate processes that talk to the core over the extension channel, and the core never loads the files of the custom directory that the analytics extension reads. The file named by `PARLOR_ASSESS_FILE` is the exception. It runs inside the core's process with the core's rights, so it must be the operator's own code, and the operator should keep any key it needs in a file that only the container's user can read.
+
+**What it is never asked.** Only the names and machine lines above go to the function. A report, which `REPORT` and the report form send, and every other text that a player sends never does, so a report always gets through.
+
+**It cannot stall the server.** The core calls the function on a worker thread, never on the event loop. Sign-up runs on a worker thread already, and `PROFILE SET machine` hands the call to one. A replaced function also runs in a pool of four threads of its own, and the core waits for it at most 5 seconds. A function should give up after a few seconds and keep its calls to a service few, for example by remembering answers.
+
+**A failure refuses the text.** The check is a gate, so a text that it could not judge does not get through. The text is refused with the same sentence as a real refusal when the function raises an exception, does not answer in 5 seconds or finds all four places taken. The core writes one line to the log for each, which never has the text. A function that fails in a way it can name, such as a service that does not answer, logs its own line and returns `False`. It also calls `inputcheck.assess_failed(why)`, where `why` is a few words such as `timeout`, `rate limit`, `http error` or `bad answer`.
+
+**The operator is told.** Every failure, the core's own and the ones a function reports, is counted by its reason. The first failure of a reason is told at once, as the alert `input.check_failed` (docs/alerts.md) and as the analytics event of the same name (docs/analytics.md). The alert and the event say the reason and how many texts were refused for it since the last one. Later failures of that reason are only counted, and the count is told an hour after the last telling. So the operator gets at most one mail and one event an hour for each reason, and neither has the text.
+
+**What leaves the server.** The function gets only the text and its type. What it does with them is the operator's business. A function that sends the text to another service gives that service every name and machine line that players enter, so the operator's privacy statement should name it.
 
 ## Credentials and sessions
 

@@ -39,6 +39,7 @@ Each event has a name, which is what `alerts.now` and `alerts.daily` list.
 | `server.started` | daily | The server started. |
 | `mail.failed` | daily | A mail could not be sent. |
 | `abuse.report` | now | A player sent a report, with `/report` or the report form. Each report is mailed at once as a mail of its own, with no hold of an hour, and has its own cap (below). |
+| `input.check_failed` | now | The operator's own check of names and machine lines (docs/accounts.md, Judging input with your own code) failed, so it refused texts. The alert gives the reason, such as `timeout`, and how many texts were refused since the last alert for that reason. It is a problem like any other, so it is mailed once an hour for each reason. |
 | `ignore.limit` | now | A player tried to ignore more players than `ignore.max` allows. It is a problem like any other, so it is mailed once an hour for each account. Nothing happens to the player. |
 
 The event `call.started` is told when the call makes its first request, so that the caller ID and the modulation are known by then. A call that never makes a request is told when it ends.
@@ -60,7 +61,7 @@ The event `call.started` is told when the call makes its first request, so that 
 The summary goes out at `alerts.daily_hour` UTC and covers the time since the last one. Its subject is `ParlorNet: daily summary, ` and the date. It is a list of sections, and a section with nothing to say is left out:
 
 - Players and sign-ins: the new players and how many players signed in, and the accounts events of the day.
-- Refused input: how many texts the input check refused, by kind, such as `name` for a name on the blocked-words list (docs/accounts.md, Blocked words). It never has the text. It is left out when nothing was refused.
+- Refused input: how many texts the input check refused, by kind, such as `name` for a name on the blocked-words list (docs/accounts.md, Blocked words) and `machine` for a machine line that the input check refused. It never has the text. It is left out when nothing was refused.
 - Games: each game's tables started and games finished.
 - Dial-in calls: the calls and their minutes, the pool used so far this month, and the call events of the day.
 - Reports and ignoring: the reports of the day and the players who hit the ignore limit.

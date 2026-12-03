@@ -16,7 +16,7 @@ name: parlornet
 
 services:
   parlornet:
-    image: ${PARLOR_IMAGE:-ghcr.io/eric-cgn/parlornet:0.6.2}
+    image: ${PARLOR_IMAGE:-ghcr.io/eric-cgn/parlornet:0.6.3}
     container_name: parlornet
     restart: unless-stopped
     user: "10042:10042"
@@ -93,6 +93,7 @@ services:
       - PARLOR_ANALYTICS_KEEP_DAYS
       - PARLOR_ANALYTICS_INTAKE
       - PARLOR_CUSTOM_DIR
+      - PARLOR_ASSESS_FILE
       - PARLOR_CONTRIBUTE_URL
       - PARLOR_DOCS_URL
     # The data directory belongs to uid 10042. The settings file is readable only by that uid, and the site

@@ -56,6 +56,7 @@ EVENTS = {
     "conn.failed": ("core", "ext, port, reason", "a connection failed its opening: protocol, version or timeout"),
     "limit.hit": ("core, extensions", "limit, ext, port", "a request was refused by a per-address limit"),
     "web.page": ("web", "path, status, crawler, ext, port", "a web page or file was served"),
+    "input.check_failed": ("core", "reason, count", "the operator's check of names and machine lines failed; count says how many texts were refused"),
     "report.filed": ("core", "game, named", "a player or a visitor filed a report; named says whether it names a player"),
     "table.started": ("core", "game, players, vs_bot, public", "a table started: all its seats are taken"),
     "turn.played": ("core", "game, players, bot", "a turn was played, by a person or by a bot"),

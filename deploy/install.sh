@@ -59,6 +59,10 @@
 #   PARLOR_ANALYTICS_INTAKE  where the intake listens for events your own tools post, such as 0.0.0.0:6522
 #                     (default: off). It also needs analytics.intake_key in the settings file
 #   PARLOR_CUSTOM_DIR  where the directory of your own analytics providers is inside the container (/custom)
+#   PARLOR_ASSESS_FILE  a Python file inside the container, usually in PARLOR_CUSTOM_DIR, that defines
+#                     assess_user_input(field_type, input_value) and so replaces the check of the names and machine
+#                     lines that players enter (docs/accounts.md, Judging input with your own code). The core loads it
+#                     when it starts. Default: none
 # The admin menus and /etc/parlornet/settings.conf can set them too, and take precedence.
 #
 # These settings place the container on the host, and they are read on every run:
@@ -150,7 +154,7 @@ docker run -d --name parlornet --restart unless-stopped --network parlor \
 		PARLOR_DIALIN_POOL_MONTH_MINS PARLOR_DEFAULT_CALL_MINS PARLOR_DEFAULT_USER_MONTH_MINS \
 		PARLOR_DEFAULT_POOL_MONTH_MINS PARLOR_ALERTS_TO PARLOR_ALERTS_NOW PARLOR_ALERTS_DAILY \
 		PARLOR_ALERTS_DAILY_HOUR PARLOR_ALERTS_MAX_PER_DAY PARLOR_ALERTS_MAX_REPORTS_PER_DAY PARLOR_CHAT_MODE \
-		PARLOR_ANALYTICS_ENABLED PARLOR_ANALYTICS_KEEP_DAYS PARLOR_ANALYTICS_INTAKE PARLOR_CUSTOM_DIR; do
+		PARLOR_ANALYTICS_ENABLED PARLOR_ANALYTICS_KEEP_DAYS PARLOR_ANALYTICS_INTAKE PARLOR_CUSTOM_DIR PARLOR_ASSESS_FILE; do
 		eval "x=\${$v:-}"; [ -n "$x" ] && echo "-e $v=$x"; done) \
 	-v /srv/parlornet:/data \
 	$([ -f /etc/parlornet/settings.conf ] && echo "-v /etc/parlornet/settings.conf:/run/parlornet/settings.conf:ro") \

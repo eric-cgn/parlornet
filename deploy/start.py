@@ -99,6 +99,9 @@ Environment (all optional):
     PARLOR_ANALYTICS_ENABLED, PARLOR_ANALYTICS_KEEP_DAYS, PARLOR_ANALYTICS_INTAKE  analytics.enabled,
                        analytics.keep_days and analytics.intake until the admin menus or the settings file set
                        them (docs/analytics.md). The core reads the first from the environment it inherits
+    PARLOR_ASSESS_FILE  a Python file in the container that defines assess_user_input(field_type, input_value); the
+                       core loads it (--assess-file) and it replaces the built-in judge of names and machine
+                       lines (docs/accounts.md, Judging input with your own code)
     PARLOR_CUSTOM_DIR  the directory of the operator's own analytics providers, mounted read-only into the
                        container (/custom). The analytics extension loads every *.py file in it that defines
                        a provider. The core never does
@@ -481,6 +484,8 @@ def main():
     blocked = os.path.join(SITE, "blocked-words.txt")
     if os.path.isfile(blocked):         # the words a player's name may not contain (docs/accounts.md, Blocked words)
         core += ["--blocked-words", blocked]
+    if env("PARLOR_ASSESS_FILE"):       # the operator's own assess_user_input (docs/accounts.md, Judging input)
+        core += ["--assess-file", env("PARLOR_ASSESS_FILE")]
     terms = os.path.join(SITE, "pages", "terms.htm")
     if os.path.isfile(terms):           # the terms page, which the core can show as text (GET terms)
         core += ["--terms", terms]

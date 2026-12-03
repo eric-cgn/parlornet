@@ -645,7 +645,7 @@ Each player has a profile. It holds what they chose to say about themselves, whi
   - `PROFILE GAME type/ver n` for each game they played to its end at a public table.
   - `PROFILE PROGRAM n text` for each client program they played turns with there.
   - `PROFILE MACHINE n text` for each machine. Each kind is listed with the most first, and at most 8 of a kind.
-- `PROFILE SET machine text` sets your own preferred machine, up to 40 printable ASCII characters, cleaned as `IDENTIFY` cleans its text. A text of only spaces clears it. `OK`.
+- `PROFILE SET machine text` sets your own preferred machine, up to 40 printable ASCII characters, cleaned as `IDENTIFY` cleans its text. A text of only spaces clears it. The cleaned text goes through the server's input check, and one that the check does not accept is `ERROR REFUSED` (docs/accounts.md, Judging input with your own code). `OK`.
 - A player who chose `stats.hidden` has a profile of `PROFILE NAME name`, `PROFILE PREFERRED text` when they gave one, and `PROFILE HIDDEN`, which says that they do not show their statistics. There is no `SCORE`, `GAME`, `PROGRAM` or `MACHINE` line. The player's own `PROFILE` has `PROFILE HIDDEN` too, then every other line as usual, with the rank the player would have on the leaderboard.
 - Every signed-in player may read every profile, apart from what a player hid. Deleting the account deletes the profile and its counts.
 
@@ -1072,7 +1072,7 @@ An `ERROR` line is `ERROR code text`. The text is for the player and may change,
 | `SIGNEDOUT` | The session of the connection was ended elsewhere. |
 | `NOPLAYER` | No account has that name. |
 | `NAMEINUSE`, `RESERVED`, `NAMERULE` | The name is taken, is a reserved word, or does not follow the rule for names. |
-| `REFUSED` | The server's input check did not accept the text, such as a name that holds a word on the operator's list. The text is always `The input was not accepted by the server.` and never says why (docs/accounts.md, Blocked words). |
+| `REFUSED` | The server's input check did not accept the text, such as a name that holds a word on the operator's list, or a machine line for `PROFILE SET machine` that the operator's own check refused. The text is always `The system did not accept that input.` and never says why (docs/accounts.md, Blocked words). |
 | `WRONG`, `LOCKED` | A wrong answer, and a name that is locked after too many. `LOCKED` has `wait=N`. |
 | `NOKEY` | A sign-in key was refused, or a key to delete does not exist. |
 | `NOAUTH` | The server signs in without a password, so the request has nothing to do. |
