@@ -228,7 +228,7 @@ class TermsLinks(unittest.TestCase):
         self.assertIn('<a href="/terms.htm">Terms and privacy</a> | <a href="/report.htm">Report a problem</a> | '
                       'ParlorNet is free software.', foot)
         self.assertIn('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
-                      '<label for="up-agree">I agree</label>', form)
+                      '<label for="up-agree">I agree to the terms</label>', form)
         self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
         self.assertNotIn("By creating an account", form)
         self.assertEqual(check("<body>%s</body>" % form).problems, [])
@@ -426,7 +426,7 @@ class Live(Stack):
         for path in ("/terms.htm", "/welcome.htm", "/login.htm", "/signup.htm", "/dial-in.htm"):
             self.assertIn(foot, self.get(path)[3][-700:], path)
         line = ('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
-                '<label for="up-agree">I agree</label>')
+                '<label for="up-agree">I agree to the terms</label>')
         for path in ("/welcome.htm", "/signup.htm"):
             self.assertIn(line, self.get(path)[3], path)
         self.assertNotIn("agree to the", self.get("/login.htm")[3])
@@ -441,7 +441,7 @@ class Live(Stack):
         b = Browser(self.web_port)
         form = b.get("/signup.htm")[3]
         self.assertIn('<input type="checkbox" name="agree" value="yes" id="up-agree" title="Agree to make the account"> '
-                      '<label for="up-agree">I agree</label>', form)
+                      '<label for="up-agree">I agree to the terms</label>', form)
         self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
         st, _, _, page = b.post("/signup.htm", {"n": "webno"})
         self.assertEqual(st, 200)
@@ -464,7 +464,7 @@ class Live(Stack):
         c.send("Abcdefg1\r\n")
         c.until("Type it again")
         c.send("Abcdefg1\r\n")
-        c.until("Type yes to agree, or show (or press Enter to stop)")
+        c.until("Type yes to agree to the terms or show (or press Enter to stop)")
         return c
 
     def test_telnet_sign_up_asks_the_question(self):
@@ -483,7 +483,7 @@ class Live(Stack):
             c.send("Abcdefg1\r\n")
             c.until("Type it again")
             c.send("Abcdefg1\r\n")
-            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.until("Type yes to agree to the terms or show (or press Enter to stop)")
             said = [l.strip() for l in c.raw.decode("latin-1").splitlines()]
             c.send("no\r\n")
             c.until("No account was made")
@@ -493,11 +493,11 @@ class Live(Stack):
         said[i] = "You must agree to the terms and"
         self.assertEqual(said[i:i + 4], ["You must agree to the terms and", "privacy statement.", "You can read them at:", want])
         self.assertTrue(all(len(l) <= 38 for l in said[i:i + 3]))
-        self.assertTrue(said[i + 4].startswith("Type yes to agree"))    # the explanation is right before the question
+        self.assertTrue(said[i + 4].startswith("Type yes to agree to the terms"))    # the explanation is right before the question
         c = self.telnet_to_the_question("telyes")
         try:
             c.send("y\r\n")                                           # y is not yes: asked again, nothing made
-            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.until("Type yes to agree to the terms or show (or press Enter to stop)")
             c.send("yes\r\n")
             c.until("Press Enter for the lobby")
         finally:
@@ -524,12 +524,12 @@ class Live(Stack):
             self.assertLessEqual(len(screen), 23)
             c.send("\r\n")
             c.until("Example item number 29")
-            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.until("Type yes to agree to the terms or show (or press Enter to stop)")
             c.send("show\r\n")
             c.until("-- more --")
             c.send("q\r\n")                                           # stops the reading, and the question follows
             c.until("You can read them at:")
-            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.until("Type yes to agree to the terms or show (or press Enter to stop)")
             c.send("yes\r\n")
             c.until("Press Enter for the lobby")
             c.send("\r\n")

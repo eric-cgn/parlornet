@@ -27,7 +27,7 @@ from parlord import agreement  # noqa: E402
 
 TERMS = ("<title>Terms and privacy</title>\n<p>The example terms of this test server.</p>\n<ul>\n" +
          "".join("<li>Example item number %d.</li>\n" % i for i in range(30)) + "</ul>\n")
-LABEL = "Type yes to agree"
+LABEL = "Type yes to agree to the terms"
 WAIT = 15
 
 
@@ -145,14 +145,14 @@ class PublicPort(OnTheCore, unittest.TestCase):
         """Without PAGE: the explanation as INFO lines, then the plain question. y asks again, yes makes the
         account."""
         c = Line(self.core, b"PARLORNET/1\r\n")
-        question = "ASK\tagree\tType yes to agree"
+        question = "ASK\tagree\tType yes to agree to the terms"
         try:
             c.until(r"PARLORNET/1\t[^\n]*\n")
             c.req("SIGNIN", "nat")
             self.assertIn("ERROR\tNOPLAYER", c.until(FINAL))
             c.req("REGISTER", "nat")
             out = c.until(r"ASK\tagree\t[^\n]*\n")
-            self.explained("\n".join(l[5:] for l in out.splitlines() if l.startswith("INFO\t")) + "\nType yes to agree")
+            self.explained("\n".join(l[5:] for l in out.splitlines() if l.startswith("INFO\t")) + "\nType yes to agree to the terms")
             self.assertTrue(out.rstrip().endswith(question), out)
             self.assertNotIn("TEXT", out)
             c.req("ANSWER", "agree", "y")
@@ -172,7 +172,7 @@ class PublicPort(OnTheCore, unittest.TestCase):
         """After PAGE the label offers show, whose reply is TEXT lines in parts (MORE), then the explanation and
         the question. y makes nothing."""
         c = Line(self.core, b"PARLORNET/1\r\n")
-        question = "ASK\tagree\tType yes to agree, or show"
+        question = "ASK\tagree\tType yes to agree to the terms or show"
         try:
             c.until(r"PARLORNET/1\t[^\n]*\n")
             c.req("PAGE", "512")
@@ -250,7 +250,7 @@ class EveryClient(OnTheCore):
         b = Browser(self.web)
         form = b.get("/signup.htm")[3]
         self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
-        self.assertIn('>I am 13 or older and agree</label>', form)
+        self.assertIn('>I am 13 or older and agree to the terms</label>', form)
         self.assertIn('name="agree" value="yes"', form)
         st, _, _, page = b.post("/signup.htm", {"n": "webn"})
         self.assertIn("Check the box to create an account.", page)
@@ -269,10 +269,10 @@ class EveryClient(OnTheCore):
             c.send("new\r\n")
             c.until("Name you want")
             c.send("telx\r\n")
-            out = c.until("Type yes to agree, or show (or press Enter to stop)")
+            out = c.until("Type yes to agree to the terms or show (or press Enter to stop)")
             self.explained(out, LABEL + ", or show")
             c.send("y\r\n")
-            c.until("Type yes to agree, or show (or press Enter to stop)")
+            c.until("Type yes to agree to the terms or show (or press Enter to stop)")
             self.assertFalse(self.account("telx"))
             c.send("yes\r\n")
             c.until("Press Enter for the lobby")

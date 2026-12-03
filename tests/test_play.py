@@ -535,7 +535,7 @@ class PlayAgree(PlayStack):
         self.assertTrue(w.req("REGISTER", name)[-1].startswith("ASK\tpassword"))
         self.assertTrue(w.req("ANSWER", "password", "Wsag own 1")[-1].startswith("ASK\tconfirm"))
         r = w.req("ANSWER", "confirm", "Wsag own 1")
-        self.assertEqual(r[-2:], ["INFO\tYou must be 13 or older.", "ASK\tagree\tType yes to agree"])
+        self.assertEqual(r[-2:], ["INFO\tYou must be 13 or older.", "ASK\tagree\tType yes to agree to the terms"])
 
     def test_services_before_signing_in(self):
         self.assertIn("SERVICE\tAGREE\t0\t13", self.opened().req("SERVICES"))
@@ -543,7 +543,7 @@ class PlayAgree(PlayStack):
     def test_y_is_not_yes(self):
         w = self.opened()
         self.at_the_question(w, "wsagx")
-        self.assertEqual(w.req("ANSWER", "agree", "y")[-1], "ASK\tagree\tType yes to agree")
+        self.assertEqual(w.req("ANSWER", "agree", "y")[-1], "ASK\tagree\tType yes to agree to the terms")
         self.assertTrue(self.opened().req("SIGNIN", "wsagx")[-1].startswith("ERROR\tNOPLAYER"))
 
     def test_yes_makes_the_account(self):
