@@ -668,8 +668,8 @@ class LiveTUI(unittest.TestCase):
             c.send("\x1b[B" * 8 + "\r")                         # Alerts
             screen = c.until("send a test alert now", screen=True)
             self.assertIn("(nobody, so no alerts go out)", screen)
-            self.assertIn("10 of 15 events are mailed when they happen", screen)
-            self.assertIn("5 of 15 events wait for the summary", screen)
+            self.assertIn("11 of 16 events are mailed when they happen", screen)
+            self.assertIn("5 of 16 events wait for the summary", screen)
             self.assertIn("24 mails a day, 0 sent in the last 24 hours", screen)
             c.send("\x1b[B" * 6 + "\r")                        # Test alert: nobody to send to
             c.until("Set the addresses in Send to first.", screen=True)
