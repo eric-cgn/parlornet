@@ -2477,7 +2477,8 @@ class Web:
                 for key, field in (("invites.known", "ik"), ("stats.hidden", "sh"), ("mail.invites", "mi")):
                     if final.startswith("OK") and key in parse_privacy(offered):
                         _, final = await core.req("PROFILE", "SET", key, "on" if arg(field) == "1" else "off")
-                note = "Saved." if final.startswith("OK") else "The server did not keep that; try again."
+                note = ("Saved." if final.startswith("OK") else REFUSAL if split_line(final)[1:2] == [REFUSED] else
+                        "The server did not keep that; try again.")
             pdata, _ = await core.req("PROFILE")
             return profile_page(link, parse_profile(pdata)["pref"], parse_privacy(pdata), note)
         if path == "/new.htm":

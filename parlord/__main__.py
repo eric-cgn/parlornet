@@ -24,6 +24,9 @@ ap.add_argument("--phrases", default=None,
                 help="file with the phrases of chat.mode preset, one a line (the default list is used without it)")
 ap.add_argument("--blocked-words", default=None,
                 help="file with the words a player's name may not contain, blocked-words.txt of the site directory")
+ap.add_argument("--assess-file", default=None,
+                help="Python file that defines assess_user_input(field_type, input_value), which replaces the built-in "
+                     "judge of what players enter (docs/accounts.md, Judging input with your own code)")
 ap.add_argument("--settings-file", default=None,
                 help="key=value lines added to the settings at start (for secrets such as email.smtp_password)")
 ap.add_argument("--db", default=":memory:", help="SQLite file for players, tables and games")
@@ -79,6 +82,7 @@ try:
     asyncio.run(serve(a.host, a.port, a.plugins, a.name, a.db, a.auth, a.auth_label, admin_port=a.admin_port,
                       motd=motd, extra_settings=extra, admin_telnet=a.admin_telnet,
                       frontend_host=a.frontend_host, frontend_port=a.frontend_port, keys=a.keys,
-                      signup=a.signup, admin_host=a.admin_host, phrases_file=a.phrases, terms=terms, blocked_words_file=a.blocked_words))
+                      signup=a.signup, admin_host=a.admin_host, phrases_file=a.phrases, terms=terms, blocked_words_file=a.blocked_words,
+                      assess_file=a.assess_file))
 except KeyboardInterrupt:
     pass
