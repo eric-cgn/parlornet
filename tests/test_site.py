@@ -33,7 +33,7 @@ SIGNED_NAV = ["Welcome", "Lobby", "Docs", "Sign Out"]
 TERMS_FOOTER = 45       # bytes: <a href="/terms.htm">Terms and privacy</a> | in the footer
 REPORT_FOOTER = 45      # bytes: <a href="/report.htm">Report a problem</a> | in the footer
 FOOTER_LINKS = TERMS_FOOTER + REPORT_FOOTER
-TERMS_SIGNUP = 160      # bytes: the box "I am 13 or older and agree" (the longest) with its link to the terms page
+TERMS_SIGNUP = 160      # bytes: the box "I am 13 or older and agree to the terms" (the longest) with its link to the terms page
 # welcome: the forms and the guide by machine, with each machine's picture; credits: the pictures' sources
 BUDGETS = {"/welcome.htm": 24 * 1024 + FOOTER_LINKS + TERMS_SIGNUP, "/credits.htm": 6 * 1024 + FOOTER_LINKS}
 GAME_PAGE_BUDGET = 8 * 1024 + FOOTER_LINKS         # a game's page
@@ -348,7 +348,7 @@ class Site(Stack):
     def test_sign_in_and_new_account_fields_have_labels(self):
         page = self.get("/welcome.htm")[3]
         for field_id, text in (("in-n", "Your name"), ("in-k", "Password"), ("in-stay", "Stay signed in"),
-                               ("up-n", "Name you want"), ("up-agree", "I agree")):
+                               ("up-n", "Name you want"), ("up-agree", "I agree to the terms")):
             self.assertRegex(page, r'<input [^>]*id="%s" title="[^"]+"[^>]*>' % field_id, field_id)
             self.assertRegex(page, r'<label for="%s">(?:<a [^>]*>)?[^<]*%s' % (field_id, text), field_id)
         self.assertEqual(len(self.fields(page)), 5)
@@ -767,7 +767,7 @@ class Site(Stack):
         self.assertIn('>Back to the table</a>', self.act("/move.htm?t=%s&mv=zz" % self.tables["reversi/1"])[3])
         self.assertIn('>Back to the lobby</a>', self.act("/join.htm?t=99999")[3])
         form = self.get("/signup.htm")[3]
-        self.assertNotIn(">I agree</a>", form)
+        self.assertNotIn(">I agree to the terms</a>", form)
         self.assertIn('Read the <a href="/terms.htm">terms and privacy statement</a> first.', form)
 
     def test_the_report_form_is_one_column_with_short_fields(self):

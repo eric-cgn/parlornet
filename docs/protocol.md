@@ -292,7 +292,7 @@ S< OK^I-
 
 ## Commands (`COMMAND`)
 
-Every frontend has a command line, where a player types a command after a slash, such as `/who` or `/invite bot`, or a move, such as `/d3`. `COMMAND` runs that line on the server. Every frontend then has the same commands with the same words, and a small machine such as the Apple II or the Commodore 64 needs no code of its own for each command ([design.md](design.md), What the server provides). The commands are the shared ones of [chat-commands.md](chat-commands.md), with the same names, arguments and words. The core and the chat consoles of the server extensions run them from one implementation (parlord/commands.py).
+Every frontend has a command line, where a player types a command after a slash, such as `/who` or `/invite bot`, or a move, such as `/d3`. `COMMAND` runs that line on the server. Every frontend then has the same commands with the same words, and a small machine such as the Apple IIe or the Commodore 64 needs no code of its own for each command ([design.md](design.md), What the server provides). The commands are the shared ones of [chat-commands.md](chat-commands.md), with the same names, arguments and words. The core and the chat consoles of the server extensions run them from one implementation (parlord/commands.py).
 
 **The request.** `COMMAND [table] /line` sends `line` as the player typed it, from its slash on. `table` is the table it was typed at, where the player sits or watches. A table where the player does neither is `ERROR NOTAT`. Without a table the command runs as in the lobby. The request is one line like any other, at most 127 characters. A frontend's command line of up to 100 characters fits with any table number and the confirmed form. A line without a slash is `ERROR SYNTAX`.
 
@@ -783,12 +783,12 @@ S< INFO^IYou must be 13 or older and agree
 S< INFO^Ito the terms and privacy statement.
 S< INFO^IYou can read them at:
 S< INFO^Ihttps://games.example.org/terms.htm
-S< ASK^Iagree^IType yes to agree
+S< ASK^Iagree^IType yes to agree to the terms
 ```
 
 - The answer `ANSWER agree yes` makes the account, in any case and with spaces around it. `y` does not. `ANSWER agree no`, `ANSWER agree n` and `ANSWER agree` with nothing after it end the sign-up with `ERROR CANCELLED` and make nothing. Any other answer is asked again, with its `INFO` lines in front, and after three such answers the sign-up ends with `ERROR AGREE`.
 - A client that said with `caps=` that it cannot show text or lines of info gets `ERROR AGREE To create an account, sign up on the web or by telnet first.` instead of the question, as `ERROR NEWPASS` works for a new password.
-- The answer `show` (or `view`) is offered to a connection that reads a long text a part at a time. That is one that sent `PAGE` with a size (the public port), or one that sent `caps=` with `m` (a server extension). The label for it is `Type yes to agree, or show`. The reply to `ANSWER agree show` is the terms page's text as `TEXT` lines, then the explanation `INFO` lines, then the same `ASK agree` line. A connection that sent `PAGE` gets it in parts, ending with the `ASK` line on the last part. A long text never comes as `INFO` lines. `show` does not count as a wrong answer, up to five a question. From a connection that is not offered it, or past five, `show` gets the question again with its explanation lines, which have the page's address, and the sixth and later count as wrong answers.
+- The answer `show` (or `view`) is offered to a connection that reads a long text a part at a time. That is one that sent `PAGE` with a size (the public port), or one that sent `caps=` with `m` (a server extension). The label for it is `Type yes to agree to the terms or show`. The reply to `ANSWER agree show` is the terms page's text as `TEXT` lines, then the explanation `INFO` lines, then the same `ASK agree` line. A connection that sent `PAGE` gets it in parts, ending with the `ASK` line on the last part. A long text never comes as `INFO` lines. `show` does not count as a wrong answer, up to five a question. From a connection that is not offered it, or past five, `show` gets the question again with its explanation lines, which have the page's address, and the sixth and later count as wrong answers.
 - The wording is fixed. It comes from one table in the core, and the operator picks only the age.
 
 ## Chat modes (`CHATMODE`, `CHAT -`)
