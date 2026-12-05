@@ -41,7 +41,7 @@ ABOUT = (
      "Majority rules: two players on a board of 13 boxes across and 11 down, and the game ends as soon as one "
      "player holds more than half the boxes (72 of 143). These are the rules of GameMaster's Dots&Boxes on "
      "the Mac, so GameMaster players can join these tables.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet). A "
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet). A "
      "player who closes a box and moves again gets a fresh turn clock."])
 
 LETTERS = "ABCD"            # seats 0-3 as shown

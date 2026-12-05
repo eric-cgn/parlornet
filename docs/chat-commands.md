@@ -99,7 +99,7 @@ These services keep the commands their clients were written for, since the clien
 - DOoM (BobGrid, MUD clients): `invite`, `accept`, `decline`, `who`, as DOoM's help describes them. `invite bot` plays the bot.
 - IOS (Reversi The Eclipse): `match NAME`, `accept`, `decline`, `who`.
 - ICDS (xcheckers, telnet programs): `match NAME` (`match bot` plays the bot), `accept`, `decline`, `who`, `quit`, as on FICS. Lines that start with `/` take the shared commands as well: `/list`, `/resign`, `/invite`, `/open`, `/join`, `/close`, `/accept`, `/decline`, `/who`, `/top`, `/score`, `/phrases`, `/report`, `/ignore`, `/unignore`, `/ignored`, `/motd`, `/terms`, `/time`, `/quit` and `/help`.
-- The web: buttons and forms. The web's pages have no typing line at a table, so a report from them goes through the report form at `/report.htm`, which says that `/report` at a table is easier. The footer of every page links to it. The form has a checkbox, "This may be illegal", which `/report` does not have.
+- The web: buttons and forms. The web's pages have no typing line at a table, so a report from them goes through the report form at `/report.htm`, which says that `/report` at a table is easier. The footer of every page links to it, unless the operator turned the link off with `web.report_link`. The form has a checkbox, "This may be illegal", which `/report` does not have.
 
 ## The command request
 

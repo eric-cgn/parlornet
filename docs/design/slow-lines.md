@@ -1,6 +1,8 @@
 # Design note: the lobby and long replies on slow lines
 
-The core implements this change on the integration branch `protocol`, and the clients and the server extensions follow in later stages (section 7 of [table-events.md](table-events.md)). [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable. This note belongs with [table-events.md](table-events.md), which changes how a table sends events and boards. That note also renames every request and reply and changes the way a line is cut into fields, and this note uses the new names. Its section Names lists them, with the name each one has today. Its section Writing a line gives the rules for the fields of a line, for options such as `tag=`, `wait=`, `rows=` and `fields=` and for their limits, and the code blocks of this note show a TAB as `^I` as that section says.
+This note was written for the change. Where it says "today" or "before", it means the protocol as it was before the change.
+
+The core implements this change. [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable. This note belongs with [table-events.md](table-events.md), which changes how a table sends events and boards. That note also renames every request and reply and changes the way a line is cut into fields, and this note uses the new names. Its section Names lists them, with the name each one had before. Its section Writing a line gives the rules for the fields of a line, for options such as `tag=`, `wait=`, `rows=` and `fields=` and for their limits, and the code blocks of this note show a TAB as `^I` as that section says.
 
 ## Summary
 
@@ -14,7 +16,7 @@ The change has five parts.
 4. A reply that is cut short ends with `MORE` instead of `OK`, and the client asks for the next part with the request `MORE`. `CNT` goes away.
 5. Any further request line from the client ends a request that waits or a long reply that is being sent. A request that changes something is never cancelled, and it finishes first. A new request, `STOP`, does nothing else, for a client that has no request to send.
 
-## 1. What the lobby costs today
+## 1. What the lobby cost before the change
 
 A `LIST` reply is one `TABLE` line for each table, at most `lists.max` of them besides the player's own (20 by default), and each line is about 55 to 90 bytes. A full page is 1.1 to 1.8 KB. That takes 4.5 to 7.5 seconds to send at 2400 bit/s and 37 to 60 seconds at 300 bit/s. `WHO` is up to 200 lines of about 17 bytes, 3.4 KB, which is about 14 seconds at 2400 bit/s and about 113 seconds at 300. These sizes are the ones of today's names. The new names make the lines longer, since `TABLE` has 2 bytes more than `TAB` and `PLAYER` has 3 more than `PLR`. A full `LIST` reply grows by about 40 bytes, and a full `WHO` reply by about 600.
 
@@ -120,7 +122,7 @@ A client with a screen of 22 rows does not need 20 rows of 90 bytes.
 | `bot` | `bot=seat,...` when a bot holds a seat |
 | `integrity` | `integrity=false` for a table marked so, and nothing otherwise |
 
-The line has the field `TABLE` and then the fields in the order asked. A field that is keyed (`turn`, `vis`, `bot`, `integrity`) is written with its key, and is left out when it does not apply. Without `fields`, the line is the one today. A name the server does not know is `ERROR SYNTAX`. Later changes can add fields, and a client that did not ask for them does not get them.
+The line has the field `TABLE` and then the fields in the order asked. A field that is keyed (`turn`, `vis`, `bot`, `integrity`) is written with its key, and is left out when it does not apply. Without `fields`, the line is the one today. A name the server does not know is `ERROR SYNTAX`. A client that did not ask for a field does not get it.
 
 ```
 C> LIST^Iopen^Irows=3^Ifields=id,game,fill,names
@@ -186,37 +188,6 @@ What a client does with a cut reply to a request that has already taken effect:
 - **A sign-up or sign-in step.** The reply of a step ends with the `ASK` line that holds the question. A client that sends another request instead of `MORE` drops the question. So it reads on with `MORE` until it has the `ASK`.
 - **A reply with a body.** A body may continue on the next part. A client that stops in the middle of one has not read that event, and its `n` stays before it (table-events.md).
 
-**Where `CNT` and `MORE` are mentioned today.** This is the list of places that change.
-
-| Where | What |
-|---|---|
-| `docs/protocol.md` | line 120 (what a reply is), the `CNT` row of the requests table (line 188), the section Paged replies (lines 239 to 266, with its example), the `LIST` row (the `MORE n` line), and the `PAGE` row |
-| `docs/pnp.md` | the `CNT` lines of the sample session for `GAMES` (lines 129 to 179) and `MORE n` in the `LIST` section (line 544) |
-| `docs/design.md`, `docs/security-design.md`, `docs/accounts.md` | line 482 of the first, lines 212 to 216 of the second, line 399 of the third (`lists.max`) |
-| `parlord/native.py` | `CNT`, `page`, and the comments about them |
-| `parlord/core.py` | the request list (line 32), `serve_conn` (line 1524, the line that keeps `sess.rest`), the paged reply code (lines 1700 and 2144 to 2160), `cmd_lst` (`MORE n`, line 2259) |
-| `parlord/commands.py` | the code that reads `LIST`'s `MORE n` (line 473) |
-| `adapters/common.py`, `adapters/web.py` | the reading of `MORE n` for the count of tables left out (lines 699 and 1059) |
-| `tools/pnp_examples.py` | the `CNT` terminator and the recorded `GAMES` session |
-| `tests/test_paging.py`, `tests/test_agreement_clients.py`, `tests/test_game_limits.py` | 34 and 4 mentions of `CNT`, and `MORE 5` |
-| The 8-bit programs | `src/core/net.c` (7), `net.h` (2), `machine.h` (2), `test/README.md` |
-| ParlorNet Play | none |
-
-**Where the old minimum and the one-page rule are used today.** These change too.
-
-| Where | What |
-|---|---|
-| `docs/protocol.md` | the `PAGE` row and the bullet Asking for pages (the number "from 512 to 65535"), the bullets Requests that change something and Events after a move (the one-page rule, and the reply to `MOVE` cut at the page), and the example with `PAGE 512` |
-| `docs/pnp.md` | the paragraphs at lines 127 to 139 (a reply that changes something "always fits in one page"), and lines 180 to 182 (`PAGE 300` refused, "a page holds at least 512 bytes") |
-| `tools/pnp_examples.py` | the `PAGE 300` example (line 600) and its note |
-| `parlord/native.py` | `PAG_MIN` (line 55) and the comment above it (lines 52 to 54) |
-| `parlord/core.py` | the check of the number in `cmd_pag`, the cut of the reply to a move in `unseen` (lines 2711 to 2727), and the comment at line 1700 |
-| `docs/security-design.md` | lines 212 to 216, which size the memory a waiting reply holds |
-| `tests/test_paging.py` | `MIN = native.PAG_MIN` (line 28), the refusal of numbers under 512 (line 195), and the class that checks that every reply that changes something fits one page at the fewest bytes (lines 5 and 514) |
-| `tests/test_agreement_clients.py` | the sign-in reply read at `PAGE 512` (lines 175 to 192), which must now read on with `MORE` until the `ASK` |
-| The 8-bit programs | `src/core/net.c`, where the comment at the top says that a request that changes something "always fits one page", `net.h` (`PAG_BYTES`), and `machine.h` |
-| ParlorNet Play | none |
-
 ## 7. Cancelling a request
 
 Any request that waits or sends a long reply has to be cancellable. A client on a slow line cannot be left with a screen that does not answer.
@@ -239,7 +210,7 @@ S< OK
 
 Everything else about a connection stays: the idle time, the time allowance, the notices that go in front of a reply, `ERROR RATE`. The idle time counts from the last line read.
 
-**The same rule for every transport.** The rule is made in the core, for the line protocol, so it is the one rule for all the transports that carry that protocol. The public port has it. The WebSocket bridge relays each text message as a line, so a message sent during a wait reaches the core during the wait. The extension channel has it, so every server extension that holds a core connection and sends a line during a wait can end it. Only the ATP bridge needs something more (section 9). The protocols that old programs speak themselves, such as FIBS and IOS, are translated by the server extensions, and those programs need none of this.
+**The same rule for every transport.** The rule is made in the core, for the line protocol, so it is the one rule for all the transports that carry that protocol. The public port has it. The WebSocket bridge relays each text message as a line, so a message sent during a wait reaches the core during the wait. The extension channel has it, so every server extension that holds a core connection and sends a line during a wait can end it. The protocols that old programs speak themselves, such as FIBS and IOS, are translated by the server extensions, and those programs need none of this.
 
 ## 8. Rules for clients
 
@@ -252,56 +223,11 @@ These belong in the documentation of each client.
 - A client sends the tag it was given, and no other number.
 - A client that asks a query for the first time, or after it signed in again, sends no tag.
 
-## 9. Cancelling over ATP
+## 9. Decisions
 
-The AppleTalk bridge carries the line protocol in ATP transactions. An early study of the AppleTalk Manager found that a requester can cancel its own pending request, by killing the send request and releasing the transaction. ATP has no message that tells the responder to stop. A cancel for the bridge is therefore a new request, and the bridge's job is to turn it into the core's rule.
-
-**The framing.** The first call opens a session. Its payload is just `OPEN`, and the response holds the session id and the greeting. Every later request payload is `<id> <line>`, and every response starts with the id, once for each message. The four ATP user bytes are not used. A request and its reply are self-contained, and requests do not arrive out of order, because a client sends its next request only after the reply or by superseding the one before. The id is still needed. A plain ATP send uses a new socket for each request, and LocalTalk node numbers can change, so the sender's address cannot name the session.
-
-**Retries.** ATP already tells a retry from a new request. A retry has the same transaction number and the same source socket, and ATP's exactly-once service answers it from the saved response. A retry keeps its socket, and only a new request gets a new one. One case is left. A retry can arrive after the responder dropped its saved response, which the Phase 1 release timer does after 30 seconds, and then the request runs a second time. The protocol handles it with a rule and not with a number.
-
-- A client uses an ATP timeout of under about 10 seconds for a request that changes something, so that its retries fall inside the time the response is kept.
-- A client uses the long timeouts only for waits, which are safe to run twice.
-- If the reply to a move is lost for good, the client asks for the events from its own `n` to see whether the move took effect, as table-events.md says. It does not send the move again.
-
-**Superseding.** A next request always cancels a pending wait or long reply, and never a request that changes something. The client kills its pending ATP request locally and sends the next request, the new line or `STOP`, as a new transaction. The bridge sees a new request on a session that has a wait outstanding. It does three things.
-
-1. It relays the new line to the TCP connection. By the core's rule, this ends the wait early.
-2. It keeps the wait's reply, which the core sends first, as the saved response of the old transaction, in case that transaction is repeated. Nobody reads it, since the client killed the request.
-3. It returns the new request's reply as the response to the new transaction.
-
-The response of one ATP transaction holds at most 4,624 bytes, which is eight packets of 578. A bridge sets `PAGE` for the connection so that a page fits it, and the client's `MORE` is one transaction for each page.
-
-So the rule that any further request line ends an outstanding wait is what every transport uses. ATP needs nothing on top of it but the framing above. How the old `.ATP` driver behaves when a client kills a request and sends another has not been tried.
-
-## 10. What changes where
-
-Sizes are small (a few lines in a few places), medium (a module's request handling) and large (many call sites, or a module whose structure depends on the old behavior).
-
-| Place | What changes | Size |
-|---|---|---|
-| `docs/protocol.md` | the `LIST`, `INVITATIONS`, `WHO` and `PAGE` rows, a new `STOP` row and `MORE` row, the Paged replies section, a new section for the tag and the wait, the rules for clients | large |
-| `parlord/core.py` | the reader and handler (`serve_conn`), the record of list queries, the dirty number, the checks of waiting requests, `rows` and `fields` in `cmd_lst`, `cmd_who`, `cmd_ivl`, `STOP`, the `MORE` request | large |
-| `parlord/native.py` | the page cut and `MORE` in place of `CNT` | small |
-| `parlord/commands.py` | the reading of `MORE n` | small |
-| `adapters/web.py`, `adapters/common.py` | the count of tables left out | small |
-| Every server extension that polls `LIST`, `INVITATIONS` or `WHO` | none required. A request without a tag works as before. Adding `tag` and `wait` is a saving, and the longest lobby polls are the telnet, web and Play lobbies. | small each, optional |
-| The AppleTalk bridge | the framing (`OPEN`, `<id> <line>`), the saved reply of a request that was superseded, and the timeouts a client uses | medium |
-| `tests/` | new tests for tags, waits, rows, fields, `MORE`, `STOP` and the reader. The paging tests change from `CNT` to `MORE`. | large |
-| The 8-bit programs | `lobby.c` uses `tag`, `wait`, `rows` and `fields`, drops its 30-second timer and its tick count, and stays interactive while a wait is out. `net.c` reads `MORE` in place of `CNT`. | medium |
-| ParlorNet Play | nothing in its own repository today | none |
-
-## 11. Staging and decisions
-
-**Staging.** The change is one coordinated cutover, and this note follows the plan in section 7 of [table-events.md](table-events.md). The work is prepared on an integration branch named `protocol` and deployed with everything else when nobody is online, and the database starts empty. The names of every message type in this note, `MORE` and `STOP` among them, change with all the others, and the old word `CNT` is gone. Inside the preparation the parts go in this order. The reader and `STOP` come first, because every other part relies on a wait that can end. Then come `MORE` with the paging tests, and the tag, the wait, `rows` and `fields`. Each step is tested by its own tests and by the existing lobby tests.
-
-**Decisions.** The core implements these.
+The core implements these.
 
 - **How far `MORE` reaches.** `MORE` reaches every row the list would have had without the limit. The first part holds the asker's own tables and `lists.max` others (`rows=n` gives `n` rows), and each later part holds `lists.max` rows (or `rows`). The limit bounds a part and not the list.
 - **`WHO` with a prefix and `count`.** They are options, `WHO prefix=an` and `WHO count=1`, so every optional field is an option.
 - **The order of `WHO`.** The players with the most recent activity come first, and the name breaks a tie.
 - **Sharing a render.** Waiting connections do not share a render. Each tagged request renders its own list, and the server looks again every two seconds.
-
-**Open question.**
-
-- **The ATP driver.** A kill followed by a new send has not been tried on the old driver. The bridge can keep to plain requests and replies until it has been.

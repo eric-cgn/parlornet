@@ -32,13 +32,13 @@ ABOUT = (
      "one can be played).",
      "Doubling cube: on by default (a table can be started without it). Doubles are offered before the "
      "roll, up to 64; beavers, the Jacoby rule and automatic doubles are not offered.",
-     "Match play: matches to 1 to 99 points, with several games at one table, the score kept, and the "
+     "Match play: matches of 1 to 99 points, with several games at one table, the score kept, and the "
      "Crawford rule (no doubling in the game after a player first reaches one point short of the match). "
      "Gammons and backgammons count in every game. FIBS clients start matches with invite; the web site "
      "and telnet start single games.",
      "Resigning: a player may offer to resign a single game, a gammon or a backgammon, and the other "
      "player accepts or rejects the offer.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet)."])
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
 
 
 # ---- the view and the events (docs/types/backgammon-1.md) ----------------------------

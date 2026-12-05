@@ -24,15 +24,13 @@ A parlor supports several protocols, one per port. Each is served by a server ex
 
 Each protocol has a key (`HTTPS`, `HTTP`, `PARLORNET/1`, `TELNET`, `IOS`, `FIBS`, `OUTLAND`, `DOOM`, `GAMEMASTER`, `NETSPROCKET`, `BATNAV`, `AWALE`, `NETLUFF`, `NETWORDZ`, `ICDS`, `WORTHY`, `RSCARDS`). Each server extension declares its key, its port, a name and a one-line description to the core when it connects ([protocol.md](protocol.md#services-service-services)), and the core lists what is connected now (`SERVICES`), with its ports; the ports above are the usual ones. Each key has its entry in the docs site's [protocols reference](http://docs.parlornet.org/protocols.html).
 
-Status today: ParlorNet Play, the web site (1997 side), telnet, the native protocol, IOS, FIBS, Outland, DOoM, GameMaster, the NetSprocket service, the batnav service, the Awale service, the NetLuff service, the Networdz service, the ICDS service, the Worthy Opponent service and the RSCARDS service are running. IOS has been played with Reversi The Eclipse 1.2 and FIBS with MacFIBS 3, both on a PowerBook 165, and Outland with the Outland Gateway (a whole game of Reversi and the start of one of Backgammon), GameMaster with GameMaster 1.0.0, the NetSprocket service with NetBoxes 1.1, the Awale service with Awale 2.2.2c, the NetLuff service with NetLuff 1.4 and the Worthy Opponent service with Worthy Opponent 2.0 (DOSBox's modem) and the RSCARDS service with GEnie's IBM PC and Mac front ends, all under an emulator, the Networdz service with the stock Networdz 2.0 under Wine, connected by ParlorNet Link, and the batnav service with batnav's X client (in an emulated 32-bit Linux), its ncurses client and its GTK client, and the ICDS service with xcheckers 2.2.3 on Linux; DOoM has been tested with BobGrid on Linux and with scripted clients. The web site's 2027 side is planned. The docs site's [Clients page](http://docs.parlornet.org/) has the programs that can play each game, game by game, each with its own page: its history, where to get it, how to point it at a server, how to sign in and its known quirks ([clients.md](clients.md)).
+Status today: ParlorNet Play, the web site, telnet, the native protocol, IOS, FIBS, Outland, DOoM, GameMaster, the NetSprocket service, the batnav service, the Awale service, the NetLuff service, the Networdz service, the ICDS service, the Worthy Opponent service and the RSCARDS service are running. IOS has been played with Reversi The Eclipse 1.2 and FIBS with MacFIBS 3, both on a PowerBook 165, and Outland with the Outland Gateway (a whole game of Reversi and the start of one of Backgammon), GameMaster with GameMaster 1.0.0, the NetSprocket service with NetBoxes 1.1, the Awale service with Awale 2.2.2c, the NetLuff service with NetLuff 1.4 and the Worthy Opponent service with Worthy Opponent 2.0 (DOSBox's modem) and the RSCARDS service with GEnie's IBM PC and Mac front ends, all under an emulator, the Networdz service with the stock Networdz 2.0 under Wine, connected by ParlorNet Link, and the batnav service with batnav's X client (in an emulated 32-bit Linux), its ncurses client and its GTK client, and the ICDS service with xcheckers 2.2.3 on Linux; DOoM has been tested with BobGrid on Linux and with scripted clients. The docs site's [Clients page](http://docs.parlornet.org/) has the programs that can play each game, game by game, each with its own page: its history, where to get it, how to point it at a server, how to sign in and its known quirks ([clients.md](clients.md)).
 
 Every server extension signs you in the same way, by passing on what the server asks for ([Signing up and signing in](#signing-up-and-signing-in)).
 
 ## Web site
 
-The web site is the pages on port 6500, from the welcome page on, served by the web extension (`adapters/web.py`); the frontend is your browser. It has two sides on the same port: 1997, which runs now, and 2027, which is planned. ParlorNet Play, the client for today's browsers that runs now, is a server extension of its own ([below](#parlornet-play)).
-
-### 1997 side
+The web site is the pages on port 6500, from the welcome page on, served by the web extension (`adapters/web.py`); the frontend is your browser. It answers GET, HEAD and POST over HTTP/1.0 and HTTP/1.1, with no TLS, and sends HTML 3.2 pages with tables, forms, links and GIF images, and no CSS. Players sign in, play at every table and read the docs links from those pages. ParlorNet Play, the client for today's browsers, is a server extension of its own ([below](#parlornet-play)).
 
 **Connect:** open `http://` the parlor's name, port 6500 (for example `http://parlornet.org:6500/`); the server sends `/` to the welcome page. It is plain HTTP, with no encryption.
 
@@ -46,10 +44,6 @@ The web site is the pages on port 6500, from the welcome page on, served by the 
 
 **History:** HTML 3.2 was published as a W3C Recommendation on 14 January 1997 ([W3C](https://www.w3.org/TR/REC-html32)); NCSA Mosaic, the browser the page is written to work in, dates from 1993. The JavaScript polling uses `XMLHttpRequest`, which browsers took up in the early 2000s; older browsers simply use the meta refresh.
 
-### 2027 side
-
-This side is planned, not built. It is a modern site on the same port, with a JSON API under `/api/` giving the native protocol's typed views and canvas, WebAssembly and WebGL clients on top. `/2027/` is reserved for it. Both sides are clients of the same game server, so 1997 and 2027 players share tables.
-
 ## ParlorNet Play
 
 ParlorNet Play is the client for today's browsers, phones and tablets, served by the Play extension (`adapters/playserver.py`) on port 6513. [modern-client.md](modern-client.md) describes it.
@@ -58,7 +52,7 @@ ParlorNet Play is the client for today's browsers, phones and tablets, served by
 
 **Signing up and signing in:** Sign in and New account are tabs on the first page, and the server's questions come one at a time, as on the web site. After signing in, the browser keeps Play's own session cookie, so a reload carries on without signing in again. The classic pages keep a separate session, since they are another site.
 
-**What you can do:** everything the web site offers, with animated boards for Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic, and a plain view with the legal moves for any other game (those games are marked unfinished where a table is started). Where the parlor offers them, Play can also send notifications when it is your turn ([play-notifications.md](play-notifications.md)).
+**What you can do:** everything the web site offers, with animated boards for Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic, and a list entry marked Coming soon for each other game, which explains that the game is played on the classic pages, by telnet or with its own programs. Where the parlor offers them, Play can also send notifications when it is your turn ([play-notifications.md](play-notifications.md)).
 
 **What it needs:** a current browser with JavaScript and WebSockets.
 

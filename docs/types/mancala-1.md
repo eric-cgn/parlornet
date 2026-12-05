@@ -1,4 +1,4 @@
-# mancala/1 (draft)
+# mancala/1
 
 Mancala is for two players, with single-step moves (no `staged`), and seat 0 moves first. The board has two rows of six pits, one row per seat, and a store for each seat. Seeds are sown counterclockwise: along the mover's own row from its pit 1 to its pit 6, then (where the rules allow it) into the mover's store, then along the opponent's row from its pit 1 to its pit 6, then the opponent's store, and round again.
 
@@ -11,7 +11,7 @@ Options: `seeds=` (kalah only, 3 to 6, default 4); `rules=kalah|oware` (see Choo
 
 ## Choosing the ruleset
 
-The ruleset is the word after the type on `NEW` (`NEW mancala oware`). The plugin reads it from the `rules` field of the plugin's `new` request. The option `rules=` is only for a core that does not pass that field (draft 0 of docs/plugins.md had none): such a core starts every table with `kalah` unless the table has `rules=oware`. When the core passes the ruleset, as this one does, the ruleset wins and the option is ignored. The view's `RU` line always says which ruleset the table plays.
+The ruleset is the word after the type on `NEW` (`NEW mancala oware`). The plugin reads it from the `rules` field of the plugin's `new` request. The option `rules=` is only for a core that does not pass that field. Such a core starts every table with `kalah` unless the table has `rules=oware`. When the core passes the ruleset, as this one does, the ruleset wins and the option is ignored. The view's `RU` line always says which ruleset the table plays.
 
 ## Static geometry (flag `G`)
 

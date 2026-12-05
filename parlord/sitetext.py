@@ -6,7 +6,7 @@ A placeholder is a word in braces, such as {host}, or {port:TELNET} for a protoc
 a brace { and }} for a brace }. The text is only searched for these, and nothing in it is run. A placeholder
 this module does not know is left as it was written, and the log says so once. So is one with no value right
 now, such as {play} while ParlorNet Play is not running, except in the message of the day, which leaves out
-every line that holds one (as it always has for a cleared {contribute}).
+every line that holds one, as it does for a cleared {contribute}.
 
     {name}        the server's name (server.name, else PARLOR_NAME)
     {host}        the host name in web.public_url when that is set, else the server's name

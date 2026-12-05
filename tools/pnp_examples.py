@@ -21,9 +21,9 @@ tests/test_pnp_doc.py reads ^I back as a TAB. A line holds at most 127 character
 
 Values that differ from run to run are written as placeholders, and a placeholder stands for one word of a
 field: <secs> (seconds left on a turn clock), <sid> (a session id), <key> (a sign-in key), <mailed> (the
-temporary password in the latest mail), <n> (a wait in seconds), <when> (the time of a turn) and <date> (a
-day). tests/test_pnp_doc.py replays every block against a fresh server started the same way and fails if a
-server line differs from the block.
+temporary password in the latest mail), <n> (a wait in seconds), <when> (the time of a turn), <date> (a
+day) and <port> (a port number). tests/test_pnp_doc.py replays every block against a fresh server started
+the same way and fails if a server line differs from the block.
 
 The server process seeds Python's random generator before it starts and draws the tables' seeds from
 it (serve_seeded below), so the seeds, and with them the dice, tiles and random fleets, are the same

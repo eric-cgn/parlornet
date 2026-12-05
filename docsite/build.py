@@ -130,7 +130,7 @@ DOC_GROUPS = [
          "events reported, the intake for an operator's own tools and what it records."),
         ("/docs/security-design.html", "Security design", "covers identity, sign-in, sessions and the extension "
          "channel."),
-        ("/docs/auth-federation.html", "Auth and federation", "covers deployment and federation."),
+        ("/docs/auth-federation.html", "Auth and deployment", "covers the kinds of deployment and how players sign in."),
         ("/docs/site.html", "Web sites", "describes the game server's pages, this docs site and their page "
          "frame."),
         ("/docs/backlog.html", "Backlog", "records ideas for later."),

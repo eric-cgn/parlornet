@@ -10,7 +10,7 @@ Analytics is on by default. Nothing in it is needed to play. If it breaks, the g
 
 **A stack of providers.** The stack gives every provider every event, in order. What a provider does with an event is its own business. It can record it, ignore it, forward it, batch it or count it. There is no short circuit, no chaining and no result that a provider has to give. The stack promises two things. Each provider gets its chance at each event, and one provider that fails or runs slowly cannot affect the others or the game. Each provider has a queue and a thread of its own. A full queue drops the event for that provider and counts the drop, so nobody waits for a provider.
 
-**Its own extension.** The stack runs in a server extension named `analytics`, with its own key and its own uid (`pn-analytics`, 10064), as the other extensions do. It does not run inside the core. A slow provider, a network outage or a bug in custom code cannot stall a game. The core never loads the operator's custom directory.
+**Its own extension.** The stack runs in a server extension named `analytics`, with its own key and its own uid (`pn-analytics`, 10064), as the other extensions do. It does not run inside the core. A slow provider, a network outage or a bug in custom code cannot stall a game. The core never loads the operator's custom directory. The one file it may read from there is the input check that `PARLOR_ASSESS_FILE` names, which has nothing to do with providers (docs/accounts.md, Judging input with your own code). Name that file with a leading `_` so that the analytics extension skips it.
 
 **How events reach it.** The core and the other extensions send their events to the core over the extension channel, in small batches every few seconds, with the request `ANALYTICS` (docs/protocol.md, Analytics). The core keeps them in a short queue in memory. The analytics extension takes them from the queue every second. A full queue drops events and counts them, so no caller ever waits. Events from the operator's own tools, such as a web server's log shipper or a deployer, come in over HTTP (below).
 
@@ -136,7 +136,7 @@ The settings go in the admin menus (Analytics), in the settings file, or in the 
 | `analytics.intake_key` | none | The shared key the intake requires, 16 to 128 printable characters. Put it in the settings file. It is never shown in the admin menus, and the intake stays off without it. |
 | `PARLOR_CUSTOM_DIR` | `/custom` | The directory of your own providers, inside the container. It is an environment variable only. |
 
-The install scripts take `PARLOR_ANALYTICS_ENABLED`, `PARLOR_ANALYTICS_KEEP_DAYS`, `PARLOR_ANALYTICS_INTAKE` and `PARLOR_CUSTOM_DIR`, and `PARLOR_CUSTOM_HOST_DIR`, the directory on the host that they mount at `PARLOR_CUSTOM_DIR` (deploy/README.md). They do not pass the intake key, which belongs in the settings file.
+`setup.sh` and `install.sh` take `PARLOR_ANALYTICS_ENABLED`, `PARLOR_ANALYTICS_KEEP_DAYS`, `PARLOR_ANALYTICS_INTAKE` and `PARLOR_CUSTOM_DIR`, and `PARLOR_CUSTOM_HOST_DIR`, the directory on the host that they mount at `PARLOR_CUSTOM_DIR` (deploy/README.md). They do not pass the intake key, which belongs in the settings file. `install-extensions.sh` takes `PARLOR_ANALYTICS_KEEP_DAYS`, `PARLOR_ANALYTICS_INTAKE`, `PARLOR_ANALYTICS_INTAKE_KEY`, `PARLOR_CUSTOM_DIR` and `PARLOR_CUSTOM_HOST_DIR`.
 
 ## Running it
 

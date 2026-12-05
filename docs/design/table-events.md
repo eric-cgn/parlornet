@@ -1,8 +1,10 @@
 # Design note: table events and board updates
 
-The core implements this change on the integration branch `protocol`, and the clients and the server extensions follow in later stages (section 7). [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable, so this change does not need a new version number.
+This note was written for the change. Where it says "today" or "before", it means the protocol as it was before the change, with the old names in the "Before" columns.
 
-The change is one coordinated cutover. The server, the web and Play, every adapter, the bot, the 8-bit programs and the GameMaster rulebooks are prepared together on an integration branch named `protocol`, in each repository that needs one, and they are deployed together when nobody is online. The database is wiped at the cutover, so nothing reads an old format and no code keeps an old name. No one outside the project has downloaded a client, so there is no compatibility concern. Section 7 has the plan.
+The core implements this change. [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable, so this change does not need a new version number.
+
+The change was one coordinated cutover. The server, the web and Play, every adapter, the bot, the 8-bit programs and the GameMaster rulebooks moved together, and the database was wiped, so nothing reads an old format and no code keeps an old name. No one outside the project had downloaded a client, so there was no compatibility concern.
 
 ## Summary
 
@@ -25,15 +27,15 @@ The server stores one full state for every board update, with every rack and the
 
 This change also gives every request and reply a readable name, and every example in this note uses the new names. The renaming is part of the same break as the table events change, so the protocol breaks once and not twice. The opening line stays `PARLORNET/1`. A request under an old name is `ERROR UNKNOWN`, since the server has only the new names.
 
-The names fall into three groups. A request message type is the first field of a line that the client sends. A reply message type is the first field of a line that the server sends back. An event kind is the first field of the text of an `EVENT` line, after its table and its number. Many of them are nouns, such as `EVENT`, `TABLE`, `PLAYER` and `INFO`, so this note calls them message types and event kinds. (The 8-bit programs keep their list of request names that are safe to send again in a C array named `verbs[]`, and section 6 uses that name for that array.) A name that is the same in both columns of a table does not change.
+The names fall into three groups. A request message type is the first field of a line that the client sends. A reply message type is the first field of a line that the server sends back. An event kind is the first field of the text of an `EVENT` line, after its table and its number. Many of them are nouns, such as `EVENT`, `TABLE`, `PLAYER` and `INFO`, so this note calls them message types and event kinds. A name that is the same in both columns of a table does not change.
 
-Longer names make lines longer. `EVENT` has 2 bytes more than `EVT`, `TABLE` has 2 more than `TAB`, `PLAYER` has 3 more than `PLR` and `ERROR` has 2 more than `ERR`. A body line has no such name, so a `BOARD` grows only in its first line. [slow-lines.md](slow-lines.md) counts what this adds to the lobby, and section 6 counts what it costs the 8-bit programs.
+Longer names make lines longer. `EVENT` has 2 bytes more than `EVT`, `TABLE` has 2 more than `TAB`, `PLAYER` has 3 more than `PLR` and `ERROR` has 2 more than `ERR`. A body line has no such name, so a `BOARD` grows only in its first line. [slow-lines.md](slow-lines.md) counts what this adds to the lobby.
 
 **Each message type has one meaning.** A name never stands for two different things, with these exceptions that are on purpose.
 
 - `GET name` is the one request that fetches a named text, such as `GET motd` and `GET terms`. Its reply lines are `TEXT`. `GET` is only for texts.
 - `RULES type rules` returns a ruleset's static data as `RULE` lines. A `RULE` line is the word `RULE` and the fields of one static data line, such as `RULE^IBRD^I8^I8`. The first event of every table is also called `RULES`, and its body holds the static data lines themselves, such as `BRD^I8^I8`. Both are the same data, so one name serves both.
-- `SERVICES` is the read side. `SERVICE key port name [description]` is what an extension sends to declare a service, and it is also the line type of the reply to `SERVICES`. The reply starts with the reserved keys `DOCS`, `TERMS` and `AGREE` (section 8).
+- `SERVICES` is the read side. `SERVICE key port name [description]` is what an extension sends to declare a service, and it is also the line type of the reply to `SERVICES`. The reply starts with the reserved keys `DOCS`, `TERMS` and `AGREE` (section 6).
 - `SOURCE` carries the real address of a client and what kind of source it is, and for a dial-in call the call's details. There is no separate message type for dial-in calls.
 - `SIGNIN` and `REGISTER` take `caps=`, the list of step kinds the client can show. A separate request for it does not exist.
 - `STOP` cancels a wait or a long reply that is outstanding. A request that changes something finishes first. Its only reply is `OK`, and it is valid at any time, also when nothing is outstanding. It is never an error.
@@ -46,7 +48,7 @@ Longer names make lines longer. `EVENT` has 2 bytes more than `EVT`, `TABLE` has
 
 Session.
 
-| Today | New | What it does |
+| Before | Now | What it does |
 |---|---|---|
 | `HELO name` | none | Sign in, or sign up when the name is free. `SIGNIN` only signs in and `REGISTER` only signs up. A client that does not know whether a name is taken sends `SIGNIN`, and sends `REGISTER` after `ERROR NOPLAYER`. |
 | `USER name` | `SIGNIN name [caps=kinds] [key=key] [password=text]` | Sign in. The options are explained in the section Signing in with one request. |
@@ -65,7 +67,7 @@ Session.
 
 Reads.
 
-| Today | New | What it does |
+| Before | Now | What it does |
 |---|---|---|
 | `MOTD`, `TXT name` | `GET name` | Get a named text, `motd` or `terms`. The reply lines are `TEXT`. |
 | `GAM` | `GAMES` | List the games that this server hosts. |
@@ -83,7 +85,7 @@ Reads.
 
 Play.
 
-| Today | New | What it does |
+| Before | Now | What it does |
 |---|---|---|
 | `NEW type rules` | `NEW type rules` | Create a table. |
 | `JON table [seat]` | `JOIN table [seat]` | Sit down at a table. |
@@ -110,7 +112,7 @@ Play.
 
 Extension channel only.
 
-| Today | New | What it does |
+| Before | Now | What it does |
 |---|---|---|
 | `PRO key port name`, `PRD key text` | `SERVICE key port name [description]` | Say that this connection serves a service on a port. The name and the description take one request when the line fits 127 characters. The longest key, port, name and description make a line of 132 characters, and a description that does not fit with the name goes in a request of its own (section 8). |
 | `NFY [n [secs]]` | `NOTICES [n [secs]]` | Get the notices for players who are away from tables. |
@@ -122,7 +124,7 @@ These names are gone, and nothing replaces them: `TRM` and `NOTE` (the core read
 
 ### Reply message types
 
-| Today | New | What it does |
+| Before | Now | What it does |
 |---|---|---|
 | `OK` | `OK` | It says that the request worked. It is the final line of a reply. |
 | `OK =` (new) | `OK =` | It says that nothing changed since the client's tag (slow-lines.md). |
@@ -156,7 +158,7 @@ A `BOARD` body also has the lines that the plugin's `view` makes, and the core's
 
 ### Event kinds
 
-| Today | New | What it says |
+| Before | Now | What it says |
 |---|---|---|
 | `JOIN` | `JOIN` | A player sat down. |
 | `CLIENT` | `CLIENT` | A seated player's program or machine is known. |
@@ -210,7 +212,6 @@ The rules of this section hold for every line, in both directions, on both liste
    | what an old program says (FIBS, IOS, ICDS, DOoM, Outland and the others) | each adapter's own reader, with `clean` and `claim_text` in `adapters/common.py` |
    | what a person types in a client | each client's input routine (the 8-bit programs' `txt_input`, Play's input fields, the web forms and telnet) |
 
-   A test idea: a message of the day that holds TABs makes `TEXT` lines with four spaces and no TAB, and a table whose chat holds a TAB gives the client a `CHAT` event with four spaces and no TAB. The same test runs over the extension channel and the public port.
 8. **The options of a request are fields of the form `name=value`.** The field is split at the first `=` only, so a value may hold more `=` signs and may hold spaces. The name is lower-case letters and digits. A list in a value is separated by commas with no spaces, such as `fields=id,game` and `kinds=BOARD,CHAT`. An option the request does not know is `ERROR BADOPT`, and an option given twice is `ERROR SYNTAX`. `NEW` takes options today with `partition("=")`, and it limits the name and the value to 12 characters. That limit stays with `NEW`. The other requests take the limits in the table below.
 9. **The options of `MOVE`, `UNDO`, `END` and `RESIGN` stay in one prefix field, `@n/kinds/flags`** (section 2.2). The move's own tokens come after the table, each as a field, and a game's token could look like `name=value`. A Grid Words `PLAY` or a Mancala pit number would clash with an option, so the read clause is a field that starts with `@`.
 10. **A line is at most 127 printable ASCII characters,** and the line ending does not count. A buffer of 128 bytes holds a line and its terminating zero, and a one-byte length or index covers it. A TAB counts as one character. A longer line is `ERROR TOOLONG`, and the connection is closed. A request line over the limit closes the connection on both listeners, and the bridge for browsers does the same.
@@ -239,23 +240,6 @@ The rules of this section hold for every line, in both directions, on both liste
 The places that said 64 were `PW_MAX` and the text `PW_RULE` in `parlord/auth.py`, `docs/accounts.md`, the web sign-up and change forms, and the tests of password lengths. The `ANSWER` value of other questions, such as an address, keeps the cut of the line.
 
 **The labels of `ASK` lines keep their spaces.** Today a label is written with `_` in place of each space (`ASK password Password_from_the_email secret`), because a space ended a word. With TAB separation a label is one field, so the underscore convention goes. Where it is used today: the core's `signed()` writes `label.replace(" ", "_")` for every `ASK` line, and the same for the `name` of a `GAM` line (`Core.cmd_gam`, and `parlord/replies.py` turns it back) and the `LABEL=` of the greeting (`auth.py`). Every `ask()` call in `parlord/auth.py` and the agreement question (`agree_ask`) give labels with spaces. The clients that turn underscores back into spaces are `adapters/common.py` (the `ASK` reader and the greeting's `LABEL=`), `adapters/playpush.py` (game names), `adapters/fibs.py` (a text that came from FIBS) and the 8-bit programs' sign-in code. Removing it means writing the label as a field, not replacing spaces in the core, and deleting the reverse replacement in those four readers. A label with an underscore in it then shows an underscore, as it should. The greeting line (`PARLORNET/1 name AUTH=... LABEL=...`) is a line like any other, so its fields are separated by TAB as well.
-
-**What the core and the clients do about lines today, and what changes.**
-
-| Place | Today | Size |
-|---|---|---|
-| `parlord/core.py` | `dispatch` cuts every request at any run of spaces (`line.split()`), and handlers that take free text rejoin it (`line.split(None, 2)[2]` in `cmd_aut`, the same in `cmd_cht`, `cmd_rpt`, `cmd_cmd` and others). It would cut at TAB, count the fields against the message type, and read free text as one field. | large |
-| `parlord/native.py` | the public port's reader finds the line ending, checks the length and refuses a line ending that is not the connection's. It does not cut fields. It gains the check for bytes below 0x20 and above 0x7E. | small |
-| The extension channel reader | `serve_conn` reads CR LF lines with `readline`, so the public port and the extension channel share `dispatch`. `parlord/frontends.py` holds the keys and the TLS setup and cuts no request line. | none |
-| `parlord/commands.py`, `parlord/replies.py`, `parlord/bots.py` | cut and build lines with spaces | medium |
-| The 8-bit programs | `q_add` joins with a space (`q_cat(" ")`), `words()` cuts at spaces, and every game's parser reads the words of a body line. The chat code rejoins words 5 and on of an event, and `text_line` in `parlor.c` reads a `MOTD` line. They cut at TAB, take a text field whole, and each game's parser is unchanged, since it reads the words `words()` gives. | medium |
-| Play (`core/pn_proto.c`, 145 lines, and its test) | it skips words by counting spaces and cuts a reply at spaces | small |
-| `bot/` | `bot/play.py` builds `View` by cutting wire lines at spaces, and `bot/service.py` builds requests as strings | medium |
-| The telnet and web extensions, and the other adapters | 326 calls of `split()` over 43 files in the core, `bot/` and `adapters/` (the most are in `gamemaster.py` 28, `telnet.py` 22, `common.py` 21, `outland.py` 16, `doom.py` 16, `icds.py` 13), and requests built as formatted strings. A helper in `adapters/common.py` builds a request from fields and cuts a reply into fields, so each adapter changes its calls and not its logic. | large |
-| `tools/pnp_examples.py` and `docs/pnp.md` | 40 request lines and the recorded sessions that `tests/test_pnp_doc.py` compares. They write the TAB as `^I`, and the comparison reads it back. | large |
-| `tests/` | 68 of the 97 test modules send requests built with spaces. A test helper that takes the fields (`req("MOVE", 5, "d3")`) makes this mechanical. Every test that compares wire text changes. | large |
-| `docs/types/*.md` and `docs/plugins.md` | the ten type specs show view and event lines with spaces. They write `^I` or say that the words of a line are TAB separated fields. | medium |
-| The ten plugins | the shape of their `wire` and event lines, from strings to arrays (the paragraph The plugin interface) | large, and mechanical |
 
 **What a person can no longer do.** A person cannot type a request by hand in a plain terminal, since a TAB needs Ctrl-V before it in many terminals and a telnet session sends the key as a completion. Tools and test scripts must write real TABs. The text of an example copied from a page may turn TABs into spaces, and the line then does not work. The docs show `^I` for that reason, and a client or tool that wants to be tried by hand uses a small helper that reads `^I` and writes TAB. The telnet extension, which is for people, builds the lines itself and is not affected.
 
@@ -326,13 +310,13 @@ What the core does today, in `parlord/core.py`: `default_terms` holds the page (
 - `terms_info()` and `terms_page_missing()` ask whether the core has the page (`default_terms`), not whether a connection sent `TRM`.
 - `terms_url()` builds the address from the configured web address (`web.public_url`) and no longer needs a connection.
 - The core hashes the page's text itself. The function `terms_hash` moves from `adapters/sitefiles.py` into `parlord/sitetext.py`, where the core can use it, and the web extension keeps using the same function so the two agree.
-- `SERVICES` has no `TRM` line of its own. The terms address, the docs site and the agreement question are `SERVICE` lines with reserved keys (section 8).
+- `SERVICES` has no `TRM` line of its own. The terms address, the docs site and the agreement question are `SERVICE` lines with reserved keys (section 6).
 
 What a deployment loses when its core has no copy of the site files. This is a split deployment, where the web extension has the site directory and the core has not. The core then says that no terms page exists. The sign-up agreement does not ask the terms question (only the age question, when the setting asks for one), the core records no hash with an account that agrees, `GET terms` has no text and the typed answer `show` has nothing to show, the admin menus and the daily summary report the page as missing, and no address for the page is offered. A deployment that serves the page from another host therefore gives the core a copy of the file, or it gives up the terms question. `deploy/start.py` in the one-container image passes `--terms` already, so the image loses nothing.
 
-## 1. The problem today
+## 1. The problem before the change
 
-This section uses the names that exist today.
+This section uses the old names.
 
 **The server keeps a cursor for each connection.** `Session.cursor` in `parlord/core.py` holds, for each table, the number of the last event the connection was sent. `SIN table` and `WAT table` with no number start from it, and every `MOVE`, `UNDO`, `END` and `RESIGN` reply carries the events after it. The server moves the cursor when it makes a reply, not when the client has read the reply. A reply that is lost on the line, or dropped on purpose, takes its events with it, and the client cannot tell. `VUE` moves the cursor too, to the table's newest event, so a client that asks for the board skips every event it had not yet read. `WATCH` does the same. [Paged replies](../protocol.md#paged-replies-page-more) already say that "the events of a reply count as read when the reply is made."
 
@@ -1033,160 +1017,7 @@ All ten plugins were measured with whole games to the end, bot against bot with 
 - The `salvo` and `batnav` rulesets of Naval Combat, and the `open` flag of Grid Words, give a seated player more than a view normally holds, on purpose. The salvo rulesets do it for GameMaster's rulebook, and `open` does it for the Networdz program at a table marked `integrity=false`. Both stay as they are.
 - A stored state holds what must never reach a reader: the seed, the bag, every rack, every fleet. Only the core and the operator can read the `boards` table and a report's copy.
 
-## 6. What changes where
-
-Sizes are small (a few lines in a few places), medium (a module's request handling) and large (many call sites, or a module whose structure depends on `VUE`).
-
-**The core** (`parlord/`)
-
-| Place | What changes | Size |
-|---|---|---|
-| `core.py` | `cmd_sin`, `cmd_wat`, `cmd_vue` (removed), `_move`, `unseen`, `cmd_res`, `cmd_see`, `cmd_jon`, `Table`, `Session.cursor`, `Table.lines_since`, the `RULES`, `BOARD` and `TURN` events, quiet seats, `ERROR RANGE`, the report copy. Also every handler named for its request (`cmd_lst` is `cmd_list`, and so on), `SIGNIN` with its three options, `SOURCE` in place of `cmd_src` and `cmd_dia`, `STOP`, the removal of `cmd_note`, `cmd_trn`, `cmd_trm` and the `handoff` of a native call, the terms functions, and the rule that `BADOPT` and `SYNTAX` come from one option reader | large |
-| `store.py` | the `boards` table and the `rule_lines` column, the report tables, the `notes` table dropped, the key of a `turns` row, deleting a table's boards | medium |
-| `native.py` | the page cut (the part of `MORE` in slow-lines.md) | small |
-| `accounts.py`, `auth.py` | the key and the password taken as options of `SIGNIN` (today `AUT key` and the second word of `HELO` reach `PasswordSignIn`), and the check that no secret is logged | medium |
-| `agreement.py`, `sitetext.py` | the core's own terms page, hash and address (the section The terms page) | small |
-| `replies.py` | the `CLIENT` lines of a body, as they are read today from `VUE C` | small |
-| `commands.py` | `VUE` for the clock in `/list` (line 586), `SIN table 0` for the pending invitations (line 1139), the `/note` command | small |
-| `bots.py` | a comment about `VUE`, and the names it sends | small |
-
-**The bot**
-
-| Place | What changes | Size |
-|---|---|---|
-| `bot/play.py` | `View` is built from a `BOARD` body, `view` asks `EVENTS table n kinds=BOARD flags=M`, `wait` is `EVENTS table n kinds=BOARD wait=secs` with its own `n` | medium |
-| `bot/service.py` | the `WAT table n 30` that waits for a sit-down gains its own kinds, and the sign-in and other names change | small |
-| `bot/games/*.py` | none, except the plugin's event `NEXT` | none |
-
-**The server extensions** (`adapters/`)
-
-| Extension | Uses today | Size |
-|---|---|---|
-| `telnet.py` | `VUE GMTC`, `VUE` for lists, `SIN n` for the log, the notes | medium |
-| `web.py` | `VUE GMT`, `VUE GMTC`, `SIN 0`, `SIN 999999999`, `WATCH`, the notes page | medium |
-| `gamemaster.py` | `VUE` in nine places, `VUE G`, `WAT n 20` | large |
-| `outland.py` | `VUE M` in many places through `view`, `VUE C`, `VUE GC`, `SIN 0`, `SIN` with a cursor | large |
-| `doom.py` | `VUE` with `G` through one `view` helper, `SIN 0`, `SIN` with a cursor | medium |
-| `fibs.py`, `ios.py`, `icds.py` | `VUE` through a `view` helper, `SIN 0`, `SIN` with a cursor | medium each |
-| `networdz.py` | `VUE O`, `VUE`, `SIN` with a cursor | medium |
-| `rscgames.py` | the base class's `VUE` with `VUE_FLAGS`, `SIN` with `seq - 4` at the start, `VUE` in the lobby | medium |
-| `netluff.py`, `batnav.py`, `awale.py` | `VUE` with flags, `SIN` with a cursor | small each |
-| `nsp_netboxes.py`, `nsphost.py`, `worthy.py` | `VUE`, `SIN` with a cursor | small each |
-| `dialin.py` | `SOURCE` in place of `DIA`, a native call as a connection to the public port with a PROXY header that the extension writes (with the token of the check in the TLV 0xE5), the check of the gateway | medium |
-| `declare.py` | `SERVICE` in place of `PRO` and `PRD`, and no `TRM` | small |
-| `wsbridge.py` | its lists of request names (`SIGNIN_VERBS`, `EXT_ONLY`), and the sign-in key sent as `key=` | small |
-| `common.py`, `games/*.py` | the parsers read `VUE` lines, which are the body lines. They must not expect the `V` line. `common.py` also reads `TRN`, `TRX` and `FEED` lines, which become `EVENT` lines of the kind `TURN`. | small |
-| `sitefiles.py` | `terms_hash` moves to the core | small |
-| `playserver.py`, `playpush.py` | none, since they relay lines and use `NOTICES` | none |
-
-An extension that still needs a snapshot of the board in the middle of a request replaces `VUE table flags` with `EVENTS table 0 kinds=RULES,BOARD flags=letters`. The reply is one range placeholder and the newest board, so the change in each call site is small, and the work is in the adapters' own loops, which read events and board together today.
-
-**Shipped clients**
-
-| Program | Uses today | Size |
-|---|---|---|
-| The 8-bit programs (`eric-cgn/parlornet-8bit`): `src/core/table.c`, `net.c` and the files that send the other requests | `VUE`, `SIN` with `ev_seq` and `v_seq`, the retry logic, and every request and reply name | medium. `table.c` gets shorter, since `fetch`, `v_show` and `v_newer` go and the body arrives with the events. `net.c` checks the contiguity, which replaces the check for a missing final line. The new names change the bytes of both files, which the paragraphs after the tables count. |
-| The 8-bit test lab (`test/lab/orch.py`, `offers.py`) | `VUE ... TM`, `VUE ... M` | small |
-| ParlorNet Play (`eric-cgn/parlornet-opengl`) | none. The core of the program only carries requests and replies, and no table screen exists there yet. | none |
-| The GameMaster rulebooks, Eclipse 68k Fix, the Networdz link | none. They reach the core through server extensions. | none |
-
-**Tools, tests and docs**
-
-| Place | Uses | Size |
-|---|---|---|
-| `tools/pnp_examples.py` and `docs/pnp.md` | 40 request lines for `VUE`, `SIN` and `WAT`, and the recorded sessions of `docs/pnp.md`, which `tests/test_pnp_doc.py` compares | large |
-| `docs/protocol.md` | the `VUE`, `SIN`, `WAT`, `MOVE`, `UNDO`, `END` and `RESIGN` rows, Events, Views, Paged replies, the `COMMAND` section, Ignoring, Storage, the `NOTE`, `TRN`, `TRM`, `DIA`, `HELO`, `USER`, `REG`, `AUT` and `CAN` rows, and 22 mentions of the old three in all | large |
-| `docs/pnp.md`, `docs/design.md`, `docs/adapters.md`, `docs/bot.md`, `docs/plugins.md`, `docs/modern-client.md`, `docs/games-howto.md`, `docs/security-design.md`, `docs/design/trust.md`, `docs/transports.md`, `docs/design/protocol-declarations.md` | one to three mentions each | small each |
-| `docs/types/*.md` | the "full view" size lines, the event lists, `VUE` words in three specs | medium in all |
-| `tests/` | 46 modules send `VUE`, `SIN` or `WAT`. The heaviest are `test_gridwords.py` (32), `test_paging.py` (27), `test_join_clients.py` (20), `test_cannonfire.py` (18) and `test_networdz.py` (16). `game_checks.py` has a fake core that answers `VUE` and `SIN`. | large, and mostly mechanical when a test helper gives the body lines of the newest board |
-
-**The names.** Every client, extension, bot, tool, test and document changes the request and reply message types that it sends and reads, because the section Names renames most of them. The change is mechanical, and it goes in with the stage that moves the same place (section 7). The tables above count the places that use `VUE`, `SIN` and `WAT`. The renaming adds the places that use any other name that changes, and `docs/protocol.md` has a row or a line for most of those.
-
-### What the names cost the 8-bit programs
-
-The numbers in this part come from compiling the sources of `eric-cgn/parlornet-8bit` (the `dev` branch at version 2.0.12) with cc65 2.19, in the toolchain image that the project builds with, and reading the link map. The resident program of the C64 ends at `$9405` today, and the overlays begin at `$9420`, so 26 bytes are free. The 26 bytes are not a hard limit. The resident limit is the constant `C64_OVL` in `build.sh`, which is `9420` and is also where the overlay window starts. The largest overlay (Cannon Fire) is 9,300 bytes, so the window can start as late as `$9BAC`, which gives the resident program up to 1,932 bytes more. The files that the 8-bit programs read and send are `net.c`, `lobby.c`, `table.c`, `main.c` and `frame.c` for the resident program, and `parlor.c` (sign-in), `newgame.c` and the games for the overlays.
-
-The programs keep the request names that are safe to send again in one packed string, `verbs[]` in `net.c`. When a reply comes back broken, a program sends the first 11 of them again and leaves the others, which change something, to the caller. Each entry has four characters, so the string holds 22 names in 89 bytes. The final names do not fit four characters, since `INVITATIONS` has 11. In the first way below the string holds each name whole, with a space between names, and the code compares whole words. Only the names that the programs send count, which are 19: `PAGE`, `EVENTS`, `LIST`, `GET`, `SERVICES`, `GAMES`, `CHECK` and `INVITATIONS` for the first group, and `MOVE`, `END`, `UNDO`, `RESIGN`, `CHAT`, `NEW`, `JOIN`, `INVITE`, `UNINVITE`, `PREFS` and `COMMAND` for the second. That is 120 bytes, 31 more than today's string.
-
-**First, the names as literals, as the code is written today.**
-
-| Step | Resident bytes | Free after |
-|---|---|---|
-| Today's code | | 26 |
-| The final names in every place (the packed string 31 bytes longer, the name matching 18 bytes longer, other strings 64 bytes longer) | +113 | -87 |
-| The `VUE` retry logic goes (the check in `fetch` for events that came before the board, the read of those events, the second request for the board, `v_show` and `v_newer`) | -87 | 0 |
-| The guess of how far back to read chat (`ev_seq = v_seq > 16 ? v_seq - 16 : 0`) goes, since the flag `L` replaces it | -24 | 24 |
-
-The net is 2 bytes more than today, which leaves 24 of the 26 bytes below `$9420`. The count leaves out the rest of the new work in `table.c` and `net.c`, which reads the `BOARD` body in place of the reply to `VUE` and checks the numbers for gaps, and the one comparison in the serial code that tests the first letter of a final line (`C` for `CNT`, which is `M` for `MORE`). An earlier estimate of this note, made without compiling, gave about 31 bytes more and so a shortfall. The compiled figure replaces it.
-
-**Second, packed tables of the message type names with a constant for each.** Every place in the 8-bit code that uses a message type name goes through a constant and never stands as a literal in the code. That covers the request names, the reply message types and the event kinds. It does not cover screen text, labels, help text or errors. The constant is the name's offset from the start of its table. A table of 255 bytes or less is reached with one-byte constants, and a larger one needs 16-bit constants. A small script run by `tools/build.sh` writes the tables and the constants into a header from one list, so the names and the offsets cannot drift apart. The measurements are for the message type names. The protocol names have 40 request sites (22 in the resident files and 18 in the overlays), about 30 reply tags compared with literals in the resident files and about 100 more in the overlays (`parlor.c`, and the games' body lines and event kinds), all as `q_set`, `q_add`, `is` and `strncmp` calls. Their literals take 251 bytes in the resident files, with the 89 bytes of `verbs[]` besides, and 488 bytes in the overlays.
-
-What a constant does to the code, measured:
-
-- Every request site loads one byte in place of the two bytes of an address, and every `is` and `strncmp` site loses its address and its length. In all, the call sites and the matching code of the resident files shrink by 279 bytes. This includes `verbs[]` and `verb()` in `net.c`, which the table replaces: a request's offset says which group of requests it is in, so the code no longer matches the text.
-- The literals leave the resident files, which saves 329 bytes with `verbs[]`.
-- The helpers that turn an offset into a pointer (`q_setp`, `q_addp`, `is_p`, `starts` and `ps`) cost 179 bytes. A helper written in assembly would cost less, and this is not measured.
-- The table itself costs its size.
-
-The table size is the question. With the final names, the strings that the resident files use fill 313 bytes in one table, which is over the 255 that one byte can reach. Two tables, one for the request names and one for the reply tags, are 143 and 180 bytes, so each is reached by one byte. The sign-in and new-game strings are in overlays, and the table has to be resident, so they move into the resident program when they join the table. The games' own body tags and event kinds are 99 strings in the overlays that would add about 300 bytes more. These are the results, all measured, with the retry logic and the chat guess gone for the final names.
-
-| Which strings are in the tables | Names | Table bytes | Resident bytes | Free after |
-|---|---|---|---|---|
-| The resident files only, one table, one-byte constants | today's | 251 | -178 | 204 |
-| The resident files only, one table, two-byte constants | final | 313 | -104 | 130 |
-| The resident files only, two tables, one-byte constants | today's | 104 and 155 | -170 | 196 |
-| The resident files only, two tables, one-byte constants | final | 143 and 180 | -217 | 243 |
-| Also the sign-in and new-game strings, two tables | today's | 188 and 235 | -6 | 32 |
-| Also the sign-in and new-game strings, two tables | final | 252 and 271 | -17 | 43 |
-
-The sixth row has a reply table of 271 bytes, which is 16 over what one byte reaches, so it needs those 16 bytes cut or moved. The overlays shrink as well: the sign-in overlay by about 440 bytes and the new-game overlay by about 35 when their strings join the tables, and every game overlay by 20 to 140 bytes when the game's tags are in the table. Only the biggest overlay counts against the memory they share.
-
-For the protocol names alone, one-byte constants work when the tables hold the request names and the reply tags of the resident files. With the final names and two tables of the resident names, the resident program has 243 bytes free instead of 26. With two-byte constants the same table saves a third as much, since an address and a two-byte offset are the same size at a call site.
-
-**The result.** The C64 resident program fits. If it ever grows past `$9420`, the build moves `C64_OVL` up by only what it needs, in whole pages, and says so in its output. Nothing needs restructuring for this. The recommendation is the two tables, one for the requests and one for the replies, with one-byte constants that a script writes from one list. On the final names they save 217 bytes of the resident program and leave 243 bytes free. A single table of the final names is 313 bytes, which is over what a one-byte constant reaches.
-
-## 7. The plan: preparation, then one cutover
-
-The change goes in as one coordinated cutover and not as a series of changes to `dev`. The standing rule is that no code keeps an old name, an alias or a reminder beside the new one, and nothing reads an old format. The server, the web and Play, every adapter, the bot, the 8-bit programs and the GameMaster rulebooks are prepared together and deployed together, when nobody is online. No one outside the project has downloaded a client, so no compatibility concern exists.
-
-The work happens on an integration branch named `protocol`, in each repository that needs one: this repository, the repository of the 8-bit programs, and the repositories of the GameMaster rulebooks and of Play if a check finds that they read or send a message type (the earlier check found none for either, since the rulebooks reach the core through the `gamemaster` extension and Play has no table screen). The branch is not merged into `dev` until every gate below is met, so the release train cannot ship a half-finished change. A change that is not part of the cutover goes to `dev` as usual, and `protocol` takes it in by a merge.
-
-**Stages of preparation on `protocol`.** Each stage has a gate, and the next stage starts when the gate is met. Stages that touch different places can run side by side after stage 1.
-
-| Stage | Work | Gate |
-|---|---|---|
-| 1. The core, the plugins and the bot | The new line format (TAB separated fields) and the new name of every message type and event kind in both notes. The event model: the `boards` table, `RULES`, `BOARD`, `TURN` and `NEXT`, the reply builder, kinds, flags, `L`, quiet seats, `ERROR RANGE`, the read word of `MOVE`, the report copy. `SIGNIN` with `caps=`, `key=` and `password=`, `REGISTER`, `SOURCE`, the core's own terms page, the password limit of 28 characters, the end of the notes, and the schema made fresh (below). The ten plugins give their lines as arrays. The bot reads boards through the new form. | The core's tests moved to the new form. Unit tests of numbering, contiguity, merging and the window. A test for every game that the body of every `BOARD`, for every seat and a watcher, equals the lines of `VUE` of the same moment, taken on the last commit before the branch. A test for every game with hidden information (Grid Words, Rummy Tile Classic, Naval Combat) that no reply to another seat or to a watcher holds a string of a rack or a fleet. Tests of the line rules (a stray TAB, too few and too many fields, an empty field, `BADOPT`), of the conversion of external text, and that no log, reply or stored record holds a key or a password. Restart, ignoring, paging and report tests, and a test of the turn records after a table is gone. The bot plays whole games of all ten games through the new form. |
-| 2. Docs and recorded sessions | `protocol.md`, `plugins.md`, the type specs, `pnp_examples.py` and `pnp.md`. | `test_pnp_doc`, `test_docs_site`, `test_html32`. |
-| 3. Telnet, the web and Play | The two reference renderers read boards through a shared reader class in `adapters/common.py`, and the Play and WebSocket relays take the new names. | The telnet, web and Play tests, moved to the new form. |
-| 4. The game-network extensions | `ios`, `fibs`, `icds`, `netluff`, `worthy`, `awale`, `batnav`, `doom`, `rscgames`, `nsp_netboxes`, `nsphost`, then `networdz`, `outland` and `gamemaster`, and `dialin`. They go in groups of one to three, and each group moves its tests with it. | Each extension's own test module, and whole games through each extension. |
-| 5. The 8-bit programs | `table.c`, `net.c` and every other file that sends or reads a message type, with their help texts and the test lab. | The lab on the emulators against the server of stage 1. The resident program of the C64 fits, and if it grows past `$9420` the build moves `C64_OVL` up by only what it needs, in whole pages, and says so in its output (section 6). |
-| 6. The whole on one rig | Everything together on `protocol`: the full test suite, the matrices, the lab runs of the 8-bit programs, the real clients through each adapter, and a rehearsal of the cutover on a scratch machine with an empty database. | Every test passes, the rehearsal starts the server from an empty database, and every adapter and program signs in and plays a game. |
-
-**The cutover.** One procedure, run when nobody is online.
-
-1. Check that nobody is online, and announce the time before it.
-2. Stop the server and every extension.
-3. Wipe the database: accounts, scores, tables, reports, keys, settings entered in the admin menus and everything else. A backup that the operator's own tooling takes before an install may stay as a safety net. It is never a source for a migration, and nothing in the server reads it.
-4. Install the new image and publish the new 8-bit programs and the other clients.
-5. Start the server. It creates the schema, once, in an empty file. The first sign-in to the admin menus sets the admin password again, as on any new server, and the operator enters the settings again.
-6. Check by hand that a sign-in, a table and a move work on the public port and through the web.
-
-The release follows the usual flow in each repository: `protocol` merges into `dev`, and `dev` merges into `main` with a new version, all at the same time, so the one release holds everything.
-
-**What the fresh start deletes.** Because the database is created empty and nothing old is read, this code can go.
-
-- `parlord/store.py`: `MIGRATE_COLUMNS` and `Store.migrate`, the check `old_format` and the function `set_aside` with the message that `Store.__init__` prints (and the attribute it sets), `first_met` and `Store.fill_met`, which fills the `met` table from older data, and every `IF NOT EXISTS` and `ADD COLUMN`. The schema is one set of plain `CREATE TABLE` statements, run once, with the columns that `MIGRATE_COLUMNS` added (`events.who`, `client` and `machine`, `tables.clients`, `sessions.devkey`, `players.agreed_at`, `agreed_hash` and `muted`, `email_log.inviter`) written into them, the `turns` table keyed by the number of the `TURN` event, the `boards` table and the `rule_lines` column. The `notes` table is not in it.
-- `parlord/accounts.py`: nothing. It reads what the new schema holds, and it has no code for an older format.
-- `parlord/auth.py`: the distinction between `NEW_NAME_RE` and `NAME_RE`, which exists because names from before the rule keep working, so one rule for every name remains, and the `temp` column's absence that `old_format` tests for (the sign-up mailed a password before that column existed).
-- `parlord/core.py`: the fallbacks in `load_state` for columns that an older database lacks (`d["vis"] or "public"`, `d["owner"] or ""`, `d.get("clients") or {}` and `d.get("gone")`), the code in the old handlers that this note removes anyway (`Session.cursor`, `DIA NATIVE`, `TRM`, `NOTE`, `TRN`, and the old reply of `END` without a read word), and `PW_MAX` at 64.
-- The settings: nothing is renamed, so no setting needs an alias. The settings that were entered in the admin menus are lost with the database, and the operator enters them again. Settings that come from a file or the environment stay.
-- The tests of these: `test_an_earlier_format_is_set_aside` in `tests/test_auth.py`, the migration test in `tests/test_stay_signed_in.py`, the `set_aside` checks in `tests/test_agreement.py`, and `tests/test_table_notes.py`.
-
-This also settles three designs. The `turns` table is made as part of the first schema, with each row's `seq` the number of its `TURN` event, and it needs no step for older rows. The `TURN` events live as long as the rows of `turns` (section 2.12) from the first table on. `agreed_hash` is a column of `players` from the start, filled with the hash that the core computes from its own copy of the terms page.
-
-**The version.** The opening line stays `PARLORNET/1`. Releases so far are alpha, and the protocol may change until a release is announced as stable, so this is allowed.
-
-## 8. Decisions and risks
+## 6. Decisions and risks
 
 **Decisions.** Each open question of the first draft was answered by accepting its recommendation.
 
@@ -1206,26 +1037,26 @@ This also settles three designs. The `turns` table is made as part of the first 
 
 **Risks.**
 
-**Placeholders for an ignored player's chat show that a line exists.** The reader learns that someone said something at that moment, not who or what. The placeholder merges with any neighbors that are also skipped, so a reader whose kinds are narrow sees one range for a whole run of moves and chat, and cannot tell chat from the rest. Recommendation: accept the cost. Without a placeholder, the numbers would skip and a lost line could not be told from an ignored one, which is the problem this change solves. A reader who wants to see no trace at all can ask for kinds that leave `CHAT` out.
+**Placeholders for an ignored player's chat show that a line exists.** The reader learns that someone said something at that moment, not who or what. The placeholder merges with any neighbors that are also skipped, so a reader whose kinds are narrow sees one range for a whole run of moves and chat, and cannot tell chat from the rest. Decision: accept the cost. Without a placeholder, the numbers would skip and a lost line could not be told from an ignored one, which is the problem this change solves. A reader who wants to see no trace at all can ask for kinds that leave `CHAT` out.
 
-**Storage for each game.** The table in section 2.10 shows 6 KB to 300 KB a game, and about 26 MB for 400 tables of a typical mix, 120 MB at the worst. Decision: store the states uncompressed first, since a table's rows are written once and read only for reports, and add zlib when the database file's size matters. Staged games dominate: Backgammon has 198 updates a game and 48 turns, Checkers 411 and 204, Rummy Tile Classic 189 and 128.
+**Storage for each game.** The table in section 2.10 shows 6 KB to 300 KB a game, and about 26 MB for 400 tables of a typical mix, 120 MB at the worst. Decision: store the states uncompressed, since a table's rows are written once and read only for reports. Staged games dominate: Backgammon has 198 updates a game and 48 turns, Checkers 411 and 204, Rummy Tile Classic 189 and 128.
 
 **A report copies the table.** A report of a long Rummy Tile Classic game holds about 300 KB, and a player may send 10 an hour. Decision: copy once for each table, share it between reports, and let a later report add only what is new. The report's retention is `reports.keep_days`, which is 90 days by default.
 
-**The cost of rendering a body for each reader.** Each `view` call took less than 60 microseconds in these games (Reversi 2, Grid Words 31, Rummy Tile Classic 34, Naval Combat 50), measured in the process, and the plugin host adds one JSON line each way. A `BOARD` is rendered for each seat, and a watcher's body is the same for all watchers, so 20 watchers cost one render and a table of four players with 20 watchers costs five. Today each of them sends `VUE` after each event. Recommendation: cache the rendered lines for each seat and flag set until the next board is made, and render the quiet-seat comparison once at creation.
+**The cost of rendering a body for each reader.** Each `view` call took less than 60 microseconds in these games (Reversi 2, Grid Words 31, Rummy Tile Classic 34, Naval Combat 50), measured in the process, and the plugin host adds one JSON line each way. A `BOARD` is rendered for each seat, and a watcher's body is the same for all watchers, so 20 watchers cost one render and a table of four players with 20 watchers costs five. The core caches the rendered lines for each seat and flag set until the next board is made.
 
-**Leaks through timing and placeholders.** An event that changes only hidden information would let a reader see that something happened. The one case in the ten games is Naval Combat's placement, which makes no event and changes only the placing player's own lines. The quiet-seat rule makes the opponent's `BOARD` a placeholder, and a waiting `EVENTS` does not wake for it. Every other plugin event is public today, and the plugin rules ask that it stay so. Two cases are given out on purpose and are marked: the salvo ruleset's `OF` lines, and `+O` at a table marked `integrity=false`. Decision: keep the quiet-seat rule, and add a test that runs every game and checks that for each move the opponent's replies hold no byte that differs only by hidden state.
+**Leaks through timing and placeholders.** An event that changes only hidden information would let a reader see that something happened. The one case in the ten games is Naval Combat's placement, which makes no event and changes only the placing player's own lines. The quiet-seat rule makes the opponent's `BOARD` a placeholder, and a waiting `EVENTS` does not wake for it. Every other plugin event is public today, and the plugin rules ask that it stay so. Two cases are given out on purpose and are marked: the salvo ruleset's `OF` lines, and `+O` at a table marked `integrity=false`. Decision: keep the quiet-seat rule.
 
-**A client that asks only for `CHAT`.** It sees chat lines and placeholders, never a board. A console that only shows chat can use it, and it learns the numbers of other events without their contents, which every reader of a public table may know anyway. Recommendation: allow it. A client that later wants the board asks from `n = 0`.
+**A client that asks only for `CHAT`.** It sees chat lines and placeholders, never a board. A console that only shows chat can use it, and it learns the numbers of other events without their contents, which every reader of a public table may know anyway. A client that later wants the board asks from `n = 0`.
 
-**Undo and staged turns.** `UNDO` and each step of a staged turn go through `apply` and make a board update, so a staged turn makes several. The opponent already sees the steps as events, and a view during a staged turn shows the staged board, so a board after each step is no new disclosure. Recommendation: make a `BOARD` after every step, undo included, because the reader's body must match the events it read, and let a client that does not animate ignore the ones between. The storage cost is the factor in the table above, up to four for Backgammon. A later change may store only the states at the end of turns, if the space matters.
+**Undo and staged turns.** `UNDO` and each step of a staged turn go through `apply` and make a board update, so a staged turn makes several. The opponent already sees the steps as events, and a view during a staged turn shows the staged board, so a board after each step is no new disclosure. Decision: make a `BOARD` after every step, undo included, because the reader's body must match the events it read, and let a client that does not animate ignore the ones between. The storage cost is the factor in the table above, up to four for Backgammon.
 
-**Turn clocks (`CLK`).** The line is worked out when the reply is made, and the client counts down by itself. The clock restarts only at a `NEXT` event, and a `BOARD` follows it, so the client's count never goes out of step without an event. A table that is loaded after a restart keeps its stored deadline. Recommendation: keep `CLK` in the body, and add a test that the body's `CLK` after a restart is the stored deadline's remainder.
+**Turn clocks (`CLK`).** The line is worked out when the reply is made, and the client counts down by itself. The clock restarts only at a `NEXT` event, and a `BOARD` follows it, so the client's count never goes out of step without an event. A table that is loaded after a restart keeps its stored deadline. Decision: keep `CLK` in the body.
 
-**Chat modes.** In `preset` mode the `CHAT` event holds the phrase's text, and in `off` mode no `CHAT` is made, so placeholders appear only for ignoring. A muted player's line is refused, and no event is made. Recommendation: no change.
+**Chat modes.** In `preset` mode the `CHAT` event holds the phrase's text, and in `off` mode no `CHAT` is made, so placeholders appear only for ignoring. A muted player's line is refused, and no event is made. Decision: no change.
 
 **The window and the marker rule.** The window flag `L` and the rule that merges runs of `BOARD` events are additions to the model. Without them, a client that enters a long game with `n = 0` receives a marker for every board of the game, which at 2400 bit/s is about a second for 60 moves, and a client that asks for `BOARD` alone gets markers that mean nothing. Decision: keep both.
 
-**Caching the static data.** The static data of Reversi, Five in a Row, Dots and Boxes, Cannon Fire and others depends on the table's options. Only Grid Words has geometry that is the same for every table of a ruleset, and it is also the only large one (676 bytes). Recommendation: a client asks for `RULES` at every table, except a Grid Words client, which may keep the static data by ruleset.
+**Caching the static data.** The static data of Reversi, Five in a Row, Dots and Boxes, Cannon Fire and others depends on the table's options. Only Grid Words has geometry that is the same for every table of a ruleset, and it is also the only large one (676 bytes). Decision: a client asks for `RULES` at every table, except a Grid Words client, which may keep the static data by ruleset.
 
-**What `MOVE` returns when the move is refused.** The reply is `ERROR ILLEGAL reason` with no events, and the client's `n` does not move. Recommendation: no change.
+**What `MOVE` returns when the move is refused.** The reply is `ERROR ILLEGAL reason` with no events, and the client's `n` does not move. Decision: no change.

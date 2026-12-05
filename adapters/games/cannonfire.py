@@ -42,7 +42,7 @@ ABOUT = (
      "on; that tank becomes a wreck and is skipped, and the last tank standing wins.",
      "Arena width: 72 columns by default; the game type takes 40 to 200 columns (w=), a fixed landscape "
      "(seed=) and no wind (wind=0) over the native protocol.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet)."])
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
 
 LETTERS = "ABCDEFGH"
 HMAX = 63
