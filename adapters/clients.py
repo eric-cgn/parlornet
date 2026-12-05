@@ -873,12 +873,13 @@ PERIOD = [
                       "Not tried: in an emulator it needs a Kickstart ROM, which AROS cannot stand in for."),)),
     Client("parlornet-8bit", "ParlorNet for the Apple IIe, IIgs and C64", "period", "2026",
            "Version 1.0, for the Apple IIe and IIgs, came out in November 2026, and 2.0 added the Commodore 64 the "
-           "same month.",
+           "same month. Version 3.0 followed on 1 December 2026.",
            "Apple IIe and IIgs, Commodore 64 and 128", (("apple2", ("6502",)), ("c64", ("6502",))),
-           ((AUTHOR, "ParlorNet's releases on GitHub", "https://github.com/eric-cgn/parlornet-8bit/releases/tag/v2.0.12",
+           ((AUTHOR, "ParlorNet's releases on GitHub", "https://github.com/eric-cgn/parlornet-8bit/releases/tag/v3.2.3",
              "`parlornet.dsk`, the Apple IIe's self-booting disk; `parlor-files.po`, the program for your own "
-             "ProDOS; `parlornet-gs.po`, the Apple IIgs program for GS/OS with Marinetti; and `parlornet.d64`, "
-             "the Commodore 64's disk, which a Commodore 128 boots too. MIT license."),
+             "ProDOS; `parlornet-gs.po`, the Apple IIgs program for GS/OS with Marinetti; `parlornet.d64`, "
+             "the Commodore 64's disk, which a Commodore 128 boots too; and `parlornet.shk` and "
+             "`parlornet-gs.shk`, ShrinkIt archives of the Apple files. The Apple IIe needs 128K. MIT license."),
             (PARLORNET_FTP, "ftp.parlornet.org", FTP + "clients/apple/apple_iie/",
              "The Apple IIe's `parlornet.dsk` and `parlor-files.po`, and `parlornet.shk`, a ShrinkIt archive of "
              "the program for your own ProDOS."),
@@ -886,7 +887,7 @@ PERIOD = [
              "The Apple IIgs's `parlornet-gs.po`, and `parlornet-gs.shk`, a ShrinkIt archive of it."),
             (PARLORNET_FTP, "ftp.parlornet.org", FTP + "clients/commodore_64/",
              "The Commodore 64's `parlornet.d64`.")),
-           version="2.0",
+           version="3.2.3",
            games=("reversi", "backgammon", "gridwords", "dotsandboxes", "navalcombat", "checkers", "mancala",
                   "fiveinarow", "rummytile", "cannonfire"),
            port=6501, protocol="parlornet", style="parlornet",

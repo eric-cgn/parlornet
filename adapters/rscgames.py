@@ -381,7 +381,7 @@ class Lobby:
             return
         cls = SCREENS.get(t["key"])
         if cls is None:
-            self.s.say("%s cannot be played here yet." % GAME_NAMES.get(t["key"], t["key"]))
+            self.s.say("%s cannot be played here." % GAME_NAMES.get(t["key"], t["key"]))
             return
         await self.s.go(cls(self.s, t))
 

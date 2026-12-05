@@ -1395,7 +1395,8 @@ LOBBY_HELP = [         # the lobby's one page of help, on the full screen
     "/watch take a table, and /close closes your open tables. /who, /tables,",
     "/top, /score, /motd, /time and /activity tell you things. /machine,",
     "/privacy, /password and /keys change settings. /tutorial teaches keys.",
-    "/report tells the operator about a problem. /ignore NAME hides a player.",
+    "/report tells the operator about a player or a problem. /ignore NAME",
+    "hides a player's chat, and /unignore NAME brings it back.",
     "",
     "Signing out",
     "/quit signs you out, after asking first. Your games go on without you.",
@@ -1419,7 +1420,8 @@ PLAIN_LOBBY_HELP = [   # plain mode's: in the lobby every line is a command, and
     "/activity shows the latest turns, and /machine sets your machine.",
     "/privacy shows who may invite you and who sees your scores.",
     "/password changes your password, and /list shows the tables again.",
-    "/report tells the operator about a problem. /ignore NAME hides a player.",
+    "/report tells the operator about a player or a problem. /ignore NAME",
+    "hides a player's chat, and /unignore NAME brings it back.",
     "/quit signs you out, after asking first. Your games go on without you.",
     "In the lobby the slash may be left off.",
 ]
@@ -1554,7 +1556,7 @@ class MenuBase:
                 return None
         game = game or (games[0] if games else None)
         if game is None:
-            return await self.notice("No game here has a text screen yet.")
+            return await self.notice("No game here has a text screen.")
         rulesets = game.get("rulesets") or [game["rules"]]
         for a in rest:
             if a.lower() in rulesets and rules is None:
@@ -3349,7 +3351,7 @@ class Session:
         if tab is None:
             return "No such table."
         if tab["key"] not in RENDERERS:
-            return "No text screen for this game yet."
+            return "No text screen for this game."
         if self.name in tab["names"]:
             me = tab["seat_of"][self.name]
         else:

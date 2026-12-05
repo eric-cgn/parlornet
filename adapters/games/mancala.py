@@ -39,7 +39,7 @@ ABOUT = (
      "capture), with each player taking the seeds on their side.",
      "The web site and telnet ask which rules a new table plays (store rules first); over the native "
      "protocol the ruleset is the word after the game: NEW mancala oware.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet)."])
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
 
 PITS = 6
 RULE_NAMES = {"kalah": "store rules", "oware": "Oware rules"}

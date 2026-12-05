@@ -386,7 +386,7 @@ A few `/` commands belong to the client. The client runs them on its own and nev
 
 **A client-side command must never be sent to the server.** It is not a command line for `COMMAND`, it is not chat and it is not a request of any other kind. These commands belong to the client's own screens, so they mean nothing to the server. Some of them open a screen of the client's that then asks the server for what it shows, as the lobby's `/password` does with its own requests. `/tutorial` goes further, because it never contacts the parlor at all.
 
-Every full-screen client handles at least these two commands itself. Today those clients are telnet's full screen and the 8-bit program.
+Every full-screen client handles at least these two commands itself. Those clients are telnet's full screen and the 8-bit program.
 
 | Command | What it does |
 |---|---|
@@ -482,13 +482,6 @@ Every frontend reaches the server through a protocol. ParlorNet's own frontends 
 
 The server runs every command in one place, with `COMMAND` ([protocol.md](protocol.md), Commands). It has the names of [chat-commands.md](chat-commands.md), and a typed move goes to the game's own reading of it. Telnet's command line, Play's chat box, the web's Say form and the 8-bit command line all send their slash lines this way. A command that ends a turn or a game, such as `/resign` or `/pass`, answers with the dialog to open, and the dialog's Yes sends the confirmed form. No command answers an offer. The commands the client handles itself never take this path ([Commands the client handles itself](#commands-the-client-handles-itself)).
 
-The design also asks the server for these, which are decided and not yet in the protocol.
-
-- **The shared first sentence.** The view's status text becomes the sentence line's first sentence, in the shared words and with the players' names. Today each game writes its own status, with seat numbers and protocol verbs.
-- **The last-move sentence.** The server writes the sentence for each move from the move's events, and a frontend reads it with the events or the view.
-- **The actions open now.** A view line lists the actions that apply now, with the verb phrase for each, so that a frontend can build the second sentence and its buttons without knowing each game's rules.
-- **Offers.** A view line says that an offer waits for your answer, with its dialog's words. Today each game shows its offers in its own view lines ([types/](types/)).
-- **Refusals in the player's terms.** Each game's `ERROR ILLEGAL` reason is a sentence for the player, as in "You can't play d3. It flips no discs."
-- **Help pages.** A request returns a game's two help pages, with the keys left as slots for each frontend to fill.
+The shared sentences are not protocol lines. The newest `BOARD` carries the plugin's status text (`S`), and each game shows its offers in its own view lines ([types/](types/)). Telnet and the web pages write the sentence line from the board and the events. A refused move is `ERROR ILLEGAL` with a sentence for the player, as in "You can't play d3. It flips no discs."
 
 The tutorial needs nothing from the server, because it never reaches it.

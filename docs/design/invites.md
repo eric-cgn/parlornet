@@ -98,10 +98,6 @@ Now the table log says how each invitation ended, and the lobby lists the player
 
 `INVITE`, `UNINVITE` and `INVITATIONS` work as before. `UNINVITE` now ends with its reason, and `INVITE` answers `OK offline` for a player who is not online. `WHO` lists the players online, and `ACTIVITY` reports a player's activity. docs/protocol.md and docs/pnp.md describe them. A client written before these changes sees an extra word after `UNINVITE` and after `OK`, and can ignore it.
 
-## GGS
-
-GGS dates from about 1999 and is still running; no work on it is planned.
-
 ## Not verified
 
 Some behavior could not be checked without the period clients themselves.

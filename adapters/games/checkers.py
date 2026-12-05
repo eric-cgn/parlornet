@@ -33,7 +33,7 @@ ABOUT = (
      "squares are numbered 1 to 32 in the standard way, so moves read 11-15 or 15x22.",
      "Draws: by agreement (either player may offer one), or when 40 moves each go by with no capture and "
      "no man moving (a table can set another limit over the native protocol).",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet)."])
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
 
 SIDES = ("Black", "White")              # seat 0 moves first
 

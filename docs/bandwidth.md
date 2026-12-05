@@ -1,4 +1,4 @@
-# Bandwidth budget (draft 0)
+# Bandwidth budget
 
 Games should be playable at 2400 baud, comfortable from 14.4k and not wasteful on LocalTalk-class links (about 20 KB/s). Few real machines are that limited: an Apple IIe with a serial card can run 19200 (1920 B/s), which is the practical floor to design around, with 2400 as the stretch.
 
@@ -41,7 +41,7 @@ On LocalTalk and TCP, round trips and bridge latency matter more than bytes; on 
 - Compact encodings: sparse structures as coordinate lists, dense series (terrain) one character per entry.
 - Server extensions that draw on terminals (telnet) update changed cells with cursor addressing instead of repainting; a first draw or a resync repaints in full.
 - Serial bridges pace their output (XON/XOFF or a rate cap) so a burst cannot overrun a small machine's buffer.
-- Run-length encoding could be added later as an option; draft 1 leaves it out to keep an 8-bit parser small.
+- A long reply can come in parts. A list of tables ends a part with `MORE n` while rows are left, and a client with little memory can ask with `PAGE` for every reply to come in parts of a size it names. The client asks for the next part with `MORE` (protocol.md, Paged replies).
 
 ## RSCARDS screens
 

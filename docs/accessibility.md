@@ -30,7 +30,7 @@ ParlorNet is a free game server that one person runs in the United States, and i
 
 The plain web pages are ParlorNet's accessible interface. They are the ones that were tested, and they are the default basic interface of every parlor. They are HTML 3.2 so that old browsers can use them, and they add only a few attributes that a screen reader and a keyboard need ([web sites](site.md)). Every page has a language and a title, one first heading, labels on form fields, alt text on pictures, header cells on data tables, and links that say where they go. The pages have no style sheets, so the browser draws its own focus ring and a person's own colors and text size work. Nothing plays sound or moves on its own, and the pages that reload themselves have a link that stops it.
 
-The footer of every page links to the report form, so a person who meets a problem can report it from wherever they are. The form is a few labeled fields and a checkbox, "This may be illegal", which has its own label like every other field. A person can send it with the keyboard alone.
+The footer of every page links to the report form, unless the operator turned that link off, so a person who meets a problem can report it from wherever they are. The form is a few labeled fields and a checkbox, "This may be illegal", which has its own label like every other field. A person can send it with the keyboard alone.
 
 ## What was tested
 
@@ -61,7 +61,7 @@ The change made the email step of the sign-up say that its box takes an email ad
 
 ## ParlorNet Play
 
-Play draws on a canvas in the browser, and it is not offered as accessible. The owner decided on December 2, 2026 that Play will not be made accessible, because making a canvas program meet accessibility standards is very complex. The plain web pages are the accessible version, and a screen reader user is directed to them. The first thing the keyboard reaches in Play, and the first thing a screen reader hears, is a link to the plain web pages ([modern client](modern-client.md#how-it-is-served)).
+Play draws on a canvas in the browser, and it is not offered as accessible. The owner decided on December 2, 2026 not to make Play accessible, because making a canvas program meet accessibility standards is very complex. The plain web pages are the accessible version, and a screen reader user is directed to them. The first thing the keyboard reaches in Play, and the first thing a screen reader hears, is a link to the plain web pages ([modern client](modern-client.md#how-it-is-served)).
 
 Play has three calls that give a screen reader something to read, `pf_say`, `pf_label` and `pf_mirror` ([platform.md](https://github.com/eric-cgn/parlornet-opengl/blob/main/docs/platform.md) in the Play repository). The web build implements all three. This was checked by running release v0.5.2 in Chromium with the server's own pages and reading what the page exposed.
 

@@ -1,4 +1,4 @@
-# dotsandboxes/1 (draft)
+# dotsandboxes/1
 
 Dots and Boxes is for two to four players (see Players), with the flag `drop` and single-step moves (no `staged`). The time per turn is the table's `turn=` (protocol.md), handled by the server.
 
@@ -56,7 +56,7 @@ A line is its two dots joined by `-`, the left or upper dot first: `a1-b1` (acro
 
 Full view (with the `V`, `BRD`, `CLK` and `S` lines) about 270 bytes on 5 by 5, 530 bytes on 9 by 9 and 800 bytes on the 13 by 11 majority board. The `M` lines add 9 to 11 bytes per open line (540 bytes for a fresh 5 by 5 board, 1650 for 9 by 9 and about 2900 for 13 by 11). Typical event 10-30 bytes.
 
-## Open
+## Notes
 
 - Variants seen in period clients (NetBoxes: points for lines and boxes, timer penalties, mines) are not part of this type. NetBoxes 1.1 plays `standard` tables through the NetSprocket extension with mines off; its points are its own display.
 - The GameMaster extension (adapters/gamemaster.py) plays GameMaster's Dots&Boxes rulebook on `majority` tables.

@@ -1,15 +1,13 @@
-# Architecture and layers (draft 0)
+# Architecture and layers
 
 ParlorNet has four layers. Each layer talks only to the one below it, through a narrow interface.
 
-1. **Games** are plugins ([plugins.md](plugins.md)), and they hold rules and state only. They know nothing of sockets, users, servers or federation. They are pure functions that return state and events.
+1. **Games** are plugins ([plugins.md](plugins.md)), and they hold rules and state only. They know nothing of sockets, users or servers. They are pure functions that return state and events.
 2. **The table host** is the core server, and it owns the tables. Each table is one game instance, and the server that hosts it has the final word on it. That server runs the plugin, orders the moves, keeps the log and ends the game. Each server hosts whichever games it chooses. The core knows seats and players only as opaque ids, and it knows nothing about transport. A connection can ask the core to wait for the next event at a table. The core keeps reading the connection during the wait, and any line the client sends ends it, so `STOP` or the next request needs no second connection.
-3. **The transport layer** carries requests and events between the table host and the players or other servers. Everything that is not a game or a table lives here, as separate pieces that can be swapped:
+3. **The transport layer** carries requests and events between the table host and the players. Everything that is not a game or a table lives here, as separate pieces:
    - the 8-bit line protocol on a TCP port ([protocol.md](protocol.md))
-   - bridges that add TLS, modern identity and rate limits for the open internet
-   - federation between servers, described below
    - server extensions ([adapters.md](adapters.md)), such as the web, telnet and game-network extensions. Each one speaks a single protocol to the players' frontends. They run beside the server, but they are not part of it.
-4. **The notification layer** sends messages meant for people, such as "it's your turn", by ActivityPub or Mastodon posts, email or anything else. It is optional. It watches table events and never takes part in game or federation traffic. The core gives server extensions a feed of notices for it (`NOTICES`, under [Notices](protocol.md#notices-notices) in protocol.md). ParlorNet Play's push notifications are the first to use it ([play-notifications.md](play-notifications.md)).
+4. **The notification layer** sends messages meant for people, such as "it's your turn". It is optional. It watches table events and never takes part in game traffic. The core gives server extensions a feed of notices for it (`NOTICES`, under [Notices](protocol.md#notices-notices) in protocol.md). ParlorNet Play's push notifications use it ([play-notifications.md](play-notifications.md)).
 
 The picture below shows the path a move takes. An old game program speaks its original protocol to its server extension, which passes the move on to the core. A program that speaks ParlorNet's own protocol talks to the core directly. The core hands the move to the game's plugin and sends the result back the same way.
 
@@ -31,11 +29,6 @@ The accounts component (`parlord/accounts.py`) alone decides who a connection is
 In a running parlor, these are separate processes in one container, as the picture below shows. [Run a server](http://docs.parlornet.org/running.html) and [deploy/README.md](../deploy/README.md) show how to set one up.
 
 ![A parlor: the players' programs, the reverse proxy for ParlorNet Play, and the processes in the container](../static/img/diagram-parlor.gif)
-
-## Federation is not notification
-
-- **Federation** is traffic between machines. It covers server identity, players reaching a table on another server, and a federated lobby. A player's identity is `user@domain`, and the player's home server vouches for it with signed requests. Each table has exactly one host, and no game state is replicated.
-- **Mastodon and ActivityPub posts** are for people, and they belong to the notification layer. Federation may borrow ActivityPub's mechanics, such as actors, WebFinger and HTTP signatures, but it is a protocol of its own and does not depend on Mastodon.
 
 ## Rules of the seams
 

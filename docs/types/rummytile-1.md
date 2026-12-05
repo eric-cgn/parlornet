@@ -1,4 +1,4 @@
-# rummytile/1 (draft)
+# rummytile/1
 
 Rummy Tile Classic is tile rummy for 2-4 players (`NEW rummytile standard players=3`; two without it). Its flags are `staged`, `nomoves` and `drop`, its only ruleset is `standard`, and it has no options.
 
@@ -102,7 +102,3 @@ The core calls `drop` for `RESIGN` and for a turn timeout while more than two se
 ## Size
 
 A full view is `P`, `C`, `I`, `G`, `W`, `TP` (about 60 bytes), one `ST` line per set (12-60 bytes; at most about 35 valid sets, since all 106 tiles make at most that many) and the rack (`H`, about 3.5 bytes a tile). An opening view is about 120 bytes; a crowded late table about 1000; the worst case (every tile on the table, a long rack while a turn is staged) stays under 2000. Every line is under 80 bytes: a set has at most 13 tiles and an `H` line at most 16.
-
-## Open
-
-- Recorded games for the conformance directory.

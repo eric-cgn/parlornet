@@ -66,13 +66,13 @@ The summary goes out at `alerts.daily_hour` UTC and covers the time since the la
 - Dial-in calls: the calls and their minutes, the pool used so far this month, and the call events of the day.
 - Reports and ignoring: the reports of the day and the players who hit the ignore limit.
 - Open reports: how many reports nobody has acted on or dismissed yet, and how long ago the oldest came in. It is left out when there are none.
-- Traffic: from the analytics extension's built-in provider (docs/analytics.md): the connections opened on each port or extension, the web requests with the share that came from known crawlers and the pages asked for most, how many distinct addresses were seen and the busiest few, the connections that failed at the start, and the requests the per-address limits refused. It is left out while analytics is off, while the analytics extension is not reporting and when there is nothing to report. It is up to five minutes behind.
+- Traffic: from the analytics extension's built-in provider (docs/analytics.md): the connections opened on each port or extension, the web requests with the share that came from known crawlers and the pages asked for most, how many distinct addresses were seen and the busiest few, the connections that failed at the start, and the requests the per-address limits refused. It is left out while analytics is off, while the analytics extension is not reporting and when there is nothing to report. It is up to 15 minutes behind.
 - Play and players: from the analytics (docs/analytics.md), counts only, with no name or address: for each game the tables started and the share that had a bot at them, the turns by people and by bots, the games finished and their average turns; then the distinct players active since the last summary and in the last 7 days, the new accounts, the sign-ups refused by reason, the peak players online with its hour, and how the players online were spread over the ways in. It is left out in the same cases as Traffic.
 - Problems: the events of the day that went wrong, and how many alert mails went out at once.
 - Alerts held back: the alerts that did not go out at once, because they came again within the hour or because the daily cap was reached.
 - Setup: a note that the server has no terms or privacy page, and where to add one. It is there only while the page is missing.
 
-The counts in the first three sections are there whatever the two lists say. The lists decide which events are listed.
+The counts in the Players and sign-ins, Games and Dial-in calls sections are there whatever the two lists say. The lists decide which events are listed.
 
 **A day with nothing to report** still gets a short mail, whose subject ends with `, a quiet day`. The mail tells the operator that the server is up and nobody came. The server sends nothing when `alerts.to` is empty.
 

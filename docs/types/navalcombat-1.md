@@ -1,4 +1,4 @@
-# navalcombat/1 (draft)
+# navalcombat/1
 
 Naval Combat is a hidden-information game for two players, with single-step moves (no `staged`). Each player places a fleet on their own grid, and the two then take turns firing at the other's grid, one shot a turn or a salvo of six (`salvo`). The server holds both fleets; a view and the events never show a square of a ship to anyone but its owner until that ship is sunk, except that under `salvo` each player's view carries the other fleet once both are ready (below).
 
@@ -8,7 +8,7 @@ Rulesets (the grid is 10 by 10 in both):
 - `batnav`: ten ships, four of 1 square, three of 2, two of 3 and one of 4 (the fleet of the batnav network game). Ships may not touch, not even at a corner.
 - `salvo`: the classic fleet, and each turn is a salvo of six shots, however many ships are still afloat. This is GameMaster's BattleShips rulebook. Under `salvo`, each player's own program receives the other player's fleet when shooting starts, because GameMaster works out the hits on the Mac: each seated player's view carries the other fleet (`OF` lines) once both fleets are ready. The web and telnet do not show those lines, but a program reading the view can.
 
-Every ship lies straight, across or down. Options: none; `NEW` with any game option is refused (`ERROR BADOPT no options for this game`). `turn=`, `vis=` and `players=` are the server's (protocol.md). Planned: `salvo=1`, a salvo of one shot per ship still afloat each turn; it would add a staged turn (one `MOVE` per shot, then `END`) and is not part of this version.
+Every ship lies straight, across or down. Options: none; `NEW` with any game option is refused (`ERROR BADOPT no options for this game`). `turn=`, `vis=` and `players=` are the server's (protocol.md).
 
 Seat 0 fires first. There is no draw: the game ends when one fleet is entirely sunk, or by the shared ends (`resign`, `timeout`, `abandoned`).
 

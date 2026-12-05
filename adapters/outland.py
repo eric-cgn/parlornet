@@ -1926,7 +1926,7 @@ class Session:
         self.hub.sync()
 
     async def on_watch(self, r):
-        self.pub("Watching is not available here yet.")
+        self.pub("Watching is not available here.")
         self.send_rec(record(S_OKWATCH, 0))
 
     # ---- the connection --------------------------------------------------------------

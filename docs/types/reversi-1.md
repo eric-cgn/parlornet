@@ -1,4 +1,4 @@
-# reversi/1 (draft)
+# reversi/1
 
 Reversi is for two players, with single-step moves (no `staged`). The ruleset `standard` plays on 8x8 with four discs on the center diagonals; seat 0 moves first, a player with no legal move passes, the game ends when neither can move or the board is full, and more discs wins. The option `size=` sets the board (even, 4-10, default 8). The time per turn is the server's `turn=` (protocol.md).
 
@@ -6,7 +6,7 @@ Colors are not part of the contract. The seats are 0 and 1, and a frontend may s
 
 ## Static geometry (flag `G`)
 
-`BRD w h`. Boards are square for now.
+`BRD w h`. Boards are square.
 
 ## View lines
 

@@ -43,7 +43,7 @@ A rating comes only from a real test with the program itself, on the platform an
 
 Link to the author's own page when it still exists, and otherwise to a public archive such as Info-Mac, Aminet or the Internet Archive. Never add the program itself, or any part of it, to this repository.
 
-ParlorNet's own programs for period machines, such as its rulebooks for GameMaster and Eclipse 68k Fix, are not in this repository either. Each is built and released in a repository of its own ([eric-cgn/parlornet-gamemaster](https://github.com/eric-cgn/parlornet-gamemaster), [eric-cgn/parlornet-eclipse-fix](https://github.com/eric-cgn/parlornet-eclipse-fix)), and the docs site serves its release files from its own page. Link to that page, as the GameMaster and Eclipse pages do.
+ParlorNet's own programs for period machines, such as its rulebooks for GameMaster, Eclipse 68k Fix and the programs for the Apple IIe, IIgs and C64, are not in this repository either. Each is built and released in a repository of its own ([eric-cgn/parlornet-gamemaster](https://github.com/eric-cgn/parlornet-gamemaster), [eric-cgn/parlornet-eclipse-fix](https://github.com/eric-cgn/parlornet-eclipse-fix), [eric-cgn/parlornet-8bit](https://github.com/eric-cgn/parlornet-8bit)), and the docs site serves its release files from its own page. Link to that page, as the GameMaster and Eclipse pages do.
 
 ## Groups still running
 

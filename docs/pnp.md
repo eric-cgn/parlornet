@@ -240,9 +240,11 @@ Each request can start a dialog that the server drives one step at a time. These
 | `OK -` | Signed in. | Go to the lobby. |
 | `ERROR code text` | Refused. | Show the text. A `wait=N` at its start is for programs. |
 
+**The agreement question.** When the site has a terms page, or the operator has set a minimum age, a sign-up asks one more question after the others and before it makes the account. The question is a few `INFO` lines of at most 38 characters, so they fit a 40-column screen, and then `ASK agree label` with no flags. The label is `Type yes to agree to the terms`. The server sends the words, and a frontend shows them as they come. Only `ANSWER agree yes` agrees, in any case. `ANSWER agree no`, `ANSWER agree n` and an empty answer end the sign-up with `ERROR CANCELLED`, and nothing is made. Any other answer is asked again, and the third such answer ends the sign-up with `ERROR AGREE`. A connection that reads long texts a part at a time, which means it sent `PAGE` with a size or `caps=` with `m`, gets the label `Type yes to agree to the terms or show` when the server holds the terms page's text. `ANSWER agree show` then answers with the terms page as `TEXT` lines, and the question comes again. A frontend that declared with `caps=` that it cannot show text or `INFO` lines gets `ERROR AGREE` in place of the question.
+
 The flags come in that order after the label: `secret`, `yn`, `cred`, `new`. `ANSWER field value` answers the last `ASK`. It carries the field word as the server sent it, and then the value as one field. A password may hold spaces, but not at either end. It has 8 to 28 printable ASCII characters.
 
-A frontend that shows every `INFO` line and every label, and sends back what the player types, can sign up and sign in under every method. That includes methods added to the server later, and the frontend does not need to know which one is in use. The operator chooses one sign-in method and one sign-up method. The pairs that work are `none` and `none`, `password` and `password`, and `password` and `email`.
+A frontend that shows every `INFO` line and every label, and sends back what the player types, can sign up and sign in under every method without knowing which one is in use. The operator chooses one sign-in method and one sign-up method. The pairs that work are `none` and `none`, `password` and `password`, and `password` and `email`.
 
 **What the frontend can show.** A frontend that cannot show some kinds of step says which kinds it can show with the option `caps=` on `SIGNIN` or `REGISTER`. The value is letters, one for each kind. `t` is an ordinary text question, `s` is a secret one, `y` is a yes or no question, `i` is `INFO` lines and `m` is a long text read a page at a time. Without `caps=` the first four are assumed. The letter `m` is never assumed. When the next step needs a kind the frontend did not name, the server refuses it with `ERROR CANNOT` instead of sending it, as at the end of the first sample below. `INFO` lines that only help, such as "Forgot it? Answer reset ...", go to a frontend without `i` anyway, and it may skip them. Only lines that the player needs before the question make `i` necessary.
 
@@ -1200,7 +1202,9 @@ Every table has a time per turn (`turn=` on `NEW`). The clock of the seat to mov
 
 `CHAT table text` sends a line of chat to a table where the player is seated or watching. The server keeps printable ASCII only and at most 56 characters. It adds the event `CHAT seat text`, with `-` for a watcher's seat. The reply is `OK` alone, and the sender sees their own line with the next events, like everyone else. What a player may say depends on the server's chat mode, the field `CHAT=` of the greeting. In `preset` mode only the phrases of the server's list are chat, and `CHATMODE` returns the list. In `off` mode every line is `ERROR CHATOFF`. A muted player gets `ERROR MUTED`.
 
-`IGNORE ADD name` stops a player's chat lines from reaching the one who sent the request. They arrive as placeholders in the events, and the numbers stay as they are. A waiting `EVENTS` does not end for them. The ignored player is told nothing, and their invitations are declined after a few seconds. `IGNORE DELETE name` takes a name off the list, and `IGNORE LIST` shows the list as `IGNORE name` lines and then `OK n`. The event samples above show an ignored speaker.
+`REPORT table [name] [text] [illegal]` tells the operator about a player or a problem. The reply is `OK`, and nobody at the table is told, the reported player included. The report is no event. `table` is a table where the player sits or watches. A `-` there means the table the player was at most recently, which may be none. `name` is the player reported and may be empty. `text` is the reason and may be empty. A frontend with its own report screen sends the two in their own fields. The `/report` command of the server's shared command line (Commands) takes the name from the first word of what the player types. The last field is the word `illegal` when the player says the report may be about something illegal, and the server shows the operator such reports first. Any other word there is `ERROR SYNTAX`, and a frontend that cannot send it leaves the field out. A request holds at most 127 characters, so a longer reason goes first in up to 10 `REPORTTEXT text` requests. The next `REPORT` on the connection adds those lines after its own text, and the server keeps 600 characters of the reason. The server keeps the last 30 chat lines of the table as evidence. A player may send 10 reports an hour, and the eleventh is `ERROR LIMIT`. A name that is no player is `ERROR NOPLAYER`, and a table where the player neither sits nor watches is `ERROR NOTAT`.
+
+`IGNORE ADD name` stops a player's chat lines from reaching the one who sent the request. They arrive as placeholders in the events, and the numbers stay as they are. A waiting `EVENTS` does not end for them. The ignored player is told nothing, and their invitations are declined after a few seconds. `IGNORE ADD` answers `OK name`, with the name as the account has it. `IGNORE DELETE name` takes a name off the list, and `IGNORE LIST` shows the list as `IGNORE name` lines and then `OK n`. The event samples above show an ignored speaker.
 
 ### Commands
 
@@ -1259,7 +1263,7 @@ The server records each turn with what its player's connection said. A table's t
 
 The table is told too. When a player whose connection said what it is sits down, the `JOIN` is followed by the event `CLIENT seat text`. The `text` says what they play with in words, ready to follow the name, such as `with ParlorNet for the Apple IIe 1.1 on an Apple IIe`. Show it with the join, as in "ann sat down with ParlorNet for the Apple IIe 1.1 on an Apple IIe", cut to your screen's width. A connection that said nothing gets no `CLIENT`, and nothing should be shown for it. When a seated player moves or chats from a connection that names another program, `CLIENT` comes again before that move or line. The flag `C` of `EVENTS` gives the same lines for the players seated now, and `LIST clients` puts them after each table's `TABLE` line. At a private table only its creator and seated players get the text. Anyone else watching gets `CLIENT seat` alone.
 
-`PROFILE [name]` reads a player's profile as `PROFILE field value` lines. They are `NAME`, the preferred machine (`PREFERRED`) when they gave one, their score (`SCORE`, below), and what they played at public tables, as `GAME type/ver n`, `PROGRAM n text` and `MACHINE n text`. `PROFILE SET machine text` sets your own preferred machine, and `PROFILE SET machine` with an empty text clears it.
+`PROFILE [name]` reads a player's profile as `PROFILE field value` lines. They are `NAME`, the preferred machine (`PREFERRED`) when they gave one, their score (`SCORE`, below), and what they played at public tables, as `GAME type/ver n`, `PROGRAM n text` and `MACHINE n text`. `PROFILE SET machine text` sets your own preferred machine, and `PROFILE SET machine` with an empty text clears it. The server's input check judges the text first. When it does not accept it, the answer is `ERROR REFUSED The system did not accept that input.` A suspended player's profile has no `PREFERRED` line. A deleted account has no profile, and `PROFILE` for its name is `ERROR NOPLAYER`. Tables, events and chat that the server kept show the name of a deleted player as `unknown`.
 
 A player can turn on two privacy options. They are `invites.known` and `stats.hidden`, and your own profile lists them as `PROFILE option on` or `off` lines. `PROFILE SET invites.known on` (or `off`) and `PROFILE SET stats.hidden on` change them. A player who chose `stats.hidden` has only `NAME`, `PREFERRED` and `HIDDEN` for everyone else, is not on the leaderboard, and has no turns in `FEED`. A player who chose `invites.known` never sees an invitation from someone they have not shared a table with. That inviter sees the usual `OK`, then the event `INVITE` at the table and, a few seconds later, `UNINVITE ... declined`, as for any decline. While the server mails invitations, the list also has `mail.invites`, which is on until the player turns it off. docs/protocol.md, Privacy options, has the details.
 
@@ -1573,7 +1577,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `BADOPT` | An option the request does not know, or an option on `NEW` that the server or the game refuses. The text says why and never repeats the value. |
 | `BADVALUE` | `PREFS SET` with a value that is not 1 to 56 printable ASCII characters, or `PROFILE SET` with a value that is not `on` or `off`. |
 | `BUSY` | A limit was reached. Too many sign-ups, wrong answers, password checks or mails came from an address or on the server (with `wait=`), or as many players are signed in as the server allows (`ERROR BUSY wait=60 the server is full (200 players), try again later`, at `SIGNIN` or `REGISTER`), or there are too many connections (`ERROR BUSY server is full`, before the greeting, and the connection is closed). |
-| `CANCELLED` | The player answered no to the agreement question. |
+| `CANCELLED` | The player answered `no`, `n` or nothing to the agreement question. |
 | `CANNOT` | The next sign-in step is of a kind the frontend did not declare with `caps=`. |
 | `CHATOFF` | The server's chat mode is `off`. |
 | `CLOSED` | `JOIN` or `INVITE` at a table that is no longer open. |
@@ -1582,7 +1586,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `IDLE` | Nothing was sent for 15 minutes. The connection is closed. |
 | `ILLEGAL` | A move or check the game refuses. The text is the game's reason. |
 | `INTERNAL` | Something went wrong on the server. The request was not done. |
-| `LIMIT` | `NEW` or `JOIN` by a player playing as many games as the server allows, or waiting at as many open tables of that game (see Tables), a table has twice as many invitations out as free seats, `PREFS SET` would pass 16 keys or 1024 bytes, `IGNORE ADD` would pass the list's size, or `KEY NEW` for a player with 20 sign-in keys. Sent unasked, it means the connection's time ran out (protocol.md, Time allowance), and the connection is closed. |
+| `LIMIT` | `NEW` or `JOIN` by a player playing as many games as the server allows, or waiting at as many open tables of that game (see Tables), a table has twice as many invitations out as free seats, `PREFS SET` would pass 16 keys or 1024 bytes, `IGNORE ADD` would pass the list's size, `REPORT` after 10 in an hour, `REPORTTEXT` after 10 lines are waiting, or `KEY NEW` for a player with 20 sign-in keys. Sent unasked, it means the connection's time ran out (protocol.md, Time allowance), and the connection is closed. |
 | `LOCKED` | The name is locked after wrong answers, or the address has used up its wrong answers (with `wait=`). |
 | `MUTED` | The operator turned this player's chat off. |
 | `NAMEINUSE` | `REGISTER` for a name that has an account, or the name was taken by someone else while this sign-up ran. A pending account holds its name. |
@@ -1596,14 +1600,14 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `NOINVITE` | `UNINVITE` for an invitation that does not exist. |
 | `NOKEY` | `SIGNIN` with a sign-in key the server does not take, because it was forgotten, it expired or the password changed. Forget it and ask for the password. The text carries `wait=` when the name is locked. `KEY DELETE` for a key that is not there is `NOKEY` too. |
 | `NOMAIL` | The mail could not be sent, or the address cannot receive mail. |
-| `NOPLAYER` | `SIGNIN`, `INVITE`, `IGNORE ADD` or `PROFILE` for a name with no account. |
+| `NOPLAYER` | `SIGNIN`, `INVITE`, `IGNORE ADD`, `REPORT` or `PROFILE` for a name with no account. A deleted account has none. |
 | `NOPROTO` | A server extension asked for something before it declared its service. |
 | `NORULES` | `NEW` or `RULES` with a ruleset the game does not have, or one the operator turned off. |
 | `NOSCORES` | `TOP` on a server whose operator turned the leaderboard off. |
 | `NOSESSION` | `SESSION` with an unknown, expired or ended session. |
 | `NOSTAGE` | `UNDO` or `END` in a game without staged turns. |
 | `NOTABLE` | No table with that id. |
-| `NOTAT` | `EVENTS` or `CHAT` at a table where the player is neither seated nor watching. |
+| `NOTAT` | `EVENTS`, `CHAT` or `REPORT` at a table where the player is neither seated nor watching. |
 | `NOTFRONTEND` | `SESSION`, `SOURCE`, `SERVICE`, `NOTICES`, `TABLEDATA`, `INTEGRITY` or `ANALYTICS` on the public port. They are for the extension channel. |
 | `NOTPUBLIC` | `PAGE` on the extension channel. It is for the public port. |
 | `NOTSEATED` | `MOVE`, `CHECK`, `RESIGN`, `INVITE` or `UNINVITE` by a player not seated at the table. `UNINVITE` of one's own invitation is the exception. |
@@ -1614,8 +1618,8 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `PROTOCOL` | The connection did not start with `PARLORNET/1` within 20 seconds, or it started with a PROXY header from an address that is not a dial-in gateway. The connection is closed. |
 | `RANGE` | `EVENTS` with an `n` greater than the table's newest event. |
 | `RATE` | Too many requests too fast, so the request was not done, or three failed `SESSION` on one connection. |
-| `REFUSED` | `REGISTER` with a name that the server's input check does not accept, such as a name that holds a word on the operator's blocked list. The text is always `The system did not accept that input.` and never says why (docs/accounts.md, Blocked words). |
-| `RESERVED` | `REGISTER` with a reserved word. These are `new` and `guest`, and a name that would pass for the server or its staff, such as `parlornet`, the server's own name, `admin`, `sysop`, `system`, `server`, `operator`, `moderator`, `staff`, `root` and `unknown`. `SIGNIN` or `REGISTER` with a bot's name (`bot`, `bot1` to `bot3`) is `RESERVED` too. |
+| `REFUSED` | `REGISTER` with a name, or `PROFILE SET machine` with a text, that the server's input check does not accept, such as a name that holds a word on the operator's blocked list. The text is always `The system did not accept that input.` and never says why (docs/accounts.md, Blocked words). |
+| `RESERVED` | `REGISTER` with a reserved word. These are `new` and `guest`, and a name that would pass for the server or its staff, such as `parlornet`, the server's own name, `admin`, `administrator`, `sysop`, `system`, `server`, `operator`, `moderator`, `staff`, `root` and `unknown`. `SIGNIN` or `REGISTER` with a bot's name (`bot`, `bot1` to `bot3`) is `RESERVED` too. |
 | `SELF` | `IGNORE ADD` with the player's own name. |
 | `SIGNEDOUT` | This connection's session was ended elsewhere. Sign in again. |
 | `STATE` | Not now. The player is already signed in or already seated, an `ANSWER` answers nothing asked, a seat has left the game, `MORE` has nothing waiting, or `KEY NEW` comes anywhere but right after a sign-in with the password. |
@@ -1708,12 +1712,13 @@ A< ERROR^INOAUTH^Ithis server's sign-in has no password to change
 - **Events**: a table holds its last 500 events. The turn records are kept longer.
 - **Chat**: 56 characters a line.
 - **Clients and profiles**: 40 characters for `IDENTIFY` text and `PROFILE SET machine`. `FEED` lists at most 30 turns.
+- **Reports and ignoring**: 10 reports an hour for a player, up to 10 `REPORTTEXT` lines waiting, and 600 characters of reason. An ignore list holds 200 names.
 - **Passwords**: 8 to 28 characters.
 - **Waits**: `wait=` is 1 to 30 seconds.
 
 ### Versions and what to ignore
 
-The greeting names the protocol version, `PARLORNET/1`. A frontend checks it and stops if it does not know the version. A later version that changes the meaning of a line will have another number. Each game has its own version too (`reversi/1` in `GAME` and `NEW`). A change to a game's board lines, events or move tokens makes a new type version. A new ruleset of the same type changes only what is legal, not the lines.
+The greeting names the protocol version, `PARLORNET/1`. A frontend checks it and stops if it does not know the version. A version that changes the meaning of a line has another number. Each game has its own version too (`reversi/1` in `GAME` and `NEW`). A change to a game's board lines, events or move tokens makes a new type version. A new ruleset of the same type changes only what is legal, not the lines.
 
 Within a version, the server may add things a frontend must step over.
 
