@@ -99,12 +99,13 @@ ISMAP_RE = re.compile(r"(?:\A|\?)(\d{1,5}),(\d{1,5})\Z")    # what an ISMAP clic
 STARTED = email.utils.formatdate(time.time(), usegmt=True)    # Last-Modified of the static images
 
 
-# Every game ParlorNet plans, in build order (README.md): (name, game type, players, status when this
+# Every game ParlorNet lists, in build order (README.md): (name, game type, players, status when this
 # server does not host it). The Games list and page mark a game "playable" when the core lists it in GAMES, so
-# installing a plugin is enough; the static status covers the rest ("in progress" or "planned"; a
-# "playable" here is the fallback while the core cannot be asked). A game with a frontend module in
-# adapters/games/ takes its name and players from there, and counts as built ("playable" until the core
-# says otherwise); a game with a module but no row here is listed after these, in the modules' ORDER.
+# installing a plugin is enough; the static status covers a game with no module ("in progress" or
+# "planned"; a "playable" here is the fallback while the core cannot be asked). A game with a frontend
+# module in adapters/games/ takes its name and players from there, and counts as built ("playable" until the
+# core says otherwise). All ten games here have a module, so no static status is ever shown; a
+# game with a module but no row here is listed after these, in the modules' ORDER.
 GAMES = [
     ("Reversi", "reversi", "2", "playable"),
     ("Backgammon", "backgammon", "2", "playable"),
@@ -122,11 +123,11 @@ GAMES = [
 GAMES_SECTION = "/welcome.htm#games"     # the welcome page's Games section, the list of every game
 FIBS_HOME = "http://fibs.com/"
 
-# What each planned game in GAMES is, for the Games section and each game's page: game type -> (about, rules). about
+# What each game in GAMES is, for the Games section and each game's page: game type -> (about, rules). about
 # is two or three sentences in ParlorNet's own words, with generic names only. rules are the rulesets and
-# options this server supports, from the type specs in docs/types/ (for a planned game: what is planned).
-# Plain text; the page escapes it. A game with a module in adapters/games/ has its own ABOUT there, which
-# is used instead (Reversi's and Backgammon's are there).
+# options this server supports, from the type specs in docs/types/. Plain text; the page escapes it. A game
+# with a module in adapters/games/ has its own ABOUT there, which is used instead. All ten games have one, so
+# no entry here is shown.
 GAME_ABOUT = {
     "cannonfire": (
         "Two to eight players each command a cannon on a hilly landscape. In turn, each sets an angle and a "
@@ -183,7 +184,7 @@ def game_about(gtype):
 
 
 def game_rows(hosted=None):
-    """Every planned game in build order, then any other game the core hosts: a dict per game with name,
+    """Every game in GAMES in build order, then any other game the core hosts: a dict per game with name,
     type, players and status. hosted is the core's GAMES list (parse_games), or
     None when it is not known; then the static status in GAMES stands. The welcome page's Games section and
     each game's page are built from this."""
@@ -2695,7 +2696,7 @@ class Web:
         if key is None or (tab is None and not reader.started):
             return "That table isn't here any more."
         if key not in GAME_PAGES:
-            return "This game has no web page yet."
+            return "This game has no web page."
         uses = parse_clients(["\t".join(l) for l in reader.board or ()])
         v = GAME_PAGES[key][1]([l for l in reader.lines if l[0] != "CLIENT"])
         v["seq"] = reader.n         # the newest event the page was made from (the page asks /seq.htm for it)

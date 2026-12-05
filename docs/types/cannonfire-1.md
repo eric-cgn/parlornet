@@ -1,6 +1,6 @@
 # cannonfire/1
 
-In Cannon Fire, 2-8 tanks on destructible terrain take turns to set an angle and a power and fire one shell. Before its shot a tank may drive left or right once, four times a game. The flags are `nomoves` and `drop`. The only ruleset is `classic`, with one shell type; weapon variants would be a later type version. The options are `w=` (arena width, 40-200, default 72; at least 8 columns per player), `seed=` (a number: the terrain and wind come from it instead of the table's random seed, so a table can replay a known landscape), and `wind=0|1` (default 1). The time per turn is the server's `turn=` option.
+In Cannon Fire, 2-8 tanks on destructible terrain take turns to set an angle and a power and fire one shell. Before its shot a tank may drive left or right once, four times a game. The flags are `nomoves` and `drop`. The only ruleset is `classic`, with one shell type. The options are `w=` (arena width, 40-200, default 72; at least 8 columns per player), `seed=` (a number: the terrain and wind come from it instead of the table's random seed, so a table can replay a known landscape), and `wind=0|1` (default 1). The time per turn is the server's `turn=` option.
 
 All physics run on the server in integer arithmetic, so games replay exactly and every client sees the same result. A client never simulates; the events say what happened. The rules below are complete, so another implementation that follows them gives the same terrain, the same flights and the same damage from the same seed and shots.
 
@@ -121,9 +121,3 @@ The conformance vector in `tests/test_cannonfire.py` (`VECTOR_VIEW`, `FIRST_SHOT
 ## Size
 
 Full view: terrain about 80 bytes (72 columns), tanks, aims, moves, wind and scores about 40 bytes per seat, so about 240 bytes for two players and 460 for eight. A move: one `MOVE` event of about 20 bytes. A typical shot: `FIRE` (12 bytes), two or three `TRJ` lines (up to 150 bytes), `HIT`, one `ZCH` of about 15 columns, a few `DMG`/`FALL` lines and `NEXT`: 100-250 bytes, about a second at 2400 baud. Every line stays well under 80 bytes with the `EVT table seq` prefix.
-
-## Open
-
-- Whether clients may ask to leave out `TRJ` (per session, at `SIGNIN`, or per `EVENTS` request).
-- Weapons and a shop (a later type version if the view changes).
-- Simultaneous fire (not in v1).

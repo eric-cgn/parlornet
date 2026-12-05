@@ -1,4 +1,4 @@
-# backgammon/1 (draft)
+# backgammon/1
 
 Backgammon is for two players, and the server rolls all the dice. Its flag is `staged`. The only ruleset is `standard`; `nackgammon` and `hypergammon` are not offered. The options are `cube=0|1` (default 1) and `match=n` (a match to n points, 1-99; default 0, a single money game). The time per turn is the server's `turn=` (protocol.md).
 
@@ -59,7 +59,6 @@ Match play (`match=n`): a won game (by bearing off, a dropped double or an accep
 
 Typical event 10-20 bytes; a turn with two dice is a roll event, a steps event and two steps, under 60 bytes. Worst-case view about 200 bytes.
 
-## Open
+## Not offered
 
-- Clock details for slow links (start counting from view delivery).
-- Beavers, Jacoby and automatic doubles are not offered.
+- Beavers, the Jacoby rule and automatic doubles.

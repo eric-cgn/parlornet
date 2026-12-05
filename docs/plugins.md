@@ -1,4 +1,4 @@
-# Game plugin interface (draft 0)
+# Game plugin interface
 
 A plugin is a program the server talks to over stdin/stdout, one JSON object per line, shared by all tables of its type. Calls are stateless, so a crashed or restarted plugin loses nothing. JSON suits this link because both ends are modern machines. The protocol for 8-bit clients is in protocol.md.
 
@@ -84,5 +84,5 @@ The core makes a `BOARD` after every step of a staged turn, undo included.
 - Calls are pure functions of their arguments. The state is opaque to the server, which stores it and hands it back. In particular `view` is a pure function of the state, the seat, the rules and the `open` flag. The core calls it for every seat and for a watcher at every board update, and it may call it again for the same state.
 - All randomness comes from the seed in state, so games replay and tests are reproducible. The core draws each table's seed from the system's secure generator, 63 bits wide. A plugin keeps it in the state and never puts it in a view or an event ([design/trust.md](design/trust.md)).
 - A plugin needs no network or filesystem access, so the server can sandbox it.
-- Every plugin ships a tests directory of recorded games (the conformance vectors for its type spec in docs/types/).
+- The tests of a plugin are in `tests/`, in `test_<game>.py` for every game but Reversi, whose plugin is tested in `tests/test_core.py` and `tests/test_adapters.py`. `tests/test_cannonfire.py` holds a recorded game, the conformance vector of the Cannon Fire type spec.
 - The web and telnet renderings of each type are its frontend module in adapters/games/. games-howto.md says what a new game adds.

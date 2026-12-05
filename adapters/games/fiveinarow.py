@@ -31,7 +31,7 @@ ABOUT = (
      "Board size: 15 by 15 points; the game type takes any size from 9 by 9 to 20 by 20 (size=). The web "
      "site and telnet start 15 by 15 games, with the rules chosen there; other sizes can be asked for over "
      "the native protocol. NetLuff, a Mac program, plays freestyle on 20 by 20 boards.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet)."])
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
 
 
 # ---- the view and the events (docs/types/fiveinarow-1.md) -----------------------------

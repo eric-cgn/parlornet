@@ -43,7 +43,7 @@ ABOUT = (
      "The game ends when a player uses their last tile with the bag empty, or after two full rounds in "
      "which nobody plays a word, unless the ruleset sets another number of turns. Each player then loses "
      "the points still on their rack, and a player who went out gains the others' total.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet)."])
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
 
 SIZE = 15
 LETTERS = "ABCDEFGHIJKLMNO"

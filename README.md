@@ -14,7 +14,7 @@ A parlor plays ten games: Reversi, Backgammon, Grid Words, Cannon Fire, Dots and
 
 ## How ParlorNet is built
 
-A parlor is a set of separate programs in one Docker container. Its daemon is `parlord`, and its protocol announces itself with the banner `PARLORNET/1`. [docs/architecture.md](docs/architecture.md) describes how the parts fit together, and [docs/auth-federation.md](docs/auth-federation.md) describes the design for federation between parlors.
+A parlor is a set of separate programs in one Docker container. Its daemon is `parlord`, and its protocol announces itself with the banner `PARLORNET/1`. [docs/architecture.md](docs/architecture.md) describes how the parts fit together, and [docs/auth-federation.md](docs/auth-federation.md) describes the kinds of deployment and how players sign in.
 
 - **The core** is a Python server that keeps the accounts, the lobby and the tables, and handles turns. It knows no game rules.
 - **Each game is a plugin** that runs outside the core's process. The Python plugins share one plugin host, and a plugin in another language runs in a process of its own. Each one starts when a game needs it and stops when it is idle. [docs/plugins.md](docs/plugins.md) describes the interface. [docs/games-howto.md](docs/games-howto.md) explains how to add a game with its plugin, type spec, web and telnet module and tests. The type specs are in [docs/types/](docs/types/).

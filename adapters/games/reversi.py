@@ -27,7 +27,7 @@ ABOUT = (
      "the board is full, and more discs wins.",
      "Board size: the game type takes any even size from 4 by 4 to 10 by 10. The web site, telnet and IOS "
      "clients start 8 by 8 games; other sizes can be asked for over the native protocol.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet)."])
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
 
 
 # ---- the view and the events (docs/types/reversi-1.md) ------------------------------

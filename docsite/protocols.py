@@ -17,7 +17,7 @@ PROTOCOLS = [
      "the NetLuff extension (adapters/netluff.py; it listens on 6517, published as 1744, NetLuff's own port)",
      "running", "netluff", "Five in a Row for NetLuff 1.4 on Macs"),
     ("HTTP", "HTTP and HTML 3.2", 6500, "HTML 3.2: W3C Recommendation, January 1997", "1997 to now",
-     "the web extension (adapters/web.py)", "1997 side running; 2027 side planned", "web-site",
+     "the web extension (adapters/web.py)", "running", "web-site",
      "HTML 3.2 pages for any browser with tables, forms and image maps"),
     ("PARLORNET/1", "ParlorNet protocol (PARLORNET/1)", 6501, "ParlorNet, 2026", "2026 to now",
      "the core itself (parlord)", "running", "native-protocol",
@@ -123,6 +123,6 @@ def protocols_body(games):
                    (callout(p(C.original_html(C.ORIGINALS[k]), 2)) if k in C.ORIGINALS else "") +
                    p("<br>\n".join("<b>%s:</b> %s" % kv for kv in facts), 2) +
                    (p(NOTES[k], 2) if k in NOTES else ""))
-    out.append(p("Ports 6511 and 6522 to 6800 are kept free for more protocols. To write your own program, read the %s."
+    out.append(p("No protocol uses ports 6511 and 6523 to 6800. To write your own program, read the %s."
                  % a("/docs/pnp.html", "protocol guide"), 2))
     return "".join(out)

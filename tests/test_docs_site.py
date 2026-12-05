@@ -635,7 +635,7 @@ class DocsPages(Built):
         self.assertEqual(fix("http://docs.parlornet.org/"), "/index.html")
         self.assertEqual(fix("https://example.org/x.md"), "https://example.org/x.md")
         page = self.pages["docs/protocol.html"]
-        self.assertIn('<h1><a name="parlornet-client-protocol-draft-1">', plain(page))
+        self.assertIn('<h1><a name="parlornet-client-protocol">', plain(page))
         self.assertIn('href="https://github.com/eric-cgn/parlornet/blob/main/docs/protocol.md">This doc on GitHub', page)
 
     def test_doc_headings_have_github_anchors(self):

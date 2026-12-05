@@ -11,15 +11,16 @@ Run `sudo sh deploy/setup.sh` from the source. It needs Docker Engine, Docker's 
 - `env.example` lists every setting with its default and a line or two about it.
 - `setup.sh` is a copy of the script, for updates.
 
-It installs the unit `parlornet.service`, which runs `docker compose up -d` in `/opt/parlornet` at boot, after Docker starts, and `docker compose down` at shutdown. It enables the unit and starts it. It also makes three things that the container uses:
+It installs the unit `parlornet.service`, which runs `docker compose up -d` in `/opt/parlornet` at boot, after Docker starts, and `docker compose down` at shutdown. It enables the unit and starts it. It also makes four things that the container uses:
 
 - `/srv/parlornet` holds the players, the tables and the settings that the admin menus save. It belongs to uid 10042, and only that uid can enter it.
 - `/etc/parlornet/settings.conf` holds settings you would rather keep out of `.env`, such as the SMTP relay's password. The script creates it empty, readable only by uid 10042.
 - `/srv/parlornet-site` holds the site's own files, as [A site of your own](#a-site-of-your-own) describes. The script creates it empty.
+- `/srv/parlornet-custom` holds your own analytics providers, as [Analytics](#analytics) describes. The script creates it empty.
 
 The container is named `parlornet`. It runs as uid 10042 with every capability dropped, no new privileges, a read-only root file system, a limit of 64 processes and a 448 MB memory limit. It has a Docker network of its own named `parlor`, with the subnet 172.30.4.0/24. The players' ports are 6500 to 6508, 6512 and 6514 to 6520, and the dial-in gateways' port is 6521. They are published on every address of the host, and 6517 is published as 1744 as well. The admin menus (6510) and ParlorNet Play (6513) are on the host's loopback address only.
 
-To change a setting, edit `/opt/parlornet/.env` and run `sudo systemctl restart parlornet`. The settings that place the container on the host are in the same file. `PARLOR_PUBLISH_IP` publishes the players' ports on one address of the host instead of every address. A proxy on the host then reaches the web site at that address rather than at 127.0.0.1. `PARLOR_DATA_DIR`, `PARLOR_SETTINGS_FILE` and `PARLOR_SITE_DIR` move the three paths above. If you change one of them, run `setup.sh` again to create it.
+To change a setting, edit `/opt/parlornet/.env` and run `sudo systemctl restart parlornet`. The settings that place the container on the host are in the same file. `PARLOR_PUBLISH_IP` publishes the players' ports on one address of the host instead of every address. A proxy on the host then reaches the web site at that address rather than at 127.0.0.1. `PARLOR_DATA_DIR`, `PARLOR_SETTINGS_FILE`, `PARLOR_SITE_DIR` and `PARLOR_CUSTOM_HOST_DIR` move the four paths above. If you change one of them, run `setup.sh` again to create it.
 
 With `PARLOR_SIGNUP_MIN_AGE` set to 13, 16 or 18, each new player confirms that age at sign-up, and a terms page adds an agreement to it ([Setting up your site](#setting-up-your-site)). With `PARLOR_SIGNUP=email`, signing up mails each new player a temporary password, so the server needs an SMTP relay. [The open internet](../README.md#the-open-internet) in the main README shows how to set one. The first sign-in with the temporary password confirms the account and asks the player to choose a password of their own. An account that nobody signs into within 24 hours is deleted.
 
@@ -246,9 +247,14 @@ chat.mode=preset
 - `off` turns chat off. A chat line is refused with "Chat is turned off on this server.". `/report` still takes free text.
 
 The list is the 20 phrases that come with ParlorNet, or the lines of `phrases.txt` in your site directory. The mode applies to every client, including the chat boxes that the extensions carry themselves, and it takes effect at once when you change it in the admin menus. docs/chat-commands.md, Chat modes, has the details.
+
 ## Analytics
 
 The parlor keeps events, with client addresses, for 7 days. docs/analytics.md has the settings.
+
+The analytics extension loads your own providers from a directory. With `setup.sh` it is `/srv/parlornet-custom` on the host, and `PARLOR_CUSTOM_HOST_DIR` names another one. For `install.sh`, give the directory's path as `PARLOR_CUSTOM_HOST_DIR`. The container mounts it read-only at `/custom`, or at `PARLOR_CUSTOM_DIR` when you set that. `deploy/custom-example/example_org.py` is a provider that you can copy there. The extension loads the files when it starts, so restart the parlor after a change.
+
+The core can also run a function of your own that judges the names and machine lines that players enter. Set `PARLOR_ASSESS_FILE` to the path of a Python file inside the container that defines `assess_user_input(field_type, input_value)`, such as `/custom/_assess.py`. The core loads it when it starts. docs/accounts.md, Judging input with your own code, describes the function and what happens when it fails.
 
 ## Administration
 
@@ -270,7 +276,7 @@ docker build --platform linux/amd64 -t parlornet:1 .
 sudo PARLOR_NAME=games.example.org PARLOR_AUTH=password PARLOR_SIGNUP=email sh deploy/install.sh parlornet:1
 ```
 
-The container has the same name, user, limits, network and ports as the one that `setup.sh` installs. It uses `/srv/parlornet` for the data, and it mounts `/etc/parlornet/settings.conf` if that file exists. If you run the script again with a newer image, it replaces the container and keeps the data. The script reads `PARLOR_NAME`, `PARLOR_AUTH`, `PARLOR_SIGNUP`, `PARLOR_ADAPTERS`, `PARLOR_WEB_HOSTS`, `PARLOR_WEB_URL`, `PARLOR_WEB_PROXIES`, `PARLOR_PLAY_URL`, `PARLOR_PLAY_PROXIES`, `PARLOR_PLAY_OPEN`, `PARLOR_PUBLISH_IP`, `PARLOR_SITE_DIR`, `PARLOR_MEMORY` and the other settings from its environment. The comments at the top of the script explain each one. Make the settings file readable only by uid 10042 (`chown 10042 settings.conf; chmod 400 settings.conf`).
+The container has the same name, user, limits, network and ports as the one that `setup.sh` installs. It uses `/srv/parlornet` for the data, and it mounts `/etc/parlornet/settings.conf` if that file exists. If you run the script again with a newer image, it replaces the container and keeps the data. The script reads `PARLOR_NAME`, `PARLOR_AUTH`, `PARLOR_SIGNUP`, `PARLOR_ADAPTERS`, `PARLOR_WEB_HOSTS`, `PARLOR_WEB_URL`, `PARLOR_WEB_PROXIES`, `PARLOR_PLAY_URL`, `PARLOR_PLAY_PROXIES`, `PARLOR_PLAY_OPEN`, `PARLOR_PUBLISH_IP`, `PARLOR_SITE_DIR`, `PARLOR_CUSTOM_HOST_DIR`, `PARLOR_MEMORY` and the other settings from its environment. The comments at the top of the script explain each one. Make the settings file readable only by uid 10042 (`chown 10042 settings.conf; chmod 400 settings.conf`).
 
 Both ways use the same paths, so a host can change from one to the other and keep its data. Only one of them can run at a time, because they use the same container name, network and ports. To change from `install.sh` to `setup.sh`, remove the old container and its network first, with `docker rm -f parlornet` and `docker network rm parlor`.
 
@@ -307,7 +313,7 @@ sudo PARLOR_CORE=10.0.0.1:6590 PARLOR_PUBLISH_IP=192.0.2.20 \
     sh deploy/install-extensions.sh parlornet:1 web telnet play
 ```
 
-Each extension runs in a container of its own, under its own uid, with its own key mounted read-only. The containers have the same limits as those of `install-split.sh`, and they use no host networking. They share a Docker network named `parlor-ext`, with the subnet 172.30.6.0/24, and they cannot reach each other on it. Its gateway, 172.30.6.1, is the address the containers see for a proxy on the front host, so it goes in `PARLOR_WEB_PROXIES` and `PARLOR_PLAY_PROXIES`. ParlorNet Play is published on the front host's `127.0.0.1:6513`, for the TLS proxy, so the nginx configuration above works there for Play. Because of `PARLOR_PUBLISH_IP`, the `location /` for the web site passes to `http://192.0.2.20:6500` instead. Play keeps its push subscriptions and its VAPID key in `/srv/parlornet-extensions/play`. The script takes `PARLOR_WEB_HOSTS` and `PARLOR_PLAY_OPEN` as `install.sh` does. The admin menus' values for the web and Play settings reach only the extensions in the core's container, so give them to this script.
+Each extension runs in a container of its own, under its own uid, with its own key mounted read-only. The containers have the same limits as those of `install-split.sh`, and they use no host networking. They share a Docker network named `parlor-ext`, with the subnet 172.30.6.0/24, and they cannot reach each other on it. Its gateway, 172.30.6.1, is the address the containers see for a proxy on the front host, so it goes in `PARLOR_WEB_PROXIES` and `PARLOR_PLAY_PROXIES`. ParlorNet Play is published on the front host's `127.0.0.1:6513`, for the TLS proxy, so the nginx configuration above works there for Play. Because of `PARLOR_PUBLISH_IP`, the `location /` for the web site passes to `http://192.0.2.20:6500` instead. Play keeps its push subscriptions and its VAPID key in `/srv/parlornet-extensions/play`. The script takes `PARLOR_WEB_HOSTS`, `PARLOR_WEB_REPORT_LINK` and `PARLOR_PLAY_OPEN` as `install.sh` does. The admin menus' values for the web and Play settings reach only the extensions in the core's container, so give them to this script.
 
 The dial-in extension is the one extension that also needs the core's public port. It sends each call to the native protocol there, so give the script `PARLOR_NATIVE`, the address of port 6501 as the extension's container reaches it. Without it, the extension uses the host of `PARLOR_CORE` and port 6501, which is right only when the core publishes 6501 on that address as well. Enroll its key with `PARLOR_REMOTE_EXTENSIONS=dialin`, leave `dialin` out of `PARLOR_ADAPTERS` on the core's host, and start it like the others:
 

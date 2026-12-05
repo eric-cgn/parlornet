@@ -16,6 +16,8 @@ A protocol is declared by its key, the port players connect to, a name and a one
 | `FIBS` | FIBS extension | First Internet Backgammon Server (FIBS) | Backgammon for vintage FIBS clients |
 | `OUTLAND` | Outland extension | Outland | Backgammon and Reversi for the Outland Gateway on Macs |
 | `DOOM` | DOoM extension | DOoM crossword-game server | Grid Words for DOoM clients: BobGrid and telnet |
+| `AWALE` | Awale extension | IRC, for Awale | Mancala (Oware rules) for Awale 2.x on Macs |
+| `NETWORDZ` | Networdz extension | Networdz, for Networdz 2.0 on Windows | Grid Words for Networdz 2.0 on Windows |
 | `GAMEMASTER` | GameMaster extension | GameMaster | Nine games for GameMaster on 68k Macs |
 | `NETSPROCKET` | NetSprocket extension | NetSprocket, for NetBoxes | Dots and Boxes (NetBoxes) |
 | `BATNAV` | batnav extension | Batalla Naval (batnav) | Naval Combat for the batnav clients of 1995-98 |

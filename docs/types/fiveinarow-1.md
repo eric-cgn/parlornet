@@ -1,4 +1,4 @@
-# fiveinarow/1 (draft)
+# fiveinarow/1
 
 Five in a Row is for two players, with single-step moves (no `staged`). It has the flag `nomoves`: every empty point is a legal move, so there is no move list (`M`), and a client may check a move with `CHECK`.
 

@@ -35,7 +35,7 @@ ABOUT = (
      "Salvo rules (GameMaster's BattleShips on the Mac): the classic fleet, and each turn is a salvo of six "
      "shots, however many ships are left. GameMaster works out the hits on the Mac, so each player's program "
      "is sent the other fleet when shooting starts. The web and telnet never show it, but a program could.",
-     "Time per turn: chosen when a table is started (from 5 minutes to a week on the web and telnet). "
+     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet). "
      "While the fleets are placed, the clock runs for the first player still placing."])
 
 RULE_NAMES = {"classic": "Classic: five ships", "batnav": "Batnav: ten ships",
