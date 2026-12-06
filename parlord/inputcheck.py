@@ -5,8 +5,8 @@
 kind says what the text is for. The kinds are "name", a player's name, which the account component checks when a
 name is chosen, and "machine", the machine a player says they play on (PROFILE SET machine). A provider is any
 object with a method refuses(kind, text) that returns True to refuse. A provider answers only for the kinds it
-knows and says False for the rest. A later provider for another field is one more object passed to add(), and
-the places that call check() stay as they are.
+knows and says False for the rest. A provider for another field is one more object passed to add(), and the
+places that call check() do not change.
 
 The built-in provider is BlockedWords, the operator's list in the site directory's blocked-words.txt. It is
 off until the file holds at least one word.

@@ -2,7 +2,7 @@
 
 ParlorNet Play is the game server's client for today's browsers, phones and tablets, at `/play/`. The program is [eric-cgn/parlornet-opengl](https://github.com/eric-cgn/parlornet-opengl): one C core that draws everything with OpenGL, compiled to WebAssembly for browsers. This repository serves a pinned release of it through a server extension of its own, the Play extension (`adapters/playserver.py`), on port 6513, normally behind a reverse proxy that serves it over HTTPS (Serving it over HTTPS, below). It plays at the same tables as every other way in: the HTML 3.2 pages, telnet and the period game programs. The operator turns it on or off like any other extension, and it runs with or without the web extension. While it runs, the welcome page links to it and the web site's `/play` sends browsers to it.
 
-Five games have boards in Play: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The parlor's other games are marked Coming soon there. Their tables are listed, and their buttons explain that the game is played on the classic pages, by telnet or with its own programs.
+Five games have boards in Play: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The parlor's other games have no board in Play. Their tables are listed, and their buttons explain that the game is played on the classic pages, by telnet or with its own programs.
 
 parlornet-opengl's README describes the program, and its docs/parity.md compares it, part by part, with the JavaScript Play it replaced.
 

@@ -33,7 +33,7 @@ Your host's firewall decides who can reach the ports. If you limit new connectio
 Running `setup.sh` again keeps `.env`, the settings file and the data. It replaces `compose.yaml`, `env.example`, the unit and its own copy, and restarts the parlor. Each release's `compose.yaml` names that release's image, `ghcr.io/eric-cgn/parlornet:<version>`, so running a newer release's script moves the parlor to the newer image. To switch the image without new files, give the release's version to the installed copy:
 
 ```sh
-sudo sh /opt/parlornet/setup.sh update 0.3.19
+sudo sh /opt/parlornet/setup.sh update 1.0.0
 ```
 
 It changes the version in `/opt/parlornet/compose.yaml`, pulls the image and restarts the parlor. Each release's `IMAGE-DIGEST` file names its image by its digest, if you want to check what you pulled.

@@ -1722,7 +1722,7 @@ The greeting names the protocol version, `PARLORNET/1`. A frontend checks it and
 
 Within a version, the server may add things a frontend must step over.
 
-- **Unknown board lines.** Skip a board line whose first field you do not know. Backgammon's board gained `N`, `DR`, `CA` and others after its first draft this way.
+- **Unknown board lines.** Skip a board line whose first field you do not know. Backgammon's board has `N`, `DR`, `CA` and other lines that a client can skip this way.
 - **Unknown events.** Show nothing for an event kind you do not know. A `BOARD` has the picture.
 - **Extra fields on a known line.** Ignore fields at the end of a line, such as a new flag on `GAME` or a new field on `TABLE`.
 - **Unknown greeting fields.** Ignore `KEY=value` fields you do not know.

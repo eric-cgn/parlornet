@@ -2,7 +2,7 @@
 
 This note was written for the change. Where it says "today" or "before", it means the protocol as it was before the change.
 
-The core implements this change. [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable. This note belongs with [table-events.md](table-events.md), which changes how a table sends events and boards. That note also renames every request and reply and changes the way a line is cut into fields, and this note uses the new names. Its section Names lists them, with the name each one had before. Its section Writing a line gives the rules for the fields of a line, for options such as `tag=`, `wait=`, `rows=` and `fields=` and for their limits, and the code blocks of this note show a TAB as `^I` as that section says.
+The core implements this change. [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`. This note belongs with [table-events.md](table-events.md), which changes how a table sends events and boards. That note also renames every request and reply and changes the way a line is cut into fields, and this note uses the new names. Its section Names lists them, with the name each one had before. Its section Writing a line gives the rules for the fields of a line, for options such as `tag=`, `wait=`, `rows=` and `fields=` and for their limits, and the code blocks of this note show a TAB as `^I` as that section says.
 
 ## Summary
 

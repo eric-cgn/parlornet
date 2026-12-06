@@ -72,7 +72,7 @@ To move to a newer release, run its install script the same way. It keeps `/opt/
 cd parlornet && git pull && sudo sh deploy/setup.sh
 ```
 
-You can also switch the image alone with `sudo sh /opt/parlornet/setup.sh update VERSION`, for example `update 0.3.19`.
+You can also switch the image alone with `sudo sh /opt/parlornet/setup.sh update VERSION`, for example `update 1.0.0`.
 
 ### Just trying it
 

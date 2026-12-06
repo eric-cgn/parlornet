@@ -87,7 +87,7 @@ def games_of(key, names):
 
 
 def programs_html(key):
-    """The clients that speak a protocol, each linking to its page; a planned one says so."""
+    """The clients that speak a protocol, each linking to its page."""
     if key == "HTTPS":
         return "any current web browser"
     clients = [c for c in C.EVERY if c.key() == key]
@@ -95,8 +95,8 @@ def programs_html(key):
         return ", ".join([a(c.href(), esc(c.name)) for c in clients] + [a(C.FRONTENDS_PAGE + "#native",
                                                                         "your own program")])
     if not clients:
-        return "none listed yet"
-    return ", ".join(a(c.href(), esc(c.name)) + (" (planned)" if c.planned() else "") for c in clients)
+        return "none listed"
+    return ", ".join(a(c.href(), esc(c.name)) for c in clients)
 
 
 def protocols_body(games):

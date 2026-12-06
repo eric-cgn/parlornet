@@ -47,7 +47,7 @@ docker compose version >/dev/null 2>&1 || die "it needs Docker and Docker's comp
 
 if [ "${1:-}" = update ]; then
 	V=${2:-}
-	echo "$V" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "usage: setup.sh update VERSION, such as 0.3.18"
+	echo "$V" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "usage: setup.sh update VERSION, such as 1.0.0"
 	[ -z "$(get PARLOR_IMAGE '')" ] || die "PARLOR_IMAGE in $DIR/.env chooses the image. Change it there."
 	sed "s|$IMAGE:[0-9.]*}|$IMAGE:$V}|" "$DIR/compose.yaml" > "$DIR/compose.yaml.new"
 	grep -q "$IMAGE:$V}" "$DIR/compose.yaml.new" || die "$DIR/compose.yaml names no release's image"

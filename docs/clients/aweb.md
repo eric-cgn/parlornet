@@ -15,7 +15,7 @@ Use 3.4, for the 68020 or later.
 
 ## Known quirks
 
-Nothing known yet.
+Nothing is known.
 
 ## Screenshots
 

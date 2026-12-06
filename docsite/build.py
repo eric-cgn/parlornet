@@ -133,7 +133,6 @@ DOC_GROUPS = [
         ("/docs/auth-federation.html", "Auth and deployment", "covers the kinds of deployment and how players sign in."),
         ("/docs/site.html", "Web sites", "describes the game server's pages, this docs site and their page "
          "frame."),
-        ("/docs/backlog.html", "Backlog", "records ideas for later."),
     ]),
 ]
 FOLDERS = [("types", "Game type specs"), ("design", "Design notes"), ("", "Other docs")]
