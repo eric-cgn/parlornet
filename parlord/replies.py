@@ -119,8 +119,16 @@ def parse_invites(lines):
 
 
 def parse_players(lines):
-    """PLAYER lines (the reply to WHO) -> [(name, is a bot)], in the core's order."""
-    return [(f[1], "bot" in f[2:]) for f in rows(lines, "PLAYER") if len(f) >= 2]
+    """PLAYER lines (the reply to WHO) -> [(name, is a bot)], in the core's order. The row that ends in hidden is
+    the asker's own, while they appear offline (appear.offline). It is left out here, so a list that
+    several players share never shows it. parse_hidden finds it."""
+    return [(f[1], "bot" in f[2:]) for f in rows(lines, "PLAYER") if len(f) >= 2 and "hidden" not in f[2:]]
+
+
+def parse_hidden(lines):
+    """PLAYER lines -> the asker's own name when WHO listed them as hidden (they appear offline to everyone else),
+    else None."""
+    return next((f[1] for f in rows(lines, "PLAYER") if len(f) >= 2 and "hidden" in f[2:]), None)
 
 
 def parse_idle(lines):

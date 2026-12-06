@@ -41,8 +41,9 @@ NO_WEB = (
     "\n"
     "To stop these mails, type /privacy mail off at a console, or clear the box about email on the profile "
     "settings page of the server's web site.\n")
-OPTIONS = ("invites.known", "stats.hidden", "mail.invites")
-BASE_OPTIONS = [tab("PROFILE", "invites.known", "off"), tab("PROFILE", "stats.hidden", "off")]
+OPTIONS = ("invites.known", "stats.hidden", "appear.offline", "mail.invites")
+BASE_OPTIONS = [tab("PROFILE", "invites.known", "off"), tab("PROFILE", "stats.hidden", "off"),
+                tab("PROFILE", "appear.offline", "off")]
 
 
 def inf(out):
@@ -610,13 +611,13 @@ class Commands(Base):
     async def test_privacy_shows_and_changes_the_mail_option(self):
         ann = await self.player("ann")
         out = inf(await ann.ok("COMMAND", "/privacy"))
-        self.assertEqual(out[2], "Email: you get an email when someone invites you to a table.")
+        self.assertEqual(out[3], "Email: you get an email when someone invites you to a table.")
         self.assertIn("/privacy mail on or off", " ".join(out))
         out = inf(await ann.ok("COMMAND", "/privacy mail off"))
-        self.assertEqual(out[2], "Email: you get no email when someone invites you to a table.")
+        self.assertEqual(out[3], "Email: you get no email when someone invites you to a table.")
         self.assertIn(tab("PROFILE", "mail.invites", "off"), await ann.ok("PROFILE"))
         out = inf(await ann.ok("COMMAND", "/privacy mail on"))
-        self.assertEqual(out[2], "Email: you get an email when someone invites you to a table.")
+        self.assertEqual(out[3], "Email: you get an email when someone invites you to a table.")
         self.assertIn(tab("PROFILE", "mail.invites", "on"), await ann.ok("PROFILE"))
 
     async def test_a_word_it_does_not_know_changes_nothing(self):

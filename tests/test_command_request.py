@@ -157,7 +157,8 @@ class Lobby(Base):
         self.assertEqual(said[0], "Invitations: anyone can invite you.")
         said = await self.says(ann, "/privacy invites known")
         self.assertEqual(said, "Invitations: only players you have shared a table with can invite you. "
-                         "Statistics: other players can see your score, counts and rank.")
+                         "Statistics: other players can see your score, counts and rank. "
+                         "Presence: other players see you as online while you are signed in.")
         self.assertTrue(self.srv.store.choice("ann", "invites.known"))
         self.assertEqual(await self.says(ann, "/ignored"), "You ignore nobody.")
         await self.player("bob")

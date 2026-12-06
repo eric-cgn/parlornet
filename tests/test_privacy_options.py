@@ -1,8 +1,8 @@
-"""The two privacy options a player turns on for themselves (docs/accounts.md, Privacy options): invites.known,
-which turns down invitations from players the player has never shared a table with, and stats.hidden, which
-keeps the player's statistics from other players. PROFILE shows them and PROFILE SET changes them, and
-/privacy and the web's profile settings page use that. Both are off until the player turns them on, and with
-both off nothing changes.
+"""The privacy options a player turns on for themselves (docs/accounts.md, Privacy options): invites.known,
+which turns down invitations from players the player has never shared a table with, stats.hidden, which
+keeps the player's statistics from other players, and appear.offline, which is tested in test_appear_offline.py.
+PROFILE shows them and PROFILE SET changes them, and /privacy and the web's profile settings page use that.
+All are off until the player turns them on, and with all off nothing changes.
 
 The core's own requests run in process (tests/rig.py). The chat commands (Commands, and the commands in
 StatsHidden and InvitesKnown) go through parlord/commands.py, and WebSettings needs the web extension."""
@@ -33,14 +33,15 @@ def T(*fields):
     return "\t".join(fields)
 
 
-def on_off(invites, stats):
-    """The two PROFILE lines of the options, as a player sees them in their own profile."""
-    return [T("PROFILE", "invites.known", invites), T("PROFILE", "stats.hidden", stats)]
+def on_off(invites, stats, appear="off"):
+    """The three PROFILE lines of the options, as a player sees them in their own profile."""
+    return [T("PROFILE", "invites.known", invites), T("PROFILE", "stats.hidden", stats),
+            T("PROFILE", "appear.offline", appear)]
 
 
 OFF = on_off("off", "off")
-USAGE = wrap(["Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."],
-             TEXTLINE - 6)      # COMMAND wraps its lines
+USAGE = wrap(["Type /privacy to see them, /privacy invites known or anyone, /privacy stats hidden or shown, or "
+              "/privacy appear offline or online."], TEXTLINE - 6)      # COMMAND wraps its lines
 
 
 def inf(out):
@@ -137,7 +138,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
 class Request(Base):
     async def test_every_option_is_off_until_the_player_turns_it_on(self):
         ann = await self.player("ann")
-        self.assertEqual(PRIVACY_OPTIONS, ("invites.known", "stats.hidden"))
+        self.assertEqual(PRIVACY_OPTIONS, ("invites.known", "stats.hidden", "appear.offline"))
         self.assertEqual(await self.options(ann), OFF)
 
     async def test_set_turns_one_on_and_off_for_this_player_only(self):
@@ -458,7 +459,7 @@ class StatsHidden(Game):
         ann, bob, cy, t = await self.played()
         await self.turn_on(ann, "stats.hidden")
         out = await ann.req("PROFILE")
-        self.assertEqual(out[:6], [T("PROFILE", "NAME", "ann"), T("PROFILE", "PREFERRED", "Macintosh SE/30")] +
+        self.assertEqual(out[:7], [T("PROFILE", "NAME", "ann"), T("PROFILE", "PREFERRED", "Macintosh SE/30")] +
                          on_off("off", "on") + ["PROFILE\tHIDDEN", T("PROFILE", "SCORE", "4", "1", "0", "0", "0", "1")])
         self.assertIn(T("PROFILE", "GAME", "reversi/1", "1"), out)
         self.assertIn(T("PROFILE", "PROGRAM", "1", "Eclipse 1.0"), out)
@@ -536,13 +537,16 @@ class Commands(Base):
         ann = await self.player("ann")
         self.assertEqual(inf(await ann.req("COMMAND", "/privacy")), [
             "Invitations: anyone can invite you.",
-            "Statistics: other players can see your score, counts and rank."] + USAGE)
+            "Statistics: other players can see your score, counts and rank.",
+            "Presence: other players see you as online while you are signed in."] + USAGE)
         self.assertEqual(inf(await ann.req("COMMAND", "/privacy invites known")), [
             "Invitations: only players you have shared a table with can invite you.",
-            "Statistics: other players can see your score, counts and rank."])
+            "Statistics: other players can see your score, counts and rank.",
+            "Presence: other players see you as online while you are signed in."])
         self.assertEqual(inf(await ann.req("COMMAND", "/privacy stats hidden")), [
             "Invitations: only players you have shared a table with can invite you.",
-            "Statistics: no other player can see your score, counts or rank."])
+            "Statistics: no other player can see your score, counts or rank.",
+            "Presence: other players see you as online while you are signed in."])
         self.assertEqual(await self.options(ann), on_off("on", "on"))
         await ann.req("COMMAND", "/privacy invites anyone")
         await ann.req("COMMAND", "/privacy stats shown")
