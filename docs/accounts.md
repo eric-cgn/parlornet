@@ -353,7 +353,7 @@ The server keeps only a key's SHA-256, as it does for session ids, and compares 
 
 ## Who is online
 
-A player with an account is signed up. A player is online only while they are signed in and doing something. Every who list shows only the players who are online. That covers IOS `who`, FIBS `who` and `rawwho`, CLIP's who rows, DOoM's `who`, ICDS's `who`, the Outland lobby, the chat consoles' `/who` (chat-commands.md), telnet's `who` and plain menu, the web lobby's "Online now" line, and the protocol's `WHO`.
+A player with an account is signed up. A player is online only while they are signed in and doing something. Every who list shows only the players who are online, and leaves out the players who chose to appear offline (Appearing offline, below). That covers IOS `who`, FIBS `who` and `rawwho`, CLIP's who rows, DOoM's `who`, ICDS's `who`, the Outland lobby, the chat consoles' `/who` (chat-commands.md), telnet's `who` and plain menu, the web lobby's "Online now" line, and the protocol's `WHO`.
 
 A player counts as signed in while they have a live connection on any frontend, or a web session that has not ended. Live connections include the public port, telnet, IOS, FIBS and Outland. A web session ends when the player signs out, when it expires, or when the operator or a password change ends it.
 
@@ -371,15 +371,38 @@ The bot is online whenever its process is connected, whatever it last did. Its l
 
 The server extensions that announce arrivals and departures work from the same list, which they check every few seconds. When a player passes `presence.idle` without activity, the others get the protocol's own departure notice. On FIBS that is "X logs out.", on CLIP it is line 8, on IOS it is `<ios> [X disconnected`, and on Outland it is a player-left record. When the player does something again, the others get the arrival notice: "X logs in.", CLIP line 7, or `<ios> [X(-) connected`. Only activity brings a player back and only the idle time takes them away, so the notices do not repeat back and forth.
 
-An invitation to a player who is not online is kept like any other. It waits in the player's `INVITATIONS` until they accept or decline it, until it is withdrawn, or until it expires after an hour. `INVITE` answers `OK offline` instead of `OK`, so the inviter's frontend can say that the player is away.
+An invitation to a player who is not online is kept like any other. It waits in the player's `INVITATIONS` until they accept or decline it, until it is withdrawn, or until it expires after an hour. `INVITE` answers `OK offline` instead of `OK`, so the inviter's frontend can say that the player is away. It answers the same for a player who appears offline.
+
+### Appearing offline
+
+A player who turns on the profile option `appear.offline` ("Appear offline") is signed in as always, and other players see them as offline. The option is off until the player turns it on. It is kept with the account, so it stays on after the player signs out and in again, and after a restart. Deleting the account deletes it. A suspended player is offline for everyone, and the option is kept for when they can sign in again.
+
+What other players do not see while it is on:
+
+- The player is not in `WHO` or in any list built from it. That covers the web lobby's "Online now" line, telnet's `who` and the plain menu, `/who` in every chat console, FIBS `who`, `rawwho` and CLIP's rows, IOS `who`, DOoM's `who`, ICDS's `who`, the Outland lobby and RSCARDS' online line. `/who NAME` says "not online". `WHO count=1` leaves them out.
+- The notices that the server extensions work out from `WHO` do not name them. Other players get no "X logs in." or `<ios> [X(-) connected` when they sign in, and a player who was online and turns the option on is shown as leaving, as one who signs out is. When the player turns it off they are shown as arriving, once, as they are when they come back after being idle. In DOoM the Gaming Room's "Also here" line and its notice that a player logs off leave them out. A board is a table, so a player at one is seen there.
+- An `INVITE` to the player is answered `OK offline`, as it is for a player who is signed out. The invitation waits for them in `INVITATIONS`. An invitation that `invites.known` turns down for them is not declined while they appear offline, because a decline that comes only while a player is online would show that they are.
+
+What does not change:
+
+- The player can browse, start and join tables, chat, play and use every page and command. They see themselves in the lists of who is online, marked as hidden ("(hidden)" on telnet and the web lobby, `hidden` on the `WHO` row).
+- A table shows its players, so the players at a table the player sits at, and anyone who may see that table, still see them there. The lists of tables, `LIST player=NAME` and the table events show a seated player as they do for any player. Their profile is shown as it is for any player, and `stats.hidden` is a separate option.
+- The server counts them as online in everything it decides for itself. The admin screens list them as online and mark them hidden, and the Status screen says how many are hidden. The count of players signed in at once (`players.online_max`), the analytics sample of who is here, the idle timeout, the rate limits and the time a player was last seen work as they do for any player. A check outside the server that asks whether anyone is on, such as the deployer's, reads that time and the open connections, and the option changes neither. A player who appears offline keeps a restart waiting like any other player.
+- The mail about an invitation goes only to a player who is not signed in and active. A player who appears offline and is signed in sees the invitation live, so no mail goes.
+
+Where a player turns it on:
+
+- On the web, the profile settings page has the box "Appear offline".
+- On telnet and any console that runs the shared commands, `/privacy appear offline` turns it on and `/privacy appear online` turns it off.
+- Another client sends `PROFILE SET appear.offline on` or `off` (protocol.md, Privacy options). A client that has no switch for it does not offer the option, and its player sets it on the web or by telnet.
 
 ## Privacy options
 
-Every player has two privacy options. Both are off until the player turns them on, and with both off the server behaves as it always has. The core decides what each one does, so every client gets the same result. A server that mails invitations adds a third option, `mail.invites`, which works the other way round: it is on until the player turns it off (Invitation mail, below). A player changes them in one of three ways:
+Every player has three privacy options. All are off until the player turns them on, and with all off the server behaves as it always has. The core decides what each one does, so every client gets the same result. A server that mails invitations adds a fourth option, `mail.invites`, which works the other way round: it is on until the player turns it off (Invitation mail, below). The third option, `appear.offline`, is described under Appearing offline, above. A player changes them in one of three ways:
 
 - On the web, the profile settings page (`/profile.htm`, linked from the lobby's Your account and from your own profile) has a checkbox for each, with a note under it.
-- On any console that runs the shared commands, including telnet, `/privacy` shows them, `/privacy invites known` or `/privacy invites anyone` changes the first, and `/privacy stats hidden` or `/privacy stats shown` changes the second. `/privacy mail on` and `/privacy mail off` change the mail option (chat-commands.md).
-- Any other client sends the request `PROFILE` (protocol.md, Privacy options). ParlorNet Play's settings screen can offer the two checkboxes with `PROFILE` and `PROFILE SET invites.known on|off` and `PROFILE SET stats.hidden on|off`, and `PROFILE SET mail.invites on|off` for the mail option where `PROFILE` lists it.
+- On any console that runs the shared commands, including telnet, `/privacy` shows them, `/privacy invites known` or `/privacy invites anyone` changes the first, `/privacy stats hidden` or `/privacy stats shown` changes the second, and `/privacy appear offline` or `/privacy appear online` changes the third. `/privacy mail on` and `/privacy mail off` change the mail option (chat-commands.md).
+- Any other client sends the request `PROFILE` (protocol.md, Privacy options). ParlorNet Play's settings screen can offer the checkboxes with `PROFILE` and `PROFILE SET invites.known on|off`, `PROFILE SET stats.hidden on|off` and `PROFILE SET appear.offline on|off`, and `PROFILE SET mail.invites on|off` for the mail option where `PROFILE` lists it.
 
 **`invites.known`: "Accept invitations only from players I have shared a table with."**
 
@@ -694,7 +717,7 @@ This section lists what a ParlorNet server keeps and for how long, to help you w
 - A table holds its game state and its events, which include the lines players say at the table. An open table nobody touches goes after 24 hours (`games.open_hours`) and a finished table 24 hours after it ends. A table's invitations and data go with it.
 - Every turn played at any table adds a row with the table, the time, the game, the player's name, the program and machine the player said they used, and the turn in words. The server keeps the latest 5000 turns. The profile counts of games, programs and machines go on after a turn is forgotten.
 - Scores (points, wins, draws, losses and resignations, and the points each game gave) stay until the operator resets the scores or deletes the account. A player's profile holds the preferred machine the player typed. The option `mail.invites` is kept only when the player chose the opposite of what a new account has, and the choice goes when the account does. Each server extension may keep a few small settings with the account, such as colors, which go when the account does.
-- A player's two privacy options (Privacy options, above) are kept with the account when the player turns one on, and go with it. A player who hides their statistics still has their score, games and turns recorded as before, and the option decides who is shown them.
+- A player's three privacy options (Privacy options, above) are kept with the account when the player turns one on, and go with it. A player who hides their statistics still has their score, games and turns recorded as before, and the option decides who is shown them.
 - Each account keeps the names of up to 200 players it has shared a table with, and when they last did, so that a player who asks for it can accept invitations only from players they have met. A pair of players is in both records. Deleting an account deletes its record and removes its name from every other record.
 
 **What the server keeps for abuse limits.**

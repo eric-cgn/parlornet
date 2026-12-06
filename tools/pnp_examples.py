@@ -686,6 +686,24 @@ async def _tables(r):
     await r.say("A", "LIST")
 
 
+@scenario("appear-offline", args=NONE)
+async def _appear_offline(r):
+    await r.say("A", "REGISTER", "amy")
+    await r.say("B", "REGISTER", "bo")
+    idle = [(r"idle=\d+", "idle=<secs>")]
+    await r.say("B", "WHO", note="Both are online.", masks=idle)
+    await r.say("A", "PROFILE", "SET", "appear.offline", "on", note="amy chooses to appear offline.")
+    await r.say("B", "WHO", note="bo no longer sees amy.", masks=idle)
+    await r.say("A", "WHO", note="amy sees herself, and her own row ends in hidden.", masks=idle)
+    await r.say("B", "WHO", "count=1", note="The counts leave her out too.")
+    await r.say("B", "NEW", "reversi", "standard", "vis=private")
+    await r.say("B", "JOIN", "1")
+    await r.say("B", "INVITE", "1", "amy", note="An invitation to her gets the answer for a player who is offline.")
+    await r.say("A", "INVITATIONS", note="She still gets it, and she can play on.")
+    await r.say("A", "PROFILE", "SET", "appear.offline", "off", note="She is shown as online again.")
+    await r.say("B", "WHO", masks=idle)
+
+
 @scenario("paging", args=NONE, motd="Welcome to this parlor.\nFinished tables are kept for a day.")
 async def _paging(r):
     await r.say("A", "REGISTER", "ann")

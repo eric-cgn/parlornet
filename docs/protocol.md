@@ -382,7 +382,7 @@ A client on a slow line can ask for a list in small parts, ask for only the colu
 
 **`INVITATIONS`.** `INVITATION table type/ver rules from status [seat=n]` for each invitation of the player, where `from` is who invited the player and `seat` the seat held. It takes `tag`, `wait` and `rows`, and has no `fields`.
 
-**`WHO`.** `WHO` lists the players who are online now, as `PLAYER name idle=secs [bot]`. The players with the most recent activity come first, with the name breaking a tie. At most `players.online_max` (200) and the bots are listed. A player is online when they are signed in and have been active in the last `presence.idle` seconds (default 1800). Signed in means a live connection on any frontend, or a web session that has not ended. `idle` is the number of seconds since the player's last activity. `bot` marks the bot, which is online while it is connected and always shows `idle=0`. Activity means requests that do something, such as `NEW`, `JOIN`, `MOVE`, `CHAT` and `ACTIVITY`. Requests that only look, such as `LIST`, `EVENTS` and `WHO`, never count (docs/accounts.md, Who is online).
+**`WHO`.** `WHO` lists the players who are online now, as `PLAYER name idle=secs [bot] [hidden]`. The players with the most recent activity come first, with the name breaking a tie. At most `players.online_max` (200) and the bots are listed. A player is online when they are signed in and have been active in the last `presence.idle` seconds (default 1800). Signed in means a live connection on any frontend, or a web session that has not ended. `idle` is the number of seconds since the player's last activity. `bot` marks the bot, which is online while it is connected and always shows `idle=0`. Activity means requests that do something, such as `NEW`, `JOIN`, `MOVE`, `CHAT` and `ACTIVITY`. Requests that only look, such as `LIST`, `EVENTS` and `WHO`, never count (docs/accounts.md, Who is online). A player who chose `appear.offline` (Privacy options, below) is left out for every other player and is not counted in `count=1`. Their own `WHO` lists them, and their row ends in the word `hidden`. A client that builds one list for several players from one connection's `WHO` skips the rows that end in `hidden`.
 
 - `prefix=an` lists the players whose names start with `an`, in any case.
 - `count=1` answers only `OK n`, the number of players who match, with no lines and no tag.
@@ -467,12 +467,13 @@ Each server extension may keep a little data with a player, such as the telnet e
 
 ## Privacy options (`PROFILE`)
 
-A player has two options that make their account more private. Each is off until the player turns it on, and with both off nothing changes. A third option, `mail.invites`, is about mail and not about privacy, and it is on until the player turns it off. They are the player's own. `PROFILE` lists the options of the player signed in on the connection, among the other lines of the profile, and `PROFILE SET option on|off` changes one. There is no way to name another player. Every client uses the same requests, on the public port and on the extension channel alike.
+A player has three options that make their account more private. Each is off until the player turns it on, and with all off nothing changes. A fourth option, `mail.invites`, is about mail and not about privacy, and it is on until the player turns it off. They are the player's own. `PROFILE` lists the options of the player signed in on the connection, among the other lines of the profile, and `PROFILE SET option on|off` changes one. There is no way to name another player. Every client uses the same requests, on the public port and on the extension channel alike.
 
 | Option | On | What it does |
 |---|---|---|
 | `invites.known` | `PROFILE SET invites.known on` | An invitation to the player from someone they have never shared a table with is declined for them. The inviter sees a normal decline a few seconds later and the player sees nothing. |
 | `stats.hidden` | `PROFILE SET stats.hidden on` | The player's statistics are not shown to other players. They are not on the leaderboard, on their profile or in the activity feed. |
+| `appear.offline` | `PROFILE SET appear.offline on` | Other players see the player as offline while they are signed in. They are not in `WHO` for anyone else, not in the notices that the extensions work out from `WHO`, and an `INVITE` to them is answered `OK offline`. The player can still do everything, and the players at a table they sit at still see them there. The server's own counts (the admin screens, the analytics sample, the player limit) include them. docs/accounts.md, Appearing offline, has the details. |
 | `mail.invites` | `PROFILE SET mail.invites off` | Only while the server mails invitations (the setting `invites.mail`, off by default). Until the player turns it off, the server emails them when someone invites them to a table and they are not online. The option is on for every account that never chose, and `PROFILE` does not list it while the server does not mail invitations. docs/accounts.md, Invitation mail, has the rules and caps. |
 
 A player's own `PROFILE` lists one line for each option the server has, `PROFILE option on` or `PROFILE option off`, in this order. An option the server does not have is `ERROR BADKEY`, and any value but `on` or `off` is `ERROR BADVALUE`. `PROFILE SET` counts as activity.
@@ -482,6 +483,7 @@ C> PROFILE
 S< PROFILE^INAME^Iann
 S< PROFILE^Iinvites.known^Ioff
 S< PROFILE^Istats.hidden^Ioff
+S< PROFILE^Iappear.offline^Ioff
 S< PROFILE^ISCORE^I0^I0^I0^I0^I0^I-
 S< OK
 C> PROFILE^ISET^Istats.hidden^Ion
