@@ -228,7 +228,7 @@ class DroppedModule(unittest.TestCase):
         from docsite import build
         frontends = plain(C.frontends_body(build.games()))
         section = frontends[frontends.index('<a name="testdummy">'):frontends.index('<a name="native">')]
-        self.assertIn("No native client yet.", section)
+        self.assertIn("No native client plays this game.", section)
         self.assertIn('<a href="/index.html#generic">Play by web or telnet</a>', section)
         self.assertNotIn("/setup/", section)
         names = re.findall(r'<a href="/games/[a-z0-9]+\.htm"><b>([^<]+)</b></a>', table)

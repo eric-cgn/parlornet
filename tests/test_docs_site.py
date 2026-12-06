@@ -994,12 +994,8 @@ class ClientsData(unittest.TestCase):
                     self.assertTrue(u.netloc, url)
             # the prose is on the client's page (docs/clients/<id>.md), not here
             self.assertFalse(c.setup or c.problems or c.works or c.lacks or c.extras, c.id)
-            if c.kind == "period" and not c.planned() and not c.unsupported():
+            if c.kind == "period" and not c.unsupported():
                 self.assertTrue(c.games and c.port and c.style in C.SIGNIN, c.id)
-            if c.planned():
-                self.assertEqual(c.kind, "period", c.id)
-                self.assertTrue(c.protocol and c.status_note and c.communities(), c.id)
-                self.assertNotIn(c, C.ALL)
             if c.kind == "telnet":
                 self.assertIn(c.has.get("arrows"), ("yes", "no", "not confirmed"), c.id)
                 self.assertTrue(c.has.get("colour") and c.has.get("glyphs"), c.id)
@@ -1009,9 +1005,9 @@ class ClientsData(unittest.TestCase):
 
     def test_ratings(self):
         """Every rating is for one platform, its processors or build and a version, with an explanation, and a
-        medal only from a real test: a date, and a client not marked untested or planned. A client marked
-        untested or planned has no medal; every other native client has at least one, or is unsupported. Every
-        place a client runs on has a rating or is "not yet rated" with what was tested instead."""
+        medal only from a real test: a date, and a client not marked untested. A client marked
+        untested has no medal; every other native client has at least one, or is unsupported. Every
+        place a client runs on has a rating or is "not rated" with what was tested instead."""
         from adapters import clients as C
         for c in C.EVERY:
             self.assertTrue(c.all_ratings(), c.id)
@@ -1035,10 +1031,10 @@ class ClientsData(unittest.TestCase):
                 for x in archs:
                     self.assertIn((plat, x), covered, (c.id, plat, x))
             medals = [r for r in c.ratings if r.medal in (C.GOLD, C.SILVER, C.BRONZE)]
-            if c.status in ("untested", "planned"):
+            if c.status == "untested":
                 self.assertEqual(medals, [], c.id)
                 for r in c.all_ratings():
-                    self.assertTrue(r.note.endswith(C.A_REAL_TEST) or c.planned(), c.id)
+                    self.assertTrue(r.note.endswith(C.A_REAL_TEST), c.id)
             elif c.kind == "period":
                 self.assertTrue(medals or c.unsupported(), c.id)
             if c.kind in ("browser", "telnet") and not medals:
@@ -1185,7 +1181,7 @@ class ClientPages(Built):
             self.assertTrue(quirks == clientpages.NOTHING_KNOWN or quirks.startswith("- "), c.id)
             page = self.pages[c.href().lstrip("/")]
             self.assertIn('<a name="quirks">', page, c.id)
-        for cid in ("eclipse", "macfibs", "outland", "olios", "fibsw", "xfibs", "qlink"):
+        for cid in ("eclipse", "macfibs", "outland", "olios", "fibsw", "xfibs"):
             self.assertNotEqual(clientpages.section(cid, "Known quirks"), clientpages.NOTHING_KNOWN, cid)
         mf = clientpages.section("macfibs", "Known quirks")
         for words in ("Game > Refresh Board", "File > Disconnect", "3 sessions out of 10", "Use CLIP"):
@@ -1197,7 +1193,7 @@ class ClientPages(Built):
 
     def test_screenshots(self):
         """Every screenshot is a small GIF in static/img/, under 200 pixels across, shown at its own size with its
-        ALT text and its caption under it. A page has three or four of them, or says "None yet." in their place."""
+        ALT text and its caption under it. A page has three or four of them, or says "There are none." in their place."""
         from adapters import clients as C
         from docsite import clientpages
         seen = 0
@@ -1205,7 +1201,7 @@ class ClientPages(Built):
             page = self.pages[c.href().lstrip("/")]
             lines = [l.strip() for l in clientpages.section(c.id, "Screenshots").split("\n") if l.strip()]
             shots = clientpages.screenshots(c.id)
-            if lines == ["None yet."]:
+            if lines == ["There are none."]:
                 self.assertEqual(shots, [], c.id)
                 self.assertNotIn('<a name="screenshots">', page, c.id)
                 continue
@@ -1235,7 +1231,7 @@ class ClientPages(Built):
     def test_every_page_shows_and_explains_its_ratings(self):
         """Near the top of every client's page, before its facts and History: each rating with its icon (ALT
         its word, with its size), its word, where and which version, its explanation and its date; Silver
-        links its patch, Unsupported says why, and "not yet rated" says what was tested instead."""
+        links its patch, Unsupported says why, and "not rated" says what was tested instead."""
         from adapters import clients as C
         from docsite import clientpages
         for c in C.EVERY:
@@ -1261,7 +1257,7 @@ class ClientPages(Built):
                     self.assertIn(C.text(r.note).split("<a ")[0], top, c.id)
         page = plain(self.pages["clients/eclipse.html"])
         self.assertIn('alt="Silver"> <b>Silver</b>, Mac OS (68020+), version 1.2', page)
-        self.assertIn("<b>Not yet rated</b>, Mac OS (PowerPC), version 1.2", page)
+        self.assertIn("<b>Not rated</b>, Mac OS (PowerPC), version 1.2", page)
         self.assertNotIn("<b>Gold</b>", page[:page.index('<a name="history">')])
 
     def test_images_have_alt_and_size(self):
@@ -1297,7 +1293,7 @@ class ClientPages(Built):
             self.assertEqual(self.files[src.lstrip("/")], data, rel)
 
     def test_the_legend(self):
-        """The Clients page and the contributors' note explain the four marks and "not yet rated"; the policy
+        """The Clients page and the contributors' note explain the four marks and "not rated"; the policy
         is in docs/clients.md, Ratings. The unsupported programs are listed apart, each with the reason it
         was ruled out, and never with a Setup link."""
         from adapters import clients as C
@@ -1311,7 +1307,7 @@ class ClientPages(Built):
             readme = f.read()
         with open(os.path.join(ROOT, "docs", "clients.md"), encoding="utf-8") as f:
             policy = f.read()
-        for words in ("Gold", "Silver", "Bronze", "Unsupported", "not yet rated", "platform", "version"):
+        for words in ("Gold", "Silver", "Bronze", "Unsupported", "not rated", "platform", "version"):
             self.assertIn(words, readme)
             self.assertIn(words, policy)
         self.assertIn("## Ratings", policy)
@@ -1334,13 +1330,12 @@ class ClientPages(Built):
         ParlorNet; clients with none have no Community section."""
         from adapters import clients as C
         names = {g.name: g for g in C.COMMUNITIES}
-        self.assertEqual(set(names), {"FIBS", "QuantumLink Reloaded", "NeoHabitat"})
+        self.assertEqual(set(names), {"FIBS"})
         for g in C.COMMUNITIES:
             self.assertNotIn("ParlorNet", g.about)
             self.assertNotIn("instead", g.about)
             self.assertTrue([c for c in C.EVERY if g.serves(c)], g.name)
-        want = {"macfibs": ["FIBS"], "fibsw": ["FIBS"], "xfibs": ["FIBS"], "xibc": ["FIBS"],
-                "qlink": ["QuantumLink Reloaded", "NeoHabitat"]}
+        want = {"macfibs": ["FIBS"], "fibsw": ["FIBS"], "xfibs": ["FIBS"], "xibc": ["FIBS"]}
         for c in C.EVERY:
             page = self.pages[c.href().lstrip("/")]
             self.assertEqual([g.name for g in c.communities()], want.get(c.id, []), c.id)
@@ -1349,19 +1344,6 @@ class ClientPages(Built):
                 self.assertIn("<b>%s</b>." % C.a(g.url, C.esc(g.name)), page)
             if c.id in want:
                 self.assertIn("Checked running on %s." % C.COMMUNITIES_CHECKED, page)
-        self.assertIn('<tt>ATD&quot;q-link.net:5190&quot;</tt>', self.pages["clients/qlink.html"])
-
-    def test_planned_clients(self):
-        """Planned clients have pages and their own short part of the Clients page, not rows in the tables."""
-        from adapters import clients as C
-        index = plain(self.pages["index.html"])
-        planned = index[index.index('<a name="planned">'):index.index('<a name="generic">')]
-        self.assertGreater(index.index('<a name="planned">'), index.index('<a name="native">'))
-        self.assertEqual({c.id for c in C.PLANNED}, {"qlink"})
-        for c in C.PLANNED:
-            self.assertIn('<a href="%s"><b>%s</b></a>' % (c.href().lstrip("/"), C.esc(c.name)), planned)
-            self.assertNotIn('<a href="%s">setup</a>' % c.href().lstrip("/"), index)
-            self.assertIn("<b>Status:</b> planned.", self.pages[c.href().lstrip("/")])
 
     def test_shared_pages_link_each_program(self):
         """Browsers and Telnet programs keep what every program needs and link to each one's page, under its

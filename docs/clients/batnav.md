@@ -32,7 +32,7 @@ The message window takes the [shared chat commands](../chat-commands.md): `/invi
 - After a game, send a board again for the next. Disconnect, Quit or a lost connection resigns a game in progress.
 - The other fleet is never sent, even to a client started with `-x9`, which saw every fleet on batnav's own server.
 - In the X and GTK clients your password stays in the Send Message field: press End, then Ctrl-U to clear it. The X client's message pane wraps at 49 characters.
-- The Windows client shows one message at a time in its status line, so the parlor sends it whole sentences. It has connected and signed in under Wine 1.0 on Linux, where its board editor put some squares in the wrong place; no game has been finished with it yet.
+- The Windows client shows one message at a time in its status line, so the parlor sends it whole sentences. It has connected and signed in under Wine 1.0 on Linux, where its board editor put some squares in the wrong place; no game has been finished with it.
 - On a password parlor the name typed in the client only labels the connection; you play as the name you sign in with.
 - `nbtclient` and `gbnclient` crash at start when the `LOGNAME` environment variable isn't set, because they take the player's name from it. A normal login sets it, so this matters only when a script or a container starts the client.
 

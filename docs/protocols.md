@@ -52,7 +52,7 @@ ParlorNet Play is the client for today's browsers, phones and tablets, served by
 
 **Signing up and signing in:** Sign in and New account are tabs on the first page, and the server's questions come one at a time, as on the web site. After signing in, the browser keeps Play's own session cookie, so a reload carries on without signing in again. The classic pages keep a separate session, since they are another site.
 
-**What you can do:** everything the web site offers, with animated boards for Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic, and a list entry marked Coming soon for each other game, which explains that the game is played on the classic pages, by telnet or with its own programs. Where the parlor offers them, Play can also send notifications when it is your turn ([play-notifications.md](play-notifications.md)).
+**What you can do:** everything the web site offers, with animated boards for Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic, and a list entry for each other game, which explains that the game is played on the classic pages, by telnet or with its own programs. Where the parlor offers them, Play can also send notifications when it is your turn ([play-notifications.md](play-notifications.md)).
 
 **What it needs:** a current browser with JavaScript and WebSockets.
 
@@ -278,7 +278,7 @@ Served by the NetLuff extension (`adapters/netluff.py`), for NetLuff 1.4, Henrik
 
 Served by the Networdz extension (`adapters/networdz.py`) on port 6516, for Networdz 2.0, Lance Frohman's crossword-tile game for Windows 3.1 and later, which plays two to four PCs over Winsock TCP. Networdz has no server: one player's copy hosts the game and connects out to the others' copies, which wait in Answer mode. The parlor is always the host. Each Networdz player is a guest seated at an ordinary Grid Words table, beside players on the web, by telnet, in ParlorNet Play, on the 8-bit clients, in GameMaster, the bot and other Networdz players. The parlor deals, judges every word with its own word list and ends the game, as it does for every other client.
 
-**Status:** Gold with ParlorNet Link 1.0. A copy in Answer mode waits for its host to connect to it, and the parlor never connects out to players, so ParlorNet Link, beside Networdz on the player's PC, connects to both and passes the bytes along. The stock program with the Link has played whole games under Wine, against the bot and with other players; real Windows is not yet tried.
+**Status:** Gold with ParlorNet Link 1.0. A copy in Answer mode waits for its host to connect to it, and the parlor never connects out to players, so ParlorNet Link, beside Networdz on the player's PC, connects to both and passes the bytes along. The stock program with the Link has played whole games under Wine, against the bot and with other players; real Windows has not been tried.
 
 **What it needs:** Networdz 2.0 ([Discmaster](https://discmaster.textfiles.com/file/10566/Giga%20Games%205%20%28Walnut%20Creek%29%20%28June%201997%29.iso/windows/puzzles/networdz.zip); US$12 shareware), Winsock and ParlorNet Link, ParlorNet's own small Windows program that connects the program in Answer mode to the parlor ([the client's page](clients/networdz.md)). Networdz takes its board and tiles from a configuration file, so load ParlorNet's (`PARLOR.CFG`, on the client's page), which has the board, the 100 tiles and their points of the standard rules and racks of 7. Networdz plays only tables of the standard rules.
 

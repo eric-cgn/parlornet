@@ -14,7 +14,7 @@ It comes with Windows 10 and later. Microsoft offers it for macOS and older Wind
 
 ## Known quirks
 
-Nothing known yet.
+Nothing is known.
 
 ## Screenshots
 

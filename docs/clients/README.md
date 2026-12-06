@@ -9,8 +9,8 @@ Edit the client's Markdown file, here or with the "Edit this page on GitHub" lin
 1. **History:** who made the program, when, its versions and what it was known for, in a few paragraphs at most. Say where the facts come from and mark what is not known. Don't guess.
 2. **Getting it:** anything to say beyond the download links, such as which version to take or what it costs. The links themselves are in `adapters/clients.py`.
 3. **Setting it up:** how to point it at a ParlorNet server. Write `{host}` for the server's name, so that the page can show it as *host*, and give the usual port. For a program that connects over a serial port, link to [Serial connections](../serial.md) rather than repeating it.
-4. **Known quirks:** what a player will run into, and what to do about it, one item each. Write "Nothing known yet." when nothing is known.
-5. **Screenshots:** one line per picture, written as `![What it shows](../../static/img/name.gif "Caption")`, or "None yet.". The words in brackets are the picture's ALT text, for a browser that shows no pictures, and the caption goes under the picture.
+4. **Known quirks:** what a player will run into, and what to do about it, one item each. Write "Nothing is known." when nothing is known.
+5. **Screenshots:** one line per picture, written as `![What it shows](../../static/img/name.gif "Caption")`, or "There are none.". The words in brackets are the picture's ALT text, for a browser that shows no pictures, and the caption goes under the picture.
 
 Write plain sentences, as you would explain the program to a friend.
 
@@ -25,7 +25,7 @@ Telnet programs and web browsers show the same screens, so their pages share a s
 Read [CONTRIBUTING.md](https://github.com/eric-cgn/parlornet/blob/main/CONTRIBUTING.md) first: before working on a client, read the terms it came with, and work only in ways they allow.
 
 
-Add its entry to `adapters/clients.py`: its name, year, the systems it runs on, its version, the protocol and port, where to get it, and its ratings once it has been played (below). Then add its page here with the outline above. A client that ParlorNet does not serve yet gets the status `planned` and is listed under Planned on the Clients page.
+Add its entry to `adapters/clients.py`: its name, year, the systems it runs on, its version, the protocol and port, where to get it, and its ratings once it has been played (below). Then add its page here with the outline above.
 
 ## Ratings
 
@@ -35,9 +35,9 @@ Every client's page starts with its ratings, one for each platform, processor (o
 - **Silver:** it works once the program itself is patched. Say which patch and why, and link to it. Add-ons and setup, such as a rulebook or a published port, are not patches.
 - **Bronze:** it works, but something in play goes wrong or behaves differently from one time to the next. Say what.
 - **Unsupported:** ParlorNet examined it and ruled it out. Say why in the rating's explanation, in plain words. Unsupported programs go in `UNSUPPORTED_CLIENTS`, not with the native clients.
-- **Not yet rated:** nobody has played a whole game with it on that platform and version yet. Say what has been tested instead, such as scripted clients that behave as the program does.
+- **Not rated:** nobody has played a whole game with it on that platform and version. Say what has been tested instead, such as scripted clients that behave as the program does.
 
-A rating comes only from a real test with the program itself, on the platform and version it names: on real hardware or in an emulator, a whole game against the bot or another player. When you have played one, add a `Rating` with what you tested, on what and when, and update its Known quirks with anything you ran into. A client marked "untested" loses that mark once it has a rating. Places a client runs on without a rating show as not yet rated by themselves.
+A rating comes only from a real test with the program itself, on the platform and version it names: on real hardware or in an emulator, a whole game against the bot or another player. When you have played one, add a `Rating` with what you tested, on what and when, and update its Known quirks with anything you ran into. A client marked "untested" loses that mark once it has a rating. Places a client runs on without a rating show as not rated by themselves.
 
 ## Links, never software
 

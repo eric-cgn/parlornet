@@ -1,4 +1,4 @@
-"""The body of every BOARD equals what the old VUE gave (docs/design/table-events.md, section 7, stage 1).
+"""The body of every BOARD equals what the old VUE gave (docs/design/table-events.md, section 2.4).
 
 tests/fixtures/vue_2094c09 holds whole games played on the last commit before the protocol change, with the
 lines of `VUE table TM` for every seat and a watcher after every step. This test plays the same moves on the new

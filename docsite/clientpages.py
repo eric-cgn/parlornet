@@ -8,8 +8,8 @@ Markdown file per client, which anyone can edit on GitHub. It has a title line a
     ## History          who made it, when, its versions and what it was known for
     ## Getting it       anything to say beyond the links, which come from clients.py
     ## Setting it up    pointing it at a ParlorNet server; {host} stands for the server's name
-    ## Known quirks     what a player runs into and what to do ("Nothing known yet." when nothing is)
-    ## Screenshots      lines like ![What it shows](../../static/img/name.gif "Caption"), or "None yet."
+    ## Known quirks     what a player runs into and what to do ("Nothing is known." when nothing is)
+    ## Screenshots      lines like ![What it shows](../../static/img/name.gif "Caption"), or "There are none."
 
 Under its title the page has a row of links, one to each of its sections, made from the sections it shows. Then
 come its ratings, one for each platform, processor (or build) and version, each with the explanation from
@@ -32,7 +32,7 @@ PAGES_DIR = os.path.join(ROOT, "docs", "clients")
 PAGES_REL = "docs/clients"
 OUTLINE = [("history", "History"), ("get", "Getting it"), ("setup", "Setting it up"), ("quirks", "Known quirks"),
            ("screenshots", "Screenshots")]
-NOTHING_KNOWN = "Nothing known yet."
+NOTHING_KNOWN = "Nothing is known."
 SHOT_RE = re.compile(r'^!\[([^\]]+)\]\(([^)\s]+) "(.+)"\)$')
 SHOT_WIDTH, SHOT_BYTES = 199, 21 * 1024    # under 200 pixels across, so a picture fits a small screen
 SHOTS = (3, 4)                             # how many screenshots a page with any has
@@ -155,9 +155,6 @@ def summary(c, host):
                  "reason below." % games)
     name = C.PROTOCOL_NAMES[c.protocol]
     article = "An" if name[0] in "AEIOU" else "A"
-    if c.planned():
-        return p("%s %s client. <b>Status:</b> planned. %s ParlorNet does not serve it yet."
-                 % (article, esc(name), C.text(c.status_note, host)))
     return p("%s %s client for %s, on port %d (%s)." % (
         article, esc(name), games, c.port,
         a("%s#%s" % (C.PROTOCOLS_PAGE, C.protocol_anchor(c.key())), "the %s protocol" % esc(name))))
@@ -193,7 +190,7 @@ def ratings_html(c, host):
 
 def serves(c):
     """A period client that plays on a parlor: its page has a Signing in section."""
-    return c.kind == "period" and not c.planned() and not c.unsupported()
+    return c.kind == "period" and not c.unsupported()
 
 
 def signin_pointer(c):
@@ -236,7 +233,7 @@ def client_body(c, link_fix=lambda u: u, host=C.HOST):
            contents(parts),
            summary(c, host),
            ratings_html(c, host),
-           "" if c.planned() or c.unsupported() else p(C.HOST_NOTE, 2),
+           "" if c.unsupported() else p(C.HOST_NOTE, 2),
            C.facts(c, host)]
     out += [h2(anchor, heading, OLD_ANCHORS.get(anchor, ())) + html for anchor, heading, html in parts]
     links = [a(C.FRONTENDS_PAGE, "All clients")]

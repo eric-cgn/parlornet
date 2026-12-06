@@ -317,21 +317,22 @@ class Web(Stack):
     def test_games_table_follows_gam(self):
         from adapters import games, web as W
         from adapters.common import parse_games
-        built = games.by_type()         # games with a frontend module count as built until the core says not
+        built = games.by_type()         # every game with a frontend module is listed, playable until the core says not
 
         def statuses(gam):
             html = plain(W.games_html(parse_games(gam) if gam is not None else None))
             return dict(re.findall(r"<b>([^<]+)</b>(?:</a>)?</td><td[^>]*>[^<]*</td><td>([^<]*)</td>", html))
-        self.assertEqual(statuses(None)["Reversi"], "playable")      # core not reached yet: static list
-        for name, gtype, _, _ in W.GAMES[2:]:
-            self.assertEqual(statuses(None)[name], "playable" if gtype in built else "planned")
+        self.assertEqual(statuses(None)["Reversi"], "playable")      # core not reached yet: every module's game
+        for m in built.values():
+            self.assertEqual(statuses(None)[m.NAME], "playable")
         s = statuses([row("GAME", "reversi/1", "standard", "Reversi", 2, 2),
                       row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves"),
                       row("GAME", "go/1", "standard", "Go", 2, 2)])
         self.assertEqual((s["Reversi"], s["Grid Words"], s["Go"]), ("playable", "playable", "playable"))
         self.assertEqual(s["Backgammon"], "not on this server")
-        for name, gtype, _, _ in W.GAMES[3:]:
-            self.assertEqual(s[name], "not on this server" if gtype in built else "planned")
+        for t, m in built.items():
+            if t not in ("reversi", "gridwords"):
+                self.assertEqual(s[m.NAME], "not on this server")
         page = plain(W.games_html(parse_games([row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves")])))
         self.assertIn('<td align="center">2-4</td><td>playable</td>', page)
 

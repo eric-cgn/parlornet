@@ -46,8 +46,8 @@ The commands, in the order help lists them:
     /quit               sign out (also /bye)
     /help               the commands offered here
 
-A line that starts with / is a command. A few quiet aliases stay for consoles that had them: bye, logout
-and exit for quit, and ? for help. Help never shows them.
+A line that starts with / is a command. The words bye, logout and exit also mean quit, and ? also means help.
+Help does not list them.
 
 The interface. Every console builds on it, so it is kept small and stable:
 

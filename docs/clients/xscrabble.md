@@ -20,4 +20,4 @@ XScrabble does not play on a parlor, for the reason under History. Its players c
 
 ## Screenshots
 
-None yet.
+There are none.

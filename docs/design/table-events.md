@@ -2,7 +2,7 @@
 
 This note was written for the change. Where it says "today" or "before", it means the protocol as it was before the change, with the old names in the "Before" columns.
 
-The core implements this change. [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`. Releases so far are alpha releases, and the protocol may change until a release is announced as stable, so this change does not need a new version number.
+The core implements this change. [protocol.md](../protocol.md) describes the protocol as the core implements it. The opening line stays `PARLORNET/1`.
 
 The change was one coordinated cutover. The server, the web and Play, every adapter, the bot, the 8-bit programs and the GameMaster rulebooks moved together, and the database was wiped, so nothing reads an old format and no code keeps an old name. No one outside the project had downloaded a client, so there was no compatibility concern.
 
@@ -1019,7 +1019,7 @@ All ten plugins were measured with whole games to the end, bot against bot with 
 
 ## 6. Decisions and risks
 
-**Decisions.** Each open question of the first draft was answered by accepting its recommendation.
+**Decisions.** The design settles these questions this way.
 
 - **One name, `RULES`.** The request `RULES type rules` and the table's first event share the name. The reply to the request is `RULE` lines, each the word `RULE` and the fields of one static data line, such as `RULE^IBRD^I8^I8`. The body of the event holds the data lines themselves, such as `BRD^I8^I8`.
 - **`NEXT`.** A plugin's event that says the turn passed to a seat is `NEXT seat`. The name `TURN` belongs to the record of a turn.

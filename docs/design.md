@@ -14,7 +14,7 @@ The design has three layers. The principles say what every frontend does and why
 6. **The Esc key cancels the current operation, and with nothing to cancel it goes back to the lobby.** It drops a pick, clears a typed command line, closes a dialog or leaves an entry mode. When nothing is going on, it takes you to the lobby, and the game goes on without you. Esc never ends a game, a turn or a session, so pressing it is always safe.
 7. **One sentence always says what you can do now.** The sentence line says whose turn it is and what the next key or click will do. A player who reads it never has to guess.
 8. **Every frontend uses the same names, labels and order.** An action has one name, its button has one label, and the actions appear in one order. A player who moves from a terminal to a browser finds everything where they expect it.
-9. **The server writes the shared sentences.** The turn sentence, the last move, the refusals and the help pages are written once, on the server, and every frontend shows them. That is the only way the words stay the same on every frontend, and it saves memory on small machines.
+9. **Every frontend says the shared sentences in the same words.** The turn sentence, the last move, the refusals and the help pages read the same everywhere, as the shared words below set them out. The server sends a refusal as `ERROR ILLEGAL` with its sentence, and a frontend shows it as it comes. The telnet frontend writes the other sentences and the help pages itself. The turn sentence is in `adapters/telnet.py`, and each game's last-move sentence and help text are in its module in `adapters/games/`.
 10. **Every action can be reached by keys alone and by pointer alone.** A keyboard player never needs a mouse, and a joystick, mouse or touch player never needs the keyboard, except to type chat or commands. Old machines have one or the other, and some players can use only one.
 11. **The words are plain.** Every line on screen is a sentence a person would say aloud. The screen never shows internal words such as seat numbers, protocol verbs or port numbers, and it never uses labels like "PASS=p". A player reads a game, not a program.
 12. **Nothing that ends a turn or a game happens without asking.** Resigning, passing, dropping a double, ending a turn that won't count and signing out all ask first, in a dialog. A slip of a finger should never cost a game.
@@ -97,7 +97,7 @@ The keys that work in every game are the arrows, Enter or Space, Esc, `/`, `?`, 
 
 ### The sentence line
 
-The sentence line holds two sentences. The first says whose turn it is. The server writes it, and every frontend shows it word for word. The second says what you can do now, in the frontend's own keys or buttons.
+The sentence line holds two sentences. The first says whose turn it is, and every frontend words it the same way. The second says what you can do now, in the frontend's own keys or buttons.
 
 | Moment | The first sentence |
 |---|---|
@@ -173,7 +173,7 @@ Doubling, offering a draw, offering to resign and exchanging don't ask first. Th
 
 ### The last move
 
-The last move is said in one sentence and marked on the board. The server writes the sentence. A player's name appears as the player wrote it, even at the start of a sentence, and your own moves start with "You".
+The last move is said in one sentence and marked on the board. Each game's module in `adapters/games/` writes the sentence for telnet. A player's name appears as the player wrote it, even at the start of a sentence, and your own moves start with "You".
 
 | Game | The sentence | The mark on the board |
 |---|---|---|
@@ -214,7 +214,7 @@ Every game's help has two pages, with the same headings on every frontend. The t
 
 Space or the Right arrow turns to the next page, the Left arrow turns back, and Esc or Enter closes help. The foot of each page says how, as in "Press Space for page 2, or Esc to close." The lobby's help has one page, which explains the lobby's keys and commands.
 
-The server keeps the text of both pages with each game. Page 2 is the same on every frontend. Page 1's lines are the same sentences with each frontend's keys or buttons put in.
+Each game's module in `adapters/games/` holds the text of both pages, and `adapters/telnet.py` lays them out. Page 2 is the same on every frontend. Page 1's lines are the same sentences with each frontend's keys or buttons put in.
 
 ### Words with fixed meanings
 

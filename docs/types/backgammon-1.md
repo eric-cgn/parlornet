@@ -30,7 +30,7 @@ The plugin gives each line as a list of strings. The words of a line shown below
 | `G n [crawford]` | Match play only: the game number in the match; `crawford` in the Crawford game. |
 | `RS seat points kind` | While a resignation offered by seat is waiting for an answer: points and `single`, `gammon` or `backgammon`. |
 
-`N`, `DR`, `CA`, `L`, `T`, `G` and `RS` were added after the first draft; a client that does not know them can skip them. A full view is about 200 bytes.
+A client that does not know the `N`, `DR`, `CA`, `L`, `T`, `G` and `RS` lines can skip them. A full view is about 200 bytes.
 
 ## Move tokens (one step each)
 

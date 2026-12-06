@@ -24,13 +24,13 @@ The program opens with its title screen and waits there until you press a key, t
 
 Set the Super Serial Card's speed to match the other end (9600 or 19200, 8N1, is right for most). The program takes the line to be a modem, and P dials it:
 
-1. It sends the init string, `ATZ` at first, and waits a few seconds for OK. A line that says nothing goes on to the dial all the same. An empty init string sends nothing.
-2. It dials `ATDT` and the number, `ATDTparlornet.org:6501` at first, and waits up to a minute for CONNECT, showing what the modem says.
+1. It sends the init string, `ATZ` by default, and waits a few seconds for OK. A line that says nothing goes on to the dial all the same. An empty init string sends nothing.
+2. It dials `ATDT` and the number, `ATDTparlornet.org:6501` by default, and waits up to a minute for CONNECT, showing what the modem says.
 3. On CONNECT it sends its first line, `PARLORNET/1`, at once, so the parlor's 20 seconds for it are never a race, and goes on to the sign-in.
 
 If the modem answers NO CARRIER, BUSY, NO DIALTONE, NO ANSWER or ERROR, or no CONNECT comes within the minute, the program says so and offers to dial again (Return), the console (Open-Apple-C) or the start screen (Esc). Esc while it dials sends a Return, which stops a modem's dial, and goes back to the start screen.
 
-The modem's settings are under the serial card's: the **init string**, `ATZ` at first, or anything your modem needs, such as `AT&F` (key 6; empty sends nothing), the **number**, `parlornet.org:6501` at first (key 7), and **Pulse dial** (key 8), off at first: the program dials `ATDT` and the number, or `ATDP` with Pulse dial on. Settings saved by an older version are reset to the defaults. A number that starts with AT is sent as the whole dial command, ignoring Pulse dial. On a Zimodem, set the number to `ATD"parlornet.org:6501"`, which dials the native port plainly ([serial.md](serial.md#a-wifi-modem)). An empty number is for a line with no modem, and P then sends the first line straight away.
+The modem's settings are under the serial card's: the **init string**, `ATZ` by default, or anything your modem needs, such as `AT&F` (key 6; empty sends nothing), the **number**, `parlornet.org:6501` by default (key 7), and **Pulse dial** (key 8), off by default: the program dials `ATDT` and the number, or `ATDP` with Pulse dial on. A settings file from another version of the program is not read, and the settings start at their defaults. A number that starts with AT is sent as the whole dial command, ignoring Pulse dial. On a Zimodem, set the number to `ATD"parlornet.org:6501"`, which dials the native port plainly ([serial.md](serial.md#a-wifi-modem)). An empty number is for a line with no modem, and P then sends the first line straight away.
 
 When the session ends (Open-Apple-Q), the program says goodbye to the parlor, the parlor hangs up and the modem says NO CARRIER. A modem that stays connected gets the Hayes escape, `+++` with a second of quiet on each side, then `ATH`. The program sends `+++` only then, never during a session. If the connection is lost while you play, the program says so, and Return dials again.
 
@@ -94,7 +94,7 @@ While it is someone else's turn the program asks the parlor every few seconds wh
 
 ### The games
 
-**Backgammon.** Your home board is at the bottom right. Open-Apple-H moves it to the bottom left (the board is mirrored, and the parlor remembers the choice as the preference `bghome`). Roll, then click the point to move from and the point to move to, or the tray to bear off. The points you can reach are marked. End turn (Open-Apple-E) ends the turn and Undo (Open-Apple-U) takes a step back. Open-Apple-D doubles before you roll. The dice are drawn on your side, four for doubles, and each is blanked as it is played. The doubling cube sits on the bar showing 64 until someone doubles, then in the tray on its owner's side.
+**Backgammon.** Your home board is at the bottom right. Open-Apple-H moves it to the bottom left (the board is mirrored, and the parlor remembers the choice as the preference `bghome`). Roll, then click the point to move from and the point to move to, or the tray to bear off. The points you can reach are marked. End turn (Open-Apple-E) ends the turn and Undo (Open-Apple-U) takes a step back. Open-Apple-D doubles before you roll. The dice are in the middle row of the right half of the board, four for doubles, and each is blanked as it is played. Undo brings it back. The doubling cube sits on the bar showing 64 until someone doubles, then in the tray on its owner's side.
 
 **Cannon Fire.** The buttons under the arena change the angle and the power by 5. The keys < and > change the angle by 10, and + and - change the power by 10. The line from your tank shows the aim. Fire shoots. Drive< and Drive> (or [ and ]) drive your tank before the shot, once a turn and four times a game. The last shell's path stays on the screen until the next shot.
 

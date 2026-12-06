@@ -15,7 +15,7 @@ There are separate installers for 68k and PowerPC Macs.
 
 ## Known quirks
 
-Nothing known yet.
+Nothing is known.
 
 ## Screenshots
 

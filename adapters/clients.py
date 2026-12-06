@@ -16,10 +16,8 @@ accepted so that older entries load, but a test fails until their text moves to 
 
 A Client is one program: a web browser, a telnet program, or a game client of its day that reaches a server
 extension (IOS, FIBS, Outland). Each has its protocol's key (HTTP, TELNET, IOS, ...: key()), which links to its
-entry in the docs site's protocols reference. A period client with status "planned" is one ParlorNet does not
-serve yet; it has a page and is listed under Planned on the Clients page, not in the game tables. A program
-examined and ruled out is in UNSUPPORTED_CLIENTS, with a page and the Unsupported rating, listed under Not
-supported and nowhere as a native client. ParlorNet
+entry in the docs site's protocols reference. A program examined and ruled out is in UNSUPPORTED_CLIENTS, with
+a page and the Unsupported rating, listed under Not supported and nowhere as a native client. ParlorNet
 links to authors' pages first and to public archives second, and serves none of these files: the only download
 the docs site carries is ParlorNet's own Eclipse 68k Fix. docs/clients.md has the sources, the evidence for each
 listing, and the coverage gaps.
@@ -48,7 +46,7 @@ MILL = "http://mill.1in1e6.com/"
 FTP = "ftp://ftp.parlornet.org/"         # ParlorNet's own FTP site, which serves the files a player needs
 
 # The Clients page's finder (and the summary grid's links): (value in the address, label). Every platform and processor a player may
-# ask about is listed, whether or not a client runs there yet: an empty answer shows a gap.
+# ask about is listed, whether or not a client runs there: an empty answer shows a gap.
 PLATFORMS = [("mac", "Mac OS"), ("win", "Windows"), ("dos", "MS-DOS"), ("unix", "Unix/X11"), ("linux", "Linux"),
              ("macos", "macOS"), ("amiga", "Amiga"), ("atari", "Atari ST"), ("c64", "Commodore 64"),
              ("apple2", "Apple IIe and IIgs")]
@@ -104,19 +102,6 @@ COMMUNITIES = [
               "`fibs.com` on port 4321 with a FIBS client or any telnet program, and log in as `guest` to make "
               "an account.",
               keys=("FIBS",), original_of="FIBS"),
-    Community("QuantumLink Reloaded", "https://quantumlink.net/", "q-link.net", 5190, "",
-              "QuantumLink Reloaded brings the Commodore 64's Quantum Link service back, on server software that "
-              "began as Jim Brain's Q-Link Reloaded in 2005. Jasmaz runs it, and members meet in People "
-              "Connection every Wednesday at 8 PM Eastern for the Wednesday Night Hangout. You need a C64 or "
-              "C128 (or an emulator), the Q-Link client disk and a WiFi modem. Dial `ATD\"q-link.net:5190\"` at "
-              "1200 baud, with plain `ATD` rather than `ATDT`, and use the host name rather than an address.",
-              keys=("QLINK",)),
-    Community("NeoHabitat", "https://github.com/frandallfarmer/neohabitat", "habitat.themade.org", 1986, "",
-              "NeoHabitat brings back Habitat, the online world that ran on Quantum Link as Club Caribe. The "
-              "NeoHabitat project, F. Randall Farmer among others, keeps it running and develops it in the open. "
-              "A C64 reaches it with a WiFi modem (`at&z0=habitat.themade.org:1986`) or the VICE emulator, and "
-              "the project's pages explain the rest.",
-              keys=("QLINK",)),
 ]
 # The original servers still running, by protocol key: one line on the Clients page, the protocol's entry and
 # each client row.
@@ -140,8 +125,8 @@ SIGNIN_METHODS = [("none", "Name only"), ("password", "Password")]
 # A rating says how well a client plays on a parlor, for one platform, processor (or build) and version, and
 # only from a real test with the program itself (docs/clients.md, Ratings). Gold: it works fully. Silver: it
 # works once the program itself is patched. Bronze: it works, but something in play goes wrong or behaves
-# differently from one time to the next. Unsupported: ParlorNet examined it and ruled it out. Anything not yet
-# tried with the program itself is "not yet rated", with what has been tested instead.
+# differently from one time to the next. Unsupported: ParlorNet examined it and ruled it out. Anything not
+# tried with the program itself is "not rated", with what has been tested instead.
 GOLD, SILVER, BRONZE, UNSUPPORTED, NOT_RATED = "gold", "silver", "bronze", "unsupported", ""
 # medal -> (its word, which is the icon's ALT text, the icon on the docs site, what it means). The icons are
 # ParlorNet's own, drawn by adapters/medals.py (tools/medal_icons.py writes them into static/img/).
@@ -153,19 +138,17 @@ MEDALS = {GOLD: ("Gold", "/img/medal-gold.gif", "works fully with ParlorNet, tes
           UNSUPPORTED: ("Unsupported", "/img/unsupported.gif", "examined and ruled out: it cannot play on a "
                         "parlor, and its page says why")}
 ICON_SIZE = 16                              # every rating icon is ICON_SIZE pixels square
-NOT_RATED_WORD = "Not yet rated"
-NOT_RATED_MEANS = "nobody has played a whole game with the program itself there yet"
+NOT_RATED_WORD = "Not rated"
+NOT_RATED_MEANS = "nobody has played a whole game with the program itself there"
 TESTED_WORD = {UNSUPPORTED: "Examined"}     # the word before a rating's date ("Tested" for the medals)
 A_REAL_TEST = "A rating needs a whole game played with the program itself on that system."
 UNRATED_NOTES = {
-    "browser": "Not tried with ParlorNet yet. Period documents show that this version has the tables, forms "
+    "browser": "Not tried with ParlorNet. Period documents show that this version has the tables, forms "
                "and image maps the site needs ([the evidence](/docs/clients.html#browsers)), and ParlorNet's "
                "tests check every page of the site for them. " + A_REAL_TEST,
-    "telnet": "Not tried with ParlorNet yet. Its documents show the VT100 or ANSI cursor positioning the full "
+    "telnet": "Not tried with ParlorNet. Its documents show the VT100 or ANSI cursor positioning the full "
               "screen needs, and ParlorNet's tests play the telnet screens with scripted terminals. " + A_REAL_TEST,
-    "planned": "ParlorNet does not serve this program yet, so it cannot be played on a parlor or rated. Its page "
-               "says what is planned for it.",
-    "period": "Not tried on this system yet. " + A_REAL_TEST,
+    "period": "Not tried on this system. " + A_REAL_TEST,
 }
 
 
@@ -206,7 +189,7 @@ def medal_img(medal, alt=None):
 
 
 def medals_legend():
-    """The four marks and "not yet rated", for the Clients page (anchor medals)."""
+    """The four marks and "not rated", for the Clients page (anchor medals)."""
     items = ["%s <b>%s</b>: %s." % (medal_img(m), w, esc(means)) for m, (w, _, means) in MEDALS.items()]
     items.append("<b>%s</b>: %s." % (NOT_RATED_WORD, NOT_RATED_MEANS))
     return (p('<a name="medals"></a>Each native client is rated for each platform and version it has been '
@@ -217,9 +200,9 @@ def medals_legend():
 class Client:
     """One frontend program. kind: "browser", "telnet" or "period". runs: ((platform, (arch, ...)), ...).
     get: ((source kind, source, url or None, note), ...). games: the game types a period client plays
-    (browsers and telnet programs play every game). status: "" (no mark), "untested", "plain mode" or
-    "planned" (not served yet). ratings: its Ratings, one per (platform, processors or build, version) with
-    evidence; every other place it runs on is "not yet rated" (all_ratings). A client that was examined and
+    (browsers and telnet programs play every game). status: "" (no mark), "untested" or "plain mode".
+    ratings: its Ratings, one per (platform, processors or build, version) with
+    evidence; every other place it runs on is "not rated" (all_ratings). A client that was examined and
     ruled out (UNSUPPORTED) has an Unsupported rating whose explanation says why. Its prose is in docs/clients/<id>.md; setup=, problems=, works=, lacks= and extras= are kept only
     so that older entries still load (a test asks for them to be moved)."""
 
@@ -246,10 +229,10 @@ class Client:
         """What a place it runs on without a rating says: what has been tested instead."""
         if self.status == "untested":
             return self.status_note + " " + A_REAL_TEST
-        return UNRATED_NOTES["planned" if self.planned() else self.kind]
+        return UNRATED_NOTES[self.kind]
 
     def all_ratings(self):
-        """Its ratings, then "not yet rated" for each platform it runs on with processors no rating covers."""
+        """Its ratings, then "not rated" for each platform it runs on with processors no rating covers."""
         out = list(self.ratings)
         for plat, archs in self.runs:
             left = tuple(x for x in archs if not any(r.plat == plat and x in r.archs for r in self.ratings))
@@ -260,9 +243,6 @@ class Client:
     def href(self):
         """Its own page."""
         return CLIENT_DIR + self.id + ".html"
-
-    def planned(self):
-        return self.status == "planned"
 
     def key(self):
         """The key of the protocol it speaks: HTTP, TELNET, its server extension's (IOS, FIBS, OUTLAND), or the
@@ -295,7 +275,7 @@ class Client:
 
     def marks(self, gtype=""):
         """Its medals for a game in a table row, each icon with the version and where beside it; for a period
-        client with none, "not yet rated" (an untested one says so already)."""
+        client with none, "not rated" (an untested one says so already)."""
         rs = self.medals(gtype)
         if rs:
             return "; ".join("%s %s" % (medal_img(r.medal), esc(r.short())) for r in rs)
@@ -573,14 +553,14 @@ PERIOD = [
                       "have the remedies given under Known quirks.", "2026-11-22",
                       short="3 r6 68K build, Mac OS (68020+)"),
                Rating(NOT_RATED, "mac", ("ppc",), "3 r6, PowerPC build",
-                      "The PowerPC build has not been tried yet, only the 68K build. " + A_REAL_TEST))),
+                      "The PowerPC build has not been tried, only the 68K build. " + A_REAL_TEST))),
     Client("fibsw", "FIBS/W", "period", "1994",
            "Robin Davies' FIBS/W came in 1994; 1.30 is from January 1995.",
            "Windows 3.1 (x86)", (("win", ("x86",)),),
            ((ARCHIVE, "Discmaster (CICA archive)", DISCMASTER + "file/35794/cica.zip/cica/WIN3/GAMES/FIBSW130.ZIP",
              "`FIBSW130.ZIP`."),),
            version="1.30", status="untested", games=("backgammon",), port=6505, protocol="fibs", style="fibs",
-           status_note="Tested with scripted clients that follow FIBS/W's login scripts, not yet with FIBS/W."),
+           status_note="Scripted clients that follow FIBS/W's login scripts have been tested. FIBS/W itself has not."),
     Client("xfibs", "xfibs", "period", "c. 1995",
            "The 0.8 manual page is dated 22 August 1995; no earlier release was found.",
            "Unix with X11 and Motif (source)", (("unix", ("sparc", "x86")),),
@@ -588,7 +568,7 @@ PERIOD = [
              "xfibs08.tar.gz",
              "`xfibs08.tar.gz`, the 0.8 source."),),
            version="0.8", status="untested", games=("backgammon",), port=6505, protocol="fibs", style="fibs",
-           status_note="Tested with scripted clients that behave as xfibs does, not yet with xfibs itself."),
+           status_note="Scripted clients that behave as xfibs does have been tested. xfibs itself has not."),
     Client("xibc", "xibc", "period", "1994",
            "xibc 0.31 is dated March 1994.",
            "Unix with X11 and Expectk (script)", (("unix", ("sparc", "x86")),),
@@ -596,7 +576,7 @@ PERIOD = [
              "xibc-0.31.tar.gz",
              "`xibc-0.31.tar.gz`, the 0.31 script."),),
            version="0.31", status="untested", games=("backgammon",), port=6505, protocol="fibs", style="fibs",
-           status_note="Tested with scripted clients that behave as xibc does, not yet with xibc itself."),
+           status_note="Scripted clients that behave as xibc does have been tested. xibc itself has not."),
     Client("outland", "Outland Gateway, Backgammon and Reversi", "period", "1994",
            "Outland opened in 1994 with Reversi among its games, and Backgammon was part of it by early 1995.",
            "Mac System 7 (68020+, PowerPC)", (("mac", ("68020", "ppc")),),
@@ -618,7 +598,7 @@ PERIOD = [
                       games=("reversi",), short="Reversi 1.1.1, Mac OS (68020+)"),
                Rating(NOT_RATED, "mac", ("68020",), "Gateway 1.3.2 with Backgammon (August 1995)",
                       "Backgammon has signed in and started a game against the bot on the same emulated Mac, but no "
-                      "whole game has been played with it yet. " + A_REAL_TEST, games=("backgammon",)))),
+                      "whole game has been played with it. " + A_REAL_TEST, games=("backgammon",)))),
     Client("bobgrid", "BobGrid", "period", "1999",
            "Mark Watkins wrote BobGrid in 1999 as a graphical front end for DOoM; 2.3, from October 1999, is the "
            "last version.",
@@ -680,7 +660,7 @@ PERIOD = [
                Rating(NOT_RATED, "mac", ("68020",), "1.0.0 with ParlorNet's rulebooks 1.1.1",
                       "Grid Words, Rummy Tile and Cannon Fire have played turns against the bot on the same emulated "
                       "Mac, a word scored and an exchange, tiles laid and drawn, and a shot each way, but no whole "
-                      "game yet. " + A_REAL_TEST, games=("gridwords", "rummytile", "cannonfire"),
+                      "game. " + A_REAL_TEST, games=("gridwords", "rummytile", "cannonfire"),
                       short="rulebooks 1.1.1, Mac OS (68020+)"),
                Rating(GOLD, "mac", ("68000",), "1.0.0 with ParlorNet's rulebooks 1.1.1",
                       "On an emulated Mac Plus (Mini vMac) with System 6.0.8 on LocalTalk through a MacIP gateway, "
@@ -690,7 +670,7 @@ PERIOD = [
                       short="rulebooks 1.1.1, Mac OS (68000)"),
                Rating(NOT_RATED, "mac", ("68000",), "1.0.0 with ParlorNet's rulebooks 1.1.1",
                       "On the same emulated Mac Plus, Grid Words scored a word and the bot replied, but no whole "
-                      "game has been played yet. " + A_REAL_TEST, games=("gridwords",),
+                      "game has been played. " + A_REAL_TEST, games=("gridwords",),
                       short="rulebooks 1.1.1, Mac OS (68000)"),
                Rating(GOLD, "mac", ("68020",), "1.0.0 with ParlorNet's rulebooks 1.1.1",
                       "Backgammon has been played to the end three times on an emulated Mac with System 7.6.1 and "
@@ -713,7 +693,7 @@ PERIOD = [
              "The folder with `NetBoxes v1.1` and its ReadMe. US$10 shareware."),
             (ARCHIVE, "Internet Archive (Apple's NetSprocket SDK)",
              "https://archive.org/download/net-sprocket-sdk/NetSprocket_SDK.sit.hqx",
-             "`NetSprocketLib`, for the Extensions folder of a Mac that has no NetSprocket yet.")),
+             "`NetSprocketLib`, for the Extensions folder of a Mac that has no NetSprocket.")),
            version="1.1", games=("dotsandboxes",), port=6512, protocol="netsprocket", style="netsprocket",
            status_note="NetBoxes 1.1 has played against the bot, and against a second copy, on emulated Macs "
                        "with Mac OS 9.2.2.",
@@ -828,7 +808,7 @@ PERIOD = [
                       "Stock Networdz 2.0 under Wine 8.0 (32-bit Debian), with ParlorNet Link 1.0 beside it, played "
                       "a whole game against the bot to the end, its scores the parlor's, with a refused word and an "
                       "exchange, and a game with chat of two Networdz PCs and a web player. The Link is an add-on, "
-                      "not a patch. Real Windows is not yet tried.",
+                      "not a patch. Real Windows has not been tried.",
                       "2026-11-25", short="2.0, Windows (x86)"),)),
     Client("rscards", "RSCARDS (GEnie)", "period", "1987",
            "J. Weaver Jr.'s front ends for GEnie's graphics games date from 1984 to 1994; GEnie ran the games from "
@@ -891,37 +871,23 @@ PERIOD = [
            games=("reversi", "backgammon", "gridwords", "dotsandboxes", "navalcombat", "checkers", "mancala",
                   "fiveinarow", "rummytile", "cannonfire"),
            port=6501, protocol="parlornet", style="parlornet",
-           status_note="Version 2.0 has played all ten games to the end against the bot on an emulated Apple IIe "
-                       "and an emulated Commodore 64.",
+           status_note="Version 2.0 played all ten games to the end against the bot on an emulated Apple IIe "
+                       "and an emulated Commodore 64. That test is the record behind the ratings here. Version 3 "
+                       "has no rating of its own.",
            ratings=(
                Rating(GOLD, "apple2", ("6502",), "2.0 on the Apple IIe",
                       "On an emulated Apple IIe (MAME, with a Super Serial Card), version 2.0 played each of the "
-                      "ten games to the end against the bot.", "2026-11-24", short="2.0, Apple IIe"),
+                      "ten games to the end against the bot. This is the record of the 2.0 test, and version 3 has no "
+                      "rating of its own.", "2026-11-24", short="2.0, Apple IIe"),
                Rating(NOT_RATED, "apple2", (), "2.0 on the Apple IIgs",
-                      "The GS/OS program for the Apple IIgs has not been through that test in an emulator yet. On a "
+                      "The GS/OS program for the Apple IIgs has not been through that test in an emulator. On a "
                       "IIgs, the Apple IIe disk also runs as it is, with a Super Serial Card or an Uthernet II "
                       "card. " + A_REAL_TEST),
                Rating(GOLD, "c64", ("6502",), "2.0 on the Commodore 64",
                       "On an emulated Commodore 64 (VICE, with its user-port RS-232), version 2.0 played each of "
                       "the ten games to the end against the bot. A Commodore 128 runs the same program in its "
-                      "64 mode.", "2026-11-24", short="2.0, Commodore 64"),)),
-]
-
-# ---- planned clients ----------------------------------------------------------------------------------
-# Period clients ParlorNet does not serve yet, with a group still running for them (COMMUNITIES): each has its
-# page, and the Clients page lists them under Planned, not in the game tables.
-
-PLANNED = [
-    Client("qlink", "Q-Link (QuantumLink)", "period", "1985",
-           "Quantum Link opened on 5 November 1985 and closed on 1 November 1994.",
-           "Commodore 64 and 128 (6502)", (("c64", ("6502",)),),
-           ((ARCHIVE, "Internet Archive", "https://archive.org/details/qlinkv4a",
-             "`qlinkv4a.d64` and `qlinkv4b.d64`, the version 4 client disk."),
-            (ARCHIVE, "funet", "https://ftp.funet.fi/pub/cbm/c64/comm/QuantumLink.d64.gz",
-             "`QuantumLink.d64.gz`, the client disk.")),
-           status="planned", games=("navalcombat",), protocol="qlink",
-           status_note="A Q-Link extension is planned, starting with Sea Strike (Naval Combat), the game on "
-                       "every client disk."),
+                      "64 mode. This is the record of the 2.0 test, and version 3 has no rating of its own.",
+                      "2026-11-24", short="2.0, Commodore 64"),)),
 ]
 
 # ---- unsupported programs -----------------------------------------------------------------------------
@@ -942,7 +908,7 @@ UNSUPPORTED_CLIENTS = [
                            "Every KOTH client flies each shell and digs each crater itself, and the server only "
                            "passes on the angle, the speed and the weapon. On a parlor the server decides where every "
                            "shell lands, by Cannon Fire's rules, so a KOTH player would see a different shot from the "
-                           "one that counts. The work is tabled in the [backlog](/docs/backlog.html).", "2026-11-23")
+                           "one that counts.", "2026-11-23")
                     for plat, archs in (("unix", ("sparc", "x86")), ("linux", ("x86", "x64")))]),
     Client("domewars", "Dome Wars", "period", "c. 1997",
            "Nathan Sturtevant's Dome Wars 1.0 was on a MacFormat CD in January 1996. 1.2b1 (copyright 1995-97) is "
@@ -993,7 +959,7 @@ UNSUPPORTED_CLIENTS = [
 ]
 
 ALL = PERIOD + BROWSERS + TELNETS          # table order: the native clients first; web and telnet are fallbacks
-EVERY = ALL + PLANNED + UNSUPPORTED_CLIENTS     # every client with a page
+EVERY = ALL + UNSUPPORTED_CLIENTS     # every client with a page
 BY_ID = {c.id: c for c in EVERY}
 # The old setup pages of the period clients, which now point to their pages.
 OLD_SETUP_PAGES = {SETUP_DIR + c.id + ".html": c for c in PERIOD}
@@ -1047,7 +1013,7 @@ MACHINES = [
 # Two-letter column heads for the grid, by game type (a game not here takes its first two letters).
 ABBR = {"reversi": "Rv", "backgammon": "Bg", "gridwords": "GW", "cannonfire": "CF", "dotsandboxes": "DB",
         "fiveinarow": "5R", "mancala": "Mn", "checkers": "Ck", "navalcombat": "NC", "rummytile": "RT"}
-SYMBOLS = (("N", "native client"), ("T", "telnet only"), ("W", "web only"), ("-", "nothing yet"))
+SYMBOLS = (("N", "native client"), ("T", "telnet only"), ("W", "web only"), ("-", "nothing"))
 GRID_MEDALS = ("A medal beside N is the rating of a native client on that machine, one for each rated client; "
                "the client&#39;s page explains it.")
 
@@ -1084,7 +1050,7 @@ def grid_medals(gtype, plat, arch):
 
 
 GRID_SUMMARY = ("Each kind of computer and each game, with the best way to play it there: N for a native program, "
-                "T for telnet only, W for a web browser only, and - for nothing yet.")
+                "T for telnet only, W for a web browser only, and - for nothing.")
 
 
 def summary_grid(games):
@@ -1137,7 +1103,7 @@ def machine_clients(targets):
     """A machine's native clients, best first: [(client, [(medal, [game types]), ...])], each client's games
     grouped by its best medal there, the best group first, games in GAME_NAMES order. A client with a better
     first medal comes first, then one with more games under it. A client marked untested is left out: nobody
-    has played it on a parlor yet, and its page on the docs site says so."""
+    has played it on a parlor, and its page on the docs site says so."""
     out = []
     for c in PERIOD:
         if c.status == "untested" or not any(c.runs_on(plat, arch) for plat, arch in targets):
@@ -1186,9 +1152,9 @@ def client_rows(clients, gtype=""):
 GENERIC = "generic"                                 # the anchor of the browsers and telnet programs, listed once
 GENERIC_HEAD = "Any Game (Generic) Clients"
 WEB_OR_TELNET = "Play by web or telnet"
-NO_NATIVE = "No native client yet."
-NONE_HERE = "No clients for this platform yet."
-NO_NATIVE_HERE = "No native client for this platform yet."
+NO_NATIVE = "No native client plays this game."
+NONE_HERE = "No client runs on this platform."
+NO_NATIVE_HERE = "No native client runs on this platform."
 
 
 def web_or_telnet():
@@ -1213,8 +1179,8 @@ def generic_section():
               "What they need is on the %s and %s pages.%s" % (
                   a(BROWSERS_PAGE, "Browsers"), a(TELNET_PAGE, "Telnet programs"),
                   "" if any(c.medals() for c in BROWSERS + TELNETS) else
-                  " None of them has been rated yet, since a rating needs a whole game played with the program "
-                  "itself. Each one&#39;s page says what has been checked so far."), 2) +
+                  " None of them is rated, since a rating needs a whole game played with the program "
+                  "itself. Each one&#39;s page says what has been checked."), 2) +
             plain_table(HEAD, client_rows(generic_for()), CLIENTS_SUMMARY))
 
 
@@ -1259,7 +1225,6 @@ def frontends_body(games, finder=""):
                p("Anyone can run a ParlorNet server for a club, an event or the open internet. It runs in one "
                  "Docker container that you build from the source. The %s page shows how to start one and how "
                  "to install one that stays up." % a(RUNNING_PAGE, "Run a server")))
-    out.append(planned_section())
     out.append(unsupported_section())
     out.append(generic_section())
     return "".join(out)
@@ -1275,16 +1240,6 @@ def unsupported_section():
             ul("%s %s, %s: %s" % (medal_img(UNSUPPORTED), a(c.href(), "<b>%s</b>" % esc(c.name)), esc(c.os),
                                   text(c.ratings[0].note))
                for c in UNSUPPORTED_CLIENTS))
-
-
-def planned_section():
-    """Planned: the period clients ParlorNet does not serve yet, each linking to its page."""
-    if not PLANNED:
-        return ""
-    return (h2("planned", "Planned") +
-            p("These programs have pages, but they cannot play on a ParlorNet server yet.", 2) +
-            ul("%s (%s): %s" % (a(c.href(), "<b>%s</b>" % esc(c.name)), esc(c.os), text(c.status_note))
-               for c in PLANNED))
 
 
 # ---- client pages and the shared pages ---------------------------------------------------------------
@@ -1539,7 +1494,7 @@ def telnet_body(host=HOST, auth=None):
 
 PROTOCOL_KEYS = {"parlornet": "PARLORNET/1"}       # a protocol whose key is not its name in capitals
 GUIDE_ANCHORS = {"parlornet": "native-protocol"}    # a protocol whose part of the guide is not anchored by its name
-PROTOCOL_NAMES = {"parlornet": "ParlorNet", "ios": "IOS", "fibs": "FIBS", "outland": "Outland", "doom": "DOoM", "qlink": "Q-Link", "gamemaster": "GameMaster",
+PROTOCOL_NAMES = {"parlornet": "ParlorNet", "ios": "IOS", "fibs": "FIBS", "outland": "Outland", "doom": "DOoM", "gamemaster": "GameMaster",
                   "netsprocket": "NetSprocket", "batnav": "batnav",
                   "awale": "IRC", "netluff": "NetLuff", "icds": "ICDS", "worthy": "Worthy Opponent",
                   "networdz": "Networdz", "rscards": "RSCARDS"}
