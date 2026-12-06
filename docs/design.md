@@ -275,19 +275,19 @@ The lobby lists, in this order, your games with the ones where it's your turn fi
 | run the tutorial | Enter on it, or `/tutorial` |
 | run a command | `/`, as in `/who` or `/top` |
 | see the keys | `?` |
-| sign out | `/quit`, or the Sign out button, which opens the sign-out dialog |
+| sign out | `/quit`, or the Sign out button, which opens the sign-out dialog. On telnet's full screen it is the Q key, listed on the keys line as "Q sign out" |
 
-In the lobby, a letter means what it means at a table, or nothing. N opens a table, because no game uses N. Esc does nothing in the lobby, since there is nothing to cancel and nowhere further back. The lobby doesn't mention the bot. The bot's hint belongs at your own waiting table.
+In the lobby, a letter means what it means at a table, or nothing. N opens a table and Q signs out, because no game uses either. Esc does nothing in the lobby, since there is nothing to cancel and nowhere further back. The lobby doesn't mention the bot. The bot's hint belongs at your own waiting table.
 
 ### 4. Opening or joining a table
 
-Opening a table asks which game, then the rules and the number of players where the game has a choice, then the time per turn, and then whom to play. The choices are "the bot", "anyone who joins" and "a player you name". The last question shows what will happen, as in "Grid Words against the bot." Enter opens the table, and Esc goes back one question.
+Opening a table asks which game, then the rules and the number of players where the game has a choice, then the time per turn, and then whom to play. Telnet asks who can sit down between those two, with the answers "Anyone" (the default) and "Players you invite", which makes a private table (`NEW` with `vis=private`). The choices for whom are "the bot", "anyone who joins" and "a player you name". The last question shows what will happen, as in "Grid Words against the bot." Enter opens the table, and Esc goes back one question.
 
 Joining is Enter on an open table in the lobby. You sit down at once, and the game starts when every seat is taken.
 
 ### 5. Waiting for an opponent
 
-At your own table, before anyone sits down with you, the board area shows the game's empty board. The sentence line says "Waiting for a second player." On telnet and the 8-bit program the second sentence reads "Type /invite bot to play the bot, or /invite and a name to invite a player." On Play, the web and GameMaster the panel shows the buttons "Invite the bot" and "Invite a player". This is the only place the bot's hint appears.
+At your own table, before anyone sits down with you, the board area shows the game's empty board. The sentence line says "Waiting for a second player." On telnet and the 8-bit program the second sentence reads "Type /invite bot to play the bot, or /invite and a name to invite a player." On Play, the web and GameMaster the panel shows the buttons "Invite the bot" and "Invite a player". This is the only place the bot's hint appears. At a table that is private, telnet's sentence reads "Waiting for a second player. Type /invite and a name to invite a player.", and the plain screen adds a line about inviting the bot.
 
 | What you can do | How |
 |---|---|
@@ -406,7 +406,7 @@ A client may add commands of its own, such as one that redraws the screen or one
 - `!` opens the command line with `/report ` typed, so the player types the reason after it, and Tab does the same on the chat screen. The keys line shows `! report`, cut to `! rpt` where the line is full.
 - A dialog is a box over the board with its two buttons.
 - Plain mode, for terminals without cursor control, works line by line. A line that starts with `/` is a command or a move, and any other line is chat.
-- Telnet handles these commands itself. At a table they are `/tutorial`, `/help`, `/redraw`, `/leave` and a game's few commands for its screen, such as `/sort` in Rummy Tile and `/home` in Backgammon. In the lobby they are `/tutorial`, `/help`, `/list`, `/resume`, `/watch`, `/password`, `/machine`, `/activity` and `/keys`, and `/open` with nothing after it, which asks the questions N asks. Plain mode has no tutorial, so there `/tutorial` says that the tutorial needs the full screen.
+- Telnet handles these commands itself. At a table they are `/tutorial`, `/help`, `/redraw`, `/leave` and a game's few commands for its screen, such as `/sort` in Rummy Tile and `/home` in Backgammon. In the lobby they are `/tutorial`, `/help`, `/list`, `/resume`, `/watch`, `/password`, `/machine`, `/activity` and `/keys`, and `/open` with nothing after it, which asks the questions N asks. The words `quit`, `q`, `bye`, `logout`, `exit` and `logoff` ask to sign out as `/quit` does, and plain mode takes them without the slash. Plain mode has no tutorial, so there `/tutorial` says that the tutorial needs the full screen.
 
 ### 8-bit Hi-Res (the Apple IIe, IIgs and C64 program)
 
