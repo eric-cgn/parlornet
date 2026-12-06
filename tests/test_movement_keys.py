@@ -299,7 +299,7 @@ class Setting(unittest.TestCase):
             self.assertFalse(T.arrows_for_ttype(tt), tt)
 
     def test_help_lists_the_options_key(self):
-        m = menu("ijkl", keys=["ESC"])
+        m = menu("ijkl", keys=[" ", "ESC"])
         asyncio.run(m.help())
         text = "\n".join("\n".join(s) for s in m.io.screens)
         self.assertIn("/privacy, /password and /keys change settings.", text)

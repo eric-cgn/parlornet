@@ -61,6 +61,8 @@ class TelnetRun(TelnetBase):
         a.send("reversi\r\n")
         a.until("How long is each turn?")
         a.send("5m\r\n")
+        a.until("Who can sit down?")
+        a.send("\r\n")                                 # anyone
         a.until("Waiting for a second player")
         self.login(b, "tilbo", "4")
         b.send("join 1\r\n")

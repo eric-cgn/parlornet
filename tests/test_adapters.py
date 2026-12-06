@@ -1226,6 +1226,8 @@ class Telnet(TelnetBase):
         a.send("reversi\r\n")
         a.until("How long is each turn?")
         a.send("5m\r\n")
+        a.until("Who can sit down?")
+        a.send("\r\n")                                  # anyone
         a.until("Waiting for a second player")
         self.login(b, "tom", "1")                       # PC characters, full screen
         b.send("/join 1\r")
@@ -1298,6 +1300,8 @@ class TelnetFullScreen(TelnetBase):
         a.until("How long is each turn?", screen=True)
         a.send(self.UP)                                  # 1 day (default) -> 1 hour
         a.send("\r")
+        a.until("Who can sit down at this table?", screen=True)
+        a.send("\r")                                     # anyone
         a.until("Whom do you want to play?", screen=True)
         a.send(self.DOWN + "\r")                         # anyone who joins
         a.until("Waiting for a second player", screen=True)
@@ -1380,6 +1384,8 @@ class TelnetBackgammon(TelnetBase):
         a.send(self.DOWN + "\r")                          # Backgammon, after Reversi
         a.until("How long is each turn?", screen=True)
         a.send("\r")                                      # the default, 1 day
+        a.until("Who can sit down at this table?", screen=True)
+        a.send("\r")                                      # anyone
         a.until("Whom do you want to play?", screen=True)
         a.send(self.DOWN + "\r")                          # anyone who joins
         a.until("Waiting for a second player", screen=True)
@@ -1448,6 +1454,8 @@ class TelnetMouse(TelnetBase):
         a.click(*a.find("Reversi"))                       # a click picks an option
         a.until("How long is each turn?", screen=True)
         a.click(*a.find("1 hour"))
+        a.until("Who can sit down at this table?", screen=True)
+        a.click(*a.find("Anyone"))
         a.until("Whom do you want to play?", screen=True)
         a.click(*a.find("Reversi with anyone who joins"))
         a.until("Waiting for a second player", screen=True)
@@ -1931,28 +1939,28 @@ class NewTableTelnet(unittest.TestCase):
         menu = T.AnsiMenu(s)
         asyncio.run(menu.load())
         self.assertFalse([it for it in menu.items if it[0] not in ("table", "invite", "tutorial")])  # no new-table rows
-        reqs, text = self.run_new("pc", ["reversi"], ["ENTER", "ENTER"], whom=None)     # a day a turn, the bot
+        reqs, text = self.run_new("pc", ["reversi"], ["ENTER", "ENTER", "ENTER"], whom=None)  # a day, anyone, the bot
         self.assertIn("Whom do you want to play?", text)
         self.assertIn("Reversi against the bot", text)
         self.assertEqual(reqs, ["NEW reversi/1 standard turn=1d"])
         self.assertIn("INVITE 7 bot", self.reqs)
-        reqs, text = self.run_new("pc", ["reversi"], ["ENTER", "DOWN", "DOWN", "ENTER"] + list("dan") + ["ENTER"],
+        reqs, text = self.run_new("pc", ["reversi"], ["ENTER", "ENTER", "DOWN", "DOWN", "ENTER"] + list("dan") + ["ENTER"],
                                   whom=None)
         self.assertIn("INVITE 7 dan", self.reqs)
-        reqs, _ = self.run_new("plain", ["reversi"], ["", ""], whom=None)                # Enter: anyone
+        reqs, _ = self.run_new("plain", ["reversi"], ["", "", ""], whom=None)            # Enter: anyone, anyone
         self.assertEqual(reqs, ["NEW reversi/1 standard turn=1d"])
         self.assertFalse([r for r in self.reqs if r.startswith("INVITE")])
 
     def test_pickers_full_screen(self):
-        reqs, text = self.run_new("pc", ["mancala"], ["DOWN", "ENTER", "ENTER"])
+        reqs, text = self.run_new("pc", ["mancala"], ["DOWN", "ENTER", "ENTER", "ENTER"])
         self.assertIn("Which rules do you want?", text)
         self.assertIn("Store rules", text)
         self.assertEqual(reqs, ["NEW mancala/1 oware turn=1d"])
-        reqs, text = self.run_new("ansi", ["rummytile"], ["DOWN", "ENTER", "ENTER"])
+        reqs, text = self.run_new("ansi", ["rummytile"], ["DOWN", "ENTER", "ENTER", "ENTER"])
         self.assertIn("How many players?", text)
         self.assertIn("4 players", text)
         self.assertEqual(reqs, ["NEW rummytile/1 standard turn=1d players=3"])
-        reqs, text = self.run_new("pc", ["reversi"], ["ENTER"])          # one ruleset, two players: no picker
+        reqs, text = self.run_new("pc", ["reversi"], ["ENTER", "ENTER"])  # one ruleset, two players: no picker
         self.assertNotIn("Which rules do you want?", text)
         self.assertNotIn("How many players?", text)
         self.assertEqual(reqs, ["NEW reversi/1 standard turn=1d"])
@@ -1960,16 +1968,17 @@ class NewTableTelnet(unittest.TestCase):
         self.assertEqual(reqs, [])
 
     def test_typed_and_plain(self):
-        self.assertEqual(self.run_new("pc", ["mancala", "oware", "1h"], [])[0], ["NEW mancala/1 oware turn=1h"])
-        self.assertEqual(self.run_new("pc", ["rummytile", "4p", "5m"], [])[0],
+        self.assertEqual(self.run_new("pc", ["mancala", "oware", "1h", "public"], [])[0],
+                         ["NEW mancala/1 oware turn=1h"])
+        self.assertEqual(self.run_new("pc", ["rummytile", "4p", "5m", "public"], [])[0],
                          ["NEW rummytile/1 standard turn=5m players=4"])
-        self.assertEqual(self.run_new("pc", ["rummytile", "9p", "5m"], [])[0], [])
-        self.assertEqual(self.run_new("pc", ["mancala", "nope", "5m"], [])[0], [])
-        reqs, _ = self.run_new("plain", ["mancala"], ["2", "1h"])
+        self.assertEqual(self.run_new("pc", ["rummytile", "9p", "5m", "public"], [])[0], [])
+        self.assertEqual(self.run_new("pc", ["mancala", "nope", "5m", "public"], [])[0], [])
+        reqs, _ = self.run_new("plain", ["mancala"], ["2", "1h", ""])
         self.assertEqual(reqs, ["NEW mancala/1 oware turn=1h"])
-        reqs, _ = self.run_new("plain", ["rummytile"], ["3", ""])
+        reqs, _ = self.run_new("plain", ["rummytile"], ["3", "", ""])
         self.assertEqual(reqs, ["NEW rummytile/1 standard turn=1d players=3"])
-        reqs, _ = self.run_new("plain", [], ["man", "", ""])
+        reqs, _ = self.run_new("plain", [], ["man", "", "", ""])
         self.assertEqual(reqs, ["NEW mancala/1 kalah turn=1d"])
 
 
