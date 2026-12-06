@@ -4,8 +4,10 @@ which machine), the players' profiles and their scores, and the sign-in keys of 
 stay signed in. Passwords (temporary ones too) are stored as scrypt hashes, session ids and sign-in keys as
 SHA-256 hashes, and the mail tables' addresses as keyed hashes (docs/security-design.md, data at rest).
 
-The schema is made once, in an empty database file. Nothing reads an older format, with one exception: a
-reports table made before reports had the "illegal" flag gets that column when the database is opened.
+The schema is made once, in an empty database file. Nothing reads an older format, with two exceptions. A
+reports table made before reports had the "illegal" flag gets that column when the database is opened. A
+scored table made before it had the "ranked" flag gets that column, and the totals in scores are counted
+again without the games of private tables (Store.count_ranked).
 
 Write-through: every change is saved when it happens, and the server loads
 everything back on start, so a restart loses nothing."""
@@ -19,6 +21,7 @@ import threading
 import time
 from contextlib import contextmanager
 
+from . import bots
 from .events import UNKNOWN, unname_event
 
 MET_MAX = 200       # players met, kept for each account (met_add): past it, the one met longest ago is forgotten
@@ -75,7 +78,8 @@ CREATE TABLE scores (player TEXT PRIMARY KEY, points INTEGER NOT NULL DEFAULT 0,
     wins INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0,
     resigns INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0, last REAL NOT NULL DEFAULT 0);
 CREATE TABLE scored (table_id TEXT NOT NULL, player TEXT NOT NULL, gtype TEXT NOT NULL,
-    points INTEGER NOT NULL, reason TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (table_id, player));
+    points INTEGER NOT NULL, reason TEXT NOT NULL, at REAL NOT NULL, ranked INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (table_id, player));
 CREATE INDEX scored_at ON scored (at);
 CREATE TABLE choices (player TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY (player, key));
@@ -176,6 +180,9 @@ class Store:
             self.db.executescript(SCHEMA)
         elif "illegal" not in [r[1] for r in self.db.execute("PRAGMA table_info(reports)").fetchall()]:
             self.db.execute("ALTER TABLE reports ADD COLUMN illegal INTEGER NOT NULL DEFAULT 0")
+        if "ranked" not in [r[1] for r in self.db.execute("PRAGMA table_info(scored)").fetchall()]:
+            self.db.execute("ALTER TABLE scored ADD COLUMN ranked INTEGER NOT NULL DEFAULT 1")
+            self.unrank_private()
 
     # ---- players --------------------------------------------------------
     def save_player(self, p):
@@ -280,8 +287,9 @@ class Store:
 
     # ---- what the server holds about one player, read for a data request (parlord/datarequest.py) ---------------
     def scored_of(self, key):
-        """[(table, game, points, result, when)] of the games that gave a player points, oldest first."""
-        return self.db.execute("SELECT table_id, gtype, points, reason, at FROM scored WHERE player=? ORDER BY at, table_id",
+        """[(table, game, points, result, when, counted)] of the games that gave a player points, oldest first.
+        counted is false for a game of a private table, which is on no board."""
+        return self.db.execute("SELECT table_id, gtype, points, reason, at, ranked FROM scored WHERE player=? ORDER BY at, table_id",
                                (key,)).fetchall()
 
     def turns_of(self, name):
@@ -501,24 +509,50 @@ class Store:
 
     # ---- scores (TOP, PROFILE SCORE): the totals since the last reset, and each game's points per player -------
     # A reset empties the totals (scores) and starts the per-game counts afresh (meta scores:since); the record
-    # of each game's points (scored) stays, as the tables, events and turns do.
+    # of each game's points (scored) stays, as the tables, events and turns do. A game of a private table is
+    # recorded in scored with ranked 0 and is left out of the totals, so no public standing shows it.
     SCORE_COLS = ("points", "wins", "draws", "losses", "resigns", "games")
     REASON_COL = {"win": "wins", "draw": "draws", "loss": "losses", "resign": "resigns", "timeout": "resigns"}
 
-    def add_scores(self, tid, gtype, rows, at=None):
+    def add_scores(self, tid, gtype, rows, at=None, ranked=True):
         """A game ended: rows [(player, points, reason)], reason win, draw, loss, resign or timeout. A game
-        counts once for each player (a second call for the same table and player changes nothing)."""
+        counts once for each player (a second call for the same table and player changes nothing). With ranked
+        false the rows are only recorded, and the totals and the boards do not change."""
         at = at or time.time()
         for player, points, reason in rows:
             key = player.lower()
             if self.db.execute("SELECT 1 FROM scored WHERE table_id=? AND player=?", (tid, key)).fetchone():
                 continue
-            self.db.execute("INSERT INTO scored (table_id, player, gtype, points, reason, at) VALUES (?,?,?,?,?,?)",
-                            (tid, key, gtype, points, reason, at))
+            self.db.execute("INSERT INTO scored (table_id, player, gtype, points, reason, at, ranked)"
+                            " VALUES (?,?,?,?,?,?,?)", (tid, key, gtype, points, reason, at, int(bool(ranked))))
+            if not ranked:
+                continue
             col = self.REASON_COL[reason]
             self.db.execute("INSERT INTO scores (player, points, %s, games, last) VALUES (?,?,1,1,?) "
                             "ON CONFLICT(player) DO UPDATE SET points=points+excluded.points, %s=%s+1, "
                             "games=games+1, last=excluded.last" % (col, col, col), (key, points, at))
+
+    def unrank_private(self):
+        """For a database made before scored had its ranked flag: the games of tables that are private, as the
+        tables still held and the turns still kept say, are marked ranked 0, except those where a bot took a
+        turn (a game against the bot counts at any table). The totals are then counted again. The visibility of
+        a table is not kept once the table is gone and its turns are forgotten, so such a game stays ranked."""
+        names = ",".join("'%s'" % n for n in bots.NAMES)
+        self.db.execute(
+            "UPDATE scored SET ranked=0 WHERE (table_id IN (SELECT id FROM tables WHERE vis='private')"
+            " OR table_id IN (SELECT table_id FROM turns WHERE vis='private'))"
+            " AND table_id NOT IN (SELECT table_id FROM turns WHERE lower(name) IN (%s))" % names)
+        self.count_ranked()
+
+    def count_ranked(self):
+        """The totals in scores counted again from scored: the ranked games since the last reset."""
+        since = float(self.get("scores:since", "0") or 0)
+        self.db.execute("DELETE FROM scores")
+        self.db.execute(
+            "INSERT INTO scores (player, points, wins, draws, losses, resigns, games, last)"
+            " SELECT player, SUM(points), SUM(reason = 'win'), SUM(reason = 'draw'), SUM(reason = 'loss'),"
+            " SUM(reason IN ('resign', 'timeout')), COUNT(*), MAX(at) FROM scored WHERE ranked=1 AND at >= ?"
+            " GROUP BY player", (since,))
 
     def score(self, player):
         """(points, wins, draws, losses, resigns, games) of a player since the last reset; zeros for none."""
@@ -537,7 +571,7 @@ class Store:
         since = float(self.get("scores:since", "0") or 0)
         return self.db.execute(
             "SELECT player, SUM(points), SUM(reason = 'win'), SUM(reason = 'draw'), SUM(reason = 'loss'),"
-            " SUM(reason IN ('resign', 'timeout')), COUNT(*) FROM scored WHERE gtype=? AND at >= ?"
+            " SUM(reason IN ('resign', 'timeout')), COUNT(*) FROM scored WHERE gtype=? AND at >= ? AND ranked=1"
             " GROUP BY player" + order, (gtype, since)).fetchall()
 
     def reset_scores(self, at=None):

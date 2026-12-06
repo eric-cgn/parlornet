@@ -115,6 +115,7 @@ class Content(Setup):
         self.assertEqual([s["name"] for s in d["statistics"]["machines"]], ["Mac Plus"])
         self.assertEqual([s["name"] for s in d["statistics"]["programs"]], ["SomeProgram 1.0"])
         self.assertEqual([(g["table"], g["result"], g["points"]) for g in d["game_results"]], [("7", "win", 4)])
+        self.assertEqual([g["counted_on_leaderboard"] for g in d["game_results"]], [True])
         self.assertEqual([t["table"] for t in d["tables_now"]], [tid])
         self.assertEqual(d["tables_now"][0]["seats"], ["ann", "bob"])
         self.assertEqual([t["said"] for t in d["turns_kept"]], ["played d3"])
