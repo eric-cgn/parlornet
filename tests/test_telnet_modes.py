@@ -489,12 +489,12 @@ class Lobby(unittest.TestCase):
         return None
 
     def test_letters(self):
-        self.assertEqual(set(T.AnsiMenu.HOTKEYS), {"n", "?"})
+        self.assertEqual(set(T.AnsiMenu.HOTKEYS), {"n", "q", "?"})
         m = self.lobby()
-        for k in "rpqwxo":
+        for k in "rpwxo":
             asyncio.run(m.on_key(k))
             self.assertEqual(m.msg, "%s does nothing in the lobby. Press ? to see the keys." % k.upper())
-        self.assertEqual(m.screen()[0].lines()[23], " Arrows pick  Enter open  N new table  ? help  / type")
+        self.assertEqual(m.screen()[0].lines()[23], " Arrows pick  Enter open  N new table  Q sign out  ? help  / type")
 
     def test_commands(self):
         m = self.lobby()

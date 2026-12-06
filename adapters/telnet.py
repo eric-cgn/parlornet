@@ -25,7 +25,9 @@ server's words, and a command that asks first opens its dialog with them.
 Telnet keeps only its own screens (/help, /leave, /tutorial ...). T or Tab opens a
 table's chat screen, where a line is said to the table. ? opens help, and Esc
 cancels what is picked or open, and with nothing to cancel goes back to the
-lobby.
+lobby. In the lobby Q signs out, after asking first, and so do /quit, /q, /bye, /logout, /exit and /logoff.
+The plain lobby takes those words without the slash, at its prompt and at every question it asks. N asks who
+can sit down at the new table, anyone or the players you invite (a private table, NEW with vis=private).
 
 Movement keys: terminals that send no arrow keys (or lose them) can move the
 cursor with letters instead, a choice of the session (/keys in the lobby, or K at
@@ -105,7 +107,8 @@ TURNS = [("5m", "5 minutes"), ("15m", "15 minutes"), ("1h", "1 hour"), ("1d", "1
 TURN_DEFAULT = 3
 MOUSE_ON = "\x1b[?1000h\x1b[?1006h"     # report clicks, with SGR (extended) coordinates
 MOUSE_OFF = "\x1b[?1000l\x1b[?1006l"
-QUIT_WORDS = ("quit", "q", "bye", "exit", "logoff", "logout")
+QUIT_WORDS = ("quit", "q", "bye", "exit", "logoff", "logout")   # in the lobby, each one asks to sign out
+ASKED_QUIT_WORDS = QUIT_WORDS[:1] + QUIT_WORDS[2:]                 # at a question, all but q
 SORRY = "Something went wrong. You are back in the lobby."
 PLAIN_TUTORIAL = "The tutorial teaches the keys of the full screen, so plain mode doesn't have it."
 LINE_GONE = (EOFError, ConnectionError, TimeoutError, CoreError, OSError)   # the line or the core went away
@@ -1379,35 +1382,47 @@ def answer_lines(lines, width=COLS - 2):
 
 # ---- menus ------------------------------------------------------------------------
 
-LOBBY_HELP = [         # the lobby's one page of help, on the full screen
-    "Moving",
-    "The arrows pick a table, and Enter opens it. Enter on your own game",
-    "goes back to it, on an open table sits down, on another game watches",
-    "it, and on an invitation lets you accept or decline it.",
-    "",
-    "Keys for the lobby",
-    "N opens a new table. ? opens this help, and / opens the command line.",
-    "",
-    "Commands",
-    "/open alone asks the questions N asks. /open GAME opens a table of that",
-    "game, and /invite bot GAME or /invite NAME GAME opens one to play the",
-    "bot or a player. /join TABLE or /join NAME sits down, /resume and",
-    "/watch take a table, and /close closes your open tables. /who, /tables,",
-    "/top, /score, /motd, /time and /activity tell you things. /machine,",
-    "/privacy, /password and /keys change settings. /tutorial teaches keys.",
-    "/report tells the operator about a player or a problem. /ignore NAME",
-    "hides a player's chat, and /unignore NAME brings it back.",
-    "",
-    "Signing out",
-    "/quit signs you out, after asking first. Your games go on without you.",
+LOBBY_HELP = [         # the lobby's help on the full screen: two pages, each short enough for a help box
+    [
+        "Moving",
+        "The arrows pick a table, and Enter opens it. Enter on your own game",
+        "goes back to it, on an open table sits down, on another game watches",
+        "it, and on an invitation lets you accept or decline it.",
+        "",
+        "Keys for the lobby",
+        "N opens a new table, and ? opens this help. / opens the command line.",
+        "Q signs you out, after asking first. Your games go on without you.",
+        "",
+        "Private tables",
+        "N asks who can sit down. Pick Players you invite to make a private",
+        "table, then type /invite and a name at it. An invitation shows in the",
+        "lobby, and Enter on it lets you accept or decline.",
+    ],
+    [
+        "Commands",
+        "/open alone asks the questions N asks. /open GAME opens a public table",
+        "of that game. /invite bot GAME and /invite NAME GAME open a private",
+        "table to play the bot or a player. /join TABLE or /join NAME sits",
+        "down, /resume and /watch take a table, and /close closes your open",
+        "tables. /who, /tables, /top, /score, /motd, /time and /activity tell",
+        "you things. /machine, /privacy, /password and /keys change settings.",
+        "/tutorial teaches keys. /report tells the operator about a player or",
+        "a problem. /ignore NAME hides a player's chat, and /unignore NAME",
+        "brings it back.",
+        "",
+        "Signing out",
+        "/quit does what Q does. /bye, /logout and /exit do the same.",
+    ],
 ]
 
 PLAIN_LOBBY_HELP = [   # plain mode's: in the lobby every line is a command, and the slash may be left off
     "Commands",
-    "/open asks which game, the rules, the players and the time per turn,",
-    "and opens a table anyone can join. /open GAME opens one of that game.",
-    "/invite bot GAME opens a table to play the bot, and /invite NAME GAME",
-    "opens one and invites that player.",
+    "/open asks which game, the rules, the players, the time per turn and",
+    "who can sit down. /open GAME opens a public table of that game.",
+    "/invite bot GAME opens a private table to play the bot, and /invite",
+    "NAME GAME opens a private table and invites that player.",
+    "Anyone can join a public table. The players you invite can sit down",
+    "at a private one, and the lists do not show it to other players.",
     "/join TABLE or /join NAME sits down at an open table, and /join NAME",
     "takes NAME's invitation.",
     "/resume goes back to your game where it is your turn, and /resume",
@@ -1422,9 +1437,14 @@ PLAIN_LOBBY_HELP = [   # plain mode's: in the lobby every line is a command, and
     "/password changes your password, and /list shows the tables again.",
     "/report tells the operator about a player or a problem. /ignore NAME",
     "hides a player's chat, and /unignore NAME brings it back.",
-    "/quit signs you out, after asking first. Your games go on without you.",
+    "/quit signs you out, after asking first. /bye, /logout and /exit do the",
+    "same. Your games go on without you.",
     "In the lobby the slash may be left off.",
 ]
+
+
+class SignOutAsked(Exception):
+    """A plain-mode question was answered with a word that means sign out (ASKED_QUIT_WORDS)."""
 
 
 class MenuBase:
@@ -1442,6 +1462,8 @@ class MenuBase:
         rest = line.split(None, 1)[1].strip() if len(p) > 1 else ""
         if cmd == "help":
             return await self.help()
+        if cmd in QUIT_WORDS and not args:      # the same words sign out here as at the server's /quit
+            return await self.sign_out()
         if cmd == "list":                       # the lobby is the list: shown again
             return await self.relist()
         if cmd == "password" and self.s.has_password:
@@ -1487,6 +1509,10 @@ class MenuBase:
         if lines:
             return await self.show_text(box_title(line), lines)
         return None
+
+    async def sign_out(self):
+        """Sign out: the server asks first (its quit dialog), and a Yes ends the session -> "quit"."""
+        return await self.shared("quit")
 
     async def ask_yes(self, title, lines, verb, yes=None):
         """A confirmation the server asked for: Yes or No."""
@@ -1536,7 +1562,7 @@ class MenuBase:
         the time per turn, and whom to play (the bot, anyone who joins, or a player named). What is not given
         is asked. whom: "bot", "anyone", a player's name, or None to ask."""
         games = [g for g in self.s.games if g["key"] in RENDERERS]
-        turn, game, rules, players, rest = None, None, None, None, []
+        turn, game, rules, players, vis, rest = None, None, None, None, None, []
         for a in args:
             g = next((g for g in games if g["key"].split("/")[0] == a.lower()), None)
             if g is not None and game is None:
@@ -1545,6 +1571,8 @@ class MenuBase:
                 turn = a
             elif PLAYERS_RE.match(a):
                 players = int(PLAYERS_RE.match(a).group(1))
+            elif a.lower() in ("public", "private") and vis is None:
+                vis = a.lower()
             else:
                 rest.append(a)
         if game is None and len(games) > 1:
@@ -1581,11 +1609,16 @@ class MenuBase:
             turn = await self.ask_turn(game)
             if turn is None:
                 return None
+        if vis is None:
+            vis = await self.ask_vis(game)
+            if vis is None:
+                return None
+        private = vis == "private"
         if whom is None:
-            whom = await self.ask_whom(game)
+            whom = await self.ask_whom(game, private)
             if whom is None:
                 return None
-        tid, err = await self.s.new_table(game, turn, rules, players)
+        tid, err = await self.s.new_table(game, turn, rules, players, private)
         if err:
             return await self.notice(err)
         if whom != "anyone":            # sit down, then invite the bot to each other seat, or the player named
@@ -1594,10 +1627,16 @@ class MenuBase:
             for name in names:
                 _, final = await self.s.core.req("INVITE", tid, name)
                 if split_line(final)[:2] == ["ERROR", "NOPLAYER"]:
-                    await self.notice("There is no player called %s, so table %s is open to anyone." % (name, tid))
+                    await self.notice("There is no player called %s, so table %s waits for you to invite someone." % (
+                        name, tid) if private else "There is no player called %s, so table %s is open to anyone." % (
+                        name, tid))
         return await self.enter(tid, watch=False)
 
-    async def ask_whom(self, game):
+    async def ask_vis(self, game):
+        """Who can sit down at the new table -> "public" or "private" (by invitation), or None to cancel."""
+        raise NotImplementedError
+
+    async def ask_whom(self, game, private=False):
         raise NotImplementedError
 
     async def enter(self, tid, watch, sit=False):
@@ -1632,19 +1671,28 @@ class PlainMenu(MenuBase):
     def say(self, text=""):
         self.io.write(text + "\n")
 
-    async def ask(self, text):
+    async def ask(self, text, leave=True):
+        """A line typed after a prompt. A word that means sign out (ASKED_QUIT_WORDS) ends the question and
+        asks to sign out, wherever the lobby is waiting for an answer, unless leave is False."""
         self.io.write(text)
         await self.io.flush()
-        return await self.io.readline()
+        line = await self.io.readline()
+        if leave and line.lower() in ASKED_QUIT_WORDS:
+            raise SignOutAsked
+        return line
 
     async def run(self):
         await self.relist()
         while True:
-            if await self.answer_invites() == "quit":
-                return
-            line = await self.ask("> ")
-            if await self.command(line) == "quit":
-                return
+            try:
+                if await self.answer_invites() == "quit":
+                    return
+                line = await self.ask("> ", leave=False)
+                if await self.command(line) == "quit":
+                    return
+            except SignOutAsked:
+                if await self.sign_out() == "quit":
+                    return
 
     async def answer_invites(self):
         """Each new invitation is a dialog once, as on the full screen: Y accepts it, N declines it, and Enter
@@ -1681,7 +1729,8 @@ class PlainMenu(MenuBase):
         self.say("Other tables:")
         for t in others[:12]:
             who = " vs ".join(t["names"]) if t["status"] == "playing" else ", ".join(t["names"]) or "-"
-            act = "/join %s" % t["id"] if t["status"] == "open" else "/watch %s" % t["id"]
+            act = ("/join %s" % t["id"] + (" (private)" if t["vis"] == "private" else "")
+                   if t["status"] == "open" else "/watch %s" % t["id"])
             self.say("  %4s  %-8s  %-27s  %-12s  %s" % (t["id"], self.s.game_name(t["key"]), who[:27],
                                                         turn_text(t["turn"]) + " a turn", act)[:79])
             if t["status"] == "open":
@@ -1695,6 +1744,7 @@ class PlainMenu(MenuBase):
                     i["id"], self.s.game_name(i["key"]), i["from"], i["from"])[:79])
         self.say(await self.s.who_text())
         self.say("Type /open and a game to open a table, or /help for the commands.")
+        self.say("Type quit to sign out.")
         await self.io.flush()
 
     def client_lines(self, t, names):
@@ -1715,7 +1765,7 @@ class PlainMenu(MenuBase):
         return await self.relist()
 
     async def ask_yes(self, title, lines, verb, yes=None):
-        yn = await self.ask(" ".join(lines) + " Type Y for yes, or N for no. ")
+        yn = await self.ask(" ".join(lines) + " Type Y for yes, or N for no. ", leave=False)
         return yn.strip().lower().startswith("y")
 
     async def password(self):
@@ -1734,8 +1784,20 @@ class PlainMenu(MenuBase):
         t = await self.ask("How long is each turn? Type 5m, 15m, 1h, 1d, 3d or 5d [1d]: ")
         return t or "1d"
 
-    async def ask_whom(self, game):
-        a = (await self.ask("Whom do you want to play? Type bot, a player's name, or Enter for anyone: ")).strip()
+    async def ask_vis(self, game):
+        self.say("  1  Anyone can sit down at the table.")
+        self.say("  2  Players you invite can sit down. The table is private.")
+        a = (await self.ask("Who can sit down? Type 1 or 2 [1]: ")).strip().lower()
+        if a in ("", "1", "anyone", "public"):
+            return "public"
+        if a in ("2", "private", "invite"):
+            return "private"
+        await self.notice("Type 1 or 2.")
+        return None
+
+    async def ask_whom(self, game, private=False):
+        a = (await self.ask("Whom do you want to play? Type bot, a player's name, or Enter to %s: " % (
+            "invite someone later" if private else "play anyone"))).strip()
         return "anyone" if not a or a.lower() == "anyone" else a if NAME_RE.match(a) else None
 
     async def ask_rules(self, game, rulesets):
@@ -1778,7 +1840,7 @@ class AnsiMenu(MenuBase, AnsiView):
 
     MINE_TOP, MINE_ROWS = 2, 5
     OTHER_TOP, OTHER_ROWS = 10, 8
-    HOTKEYS = "n?"
+    HOTKEYS = "nq?"
 
     def __init__(self, sess):
         AnsiView.__init__(self, sess)
@@ -1848,7 +1910,8 @@ class AnsiMenu(MenuBase, AnsiView):
         else:
             who = " vs ".join(t["names"]) if t["status"] == "playing" else ", ".join(t["names"])
             left = "%5s  %-8s  %-24s  %-10s  " % (t["id"], game, (who or "-")[:24], turn_text(t["turn"]))
-            st, attr = ("open", A_GREEN) if t["status"] == "open" else ("playing", A_DIM)
+            st, attr = (("private, open" if t["vis"] == "private" else "open"), A_GREEN) if t["status"] == "open" \
+                else ("playing", A_DIM)
         return (left + st)[:74], len(left), attr, A_TEXT
 
     def panel(self, cv, which, top, rows, title, header, items, base, empty):
@@ -1895,7 +1958,8 @@ class AnsiMenu(MenuBase, AnsiView):
         cl, w = x.get("clients") or {}, COLS - 2
         if self.s.name in x["names"]:
             if x["status"] == "open":
-                return "Table %s is waiting for an opponent. Press Enter to go back to it." % x["id"]
+                return ("Table %s is private. Press Enter to go back to it and invite a player." if x["vis"] == "private"
+                        else "Table %s is waiting for an opponent. Press Enter to go back to it.") % x["id"]
             if not opp:
                 return "Table %s is your game. Press Enter to go back to it." % x["id"]
             return with_clients(["Press Enter to go back to your game with %%s at table %s." % x["id"],
@@ -1931,8 +1995,8 @@ class AnsiMenu(MenuBase, AnsiView):
         if self.buf:
             self.command_keys(cv, "the lobby")
         else:
-            status_bar(cv, [("Arrows", "pick"), ("Enter", "open"), ("N", "new table"), ("?", "help"),
-                            ("/", "type", "/")])
+            status_bar(cv, [("Arrows", "pick"), ("Enter", "open"), ("N", "new table"), ("Q", "sign out"),
+                            ("?", "help"), ("/", "type", "/")])
         return cv
 
     def cursor_at(self):
@@ -2016,6 +2080,8 @@ class AnsiMenu(MenuBase, AnsiView):
             return await self.help()
         if k == "n":
             return await self.new([])
+        if k == "q":
+            return await self.sign_out()
         return None
 
     async def open_selected(self):
@@ -2053,7 +2119,10 @@ class AnsiMenu(MenuBase, AnsiView):
         await self.show()
 
     async def help(self):
-        await self.help_box("Lobby help", [l for l in LOBBY_HELP if self.s.has_password or "/password" not in l])
+        pages = [[l for l in page if self.s.has_password or "/password" not in l] for page in LOBBY_HELP]
+        extra = self.keys_help()
+        pages[0] = (extra + [""] if extra else []) + pages[0]
+        await self.pages("Lobby help", pages)
 
     async def ask_yes(self, title, lines, verb, yes=None):
         return await self.confirm(title, lines, verb, yes)
@@ -2100,9 +2169,16 @@ class AnsiMenu(MenuBase, AnsiView):
         i = await self.choose("New table", ["Which game do you want to play?"], [g["name"] for g in games], 0)
         return None if i is None else games[i]
 
-    async def ask_whom(self, game):
+    async def ask_vis(self, game):
+        i = await self.choose("New %s table" % game["name"], ["Who can sit down at this table?"],
+                              ["Anyone  (default)", "Players you invite"], 0)
+        return None if i is None else ("public", "private")[i]
+
+    async def ask_whom(self, game, private=False):
         i = await self.choose("New %s table" % game["name"], ["Whom do you want to play?"],
-                              ["%s against the bot" % game["name"], "%s with anyone who joins" % game["name"],
+                              ["%s against the bot" % game["name"],
+                               "%s, and invite someone later" % game["name"] if private else
+                               "%s with anyone who joins" % game["name"],
                                "%s with a player you name" % game["name"]], 0)
         if i is None:
             return None
@@ -2130,6 +2206,8 @@ class GameBase:
     full-screen and the plain screens. A game's screens (adapters/games/)
     set parse to the module's parse_view, and describe to its event texts
     first; move_word and play_word make typed moves work."""
+
+    private = False         # the table is private: only its creator and the players invited may sit down
 
     @staticmethod
     def parse(lines):
@@ -2190,6 +2268,8 @@ class GameBase:
         free = max(1, len(self.names) - seated) if self.names else 1
         who = "a second player" if seated <= 1 or len(self.names) <= 2 else \
             "one more player" if free == 1 else "%d more players" % free
+        if self.me >= 0 and self.private:
+            return "Waiting for %s. Type /invite and a name to invite a player." % who
         if self.me >= 0:
             return "Waiting for %s. Type /invite bot to play the bot." % who
         return "Waiting for %s." % who
@@ -3004,7 +3084,8 @@ class PlainGame(GameBase):
                                          "You are %s." % self.s.name), 78)
 
     def plain_waiting(self):
-        return ["", self.waiting_sentence(), "Type /leave to go back to the lobby. The table stays open."]
+        bot = ["You can invite the bot too. Type /invite bot."] if self.private and self.me >= 0 else []
+        return ["", self.waiting_sentence()] + bot + ["Type /leave to go back to the lobby. The table stays open."]
 
     def side_text(self, players, facts=(), width=32):
         """The text beside the board, in the panel's order (docs/design.md): the players, then the turn, the
@@ -3323,7 +3404,7 @@ class Session:
     def table_state(self, t, clocks):
         """Status of one of this player's tables -> (text, attribute)."""
         if t["status"] == "open":
-            return "waiting for an opponent", A_DIM
+            return ("private, waiting", A_DIM) if t["vis"] == "private" else ("waiting for an opponent", A_DIM)
         c = clocks.get(t["id"])
         if not c:
             return t["status"], A_TEXT
@@ -3332,9 +3413,10 @@ class Session:
             return "your move, %s left" % left, A_YELLOW
         return "their move, %s left" % left, A_TEXT
 
-    async def new_table(self, game, turn, rules=None, players=None):
+    async def new_table(self, game, turn, rules=None, players=None, private=False):
         _, final = await self.core.req("NEW", game["key"], rules or game["rules"], "turn=%s" % turn,
-                                       *(["players=%d" % players] if players else []))
+                                       *(["players=%d" % players] if players else []),
+                                       *(["vis=private"] if private else []))
         if not final.startswith("OK"):
             return None, "That didn't work. %s" % sentence(err_text(final))
         return split_line(final)[1], None
@@ -3365,6 +3447,7 @@ class Session:
             me = -1 if watch else int(split_line(final)[1])
         try:
             screen = RENDERERS[tab["key"]][0 if self.ansi else 1](self, tid, tab["key"], me)
+            screen.private = tab["vis"] == "private"
             err = await screen.run()
         except LINE_GONE:
             raise
