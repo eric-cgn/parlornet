@@ -22,6 +22,8 @@ MacFIBS 3 is shareware, and its ReadMe asks you to register once you have played
 - The 68K build needs a 68020 or later: on an emulated Mac Plus (68000) it stops at launch with a system error.
 - If you click the dice before finishing your move, MacFIBS sends the part you have made. The server refuses it, and the board keeps showing the partial move until you choose Game > Refresh Board.
 - MacFIBS does not notice when the server drops the connection. Use File > Disconnect, then File > Connect.
+- A session lasts 24 hours, and then the server ends it. The Terminal window shows `** Your session has ended. Please log in again.` and the connection closes, but MacFIBS does not notice. Use File > Disconnect, then File > Connect. Until you do, other players see you as not online. An invitation sent meanwhile waits for an hour and arrives when you sign in again.
+- A player who has typed nothing for 30 minutes shows as not online to the player who invites, who is told the invitation waits. The invitation still arrives in the same two lines.
 - In about 3 sessions out of 10 the player list stays empty for the whole connection. Quit MacFIBS and open it again.
 - While the player list is empty, an invitation's dialog can be empty too, and accepting it fails. Quit and reopen MacFIBS, and ask the other player to invite you again.
 - The Preferences have a hidden, unfinished "Use CLIP" setting. Leave it off.

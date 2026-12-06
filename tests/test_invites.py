@@ -12,6 +12,7 @@ import time
 import unittest
 
 import procs
+from native_client import Native
 from test_adapters import Client, WebPlayers
 from test_adapters import query_of  # noqa: E402
 from test_core import ROOT, adapter_args, free_port, make_keys, stack_args
@@ -433,6 +434,65 @@ class Stack(WebPlayers, unittest.TestCase):
         self.assertIn("Invitations for you", self.web_get("/lobby.htm?n=wyn")[2])
         c.send("/uninvite wyn\r\n")
         c.until("You withdrew wyn's invitation.")
+
+
+@slow
+class FibsFromAnotherClient(unittest.TestCase):
+    """A player who plays through the FIBS extension is a player of the core like any other. A native client
+    (as Play is) that invites them gets the answer the core gives for any transport, and they hear of it in FIBS's
+    words. When the core ends their session (session.max_secs, 8 seconds here), the extension tells them and closes
+    the line, and the invitation waits for their next login."""
+    MAX = 8
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.tmp = tempfile.TemporaryDirectory()
+        settings = os.path.join(cls.tmp.name, "settings")
+        with open(settings, "w") as f:
+            f.write("session.max_secs=%d\n" % cls.MAX)
+        cls.core, cls.fe, cls.fibs = [free_port() for _ in range(3)]
+        cls.keys = make_keys("fibs")
+        args = stack_args(cls.core, cls.fe, cls.keys)[1:] + ["--auth", "none", "--settings-file", settings]
+        cls.procs = procs.owned(cls)
+        cls.procs.append(Stack.spawn("tests.matrix_core", *args))
+        cls.procs.append(Stack.spawn(*adapter_args("adapters.fibs", cls.fibs, cls.fe, cls.keys, "fibs"),
+                                     "--poll", "0.25"))
+
+    @classmethod
+    def tearDownClass(cls):
+        procs.stop_all(cls.procs)
+        cls.tmp.cleanup()
+
+    def invite(self, inviter, name):
+        """inviter opens a private Backgammon table and invites name, as Play does; returns the core's answer."""
+        n = Native(self.core, inviter)
+        self.addCleanup(n.close)
+        tid = n.req("NEW", "backgammon/1", "standard", "vis=private")[-1].split("\t")[1]
+        self.assertEqual(n.req("JOIN", tid, "0")[-1], "OK\t0")
+        return n.req("INVITE", tid, name)[-1]
+
+    def test_a_connected_player_is_online_and_hears_of_the_invitation(self):
+        mac = MacFIBS(self.fibs)
+        self.addCleanup(mac.close)
+        mac.login("Marge", "")
+        self.assertEqual(self.invite("pia", "Marge"), "OK")
+        inv = mac.wait(lambda l: "wants to play" in l)
+        self.assertEqual(inv, "pia wants to play a 1 point match with you.")
+        self.assertEqual(mac.wait(lambda l: l.startswith("Type")), "Type 'join pia' to accept.")
+
+    def test_a_session_the_core_ended_is_told_and_closed_then_the_invitation_waits(self):
+        mac = MacFIBS(self.fibs)
+        self.addCleanup(mac.close)
+        mac.login("Mona", "")
+        mac.wait(lambda l: l == "** Your session has ended. Please log in again.", timeout=self.MAX + 10)
+        with self.assertRaises(EOFError):
+            mac.pump(5)
+        self.assertEqual(self.invite("pat", "Mona"), "OK\toffline")
+        again = MacFIBS(self.fibs)
+        self.addCleanup(again.close)
+        again.login("Mona", "")
+        self.assertEqual(again.wait(lambda l: "wants to play" in l), "pat wants to play a 1 point match with you.")
 
 
 @slow
