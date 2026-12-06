@@ -42,6 +42,8 @@ made anywhere else (the web, telnet, the native protocol) come as FIBS's
 "<name> wants to play a 1 point match with you." and "Type 'join <name>' to
 accept."; decline <name> (ParlorNet's own word: FIBS has none) declines one.
 The inviter hears of a declined or expired invitation.
+A player who is idle for presence.idle seconds is offline to the core (INVITE answers OK offline), and the
+invitation still comes. When the core ends the player's session, the connection says so and closes.
 
 The connection to the core is opened only once a login line has come, and
 connections that have not signed in are counted and capped (common.Gate: per
@@ -62,7 +64,7 @@ from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, BoardReader, Cor
                      Where, client_change_sentence, client_sentence, keepalive, err_text, is_ok, ok_fields,
                      parse_client, with_program,
                      loggable, parse_backgammon_view, parse_invites, parse_players, parse_tables, peer_addr,
-                     sign_in_lines, uninvite_of)
+                     sign_in_lines, split_line, uninvite_of)
 from .common import check_say, say_at_table
 from .telnet import TelnetIO
 
@@ -567,7 +569,20 @@ class Session:
 
     async def core_req(self, *fields):
         async with self.core_lock:
-            return await self.core.req(*fields)
+            data, final = await self.core.req(*fields)
+        if self.core.sid and split_line(final)[:2] in (["ERROR", "SIGNEDOUT"], ["ERROR", "NOHELO"]):
+            self.session_ended()
+        return data, final
+
+    def session_ended(self):
+        """The core ended this player's session (it is older than session.max_secs, or the account signed out
+        everywhere, changed its password or was suspended). The core no longer counts the player as online and
+        shows them no invitations, so the connection says so and closes. Clients such as MacFIBS keep a dead
+        connection open without noticing, so the line is the only way the player learns of it."""
+        if not self.closing:
+            self.post(["** Your session has ended. Please log in again."], prompt=False)
+        self.closing = True
+        raise CoreError("your session has ended; sign in again", "SIGNEDOUT")
 
     def presence(self, new, gone):
         if not self.name or not self.toggles["notify"]:
