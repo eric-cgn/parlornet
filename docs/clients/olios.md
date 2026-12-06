@@ -23,4 +23,4 @@ The source needs the XView (OpenLook) toolkit to build.
 
 ## Screenshots
 
-None yet.
+There are none.

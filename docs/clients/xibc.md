@@ -19,4 +19,4 @@ It is a script, so it needs Tcl/Tk with Expect rather than a build.
 
 ## Screenshots
 
-None yet.
+There are none.

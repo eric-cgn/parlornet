@@ -15,7 +15,7 @@ Unix systems and Mac OS X up to 10.12 have it built in.
 
 ## Known quirks
 
-Nothing known yet.
+Nothing is known.
 
 ## Screenshots
 

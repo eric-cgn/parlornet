@@ -43,7 +43,6 @@ STAGES = {"3": "the telnet and web extensions and ParlorNet Play", "4": "the gam
 
 
 def pending(stage):
-    """Mark a test class or a test method that cannot pass until a later stage of the protocol cutover has moved the
-    extension or client it needs (docs/design/table-events.md, section 7). The test is skipped, and the reason says
-    which stage moves it. The stage that moves it removes the mark."""
+    """Mark a test class or a test method that cannot pass with the code as it is. The test is skipped, and the reason
+    names the stage of the protocol cutover that it waits for (STAGES)."""
     return unittest.skip("waits for stage %s of the protocol cutover: %s" % (stage, STAGES[stage]))

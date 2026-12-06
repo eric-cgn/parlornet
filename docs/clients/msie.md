@@ -15,7 +15,7 @@ Use 2.1 or 3.01 on the Mac, and 3.02 on Windows 95.
 
 ## Known quirks
 
-Nothing known yet.
+Nothing is known.
 
 ## Screenshots
 

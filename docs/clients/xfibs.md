@@ -20,4 +20,4 @@ It comes as source only, so you build it yourself with a C compiler and Motif.
 
 ## Screenshots
 
-None yet.
+There are none.

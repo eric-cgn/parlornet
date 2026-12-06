@@ -14,7 +14,7 @@ Any current version works.
 
 ## Known quirks
 
-Nothing known yet.
+Nothing is known.
 
 ## Screenshots
 

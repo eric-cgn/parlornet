@@ -3,7 +3,7 @@
 Anything can report an event: the core, the server extensions and, over HTTP, an operator's own tools. An
 event has a name, a time, an actor (a player name or none), a network address (or none) and a few properties.
 The core never runs a provider and never loads custom code. It keeps a short queue of events in memory, and the
-analytics extension (adapters/analytics.py) takes them from it over the extension channel (ANL, docs/protocol.md)
+analytics extension (adapters/analytics.py) takes them from it over the extension channel (ANALYTICS, docs/protocol.md)
 and gives them to its providers. A full queue drops events and counts the drops, so a caller never waits.
 
 This module holds what the core and the extensions share. clean_event() checks one event, Hub is the core's
@@ -35,7 +35,7 @@ NAME_MOST, ACTOR_MOST, TEXT_MOST, PROPS_MOST = 40, 32, 100, 24
 FIELDS = ("name", "time", "actor", "addr", "props")
 EARLIEST = 946684800.0              # 2000-01-01: no event is older
 AHEAD_SECS = 86400                  # or more than a day ahead of the clock
-BATCH_EVENTS = 200                  # at most this many events in one ANL batch or one HTTP post
+BATCH_EVENTS = 200                  # at most this many events in one ANALYTICS batch or one HTTP post
 BATCH_BYTES = 65536                 # and at most this many bytes
 STATUS_BYTES = 16384                # the extension's status report
 FORGET_MOST = 100                   # deleted names the core holds for the extension to forget
@@ -192,8 +192,9 @@ def is_enabled(settings):
 
 class Hub:
     """The core's end of the event stream. report() is for the core's own events and never raises or waits.
-    ingest() takes what an extension reported (ANL n), take() gives the analytics extension what is queued (ANL
-    GET), and keep_status() holds its last report (ANL STAT), which the admin menus and the daily summary read.
+    ingest() takes what an extension reported (ANALYTICS n), take() gives the analytics extension what is queued
+    (ANALYTICS GET), and keep_status() holds its last report (ANALYTICS STAT), which the admin menus and the daily
+    summary read.
     Everything may be called from the event loop and from worker threads."""
 
     def __init__(self, srv, clock=time.time):
@@ -232,7 +233,7 @@ class Hub:
             self.accepted += 1
 
     def ingest(self, lines):
-        """The lines of an ANL batch, each a JSON event -> (queued, refused). The analytics being off, they
+        """The lines of an ANALYTICS batch, each a JSON event -> (queued, refused). The analytics being off, they
         are read and dropped without a count."""
         if not self.enabled():
             return 0, 0
@@ -265,7 +266,7 @@ class Hub:
             self.status, self.status_at = status, self.clock()
 
     def ask_clear(self):
-        """The operator wants the built-in database cleared: the extension is told at its next ANL GET."""
+        """The operator wants the built-in database cleared: the extension is told at its next ANALYTICS GET."""
         with self.lock:
             self.clear_wanted = True
 

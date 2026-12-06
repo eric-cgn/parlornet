@@ -23,4 +23,4 @@ The pip count works only in a registered copy.
 
 ## Screenshots
 
-None yet.
+There are none.

@@ -52,9 +52,8 @@ PENDING = os.path.join(HERE, "pending_stages.json")
 
 
 def pending():
-    """{module: the stage of the protocol cutover that moves it}: test modules that need a server extension or a
-    client that has not moved to the new protocol yet (docs/design/table-events.md, section 7). The runner leaves
-    them out and says so. The stage that moves a module removes its line."""
+    """{module: the reason it is left out}, read from tests/pending_stages.json: test modules that cannot pass
+    with the code as it is. The runner leaves them out and names them."""
     try:
         with open(PENDING) as f:
             return json.load(f)
@@ -263,7 +262,7 @@ def main(argv=None):
     names = modules()
     left_out = pending()
     if left_out and not args.modules:
-        print("pending until the stage that moves them (tests/pending_stages.json): %s"
+        print("left out (tests/pending_stages.json): %s"
               % ", ".join("%s (%s)" % kv for kv in sorted(left_out.items())), flush=True)
     if args.modules:
         names = [n.replace(".py", "").replace("tests/", "") for n in args.modules]

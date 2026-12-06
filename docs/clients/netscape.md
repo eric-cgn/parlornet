@@ -15,7 +15,7 @@ Use 3.01 on the Mac and 3.04 on Windows.
 
 ## Known quirks
 
-Nothing known yet.
+Nothing is known.
 
 ## Screenshots
 

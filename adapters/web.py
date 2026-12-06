@@ -99,77 +99,8 @@ ISMAP_RE = re.compile(r"(?:\A|\?)(\d{1,5}),(\d{1,5})\Z")    # what an ISMAP clic
 STARTED = email.utils.formatdate(time.time(), usegmt=True)    # Last-Modified of the static images
 
 
-# Every game ParlorNet lists, in build order (README.md): (name, game type, players, status when this
-# server does not host it). The Games list and page mark a game "playable" when the core lists it in GAMES, so
-# installing a plugin is enough; the static status covers a game with no module ("in progress" or
-# "planned"; a "playable" here is the fallback while the core cannot be asked). A game with a frontend
-# module in adapters/games/ takes its name and players from there, and counts as built ("playable" until the
-# core says otherwise). All ten games here have a module, so no static status is ever shown; a
-# game with a module but no row here is listed after these, in the modules' ORDER.
-GAMES = [
-    ("Reversi", "reversi", "2", "playable"),
-    ("Backgammon", "backgammon", "2", "playable"),
-    ("Grid Words", "gridwords", "2-4", "planned"),
-    ("Cannon Fire", "cannonfire", "2-8", "planned"),
-    ("Dots and Boxes", "dotsandboxes", "2", "planned"),
-    ("Five in a Row", "fiveinarow", "2", "planned"),
-    ("Mancala", "mancala", "2", "planned"),
-    ("Checkers", "checkers", "2", "planned"),
-    ("Naval Combat", "navalcombat", "2", "planned"),
-    ("Rummy Tile Classic", "rummytile", "2-4", "planned"),
-]
-
-
 GAMES_SECTION = "/welcome.htm#games"     # the welcome page's Games section, the list of every game
 FIBS_HOME = "http://fibs.com/"
-
-# What each game in GAMES is, for the Games section and each game's page: game type -> (about, rules). about
-# is two or three sentences in ParlorNet's own words, with generic names only. rules are the rulesets and
-# options this server supports, from the type specs in docs/types/. Plain text; the page escapes it. A game
-# with a module in adapters/games/ has its own ABOUT there, which is used instead. All ten games have one, so
-# no entry here is shown.
-GAME_ABOUT = {
-    "cannonfire": (
-        "Two to eight players each command a cannon on a hilly landscape. In turn, each sets an angle and a "
-        "power and fires; shells fly under gravity and the wind, and blast craters in the ground and in "
-        "the other cannons. The last cannon standing wins.",
-        ["Planned (a draft type spec exists): one shell type first, with options for the arena width, the "
-         "terrain seed and wind. All flight is worked out on the server, so every player sees the same "
-         "shot."]),
-    "dotsandboxes": (
-        "Players take turns drawing a line between two neighboring dots on a grid. A player who closes the "
-        "fourth side of a box claims it and draws again; when every box is closed, the player with more "
-        "boxes wins.",
-        ["Planned: grid sizes and rules will be set when the game is built."]),
-    "fiveinarow": (
-        "Two players take turns placing stones on the points of a large grid. The first to make an unbroken "
-        "line of five of their own stones, across, down or diagonally, wins.",
-        ["Planned: board size and opening rules will be set when the game is built."]),
-    "mancala": (
-        "A board of two rows of small pits, with a store at each end, holds seeds or pebbles. A player picks "
-        "up all the seeds in one of their pits and sows them one by one into the following pits; captures "
-        "come from where the last seed lands. When one side runs out of seeds, the player with more seeds "
-        "in their store wins.",
-        ["Planned: a common two-row version from the mancala family first; the exact sowing and capture "
-         "rules will be set when the game is built."]),
-    "checkers": (
-        "Two players move twelve pieces each diagonally forward across the dark squares of an 8 by 8 board, "
-        "capturing by jumping over an opponent's piece. A piece that reaches the far side is crowned and may "
-        "then move backwards too. A player who cannot move, or has no pieces left, loses.",
-        ["Planned: standard 8 by 8 rules with compulsory captures; other variants may follow."]),
-    "navalcombat": (
-        "Each player secretly places a fleet of ships on their own grid. Players take turns calling a "
-        "square on the other's grid and hear whether it is a hit or a miss; the first to sink every ship of "
-        "the other fleet wins.",
-        ["Planned: fleet and grid sizes will be set when the game is built. The server keeps each fleet "
-         "hidden from the other player."]),
-    "rummytile": (
-        "Two to four players hold racks of numbered tiles in several colors. On a turn a player lays down "
-        "runs of one color or groups of one number, and may rearrange the sets already on the table; a "
-        "player who cannot play draws a tile. The first to empty their rack wins.",
-        ["Planned last, as the most complex game here, with hidden racks and a table anyone can rearrange. "
-         "Rules will be set when the game is built."]),
-}
 
 
 def _players(lo, hi):
@@ -177,35 +108,31 @@ def _players(lo, hi):
 
 
 def game_about(gtype):
-    """(about, rules) for the Games section and the game's page: from the game's module in adapters/games/, else GAME_ABOUT; None
-    when neither has it."""
+    """(about, rules) for the Games section and the game's page, from the game's module in adapters/games/; None
+    for a game the core hosts that has no module."""
     m = games.by_type().get(gtype)
-    return m.ABOUT if m else GAME_ABOUT.get(gtype)
+    return m.ABOUT if m else None
 
 
 def game_rows(hosted=None):
-    """Every game in GAMES in build order, then any other game the core hosts: a dict per game with name,
-    type, players and status. hosted is the core's GAMES list (parse_games), or
-    None when it is not known; then the static status in GAMES stands. The welcome page's Games section and
-    each game's page are built from this."""
+    """Every game with a module in adapters/games/, in build order (README.md), then any other game the core
+    hosts: a dict per game with name, type, players and status. hosted is the core's GAMES list (parse_games),
+    or None when it is not known; then every module's game counts as "playable". The welcome page's Games
+    section and each game's page are built from this."""
     by_type = {}
     for g in hosted or ():
         by_type.setdefault(g["key"].split("/")[0], g)
     modules = games.by_type()
-    rows = [(modules[t].NAME, t, modules[t].PLAYERS, "playable") if t in modules else (name, t, players, status)
-            for name, t, players, status in GAMES]
-    known = {gtype for _, gtype, _, _ in GAMES}
-    rows += [(m.NAME, t, m.PLAYERS, "playable") for t, m in modules.items() if t not in known]
-    known.update(modules)
+    rows = [(m.NAME, t, m.PLAYERS, "playable") for t, m in modules.items()]
+    known = set(modules)
     rows += [(g["name"], t, "", "playable") for t, g in by_type.items() if t not in known]
     out = []
     for name, gtype, players, status in rows:
         g = by_type.get(gtype)
         if g is not None:
-            status = "playable"
             if g["min"] is not None:
                 players = _players(g["min"], g["max"])
-        elif hosted is not None and status == "playable":
+        elif hosted is not None:
             status = "not on this server"
         out.append({"name": name, "type": gtype, "players": players or "-", "status": status})
     return out
@@ -404,7 +331,7 @@ def docs_a(path, text, mark=True):
 
 
 def medal_html(medal):
-    """A rating's icon (served here, SITE_IMAGES), with its word as the ALT text; "" for not yet rated."""
+    """A rating's icon (served here, SITE_IMAGES), with its word as the ALT text; "" for not rated."""
     return C.medal_img(medal) if medal else ""
 
 
@@ -414,7 +341,7 @@ def client_a(c):
 
 def machine_ways(targets):
     """One machine's ways to play, best first, a line each: each rated client with its medal and its games
-    (and the games not yet rated with it there), then the clients not yet rated there in one line, then a web
+    (and the games not rated with it there), then the clients not rated there in one line, then a web
     browser and a telnet program for every game."""
     lines, more, unrated = [], [], []
     for c, groups in C.machine_clients(targets):
@@ -424,13 +351,13 @@ def machine_ways(targets):
         elif len(lines) == RATED_LINES:
             more.append("%s %s for %s" % (medal_html(medal), client_a(c), esc(C.games_text(games_))))
         else:
-            rest = "".join("; %s %s" % (esc(C.games_text(g)), C.MEDALS[m][0].lower() if m else "not yet rated")
+            rest = "".join("; %s %s" % (esc(C.games_text(g)), C.MEDALS[m][0].lower() if m else "not rated")
                            for m, g in groups[1:])
             lines.append("%s %s: %s%s" % (medal_html(medal), client_a(c), esc(C.games_text(games_)), rest))
     if more:
         lines.append("Also %s." % ", ".join(more))
     if unrated:
-        lines.append("Not yet rated here: %s." % ", ".join(unrated))
+        lines.append("Not rated here: %s." % ", ".join(unrated))
     browsers, telnets = C.machine_generic(targets)
     ways = (["a web browser, such as %s" % client_a(browsers[0])] if browsers else []) + (
         ["a telnet program, such as %s" % client_a(telnets[0])] if telnets else [])
@@ -477,7 +404,7 @@ def machines_html(play=None):
                 " The links in it go to %s, where each program&#39;s page says how to get it and set it up."
                 % docs_a("index.html", "ParlorNet Docs") if docs_link() else ""), 2) +
             '<table width="100%%" border="0" cellpadding="4" cellspacing="0">\n%s</table>\n' % "".join(rows) +
-            p("%s Not yet rated: nobody has played a whole game with it there yet. The photos are from Wikimedia "
+            p("%s Not rated: nobody has played a whole game with it there. The photos are from Wikimedia "
               "Commons: %s." % (legend, a(PIC.CREDITS_PAGE, "picture credits")), 1))
 
 

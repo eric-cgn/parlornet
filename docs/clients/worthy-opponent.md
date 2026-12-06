@@ -38,7 +38,7 @@ Anything else you type is chat with your opponent once you have a table.
 - When your opponent resigns or runs out of time, the parlor says so in Talk and leaves the game, as a copy does when its player quits: the F2 line lights up, and F10 takes you back to the menu.
 - Leaving a game with F10 while it runs, or hanging up, resigns it.
 - Only CornerStone, Checkers and Quinte are played. Backgammon is left out because the program makes its own dice, which the server cannot share.
-- A WiFi modem that treats the line as telnet should work too: the parlor reads its doubled bytes and answers its telnet questions. This was tested with a scripted line, not yet with a WiFi modem.
+- A WiFi modem that treats the line as telnet should work too: the parlor reads its doubled bytes and answers its telnet questions. This was tested with a scripted line and not with a WiFi modem.
 
 ## Screenshots
 
