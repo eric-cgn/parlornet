@@ -46,7 +46,8 @@ from .common import (BG_HOME_PREF, agreement_of, BG_HOMES, BoardReader, CoreClie
                      addr_key, claim_text, describe_invite_event, err_text, on_machine, parse_privacy, parse_profile,
                      parse_services, parse_turns, split_line, turn_sentence, turn_time, turns_of, typed_text,
                      with_program,
-                     group_games, more_tables, parse_games, parse_invites, parse_players, parse_tables, pending_invites)
+                     group_games, more_tables, parse_games, parse_hidden, parse_invites, parse_players, parse_tables,
+                     pending_invites)
 from .common import forwarded_client, parse_client, parse_clients
 from .common import SCORES_NOTE, parse_top, score_text
 from .board import BoardCache, hit, view_digest
@@ -993,10 +994,11 @@ def signed_in_nav(link):
 
 
 def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bots=None, online=None, more=0,
-               scores=False):
+               scores=False, hidden=None):
     """bots: {table id: the names of the bots seated there} (adapters/botflag.py), marked in the list.
     online: WHO's players [(name, is a bot)], the players online now (None: a core without WHO).
-    more: how many tables LIST left out (its MORE line). scores: the server shows its leaderboard."""
+    more: how many tables LIST left out (its MORE line). scores: the server shows its leaderboard.
+    hidden: your own name, when WHO lists you as hidden: you appear offline to other players and see yourself."""
     names = {g["key"]: g["name"] for g in games}
     rows = []
     tables = sorted(tables, key=lambda t: (me not in t["names"], botflag.list_rank(t), int(t["id"])))
@@ -1082,12 +1084,13 @@ def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bo
     if auth == "password":
         account.insert(0, a(link("/password.htm"), "Change your password") +
                        " (this signs you out everywhere else)")
+    online_names = ([player_link(link, n) + (" (bot)" if bot else "")
+                     for n, bot in ((n, n.lower() in {b.lower() for b, x in online if x})
+                                    for n in botflag.listed(online or ()))] +
+                    ([player_link(link, hidden) + " (hidden: other players see you as offline)"] if hidden else []))
     body = (h1("Lobby") +
             p("You are <b>%s</b> (%s). %s" % (esc(me), a("#account", "your account"), esc(note))) +
-            (p("Online now: %s" % ", ".join(player_link(link, n) + (" (bot)" if bot else "")
-                                            for n, bot in ((n, n.lower() in {b.lower() for b, x in online if x})
-                                                           for n in botflag.listed(online))), 2)
-             if online else "") +
+            (p("Online now: %s" % ", ".join(online_names), 2) if online_names else "") +
             p("The latest turns at public tables: %s.%s" % (
                 a(link(ACTIVITY_PAGE), "Activity"),
                 " Who has the most points: the %s." % a(LEADERBOARD_PAGE, "leaderboard") if scores else ""), 2) +
@@ -1429,6 +1432,12 @@ def profile_page(link, pref, privacy, note=""):
                    "Your score, counts, rank and turns are left out of the leaderboard and the activity list, "
                    "and your profile shows only your name and preferred machine. The players at a table with "
                    "you still see you and your moves there.") +
+            option("ao", "appear.offline", "Appear offline",
+                   "Appear offline to other players while you are signed in",
+                   "Other players see you as offline while you are signed in. You are left out of the players "
+                   "online and of the notices when players arrive and leave, and an invitation to you waits for "
+                   "you as it does for a player who is away. You can still play, chat and use every page. "
+                   "The players at a table you sit at still see you there.") +
             (option("mi", "mail.invites", "Email me when someone invites me to a table",
                     "Email me when someone invites me to a table",
                     "The email goes to the address on your account, and only while you are not online. It names "
@@ -2334,7 +2343,8 @@ class Web:
             return lobby_page(me, link, parse_games(gdata), parse_tables(tdata), note, auth=core.auth,
                               invites=parse_invites(idata), bots=botflag.bot_names(tdata),
                               online=parse_players(wdata) if wfinal.startswith("OK") else None,
-                              more=more_tables(tfinal), scores=self.scores_seen)
+                              more=more_tables(tfinal), scores=self.scores_seen,
+                              hidden=parse_hidden(wdata) if wfinal.startswith("OK") else None)
         if path == COLOURS_PAGE:
             tid = arg("t") if arg("t").isdigit() else ""
             note = ""
@@ -2402,7 +2412,8 @@ class Web:
                 machine = claim_text(arg("m"))
                 _, final = await core.req("PROFILE", "SET", "machine", *([machine] if machine else []))
                 offered, _ = await core.req("PROFILE")      # the options this server has: mail.invites may not be
-                for key, field in (("invites.known", "ik"), ("stats.hidden", "sh"), ("mail.invites", "mi")):
+                for key, field in (("invites.known", "ik"), ("stats.hidden", "sh"), ("appear.offline", "ao"),
+                                   ("mail.invites", "mi")):
                     if final.startswith("OK") and key in parse_privacy(offered):
                         _, final = await core.req("PROFILE", "SET", key, "on" if arg(field) == "1" else "off")
                 note = ("Saved." if final.startswith("OK") else REFUSAL if split_line(final)[1:2] == [REFUSED] else

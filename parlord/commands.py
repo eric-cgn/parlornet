@@ -26,10 +26,11 @@ The commands, in the order help lists them:
     /tables NAME        the tables where NAME sits: open ones to join, games being played
     /top                the first five of the leaderboard, and the note that scores are easy to get
     /score [NAME]       your score, or NAME's: points, wins, draws, losses, resignations, rank
-    /privacy [invites WORD | stats WORD | mail WORD]
+    /privacy [invites WORD | stats WORD | appear WORD | mail WORD]
                         your privacy options: who may invite you (invites known|anyone), whether other
-                        players see your statistics (stats hidden|shown) and, where the server offers it,
-                        whether it emails you about invitations (mail on|off)
+                        players see your statistics (stats hidden|shown), whether other players see you as
+                        online (appear offline|online) and, where the server offers it, whether it emails
+                        you about invitations (mail on|off)
     /say TEXT           a line said at the table you are at (CHAT)
     /phrases            the phrases chat allows, numbered, when the server uses set phrases (chat.mode preset).
                         /say N or just N says phrase N (CHATMODE)
@@ -130,8 +131,9 @@ from collections import namedtuple
 from . import bots, phrases
 from .wire import MAXLINE
 from .replies import (LIST_CONTROL, TAB, bot_waits, err_code, err_text, event_texts, is_ok, newest_board,
-                      ok_fields, parse_clock, parse_games, parse_idle, parse_invites, parse_players, parse_privacy,
-                      parse_profile, parse_tables, parse_text, parse_tim, parse_top, pending_invites, rows)
+                      ok_fields, parse_clock, parse_games, parse_hidden, parse_idle, parse_invites, parse_players,
+                      parse_privacy, parse_profile, parse_tables, parse_text, parse_tim, parse_top, pending_invites,
+                      rows)
 
 # The message of the day as the text frontends show it: between a top and a bottom rule, 39 columns wide
 # like the message itself, so it is clear where it ends and the server's own instructions begin.
@@ -168,17 +170,21 @@ def score_text(s):
 
 
 NOT_HERE = "Not available here."
+HIDDEN_SELF = "%s (other players see you as offline)"     # your own name in /who while you appear offline
 NO_SCORES = "This server shows no scores."
 # What /privacy says about each option, the words that turn it on and off, and the option's name for PROFILE.
 PRIVACY_WORDS = {"invites": ("invites.known", "known", "anyone"), "stats": ("stats.hidden", "hidden", "shown"),
-                 "mail": ("mail.invites", "on", "off")}
+                 "appear": ("appear.offline", "offline", "online"), "mail": ("mail.invites", "on", "off")}
 PRIVACY_SAYS = {"invites.known": ("Invitations: only players you have shared a table with can invite you.",
                                   "Invitations: anyone can invite you."),
                 "stats.hidden": ("Statistics: no other player can see your score, counts or rank.",
                                  "Statistics: other players can see your score, counts and rank."),
+                "appear.offline": ("Presence: other players see you as offline, even while you are signed in.",
+                                   "Presence: other players see you as online while you are signed in."),
                 "mail.invites": ("Email: you get an email when someone invites you to a table.",
                                  "Email: you get no email when someone invites you to a table.")}
-PRIVACY_USAGE = "Type /privacy to see them, /privacy invites known or anyone, or /privacy stats hidden or shown."
+PRIVACY_USAGES = {"invites": "/privacy invites known or anyone", "stats": "/privacy stats hidden or shown",
+                  "appear": "/privacy appear offline or online", "mail": "/privacy mail on or off"}
 TOP_ROWS = 5                # /top: the first five
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}\Z")
 REQUEST_MAX = MAXLINE      # the longest request a console sends
@@ -437,6 +443,8 @@ class Console:
             return
         data, final = await read_list(self.req, "WHO")
         names = bots.listed(parse_players(data)) if is_ok(final) else []
+        if is_ok(final) and parse_hidden(data):
+            names.append(HIDDEN_SELF % parse_hidden(data))
         await self.say("Online: " + (", ".join(names) or "nobody") + ".")
 
     async def who_one(self, name):
@@ -456,6 +464,8 @@ class Console:
         secs = idle or 0
         state = ("not online" if idle is None else "online" if secs < IDLE_SECS
                  else "idle %s" % clock_text(secs - secs % 60))
+        if is_ok(final) and (parse_hidden(data) or "").lower() == name.lower():
+            state += ", and other players see you as offline"
         await self.say(["%s: %s%s." % (name, state, ", plays on %s" % prof["pref"] if prof["pref"] else "")]
                        + await self.player_tables(name))
 
@@ -521,15 +531,17 @@ class Console:
 
     async def do_privacy(self, cmd):
         """/privacy: what your privacy options are now (the option lines of PROFILE). /privacy invites
-        known|anyone, /privacy stats hidden|shown and /privacy mail on|off change them (PROFILE SET). The mail
-        option is there only while the server emails invitations, and PROFILE says so by listing it."""
+        known|anyone, /privacy stats hidden|shown, /privacy appear offline|online and /privacy mail on|off change
+        them (PROFILE SET). Each is offered only while PROFILE lists it, which for the mail option is while the
+        server emails invitations."""
         data, final = await self.req("PROFILE")
         if not is_ok(final):
             await self.say(err_text(final))
             return
         have = parse_privacy(data)
-        usage = PRIVACY_USAGE if "mail.invites" not in have else PRIVACY_USAGE[:-1] + ", or /privacy mail on or off."
         words = {w: v for w, v in PRIVACY_WORDS.items() if v[0] in have}
+        ways = [PRIVACY_USAGES[w] for w in words]
+        usage = "Type /privacy to see them, %s, or %s." % (", ".join(ways[:-1]), ways[-1])
         if cmd.args and (len(cmd.args) != 2 or cmd.args[0].lower() not in words
                          or cmd.args[1].lower() not in words[cmd.args[0].lower()][1:]):
             await self.say(usage)

@@ -40,7 +40,7 @@ import time
 
 from . import agreement, alerts, allowance, analytics, auth, datarequest, evidence, invitemail, phrases
 from .accounts import proxy_list
-from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
+from .core import APPEAR_OFFLINE, SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
 ADMIN_PORT = 6599           # the core's admin socket, loopback only
 ADMIN_TELNET_PORT = 6510    # the admin adapter (blue-screen menus) players never see
@@ -576,9 +576,11 @@ class Admin:
         tables = {"open": 0, "playing": 0, "done": 0}
         for t in srv.tables.values():
             tables[t.status] = tables.get(t.status, 0) + 1
+        hidden = srv.store.choosers(APPEAR_OFFLINE)     # signed in, and counted as online here, but not shown to players
         return {"ok": True, "name": srv.name, "uptime": int(time.time() - srv.started), "connections": srv.conns,
                 "admin_connections": srv.admin_conns, "players": len(srv.players),
                 "online": sum(1 for p in srv.players.values() if p.conns > 0), "tables": tables,
+                "hidden": sum(1 for p in srv.players.values() if p.conns > 0 and p.name.lower() in hidden),
                 "auth": srv.auth.name, "games": sorted(srv.offered()), "email": self.email_counts(),
                 "budgets": self.budgets(), "signups": srv.accounts.signups.status(),
                 "terms_missing": srv.terms_page_missing()}
@@ -641,7 +643,8 @@ class Admin:
     def player_info(self, p):
         return {"name": p.name, "email": p.email or "", "verified": p.verified, "suspended": p.suspended,
                 "muted": p.muted,
-                "online": p.conns > 0, "created": int(p.created), "last_seen": int(p.last_seen),
+                "online": p.conns > 0, "hidden": self.srv.store.choice(p.name, APPEAR_OFFLINE),
+                "created": int(p.created), "last_seen": int(p.last_seen),
                 "locked": max(0, int(p.locked_until - time.time())),
                 "pending": max(0, int(p.pending - time.time())) if p.pending else 0,
                 "agreed_at": int(p.agreed_at), "agreed_hash": p.agreed_hash,

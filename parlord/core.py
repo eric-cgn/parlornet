@@ -69,7 +69,8 @@ NATIVE_PROTOCOL = ("PARLORNET/%d" % VERSION, "ParlorNet protocol (PARLORNET/%d)"
 UNINVITE_WHY = ("declined", "withdrawn", "expired", "started", "left")
 # The privacy options a player turns on for themselves (PROFILE SET; docs/accounts.md, Privacy options): the name of
 # each, in the order PROFILE lists them, and what turning it on does. Off for every player until they turn it on.
-PRIVACY_OPTIONS = ("invites.known", "stats.hidden")
+PRIVACY_OPTIONS = ("invites.known", "stats.hidden", "appear.offline")
+APPEAR_OFFLINE = "appear.offline"     # other players do not see the player as online (docs/accounts.md, Who is online)
 # The option for mail about invitations (invitemail.OPTION) is offered too, but only while the server mails
 # invitations (invites.mail). Unlike the others it is on until the player turns it off, and PROFILE lists it last.
 # The requests that are the player's own activity (docs/accounts.md, Who is online): what a player does.
@@ -1025,7 +1026,8 @@ class Server:
         """An invitation turned down for the invited player (invite_refusal) is declined a few seconds after it
         comes (by chance, Limits.ignore_decline_secs), as a decline of the invited player's own, so the one who
         invited sees nothing else. It waits while the invited player is offline, and expires as any
-        invitation does."""
+        invitation does. A player who appears offline (appear.offline) is offline here too, so the decline does
+        not tell the inviter that they are signed in."""
         low, high = Limits.ignore_decline_secs
         due = []
         for key, inv in t.invites.items():
@@ -1033,7 +1035,7 @@ class Server:
             if p is None or self.invite_refusal(p, inv["from"]) is None:
                 continue
             wait = low + zlib.crc32(("%s %s" % (t.id, key)).encode()) % (high - low + 1)
-            if now - inv["at"] >= wait and self.online(p, now):
+            if now - inv["at"] >= wait and self.shown_online(p, now):
                 due.append(key)
         if not due:
             return
@@ -2566,31 +2568,50 @@ class Server:
             return False
         return (now or time.time()) - getattr(p, "active", 0.0) <= self.presence_idle()
 
+    def shown_online(self, p, now=None, hidden=None):
+        """Online as other players see it: online(), and the player has not chosen appear.offline. This is the
+        test for anything a player is shown or told about another player. online() is for the server's own
+        use (the admin screens, the counts for operations, the mail for invitations), and it counts a player
+        who appears offline like any other. hidden: the keys of the players who chose appear.offline, when the
+        caller has them already (store.choosers)."""
+        if not self.online(p, now):
+            return False
+        if bots.is_bot(p):
+            return True
+        return p.name.lower() not in (self.store.choosers(APPEAR_OFFLINE) if hidden is None else hidden)
+
     async def cmd_activity(self, sess, pos, opts):
         """The player did something here that needs no other request (a frontend's own command, such as
         a chat between two of its players): it counts as activity (dispatch). OK."""
         return [ok()]
 
     async def cmd_who(self, sess, pos, opts):
-        """The players online now (online()): PLAYER name idle=secs [bot], the most recently active first and then
-        by name, at most players.online_max and the bots. idle is the seconds since the player's last activity
-        (0 for a bot). prefix=an lists the players whose names start with an. count=1 gives only OK n. tag=,
-        wait= and rows= as for LIST; the comparison leaves out the idle seconds."""
+        """The players online now (shown_online()): PLAYER name idle=secs [bot], the most recently active first and
+        then by name, at most players.online_max and the bots. idle is the seconds since the player's last activity
+        (0 for a bot). A player who chose appear.offline is left out, except for that player's own request,
+        where their row ends in the word hidden. prefix=an lists the players whose names start with an. count=1
+        gives only OK n. tag=, wait= and rows= as for LIST; the comparison leaves out the idle seconds."""
         prefix = opts.get("prefix", "").lower()
         rows_n = wire.number(opts["rows"], 1, self.limit("lists.max")) if "rows" in opts else None
         if "rows" in opts and rows_n is None:
             return [err("SYNTAX", "rows is 1 to %d" % self.limit("lists.max"))]
+        me = sess.player.name.lower() if sess.player else ""
 
         def make():
             now = time.time()
+            hidden = self.store.choosers(APPEAR_OFFLINE)
             got = []
             for p in self.players.values():
                 if self.online(p, now) and p.name.lower().startswith(prefix):
                     b = bots.is_bot(p)
-                    got.append((0 if b else max(0, int(now - getattr(p, "active", now))), p.name.lower(), p.name, b))
+                    h = not b and p.name.lower() in hidden
+                    if h and p.name.lower() != me:
+                        continue
+                    got.append((0 if b else max(0, int(now - getattr(p, "active", now))), p.name.lower(), p.name, b, h))
             got.sort()
             got = got[:self.limit("players.online_max") + len(bots.NAMES)]
-            return [[wire.join("PLAYER", n, "idle=%d" % idle, *(["bot"] if b else []))] for idle, _, n, b in got]
+            return [[wire.join("PLAYER", n, "idle=%d" % idle, *(["bot"] if b else []), *(["hidden"] if h else []))]
+                    for idle, _, n, b, h in got]
         if "count" in opts:
             return [ok(len(make()))]
         size = rows_n or self.limit("lists.max")
@@ -2833,7 +2854,8 @@ class Server:
             self.event(t, ["INVITE", seat if seat >= 0 else "-", p.name])
             self.save(t)
             t.cond.notify_all()
-        return [ok("offline")] if not self.online(p) else [ok()]     # it waits for them (INVITATIONS), up to its expiry
+        # it waits for them (INVITATIONS), up to its expiry; a player who appears offline is offline to the inviter
+        return [ok("offline")] if not self.shown_online(p) else [ok()]
 
     async def cmd_uninvite(self, sess, pos, opts):
         """Withdraw an invitation (a seated player), or decline one (the invited player)."""

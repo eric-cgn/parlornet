@@ -764,11 +764,67 @@ C< OK
 
 `WHO` lists the players online now.
 
-    PLAYER name idle=secs [bot]
+    PLAYER name idle=secs [bot] [hidden]
 
 The player with the most recent activity comes first, and the name breaks a tie. `WHO prefix=an` lists the players whose names start with `an`. `WHO count=1` answers only `OK n`, the number of players. `WHO` takes `rows`, `tag` and `wait` too, and its tag ignores the idle seconds.
 
 A player is online when they are signed in and have done something in the last half hour. The operator can change that time with the setting `presence.idle`. Signed in means a connection open on any frontend, or a web session that has not ended. `idle` is the number of seconds since the player last did something. `bot` marks the bot, which is online for as long as it runs.
+
+A player who turned on the profile option `appear.offline` is left out of `WHO` for every other player, and they are not counted in `WHO count=1`. That player's own `WHO` still lists them, and their row ends in the word `hidden`, so a program can show them that others do not see them. A program that builds a list for several players from one connection's `WHO` should skip the rows that end in `hidden`. An `INVITE` to a player who appears offline is answered `OK offline`, as for a player who is signed out, and the invitation waits for them as it does for any offline player. The player can still do everything else, and the players at a table they sit at still see them there.
+
+```pnp appear-offline
+A> PARLORNET/1
+A< PARLORNET/1^Iparlornet^IAUTH=none^ISIGNUP=none^ICHAT=open
+A> REGISTER^Iamy
+A< OK^I-
+B> PARLORNET/1
+B< PARLORNET/1^Iparlornet^IAUTH=none^ISIGNUP=none^ICHAT=open
+B> REGISTER^Ibo
+B< OK^I-
+# Both are online.
+B> WHO
+B< PLAYER^Iamy^Iidle=<secs>
+B< PLAYER^Ibo^Iidle=<secs>
+B< TAG^I1
+B< OK
+# amy chooses to appear offline.
+A> PROFILE^ISET^Iappear.offline^Ion
+A< OK
+# bo no longer sees amy.
+B> WHO
+B< PLAYER^Ibo^Iidle=<secs>
+B< TAG^I2
+B< OK
+# amy sees herself, and her own row ends in hidden.
+A> WHO
+A< PLAYER^Iamy^Iidle=<secs>^Ihidden
+A< PLAYER^Ibo^Iidle=<secs>
+A< TAG^I1
+A< OK
+# The counts leave her out too.
+B> WHO^Icount=1
+B< OK^I1
+B> NEW^Ireversi^Istandard^Ivis=private
+B< OK^I1
+B> JOIN^I1
+B< OK^I0
+# An invitation to her gets the answer for a player who is offline.
+B> INVITE^I1^Iamy
+B< OK^Ioffline
+# She still gets it, and she can play on.
+A> INVITATIONS
+A< INVITATION^I1^Ireversi/1^Istandard^Ibo^Iopen
+A< TAG^I1
+A< OK
+# She is shown as online again.
+A> PROFILE^ISET^Iappear.offline^Ioff
+A< OK
+B> WHO
+B< PLAYER^Iamy^Iidle=<secs>
+B< PLAYER^Ibo^Iidle=<secs>
+B< TAG^I3
+B< OK
+```
 
 Signing in counts as doing something, and so do the requests that act. They are `NEW`, `JOIN`, `LEAVE`, `INVITE`, `UNINVITE`, `RESIGN`, `MOVE`, `CHECK`, `UNDO`, `END`, `CHAT`, `COMMAND`, `PASSWORD`, `PREFS SET`, `PREFS DELETE` and `PROFILE SET`. Requests that only look never count. These include `LIST`, `INVITATIONS`, `WHO`, `EVENTS`, `WATCH` and `TIME`. That way a frontend that polls does not keep its player online forever. Some frontends have commands of their own that need no request, such as a chat they carry themselves. When the player uses one, the frontend sends `ACTIVITY`, and the server answers `OK`.
 
@@ -1265,7 +1321,7 @@ The table is told too. When a player whose connection said what it is sits down,
 
 `PROFILE [name]` reads a player's profile as `PROFILE field value` lines. They are `NAME`, the preferred machine (`PREFERRED`) when they gave one, their score (`SCORE`, below), and what they played at public tables, as `GAME type/ver n`, `PROGRAM n text` and `MACHINE n text`. `PROFILE SET machine text` sets your own preferred machine, and `PROFILE SET machine` with an empty text clears it. The server's input check judges the text first. When it does not accept it, the answer is `ERROR REFUSED The system did not accept that input.` A suspended player's profile has no `PREFERRED` line. A deleted account has no profile, and `PROFILE` for its name is `ERROR NOPLAYER`. Tables, events and chat that the server kept show the name of a deleted player as `unknown`.
 
-A player can turn on two privacy options. They are `invites.known` and `stats.hidden`, and your own profile lists them as `PROFILE option on` or `off` lines. `PROFILE SET invites.known on` (or `off`) and `PROFILE SET stats.hidden on` change them. A player who chose `stats.hidden` has only `NAME`, `PREFERRED` and `HIDDEN` for everyone else, is not on the leaderboard, and has no turns in `FEED`. A player who chose `invites.known` never sees an invitation from someone they have not shared a table with. That inviter sees the usual `OK`, then the event `INVITE` at the table and, a few seconds later, `UNINVITE ... declined`, as for any decline. While the server mails invitations, the list also has `mail.invites`, which is on until the player turns it off. docs/protocol.md, Privacy options, has the details.
+A player can turn on three profile options. They are `invites.known`, `stats.hidden` and `appear.offline`, and your own profile lists them as `PROFILE option on` or `off` lines. `PROFILE SET invites.known on` (or `off`), `PROFILE SET stats.hidden on` and `PROFILE SET appear.offline on` change them. A player who chose `appear.offline` is left out of `WHO` for other players (Tables, above) and is offline to an `INVITE`. The option is kept with the account, so it stays on after the player signs out. A player who chose `stats.hidden` has only `NAME`, `PREFERRED` and `HIDDEN` for everyone else, is not on the leaderboard, and has no turns in `FEED`. A player who chose `invites.known` never sees an invitation from someone they have not shared a table with. That inviter sees the usual `OK`, then the event `INVITE` at the table and, a few seconds later, `UNINVITE ... declined`, as for any decline. While the server mails invitations, the list also has `mail.invites`, which is on until the player turns it off. docs/protocol.md, Privacy options, has the details.
 
 ```pnp clients
 A> PARLORNET/1

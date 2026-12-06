@@ -1144,7 +1144,7 @@ class Admin:
                 return
             items = []
             for a in r["accounts"]:
-                flags = [f for f, on in (("online", a["online"]), ("suspended", a["suspended"]),
+                flags = [f for f, on in (("online", a["online"]), ("hidden from players", a.get("hidden")), ("suspended", a["suspended"]),
                                          ("muted", a.get("muted")), ("locked", a["locked"])) if on]
                 if a.get("pending"):
                     flags.append("pending, deleted in %s" % fmt_secs(a["pending"]))
@@ -1347,7 +1347,8 @@ class Admin:
                      *(["Notice        " + l if i == 0 else " " * 14 + l
                         for i, l in enumerate(wrap(TERMS_NUDGE, 50))] if r.get("terms_missing") else []),
                      "Connections   %d to the core, %d admin" % (r["connections"], r["admin_connections"]),
-                     "Players       %d accounts, %d online" % (r["players"], r["online"]),
+                     "Players       %d accounts, %d online%s" % (
+                         r["players"], r["online"], " (%d hidden from players)" % r["hidden"] if r.get("hidden") else ""),
                      "Tables        %d open, %d playing, %d finished" % (t["open"], t["playing"], t["done"]),
                      "Games         %s" % (", ".join(r["games"]) or "none offered"),
                      "Email sent    %d this minute, %d this hour, %d today (%d new)"
