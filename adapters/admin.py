@@ -1306,9 +1306,9 @@ class Admin:
             items += [(tag, "%s points for %s" % (e.get(key, default), what))
                       for tag, key, default, what in self.POINTS]
             items.append(("Reset scores", "every player's score back to 0"))
-            tag = await ui.menu("Scores", "Every finished game scores points, against the bot too. On a public "
-                                "server any score is easy to get: the leaderboard is meant for conferences, "
-                                "festivals and LAN parties.", items, sel)
+            tag = await ui.menu("Scores", "Every finished game at a public table scores points, against the bot too. "
+                                "Private tables score nothing. On a public server any score is easy to get: "
+                                "the leaderboard is meant for conferences, festivals and LAN parties.", items, sel)
             if tag is None:
                 return
             sel = [t for t, _ in items].index(tag)
