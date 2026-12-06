@@ -1326,7 +1326,8 @@ class Server:
 
     def score_game(self, t, end, tied=None):
         """A game ended (END end): each seated player's points for it, counted at once (Store.add_scores).
-        Bots are not scored; a player in two seats counts once, by the first."""
+        Bots are not scored; a player in two seats counts once, by the first. The game of a private table is
+        recorded for its players but is on no board and in no total, unless a bot sits at the table."""
         rows, seen = [], set()
         for seat, reason in sorted(self.game_results(t, end, tied).items()):
             name = t.seats[seat]
@@ -1335,7 +1336,7 @@ class Server:
             seen.add(name.lower())
             rows.append((name, self.points(reason), reason))
         if rows:
-            self.store.add_scores(t.id, "%s/%d" % (t.type, t.ver), rows)
+            self.store.add_scores(t.id, "%s/%d" % (t.type, t.ver), rows, ranked=t.vis == "public" or self.has_bot(t))
 
     def leaderboard(self, gtype=None, private=False):
         """[(rank, name, points, wins, draws, losses, resigns, games)] of the players with a score (bots, names

@@ -277,6 +277,150 @@ class Scoring(Helpers):
         self.assertEqual(self.scored(t.id), {"ann": (4, "win")})
 
 
+class PrivateTables(Helpers):
+    """The games of private tables are recorded for their players but are on no board and in no total."""
+
+    async def private_table(self, game, host, guest):
+        """A running private table of game: host makes it and invites guest -> the Table."""
+        rules = self.srv.plugins["%s/1" % game].info["rules"][0]
+        tid = await RigCase.table(self, host, game, rules, "players=2", "vis=private")
+        await host.ok("JOIN", tid)
+        await host.ok("INVITE", tid, guest.sess.player.name)
+        await guest.ok("JOIN", tid)
+        t = self.srv.tables[tid]
+        self.assertEqual((t.vis, t.status), ("private", "playing"))
+        return t
+
+    def kept(self, name):
+        return [(tid, why, ranked) for tid, _, _, why, _, ranked in self.srv.store.scored_of(name)]
+
+    async def test_an_invited_private_game_changes_no_board_and_no_total(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        t = await self.private_table("reversi", ann, bob)
+        await bob.ok("RESIGN", t.id)
+        self.assertEqual(self.score("ann"), (0,) * 6)
+        self.assertEqual(self.score("bob"), (0,) * 6)
+        self.assertEqual(await bob.req("TOP"), ["OK\t0"])
+        self.assertEqual(await bob.req("TOP", "game=reversi"), ["OK\t0"])
+        self.assertEqual(await self.anonymous().req("TOP"), ["OK\t0"])
+        self.assertEqual(await self.profile(bob, "ann"), [tab("PROFILE", "NAME", "ann"),
+                                                          tab("PROFILE", "SCORE", 0, 0, 0, 0, 0, "-")])
+        self.assertEqual(self.kept("ann"), [(t.id, "win", 0)], "the players' own record still has the game")
+        self.assertEqual(self.kept("bob"), [(t.id, "resign", 0)])
+
+    async def test_a_private_draw_and_a_private_timeout_change_nothing(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        t = await self.private_table("checkers", ann, bob)
+        await ann.ok("MOVE", t.id, "draw")
+        await bob.ok("MOVE", t.id, "accept")
+        self.assertEqual(await ann.req("TOP"), ["OK\t0"])
+        t = await self.private_table("reversi", ann, bob)
+        self.srv.event(t, ["END", "timeout", "1"])
+        self.assertEqual(await ann.req("TOP"), ["OK\t0"])
+        self.assertEqual(self.score("ann"), (0,) * 6)
+
+    async def test_a_public_game_counts_as_before(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        t = await self.table("reversi", ann, bob)
+        await bob.ok("RESIGN", t.id)
+        self.assertEqual(await bob.req("TOP"), [tab("RANK", 1, "ann", 4, 1, 0, 0, 0), tab("RANK", 2, "bob", 0, 0, 0, 0, 1),
+                                                "OK\t2"])
+        self.assertEqual(self.kept("ann"), [(t.id, "win", 1)])
+
+    async def test_the_same_two_players_at_a_public_and_a_private_table(self):
+        ann, bob = await self.player("ann"), await self.player("bob")
+        public = await self.table("reversi", ann, bob)
+        await bob.ok("RESIGN", public.id)                       # ann wins in public
+        private = await self.private_table("reversi", ann, bob)
+        await ann.ok("RESIGN", private.id)                      # bob wins in private
+        self.assertEqual(self.score("ann"), (4, 1, 0, 0, 0, 1))
+        self.assertEqual(self.score("bob"), (0, 0, 0, 0, 1, 1))
+        self.assertEqual(await ann.req("TOP"), [tab("RANK", 1, "ann", 4, 1, 0, 0, 0), tab("RANK", 2, "bob", 0, 0, 0, 0, 1),
+                                                "OK\t2"])
+        self.assertEqual(await ann.req("TOP", "game=reversi"), await ann.req("TOP"))
+        self.assertEqual(self.kept("bob"), [(public.id, "resign", 1), (private.id, "win", 0)])
+        self.assertEqual((await ann.req("PROFILE", "bob"))[1], tab("PROFILE", "SCORE", 0, 0, 0, 0, 1, 2))
+
+    async def test_a_private_game_does_not_lift_a_rank(self):
+        ann, bob, cy = await self.player("ann"), await self.player("bob"), await self.player("cy")
+        t = await self.table("reversi", ann, cy)
+        await cy.ok("RESIGN", t.id)
+        for _ in range(3):
+            t = await self.private_table("reversi", bob, cy)
+            await cy.ok("RESIGN", t.id)
+        self.assertEqual(await ann.req("TOP"), [tab("RANK", 1, "ann", 4, 1, 0, 0, 0), tab("RANK", 2, "cy", 0, 0, 0, 0, 1),
+                                                "OK\t2"])
+        self.assertEqual((await ann.req("PROFILE", "bob"))[1], tab("PROFILE", "SCORE", 0, 0, 0, 0, 0, "-"))
+
+    async def test_a_private_game_against_the_bot_still_counts(self):
+        ann, robo = await self.player("ann"), await self.player("robo", bot=True)
+        t = await self.private_table("reversi", ann, robo)
+        await ann.ok("RESIGN", t.id)
+        self.assertEqual(self.score("ann"), (0, 0, 0, 0, 1, 1))
+        self.assertEqual(self.kept("ann"), [(t.id, "resign", 1)])
+
+
+class OlderScoredTable(unittest.TestCase):
+    """A scored table made before it had the ranked flag gets the column, and the games of tables that were
+    private leave the totals when the database is opened."""
+
+    def old_database(self, path, since=None):
+        import sqlite3
+        from parlord import store as store_module
+        db = sqlite3.connect(path)
+        db.executescript(store_module.SCHEMA.replace(" ranked INTEGER NOT NULL DEFAULT 1,", ""))
+        for tid, vis in (("1", "public"), ("2", "private"), ("3", "public"), ("4", "private"), ("5", "private")):
+            db.execute("INSERT INTO turns (table_id, seq, at, gtype, vis, seat, name) VALUES (?, 1, 1, 'reversi/1', ?, 0, "
+                       "?)", (tid, vis, "bot" if tid == "5" else "ann"))
+        db.execute("INSERT INTO tables (id, gtype, rules, options, seed, seats, status, seq, turn_secs, turn_seat,"
+                   " deadline, created, touched, vis) VALUES ('6', 'reversi/1', 'standard', '{}', 1, '[]', 'done', 1,"
+                   " 60, 0, 0, 0, 0, 'private')")
+        games = (("1", "ann", 4, "win", 10), ("1", "bob", 1, "loss", 10), ("2", "ann", 4, "win", 20),
+                 ("2", "bob", 1, "loss", 20), ("3", "bob", 0, "resign", 30), ("3", "ann", 4, "win", 30),
+                 ("4", "bob", 4, "win", 40), ("5", "bob", 0, "resign", 50), ("6", "bob", 4, "win", 60),
+                 ("7", "bob", 2, "draw", 70))
+        for tid, who, pts, why, at in games:
+            db.execute("INSERT INTO scored (table_id, player, gtype, points, reason, at) VALUES (?,?,'reversi/1',?,?,?)",
+                       (tid, who, pts, why, at))
+        for who, row in (("ann", (12, 3, 0, 0, 0, 3)), ("bob", (7, 1, 1, 1, 2, 6))):
+            db.execute("INSERT INTO scores (player, points, wins, draws, losses, resigns, games, last) VALUES "
+                       "(?,?,?,?,?,?,?,0)", (who,) + row)
+        if since:
+            db.execute("INSERT INTO meta (key, value) VALUES ('scores:since', ?)", (repr(since),))
+        db.commit()
+        db.close()
+
+    def test_old_private_games_leave_the_totals(self):
+        import os
+        import tempfile
+        from parlord import store as store_module
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "old.db")
+            self.old_database(path)
+            for _ in range(2):          # opening it twice changes nothing more
+                st = store_module.Store(path)
+                self.assertEqual(st.score("ann"), (8, 2, 0, 0, 0, 2))
+                self.assertEqual(st.score("bob"), (3, 0, 1, 1, 2, 4))
+                self.assertEqual([r[0] for r in st.scoreboard()], ["ann", "bob"])
+                self.assertEqual(st.scoreboard("reversi/1")[0][:3], ("ann", 8, 2))
+                ranked = dict(((t, p), r) for t, p, r in st.db.execute("SELECT table_id, player, ranked FROM scored"))
+                self.assertEqual({t for (t, _), r in ranked.items() if not r}, {"2", "4", "6"},
+                                 "private by the table or by its turns, but not the game the bot took a turn in")
+                st.db.close()
+
+    def test_the_games_before_a_reset_stay_out(self):
+        import os
+        import tempfile
+        from parlord import store as store_module
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "old.db")
+            self.old_database(path, since=25)
+            st = store_module.Store(path)
+            self.assertEqual(st.score("ann"), (4, 1, 0, 0, 0, 1))
+            self.assertEqual(st.score("bob"), (2, 0, 1, 0, 2, 3))
+            st.db.close()
+
+
 class ChatCommands(Helpers):
     """/top and /score (adapters/chatcmd.py) against the core in-process. The commands run on parlord/commands.py,
     which asks the core through the console's req hook."""

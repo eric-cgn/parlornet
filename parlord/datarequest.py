@@ -77,8 +77,9 @@ def collect(srv, p, now=None):
         "scores": {"points": points, "wins": wins, "draws": draws, "losses": losses, "resignations": resigns,
                    "games": games, "last_game": utc(st.score_last(key))},
         "statistics": stats,
-        "game_results": [{"table": tid, "game": game, "result": why, "points": pts, "time": utc(at)}
-                         for tid, game, pts, why, at in st.scored_of(key)],
+        "game_results": [{"table": tid, "game": game, "result": why, "points": pts, "time": utc(at),
+                          "counted_on_leaderboard": bool(counted)}
+                         for tid, game, pts, why, at, counted in st.scored_of(key)],
         "tables_now": tables,
         "turns_kept": [{"table": r["table_id"], "game": r["gtype"], "time": utc(r["at"]), "seat": r["seat"],
                         "program": r["client"], "machine": r["machine"], "said": r["say"]} for r in st.turns_of(p.name)],
