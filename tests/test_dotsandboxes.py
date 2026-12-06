@@ -803,14 +803,14 @@ class Pickers(unittest.TestCase):
                 pass
             return [r for r in core.reqs if r.startswith("NEW ")], "\n".join("\n".join(x) for x in io.screens)
 
-        reqs, text = run("pc", ["dotsandboxes"], ["DOWN", "DOWN", "ENTER", "ENTER"])
+        reqs, text = run("pc", ["dotsandboxes"], ["DOWN", "DOWN", "ENTER", "ENTER", "ENTER"])
         self.assertIn("How many players?", text)
         self.assertIn("4 players", text)
         self.assertEqual(reqs, ["NEW dotsandboxes/1 standard turn=1d players=4"])
-        self.assertEqual(run("pc", ["dotsandboxes", "3p", "1h"], [])[0],
+        self.assertEqual(run("pc", ["dotsandboxes", "3p", "1h", "public"], [])[0],
                          ["NEW dotsandboxes/1 standard turn=1h players=3"])
-        self.assertEqual(run("pc", ["dotsandboxes", "5p", "1h"], [])[0], [])
-        self.assertEqual(run("plain", ["dotsandboxes"], ["3", ""])[0],
+        self.assertEqual(run("pc", ["dotsandboxes", "5p", "1h", "public"], [])[0], [])
+        self.assertEqual(run("plain", ["dotsandboxes"], ["3", "", ""])[0],
                          ["NEW dotsandboxes/1 standard turn=1d players=3"])
 
 

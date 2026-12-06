@@ -455,6 +455,8 @@ class TelnetFE:
                 c.send("\r")
             self.see(c, "How long is each turn?")
             c.send("\r")
+            self.see(c, "Who can sit down at this table?")
+            c.send("\r")                                # anyone
             self.see(c, "Whom do you want to play?")
             c.send(self.down + "\r")                    # anyone who joins
         else:                                   # /open alone asks the questions
@@ -470,6 +472,8 @@ class TelnetFE:
                 c.send("%d\r\n" % n)
             self.raw_until(c, "How long is each turn?")
             c.send("\r\n")
+            self.raw_until(c, "Who can sit down?")
+            c.send("\r\n")                              # anyone
 
     def join(self, p, tid):
         c = p.c
