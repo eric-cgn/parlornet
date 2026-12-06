@@ -16,7 +16,8 @@ from parlord.commands import MOTD_BOTTOM, MOTD_TOP, SCORES_NOTE, framed_motd, sc
 from parlord.frontends import client_context, read_key
 from parlord.wire import text_in
 from parlord.replies import (SCORE_FIELDS, err_code, err_text, is_ok, ok_fields, parse_client,  # noqa: F401
-                             parse_clients, parse_players, parse_privacy, parse_profile, parse_score, parse_top, pending_invites)
+                             parse_clients, parse_hidden, parse_players, parse_privacy, parse_profile, parse_score, parse_top,
+                             pending_invites)
 
 from . import report  # noqa: E402
 

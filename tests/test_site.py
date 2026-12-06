@@ -377,7 +377,7 @@ class Site(Stack):
                            "board": self.act("/bghome.htm")[3]}.items():
             for tag, a in self.fields(page):
                 self.assertRegex(page, r'<label for="%s">' % a["id"], (name, a))
-        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m", "ik", "sh"])
+        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m", "ik", "sh", "ao"])
         for page in (self.get("/report.htm")[3], self.ann.get("/report.htm")[3]):      # the report form
             self.assertEqual([a["id"] for _, a in self.fields(page)], ["rp-who", "rp-where", "rp-when", "rp-what", "rp-illegal"])
         self.assertEqual([a["id"] for _, a in self.fields(self.act("/bghome.htm")[3])], ["h-right", "h-left"])

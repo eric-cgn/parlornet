@@ -66,7 +66,7 @@ from parlord.replies import parse_tim
 from . import declare
 from .common import (framed_motd, LOGIN_SECS, LOGIN_TOTAL_SECS, CLAIM_LEN, BoardReader, CoreClient, CoreError, Gate, LostLine,
                      claim_text, keepalive, NeedAuth, no_wait, describe_invite_event, err_text, group_games,
-                     parse_games, parse_invites, parse_players, parse_tables, peer_addr, MOVE_KEYS_PREF,
+                     parse_games, parse_hidden, parse_invites, parse_players, parse_tables, peer_addr, MOVE_KEYS_PREF,
                      TUTORIAL_PREF, TUTORIAL_STATES, describe_integrity_event, parse_turns, split_line, turn_sentence,
                      turn_time, typed_text)
 from .common import CUT_ENDS, fit, parse_client, parse_clients
@@ -1433,7 +1433,8 @@ PLAIN_LOBBY_HELP = [   # plain mode's: in the lobby every line is a command, and
     "and /score NAME shows a player's score.",
     "/motd shows the message of the day, and /time the time signed in.",
     "/activity shows the latest turns, and /machine sets your machine.",
-    "/privacy shows who may invite you and who sees your scores.",
+    "/privacy shows who may invite you, who sees your scores and whether",
+    "other players see you as online. /privacy appear offline hides you.",
     "/password changes your password, and /list shows the tables again.",
     "/report tells the operator about a player or a problem. /ignore NAME",
     "hides a player's chat, and /unignore NAME brings it back.",
@@ -3343,6 +3344,9 @@ class Session:
         players = parse_players(data)
         bots = {n.lower() for n, bot in players if bot}
         names = [botflag.label(n, bots) for n in botflag.listed(players)]
+        me = parse_hidden(data)
+        if me:      # your own name, while other players see you as offline (appear.offline)
+            names.append("%s (hidden)" % me)
         if not names:
             return "Nobody is online now."
         text = "%s %s online now." % (and_list(names), "is" if len(names) == 1 else "are")

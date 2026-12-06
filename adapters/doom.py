@@ -43,7 +43,7 @@ from parlord.replies import err_code, err_text, is_ok, ok_fields
 
 from .common import (LOGIN_SECS, LOGIN_TOTAL_SECS, BoardReader, CoreClient, CoreError, Gate, keepalive,
                      describe_invite_event, client_change_sentence, client_sentence, parse_client, framed_motd, loggable,
-                     parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines, split_line)
+                     parse_hidden, parse_invites, parse_players, parse_tables, peer_addr, sign_in_lines, split_line)
 from .common import chat_field, chat_reason, check_say
 from .games import gridwords as G
 from .telnet import TelnetIO
@@ -567,7 +567,8 @@ class Hub:
         else:
             out = {n.lower(): n for t in self.tables for n in t["names"]}
         for k, s in self.sessions.items():
-            out[k] = s.name
+            if not self.who_ok or k in out:     # WHO leaves out a player who appears offline (appear.offline)
+                out[k] = s.name
         return out
 
     def idle_of(self, name):
@@ -594,6 +595,7 @@ class Hub:
         data, final = await via.core_req("WHO")
         if is_ok(final):
             players = parse_players(data)
+            via.hidden = parse_hidden(data) is not None
             shown = set(botflag.listed(players))
             idle = {}
             for f in map(split_line, data):
@@ -664,9 +666,12 @@ class Hub:
     def table(self, tid):
         return next((t for t in self.tables if t["id"] == tid), None)
 
-    def near(self, s):
-        """The other signed-in sessions in the same place as s (the room, or the same board)."""
-        return [o for o in self.sessions.values() if o is not s and o.here == s.here]
+    def near(self, s, listing=False):
+        """The other signed-in sessions in the same place as s (the room, or the same board). listing: for a list
+        of who is here, where a player who appears offline (appear.offline) is left out of the room. A board is a
+        table, where its players are seen as they are at any table."""
+        return [o for o in self.sessions.values() if o is not s and o.here == s.here
+                and not (listing and o.here is None and o.hidden)]
 
 
 # ---- one connection -------------------------------------------------------------------------------
@@ -681,6 +686,7 @@ class Session:
         self.core_lock = asyncio.Lock()
         self.ev_lock = asyncio.Lock()
         self.here = None            # the table id of the board I am at, or None: the Gaming Room
+        self.hidden = False         # the player appears offline to others (appear.offline), as the last WHO said
         self.seat = -1              # my seat there (-1: watching)
         self.watching = False       # I watch it with WATCH (and leave it with LEAVE)
         self.names = []
@@ -866,7 +872,7 @@ class Session:
             what = "playing" if t["status"] == "playing" else "waiting for players"
             out.append("  %-8s %-8s %d/%d  %-20s %s" % (board_name(t["id"]), t["rules"], t["filled"], t["seats"],
                                                        what, who))
-        others = [o.name for o in self.hub.near(self)]
+        others = [o.name for o in self.hub.near(self, listing=True)]
         if others:
             out.append("Also here: %s." % ", ".join(others))
         return out
@@ -1061,7 +1067,7 @@ class Session:
         await self.send(ABOUT)
 
     async def cmd_quit(self, args, line):
-        for o in self.hub.near(self):
+        for o in ([] if self.hidden and self.here is None else self.hub.near(self)):
             o.post(["%s logs off from %s." % (self.name, getattr(self, "server", SERVER))])
         await self.send(["Goodbye. Thanks for playing on ParlorNet."])
         self.closing = True
