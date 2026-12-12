@@ -341,10 +341,10 @@ def drive(st, seat, d, n):
     """One move of up to n columns of path towards d (-1 or +1). -> (state, events) or an error text.
     The turn stays with the seat: it fires next."""
     if st.get("moved"):
-        return "one move a turn, and you have moved: now fire"
+        return "one move a turn, and you have moved, so now fire"
     left = moves_left(st)
     if left[seat] <= 0:
-        return "no moves left this game: fire"
+        return "no moves left this game, so fire"
     x0 = st["tanks"][seat][0]
     x, used, why = walk(st, seat, d, min(10 * n, budget(st)))
     if x == x0:

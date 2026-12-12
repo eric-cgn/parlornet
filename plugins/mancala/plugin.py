@@ -208,12 +208,12 @@ def op_apply(req):
     if len(move) != 1:
         return {"error": "a move is one pit, 1 to 6"}
     if not (move[0].isdigit() and 1 <= int(move[0]) <= PITS):
-        return {"error": "no such pit: pits are 1 to 6"}
+        return {"error": "there is no such pit. Pits are 1 to 6"}
     pit = int(move[0])
     if st["b"][pit_index(seat, pit)] == 0:
         return {"error": "pit %d is empty" % pit}
     if pit not in legal(st, seat):
-        return {"error": "the other side is empty: you must play a pit that feeds it"}
+        return {"error": "the other side is empty. You must play a pit that feeds it"}
     b, n, captured, again, grand = sow(st, seat, pit)
     if req.get("check"):
         return {"info": "captures %d" % captured}

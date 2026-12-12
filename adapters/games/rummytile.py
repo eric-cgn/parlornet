@@ -178,7 +178,7 @@ def turn_info(v):
     if code == "ok":
         return "Ready: %s played%s. END plays them." % (tiles, meld), True
     if code == "none":
-        return "Nothing played yet: END draws a tile.", False
+        return "Nothing is played. END draws a tile.", False
     if code == "sets":
         bad = [str(i + 1) for i, s in enumerate(v["sets"]) if s["kind"] == "x"]
         return "%s played%s. Not valid yet: set %s." % (tiles, meld, ", ".join(bad[:6])), False
@@ -330,7 +330,7 @@ def web_parts(v, tid, link, seat, names, sel):
         elif pick[0] == "set":
             hint = " - click another set to join set %d onto it" % pick[1]
         else:
-            hint = " - click tiles on your rack, then a set or New set; click a table tile to move it"
+            hint = " - click tiles on your rack, then a set or New set. Click a table tile to move it"
         if pick[0]:
             actions.append(a(link("/table.htm", t=tid), "Clear"))
         code = v["played"][2] if v["played"] else "none"

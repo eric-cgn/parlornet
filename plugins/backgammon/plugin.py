@@ -385,15 +385,15 @@ def op_view(req):
     if st["over"]:
         status = "Game over: " + st["result"]
     elif st["phase"] == "resign":
-        status = ("Your opponent offers to resign (%d points, %s): accept or reject" % (off["points"], off["kind"])
+        status = ("Your opponent offers to resign (%d points, %s). Accept or reject." % (off["points"], off["kind"])
                   if seat == st["turn"] else "Seat %d offers to resign" % off["seat"])
     elif st["phase"] == "take":
-        status = "Doubled to %d: take or drop" % (st["cube"] * 2) if seat == st["turn"] else \
+        status = "Doubled to %d. Take or drop." % (st["cube"] * 2) if seat == st["turn"] else \
             "Waiting for the answer to your double"
     elif seat == st["turn"]:
-        status = {"roll": "Your turn: roll or double", "move": "Your move"}[st["phase"]]
+        status = {"roll": "Your turn. Roll or double.", "move": "Your move"}[st["phase"]]
         if st["phase"] == "move" and not legal_steps(st):
-            status = "Turn complete: END to finish, UND to take back"
+            status = "Turn complete. END to finish, UND to take back."
     elif seat < 0:
         status = "Seat %d to play" % st["turn"]
     else:

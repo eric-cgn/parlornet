@@ -451,7 +451,7 @@ def move_html(v, tid, link, seat):
     left = v["left"][seat] if seat < len(v["left"]) else 0
     head = "<b>Moves left: %d of %d</b>" % (left, MOVES)
     if not can_move(v, seat):
-        why = "you have moved this turn: now fire" if v["moved"] else "no moves left this game"
+        why = "you have moved this turn, so now fire" if v["moved"] else "no moves left this game"
         return "<p>%s (%s).</p>\n" % (head, why)
     x0 = v["tanks"][seat][0]
     got = reach(v, seat)
@@ -503,7 +503,7 @@ def web_parts(v, tid, link, seat, names, sel):
     side = ('<table border="0" cellpadding="2" summary="The tanks, whose turn it is, and each one\'s column, hit '
             'points, moves left and points.">%s</table>\n<p>%s%s</p>' % (
         "".join(rows), esc(wind_text(v["wind"]).capitalize()),
-        "; the last shell burst at column %d" % v["hit"][0] if v["hit"] else ""))
+        ". The last shell burst at column %d." % v["hit"][0] if v["hit"] else ""))
     mobile = my_turn and can_move(v, seat)
     hint = ""
     if my_turn:

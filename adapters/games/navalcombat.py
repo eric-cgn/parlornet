@@ -325,7 +325,7 @@ def web_parts(v, tid, link, seat, names, sel):
             hint = " - place the ship, or click another square"
         elif v["next"]:
             hint = (" - click a square: the %d-square ship starts there (then choose across or down), "
-                    "or let the server place the rest" % v["next"])
+                    "or let ParlorNet place the rest" % v["next"])
         else:
             hint = " - Ready when you are"
         labels = [("random", "Random fleet" if not v["mine"] or not v["next"] else "Place the rest at random"),

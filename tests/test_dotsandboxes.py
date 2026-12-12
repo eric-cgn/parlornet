@@ -145,7 +145,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(r["events"], [["LINE", "1", "a2-b2", "BOX", "a1"], ["NEXT", "1"]])     # the same seat again
         st = r["state"]
         self.assertEqual((st["turn"], st["again"], P.counts(st)), (1, True, [0, 1]))
-        self.assertEqual(P.op_view({"state": st, "seat": 1})["status"], "Your move again: you closed a box")
+        self.assertEqual(P.op_view({"state": st, "seat": 1})["status"], "Your move again. You closed a box.")
         self.assertEqual(P.op_view({"state": st, "seat": 0})["status"], "Waiting for the other player")
         self.assertEqual(P.op_view({"state": st, "seat": -1})["status"], "Seat 1 to move")
         st = play(st, "c1-c2")["state"]                                   # closes nothing: the turn passes
@@ -219,7 +219,7 @@ class Rules(unittest.TestCase):
         self.assertEqual((st["turn"], st["again"], st["gone"]), (1, False, [True, False, False]))
         self.assertIn(["G", "1", "0", "0"], P.op_view({"state": st, "seat": 1})["wire"])
         self.assertIn(["C", "1", "0", "0"], P.op_view({"state": st, "seat": 1})["wire"])      # its box stays its own
-        self.assertEqual(P.op_view({"state": st, "seat": 0})["status"], "You have left this game; seat 1 to move")
+        self.assertEqual(P.op_view({"state": st, "seat": 0})["status"], "You have left this game. Seat 1 is to move.")
         self.assertEqual(P.op_view({"state": st, "seat": 2})["status"], "Waiting for seat 1")
         self.assertEqual(P.op_moves({"state": st, "seat": 0})["moves"], [])
         self.assertIn("error", P.op_drop({"state": st, "seat": 0}))     # already gone

@@ -2463,7 +2463,7 @@ A< EVENT^I1^I9..10^I-
 A< OK^I10
 # One move a turn.
 A> MOVE^I1^I@10/MOVE,FIRE,HIT,DMG,FALL,DIE,NEXT,END^IMOVE^IR^I2
-A< ERROR^IILLEGAL^Ione move a turn, and you have moved: now fire
+A< ERROR^IILLEGAL^Ione move a turn, and you have moved, so now fire
 # CHECK checks the shot's numbers only.
 A> CHECK^I1^IFIRE^I73^I98
 A< OK^Iangle 73 power 98
@@ -3158,7 +3158,7 @@ A< W^I0
 A< Q^Imove
 A< L^I0^I80
 A< CLK^I0^I<secs>^I86400
-A< S^IYour move: you must capture
+A< S^IYour move. You must capture.
 A< M^I15x22
 A< OK^I20
 A> MOVE^I1^I@20/STEP,JUMP,CROWN,UNDO,DRAW,ACCEPT,REJECT,NEXT,END^I15x22
@@ -3303,7 +3303,7 @@ A< Y^I3^Ig8-i8
 A< Y^I2^Ig2-g3
 A< L^I5^I5
 A< CLK^I0^I<secs>^I86400
-A< S^IFleet placed: ready when you are
+A< S^IFleet placed. Ready when you are.
 A< OK^I8
 A> MOVE^I1^I@8/READY,NEXT^Iready
 A< EVENT^I1^I9^IREADY^I0

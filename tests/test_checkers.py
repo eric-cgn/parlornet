@@ -97,7 +97,7 @@ class Rules(unittest.TestCase):
         st = r["state"]
         self.assertEqual(moves(st), [])
         self.assertEqual((wire(st)["Q"], wire(st)["J"]), (["done"], ["11", "15"]))
-        self.assertEqual(status(st, 0), "Turn complete: END to finish, UND to take back")
+        self.assertEqual(status(st, 0), "Turn complete. END to finish, UND to take back.")
         self.assertIn("error", apply(st, 0, "15-19"))           # one move a turn
         r = play(st, 0, "!undo")
         self.assertEqual((r["events"], r["state"]["cells"]), (evs("UNDO 0 11 15 x"), ck.new_state()["cells"]))
@@ -118,7 +118,7 @@ class Rules(unittest.TestCase):
     def test_capture_is_compulsory(self):
         st = position({14: "x", 1: "x", 18: "o", 32: "o"})
         self.assertEqual(moves(st), toks("14x23"))
-        self.assertEqual(status(st, 0), "Your move: you must capture")
+        self.assertEqual(status(st, 0), "Your move. You must capture.")
         err = apply(st, 0, "1-6")["error"]
         self.assertIn("compulsory", err)
         self.assertIn("14x23", err)
@@ -188,7 +188,7 @@ class Rules(unittest.TestCase):
         off = r["state"]
         self.assertEqual((wire(off)["D"], wire(off)["Q"], wire(off)["W"]), (["0"], ["draw"], ["1"]))
         self.assertEqual(moves(off), toks("accept", "reject"))
-        self.assertEqual(status(off, 1), "Your opponent offers a draw: accept or reject")
+        self.assertEqual(status(off, 1), "Your opponent offers a draw. Accept or reject.")
         self.assertEqual(status(off, 0), "Waiting for the answer to your draw offer")
         self.assertIn("error", apply(off, 1, "22-18"))
         self.assertIn("error", apply(off, 0, "draw"))
