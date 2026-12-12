@@ -1462,7 +1462,7 @@ class TelnetMouse(TelnetBase):
         a.until("Each turn has 1 hour.", screen=True)
 
         self.login(b, "max", "1")
-        b.until("mia (with telnet (xterm-256color)) waits", screen=True)
+        b.until("mia (with telnet (xterm-256color)) is waiting", screen=True)
         b.send("\r")
         b.until("Reversi, table 1, with mia", screen=True)
 

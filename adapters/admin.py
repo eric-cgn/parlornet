@@ -1028,7 +1028,7 @@ class Admin:
          "The most games one player may be playing at once. At that many, they cannot sit down at another table "
          "until a game ends. Games already waiting can still start, so a player can go over this by the tables "
          "they were waiting at. Bots are exempt. A whole number from 1 to 999; 0 or empty for the default, 20."),
-        ("Waiting tables", "games.waiting_per_type", 2, "open tables a player waits at, per game",
+        ("Waiting tables", "games.waiting_per_type", 2, "open tables a player is waiting at, per game",
          "The most open tables of one game, such as Reversi, that one player may sit at waiting for opponents. "
          "Other games are counted on their own. Bots are exempt. A whole number from 1 to 99; 0 or empty for "
          "the default, 2."),

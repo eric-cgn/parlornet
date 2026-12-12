@@ -271,14 +271,14 @@ class Accounts:
         if mine_full:
             self.analytics.report("limit.hit", addr=source, limit="wrong_answers")
             self.alerts.event("signin.wrong", "The address %s made %d wrong password tries in a day, which is its "
-                              "limit. Its sign-ins wait." % (source or "(unknown)", n),
+                              "limit. Sign-ins from it are on hold." % (source or "(unknown)", n),
                               "too many wrong passwords from %s" % (source or "an unknown address"),
                               "address %s" % (source or "?"))
             return ("err", "LOCKED", "wait=%d Too many wrong answers from your address. Try again in %s."
                     % (left, auth.wait_text(left)))
         if every_full:
             self.alerts.event("signin.wrong", "Addresses the server does not trust made %d wrong password tries in "
-                              "a day, which is the limit for the whole server. Their sign-ins wait." % g,
+                              "a day, which is the limit for the whole server. Sign-ins from them are on hold." % g,
                               "too many wrong passwords on the server", "server")
             return ("err", "BUSY", "wait=%d Too many wrong answers on this server; try later, or answer reset"
                     % left)

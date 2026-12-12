@@ -41,7 +41,7 @@ def body():
              "the tab. <b>Resume</b> opens one of ParlorNet&#39;s own games in GameMaster where it stands, as "
              "the parlor keeps it. Othello, Dots&amp;Boxes and BattleShips cannot be taken up half way in "
              "GameMaster, so play those on the web or by telnet.",
-             "<b>All games</b> lists the tables where someone waits for a player, with <b>Join</b>, and the "
+             "<b>All games</b> lists the tables where someone is waiting for a player, with <b>Join</b>, and the "
              "games other players are playing.",
              "<b>Sign out</b> ends the sign-in and the games started through it."]
     return (
@@ -61,7 +61,7 @@ def body():
         p("A Mac Plus or later with System 6.0 or later, MacTCP or Open Transport&#39;s TCP/IP, and GameMaster "
           "1.0.0 with the rulebooks of the games you play: its own Othello, Dots&amp;Boxes and BattleShips, and "
           "ParlorNet&#39;s %s. The rulebook works only with " % a("/gamemaster-rulebooks.html", "game rulebooks") +
-          "GameMaster 1.0.0 as it was released. It checks GameMaster&#39;s code first, and if the copy "
+          "an unchanged GameMaster 1.0.0. It checks GameMaster&#39;s code first, and if the copy "
           "differs, the lobby still opens but no game starts from it.") +
         h2("use", "Using it") +
         "<ol>\n%s</ol>\n" % "".join("<li>%s\n" % font(s) for s in steps) +

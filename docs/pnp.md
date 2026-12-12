@@ -193,7 +193,7 @@ A< MORE
 A> LIST
 A< TAG^I1
 A< OK
-# Nothing waits for MORE now.
+# Nothing is waiting for MORE now.
 A> MORE
 A< ERROR^ISTATE^Ino reply is waiting for MORE
 # Any size from 1 is valid. A part always holds at least one line.
@@ -920,7 +920,7 @@ C< OK
 C> LIST
 C< TAG^I1
 C< OK
-# With cy's invitation gone there is room for another. An invitation to a player who is not online waits for them.
+# With cy's invitation gone there is room for another. An invitation to a player who is not online stays open for them.
 A> INVITE^I1^Idan
 A< OK^Ioffline
 # bo sits in the seat held for him; the game starts.
@@ -1166,7 +1166,7 @@ B< OK^I6
 C> EVENTS^I1^I0^Ikinds=-
 C< EVENT^I1^I1..6^I-
 C< OK^I6
-# bob waits for ann's move. Nothing has happened since event 6.
+# bob is waiting for ann's move. Nothing has happened since event 6.
 B> EVENTS^I1^I6^Ikinds=BOARD,SOW,CHAT^Iflags=M^Iwait=20
 # ann plays. She wants no events back: kinds=-.
 A> MOVE^I1^I@6/-^I3
@@ -1185,11 +1185,11 @@ B< OK^I11
 # cy ignores ann.
 C> IGNORE^IADD^Iann
 C< OK^Iann
-# cy waits for chat.
+# cy is waiting for chat.
 C> EVENTS^I1^I6^Ikinds=CHAT^Iwait=30
 A> CHAT^I1^Ihello cy
 A< OK
-# ann's line is ignored, so cy's wait goes on. cy stops it.
+# ann's line is ignored, so cy keeps waiting. cy stops it.
 C> STOP
 C< EVENT^I1^I7..12^I-
 C< OK^I12

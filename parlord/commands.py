@@ -358,7 +358,7 @@ def names_with(t, names=None):
 
 
 def open_lines(tables, me, join=True):
-    """/list's lines for the public tables where someone waits for a player (not at my own). join: the
+    """/list's lines for the public tables where someone is waiting for a player (not at my own). join: the
     console has /join, and each line says how to sit down there; else it says to invite the player."""
     out = []
     for t in tables:
@@ -367,7 +367,7 @@ def open_lines(tables, me, join=True):
             continue
         who = names_with(t)
         out.append("Table %s: %s %s for a player. %s"
-                   % (t["id"], who, "waits" if len(t["names"]) == 1 else "wait",
+                   % (t["id"], who, "is waiting" if len(t["names"]) == 1 else "are waiting",
                       "Type /join %s to sit down." % t["id"] if join else "Invite %s to play there." % t["names"][0]))
     return (["Open tables:"] + out) if out else ["No open tables are waiting for a player."]
 
@@ -491,7 +491,7 @@ class Console:
             if t["status"] == "open":
                 free = (join and self.plays(t) and t["filled"] < t["seats"]
                         and self.me.lower() not in [n.lower() for n in t["names"]])
-                out.append("Table %s, %s: %s %s.%s" % (t["id"], what, who, "waits" if one else "wait",
+                out.append("Table %s, %s: %s %s.%s" % (t["id"], what, who, "is waiting" if one else "are waiting",
                                                         " /join %s" % t["id"] if free else ""))
             else:
                 out.append("Table %s, %s: %s %s playing." % (t["id"], what, who, "is" if one else "are"))

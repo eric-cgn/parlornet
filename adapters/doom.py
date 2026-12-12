@@ -1376,10 +1376,10 @@ class Session:
         await self.send(["Games here end by themselves, so there is nothing to extend."])
 
     async def cmd_withdraw(self, args, line):
-        await self.send(["You can't withdraw that move. Every play here is checked against the word list."])
+        await self.send(["You can't withdraw that move. A play with a word that is not in the word list is refused as you make it."])
 
     async def cmd_challenge(self, args, line):
-        await self.send(["Every word is checked against this parlor's word list when it is played, so there is "
+        await self.send(["A word that is not in this parlor's word list is refused when it is played, so there is "
                          "nothing to challenge. `ospd <words>' looks words up."])
 
     async def cmd_pause(self, args, line):

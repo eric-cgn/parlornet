@@ -285,7 +285,7 @@ def credits_page(nav=None):
                      a(c["source"], esc(c["shows"])), html_text(c["author"]),
                      a(c["license_url"], esc(c["license"])) if c["license_url"] else esc(c["license"])])
     body = (h1("Picture credits") +
-            p("The photos of the computers on the welcome page come from Wikimedia Commons. Each row names what "
+            p("The photos of the computers on the welcome page are from Wikimedia Commons. Each row names what "
               "the photo shows, which links to its page there, and its author and license.") +
             S.plain_table(["Picture", "Shows", "Author", "License"], rows,
                           "The photos on the welcome page, each with what it shows, its author and its license.") +
@@ -1435,8 +1435,8 @@ def profile_page(link, pref, privacy, note=""):
             option("ao", "appear.offline", "Appear offline",
                    "Appear offline to other players while you are signed in",
                    "Other players see you as offline while you are signed in. You are left out of the players "
-                   "online and of the notices when players arrive and leave, and an invitation to you waits for "
-                   "you as it does for a player who is away. You can still play, chat and use every page. "
+                   "online and of the notices when players arrive and leave. An invitation to you stays open "
+                   "for an hour, as it does for a player who is away. You can still play, chat and use every page. "
                    "The players at a table you sit at still see you there.") +
             (option("mi", "mail.invites", "Email me when someone invites me to a table",
                     "Email me when someone invites me to a table",
@@ -1469,7 +1469,7 @@ def report_page(message="", me=None, csrf="", values=None, nav=None):
                    % (font(S.label("rp-" + name, label + ":")), name, min(size, 24), size, esc(values.get(name, "")),
                       ident("rp-" + name, "%s, %s" % (label, hint)), font(esc(hint), 2))
                    for name, label, size, hint in REPORT_FIELDS)
-    who = ("You are signed in as <b>%s</b>, so the report comes from that name." % esc(me) if me else
+    who = ("You are signed in as <b>%s</b>, so the report goes out under that name." % esc(me) if me else
            "You are not signed in. The report is kept with your address, so the operator can tell reports "
            "apart, and with whatever you write here.")
     check = '<input type="hidden" name="x" value="%s">' % esc(csrf) if me else ""
@@ -2832,7 +2832,7 @@ class Web:
                "peer": client, "src": addr_key(client), "ismap": ismap}
         try:
             if req["method"] == "POST" and not origin_ok(req):
-                out = notice("No", "That request did not come from this site.", links=[("/welcome.htm", "Welcome")],
+                out = notice("No", "That request was not made on this site.", links=[("/welcome.htm", "Welcome")],
                              status=403)
             else:
                 out = await self.route(req)

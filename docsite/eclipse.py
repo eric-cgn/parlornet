@@ -88,7 +88,7 @@ def eclipse_fix_body():
         p("You need a 68k Mac with System 7 or later. (The patcher also runs on PowerPC Macs, as a 68k "
           "application, but they do not need the fix.)") +
         "<ol>\n%s</ol>\n" % "".join("<li>%s\n" % font(s) for s in steps) +
-        p("It changes nothing, and says why, if the copy is not exactly Reversi The Eclipse 1.2 as shipped, if "
+        p("It changes nothing, and says why, if the copy is not Reversi The Eclipse 1.2, if "
           "it is already fixed, if the file or the disk is locked, or if the game is running.") +
         p("Then open the game&#39;s Internet Othello Server dialog and type <tt>%s</tt> as the host, the name "
           "of the ParlorNet server you play on, and <tt>6503</tt> as the port. The IOS part of the %s tells you "

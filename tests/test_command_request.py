@@ -120,7 +120,7 @@ class Request(Base):
         cut = await ann.req("LIST", "open")
         self.assertIn("MORE", [l.split("\t")[0] for l in cut])          # the core cuts the list after 2 rows
         said = await self.says(ann, "/list")
-        self.assertEqual(len(re.findall(r"Table \d+: p\d waits", said)), 5)
+        self.assertEqual(len(re.findall(r"Table \d+: p\d is waiting", said)), 5)
 
 
 class Lobby(Base):
@@ -176,16 +176,16 @@ class Lobby(Base):
                          "/close closes it.")
         t = self.srv.tables["1"]
         self.assertEqual((t.type, t.rules, t.seats[0]), ("gridwords", "standard", "ann"))
-        self.assertIn("Table 1: ann waits for a player. Type /join 1 to sit down.", await self.says(bob, "/list"))
+        self.assertIn("Table 1: ann is waiting for a player. Type /join 1 to sit down.", await self.says(bob, "/list"))
         self.assertEqual(await self.says(bob, "/join ann"), "You sat down at table 1 with ann.")
         self.assertEqual(t.status, "playing")
 
     async def test_the_tables_of_a_player_name_each_game_with_its_own_name(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         await self.says(ann, "/open Grid_Words")
-        self.assertEqual(await self.says(bob, "/tables ann"), "Table 1, Grid Words: ann waits. /join 1")
+        self.assertEqual(await self.says(bob, "/tables ann"), "Table 1, Grid Words: ann is waiting. /join 1")
         said = await self.says(bob, "/who ann")
-        self.assertRegex(said, r"^ann: online\. Table 1, Grid Words: ann waits\. /join 1$")
+        self.assertRegex(said, r"^ann: online\. Table 1, Grid Words: ann is waiting\. /join 1$")
 
     async def test_invitations_are_answered_in_their_dialog(self):
         ann, bob = await self.player("ann"), await self.player("bob")

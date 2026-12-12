@@ -675,7 +675,7 @@ async def _tables(r):
     await r.say("C", "UNINVITE", "1", "cy", note="cy declines the invitation.")
     await r.say("C", "LIST", note="The private table is gone from cy's list.")
     await r.say("A", "INVITE", "1", "dan", note="With cy's invitation gone there is room for another. An invitation "
-                "to a player who is not online waits for them.")
+                "to a player who is not online stays open for them.")
     await r.say("B", "JOIN", "1", note="bo sits in the seat held for him; the game starts.")
     await r.say("A", "EVENTS", "1", "0", "kinds=-", note="kinds=- asks for no event, only for the newest number.")
     await r.read("A", 1, kinds="JOIN,INVITE,UNINVITE,START,NEXT", note="Every event of the table from the start, "
@@ -712,7 +712,7 @@ async def _paging(r):
     await r.say("A", "MORE", note="MORE brings the next part. The last part ends with the reply's own final line.")
     await r.say("A", "GAMES")
     await r.say("A", "LIST", note="Any other request drops the rest of the list and is answered as usual.")
-    await r.say("A", "MORE", note="Nothing waits for MORE now.")
+    await r.say("A", "MORE", note="Nothing is waiting for MORE now.")
     await r.say("A", "PAGE", "1", note="Any size from 1 is valid. A part always holds at least one line.")
     await r.say("A", "GET", "motd")
     await r.say("A", "MORE")
@@ -857,13 +857,13 @@ async def _events_follow(r):
     for c in "ABC":
         await r.read(c, 1, kinds="-", note="Each program learns the newest number first." if c == "A" else None)
     await r.send("B", "EVENTS", "1", "6", "kinds=BOARD,SOW,CHAT", "flags=M", "wait=20",
-                 note="bob waits for ann's move. Nothing has happened since event 6.")
+                 note="bob is waiting for ann's move. Nothing has happened since event 6.")
     await r.act("A", "MOVE", 1, "3", kinds="-", note="ann plays. She wants no events back: kinds=-.")
     r.keep("B", 1, await r.collect("B"))
     await r.say("C", "IGNORE", "ADD", "ann", note="cy ignores ann.")
-    await r.send("C", "EVENTS", "1", "6", "kinds=CHAT", "wait=30", note="cy waits for chat.")
+    await r.send("C", "EVENTS", "1", "6", "kinds=CHAT", "wait=30", note="cy is waiting for chat.")
     await r.say("A", "CHAT", "1", "hello cy")
-    await r.send("C", "STOP", note="ann's line is ignored, so cy's wait goes on. cy stops it.")
+    await r.send("C", "STOP", note="ann's line is ignored, so cy keeps waiting. cy stops it.")
     await r.collect("C")
     await r.collect("C")
 

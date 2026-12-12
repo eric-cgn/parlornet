@@ -905,7 +905,7 @@ class PasswordSignIn(Part):
         conn.pending = {"flow": "signin", "name": p.name, "step": "password"}
         if lock:
             left = int(p.locked_until - time.time())
-            note = ["Too many wrong answers for %s: sign-in waits %s." % (p.name, wait_text(left))]
+            note = ["Too many wrong answers for %s. Sign-in is on hold for %s." % (p.name, wait_text(left))]
             if self.recoverable(p):
                 note.append("Answer reset to get a new password by email now.")
         elif p.pending:

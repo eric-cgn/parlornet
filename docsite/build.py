@@ -97,8 +97,8 @@ DOC_GROUPS = [
          "WiFi modem, a Unix login, ATZ, tcpser or a bridge, and which cable to use."),
         ("/docs/chat-commands.html", "Chat commands", "lists the commands you can type in the chat-style "
          "consoles."),
-        ("/docs/clients.html", "Program sources and licenses", "says where each program comes from and under "
-         "what license, and why some programs are left out."),
+        ("/docs/clients.html", "Program sources and licenses", "names the source and license of each program, and "
+         "why some programs are left out."),
         ("/eclipse-68k-fix.html", "Eclipse 68k Fix", "lets Reversi The Eclipse 1.2 connect from a 68k Mac."),
         ("/parlornet-rulebook.html", "ParlorNet rulebook", "lets GameMaster on a Mac play a parlor's games."),
         ("/gamemaster-rulebooks.html", "Game rulebooks", "add ParlorNet's games to GameMaster, with an "

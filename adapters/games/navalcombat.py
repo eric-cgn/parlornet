@@ -36,7 +36,7 @@ ABOUT = (
      "Fleets stay hidden. ParlorNet never shows a ship to the other player or to watchers, not "
      "even when the game ends. A ship is shown to everyone only once every square of it has been "
      "hit.",
-     "Salvo rules come from GameMaster's BattleShips on the Mac. They use the classic fleet, and "
+     "Salvo rules are the rules of GameMaster's BattleShips on the Mac. They use the classic fleet, and "
      "each turn is a salvo of six shots, however many ships are left. GameMaster works out the "
      "hits on the Mac, so each player's program is sent the other fleet when shooting starts. The "
      "web and telnet never show it, but a program could.",

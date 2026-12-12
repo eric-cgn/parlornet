@@ -154,7 +154,7 @@ class Defaults(unittest.TestCase):
         self.assertEqual(core.seen, [("LIST", "game=reversi/1", "clients"), ("EVENTS", "3", "0", "kinds=BOARD")])
         self.assertEqual(said, ["Your Reversi games in progress:", "Table 3 with dan: dan's move, 5m left.",
                                 "Your table 6 is open.", "Open tables:",
-                                "Table 5: bob waits for a player. Type /join 5 to sit down."])
+                                "Table 5: bob is waiting for a player. Type /join 5 to sit down."])
 
     def test_open_and_close(self):
         seated = []
@@ -288,7 +288,7 @@ class Join(unittest.TestCase):
 
     def test_list_without_join_says_to_invite(self):
         tables = CC.parse_tables(TABLES)
-        self.assertIn("Table 5: bob waits for a player. Invite bob to play there.", CC.open_lines(tables, "ann", False))
+        self.assertIn("Table 5: bob is waiting for a player. Invite bob to play there.", CC.open_lines(tables, "ann", False))
 
 
 class Lines(unittest.TestCase):
@@ -334,12 +334,12 @@ class Clients(unittest.TestCase):
         c, said = console(core, kinds=["reversi/1"], label="Reversi")
         run(c.handle("/list"))
         self.assertEqual(core.seen[0], ("LIST", "game=reversi/1", "clients"))
-        self.assertIn("Table 4: dan (%s) waits for a player. Type /join 4 to sit down." % GM, said)
-        self.assertIn("Table 9: eve waits for a player. Type /join 9 to sit down.", said, "nothing known")
+        self.assertIn("Table 4: dan (%s) is waiting for a player. Type /join 4 to sit down." % GM, said)
+        self.assertIn("Table 9: eve is waiting for a player. Type /join 9 to sit down.", said, "nothing known")
         said.clear()
         run(c.handle("/tables bob"))
         self.assertEqual(core.seen[-2], ("LIST", "player=bob", "clients"))
-        self.assertIn("Table 5, Reversi: bob (on an Amiga 500) waits. /join 5", said)
+        self.assertIn("Table 5, Reversi: bob (on an Amiga 500) is waiting. /join 5", said)
 
     def test_sitting_down_says_what_the_others_play_with(self):
         core = Core({("INVITATIONS",): ([], OK), ("LIST",): (CLIENT_TABLES, OK), ("JOIN",): ([], T("OK", "1"))})

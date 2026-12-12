@@ -41,9 +41,8 @@ ABOUT = (
      "already on the board. The first word covers the center square. A player may instead exchange "
      "tiles with the bag while it holds at least seven, or pass. Every word a play makes is "
      "scored, and using all seven tiles at once earns 50 more.",
-     "Words are checked against the parlor's word list as they are played, so a wrong word is "
-     "simply refused and there is no challenge round. The web site and telnet can preview a play's "
-     "score first.",
+     "A word that is not in the parlor's word list is refused as it is played, so there is no "
+     "challenge round. The web site and telnet can preview a play's score first.",
      "The game ends when a player uses their last tile with the bag empty, or after two full "
      "rounds in which nobody plays a word, unless the ruleset sets another number of turns. Each "
      "player then loses the points still on their rack, and a player who went out gains the "

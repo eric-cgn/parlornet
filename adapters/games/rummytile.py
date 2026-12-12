@@ -34,8 +34,8 @@ ABOUT = (
      "sequence, with no wrapping past 13. A group is three or four tiles of one number in "
      "different colors. A joker stands for any tile.",
      "A turn is a series of steps that may take sets apart and put them together in any way. At "
-     "the end of the turn every set on the table must be valid, and at least one tile must have "
-     "come from the rack. Otherwise the turn is undone and the player draws a tile. A player who "
+     "the end of the turn every set on the table must be valid, and at least one tile from the "
+     "rack must be played. Otherwise the turn is undone and the player draws a tile. A player who "
      "plays nothing draws a tile.",
      "The first meld must be worth at least 30 points and made only of the player's own tiles. "
      "Until it is made, the sets already on the table cannot be touched.",

@@ -355,7 +355,7 @@ class ChatCommands(LimitsBase):
         await bo.ok("PROFILE", "SET", "machine", "Macintosh SE/30")
         c, said = await self.console(amy)
         await c.handle("/tables bo")
-        self.assertEqual(said, ["Table %s, Reversi: bo waits. /join %s" % (rv, rv),
+        self.assertEqual(said, ["Table %s, Reversi: bo is waiting. /join %s" % (rv, rv),
                                 "Table %s, Checkers: bo and cy are playing." % game])
         del said[:]
         await c.handle("/who bo")
