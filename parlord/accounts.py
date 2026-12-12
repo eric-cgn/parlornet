@@ -274,7 +274,7 @@ class Accounts:
                               "limit. Its sign-ins wait." % (source or "(unknown)", n),
                               "too many wrong passwords from %s" % (source or "an unknown address"),
                               "address %s" % (source or "?"))
-            return ("err", "LOCKED", "wait=%d Too many wrong answers from your address; try again in %s"
+            return ("err", "LOCKED", "wait=%d Too many wrong answers from your address. Try again in %s."
                     % (left, auth.wait_text(left)))
         if every_full:
             self.alerts.event("signin.wrong", "Addresses the server does not trust made %d wrong password tries in "
@@ -336,7 +336,7 @@ class Accounts:
                 q.append(now)
         if full:
             self.analytics.report("limit.hit", addr=key[1] if key[1] != "?" else None, limit=what)
-            return ("err", "BUSY", "wait=%d Too many tries from your address; try again in %s"
+            return ("err", "BUSY", "wait=%d Too many tries from your address. Try again in %s."
                     % (left, auth.wait_text(left)))
         return None
 
@@ -417,14 +417,14 @@ class Accounts:
                     return ("err", "AGREE", agreement.text("cannot"))
                 if extra.get("new") and not extra.get("cred"):
                     return ("err", "NEWPASS", auth.NEWPASS_TEXT)
-                return ("err", "CANNOT", "this client cannot show the next step; use the web or telnet")
+                return ("err", "CANNOT", "this client cannot show the next step. Use the web or telnet.")
             return r
         if r[0] != "ok":
             return r
         p = r[1]
         conn.pending = None
         if method is not self.method:
-            return ("err", "STATE", "the sign-in method changed; sign in again")
+            return ("err", "STATE", "the sign-in method changed. Sign in again.")
         extra = r[3] if len(r) > 3 else {}
         if conn.signin is not None:     # a password change: other sessions end, this one stays, and keys go
             self.end_all(p.name.lower(), keep=conn.signin)
@@ -492,7 +492,7 @@ class Accounts:
             n = self.ses_failed[conn.frontend] = self.ses_failed.get(conn.frontend, 0) + 1
             if n in (10, 100, 1000) or n % 10000 == 0:
                 print("accounts: %d failed SESSION from frontend %s" % (n, conn.frontend), file=sys.stderr, flush=True)
-            return ("err", "NOSESSION", "no such session; sign in again")
+            return ("err", "NOSESSION", "there is no such session. Sign in again.")
         p = self.players[rec.key]
         self.touch(rec)
         conn.signin = rec

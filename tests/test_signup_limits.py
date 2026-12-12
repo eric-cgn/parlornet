@@ -81,8 +81,8 @@ class OneEmailPerAddress(unittest.IsolatedAsyncioTestCase):
         s, second = await reach_password(srv, "bob", "  Same@Example.ORG ", "198.51.100.2")
         self.assertIs(mails(srv), sent)
         self.assertEqual(same_lines(second, "bob"), same_lines(first, "ann"))
-        self.assertIn("INFO\tIf you haven't received the email, it may take a while;", second)
-        self.assertIn("INFO\tyou can ask again after 7 days.", second)
+        self.assertIn("INFO\tThe email may take a while.", second)
+        self.assertIn("INFO\tYou can ask again after 7 days.", second)
         # counted against the caps as if it had been sent (the caps cannot tell them apart)
         self.assertEqual(srv.store.email_count(time.time() - 3600, addr="same@example.org")[0], 2)
         # nothing signs in to the held one, not even the password mailed for ann
@@ -165,7 +165,7 @@ class OneEmailPerAddress(unittest.IsolatedAsyncioTestCase):
 
 
 class PendingSignUps(unittest.IsolatedAsyncioTestCase):
-    WAIT = r"^ERROR\tBUSY\twait=(\d+) Too many sign-ups in progress; try again in [\d.]+ hours$"
+    WAIT = r"^ERROR\tBUSY\twait=(\d+) Too many sign-ups in progress. Try again in [\d.]+ hours\.$"
 
     async def test_the_cap_refuses_one_more(self):
         srv = server("password", "email")
@@ -205,7 +205,7 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
         shift_log(srv)
         # while it is pending, the name is held: another address cannot take it
         _, out = await reach_password(srv, "ann", "other@example.org")
-        self.assertEqual(out, [T("ERROR", "NAMEINUSE", "the name ann is taken; choose another")])
+        self.assertEqual(out, [T("ERROR", "NAMEINUSE", "the name ann is taken. Choose another.")])
         self.assertTrue(FULL in await say(srv, public(), "REGISTER", "bob"))
         # a day on, the core's sweep deletes it
         srv.accounts.sweep(time.time() + auth.PENDING_SECS + 1)
@@ -233,7 +233,7 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
         s.pending = None
         shift_log(srv)
         _, again = await reach_password(srv, "ANN", "ann@example.org")
-        self.assertEqual(again, [T("ERROR", "NAMEINUSE", "the name ANN is taken; choose another")])
+        self.assertEqual(again, [T("ERROR", "NAMEINUSE", "the name ANN is taken. Choose another.")])
         self.assertIs(mails(srv), sent)
         c = public()
         self.assertEqual(await say(srv, c, "SIGNIN", "ann"), T("ASK", "password", "Password", "secret", "cred"))
@@ -262,7 +262,7 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
         s, _ = await reach_password(srv, "ann", "ann@example.org")
         pw = mail_password(srv)
         self.assertEqual(await say(srv, s, "ANSWER", "password", "abcd-efgh-jkmn"),
-                         T("ERROR", "WRONG", "Wrong password; try again"))
+                         T("ERROR", "WRONG", "Wrong password. Try again."))
         p = srv.accounts.player("ann")
         self.assertEqual(p.fails, 1)
         for want in ("ERROR\tWRONG\t", "ERROR\tLOCKED\twait=60 "):                  # the third locks it
@@ -384,7 +384,7 @@ class FrontendsWhenFull(unittest.TestCase):
         st, _, _, body = b.post("/signup.htm", {"n": "ann"})               # the one place: ann, not signed into
         lid = re.search(r'name="lid" value="([^"]+)"', body).group(1)
         st, _, _, body = b.post("/login.htm", {"lid": lid, "f": "email", "v": "ann@example.org"})
-        self.assertIn("you can ask again after 7 days", body)
+        self.assertIn("You can ask again after 7 days", body)
         with open(self.mail_file, encoding="utf-8") as f:                   # the mail, from the test capture
             sent = [json.loads(l) for l in f]
         self.assertEqual([(m["to"], m["subject"]) for m in sent], [("ann@example.org", "Your ParlorNet password")])
@@ -396,14 +396,14 @@ class FrontendsWhenFull(unittest.TestCase):
         c.send("new\r\n")
         c.until("Name you want")
         c.send("cyd\r\n")
-        self.assertIn("Can't sign up: %s; try again in" % FULL, c.until("Login"))
+        self.assertIn("Can't sign up: %s. Try again in" % FULL, c.until("Login"))
         c.close()
         g = FibsW(self.fibs)                                                # FIBS: guest
         g.until_raw("login: ")
         g.send("guest")
         g.until_raw("\n>")
         g.send("name dora")
-        self.assertIn("** %s; try again in" % FULL, g.until_raw("\n>"))
+        self.assertIn("** %s. Try again in" % FULL, g.until_raw("\n>"))
         g.close()
 
 

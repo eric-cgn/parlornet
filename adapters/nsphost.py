@@ -286,7 +286,7 @@ class GameSession(Wire):
                 if self.tid:
                     await self.table_events()
                 elif not self.started and time.monotonic() - self.last_typed > LOBBY_SECS:
-                    await self.say("Nothing happened for a long time; goodbye.")
+                    await self.say("Nothing happened for a long time. Goodbye.")
                     self.close()
                 if self.AFTER_SECS is not None and self.over and time.monotonic() - self.over_at > self.AFTER_SECS:
                     self.close()

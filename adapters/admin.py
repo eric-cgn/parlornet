@@ -1659,7 +1659,7 @@ async def serve(args):
     async def handle(reader, writer):
         nonlocal sessions
         if sessions >= MAX_SESSIONS:
-            writer.write(b"The admin screens are busy; try again soon.\r\n")
+            writer.write(b"The admin screens are busy. Try again in a few minutes.\r\n")
             writer.close()
             return
         sessions += 1

@@ -490,7 +490,7 @@ def scenario(name, **kw):
 NONE = ["--auth", "none"]
 PASSWORD = "swordfish 1997"         # made up for the examples
 NEW_PASSWORD = "two swordfish 1998"
-LOCK_MASK = [(r"wait=\d+ (.*) in \d+ seconds", r"wait=<n> \1 in <n> seconds")]
+LOCK_MASK = [(r"wait=\d+ (.*) in \d+ seconds\.", r"wait=<n> \1 in <n> seconds.")]
 
 
 def game_plugin(game):

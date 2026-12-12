@@ -327,7 +327,7 @@ class Formats(unittest.TestCase):
                          "Your first play must cross H8.")
         self.assertEqual(D.refusal_text("the word must join the words already on the board"),
                          "That word would not touch any others.")
-        self.assertEqual(D.refusal_text("not in the word list: ZZX QQ"), "Not in this server's word list: ZZX, QQ.")
+        self.assertEqual(D.refusal_text("not in the word list: ZZX QQ"), "Not in this parlor's word list: ZZX, QQ.")
         self.assertEqual(D.refusal_text("the word runs off the board", d="V"),
                          "That would go off the bottom edge of the board.")
         # DOoM players type the whole word: a word that leaves out the tiles at its ends is refused as DOoM did
@@ -715,9 +715,9 @@ class Doom(Stack):
         t.send("place 8h HAT")
         self.assertIn(t.line(), ("It's not your turn.", "You place HAT at 8H for 12 points."))
         t.send("ospd cat zzzq")
-        t.until("Not in this server's word list: ZZZQ.")
+        t.until("Not in this parlor's word list: ZZZQ.")
         t.send("ospd cat")
-        self.assertEqual(t.line(), "CAT is in this server's word list.")
+        self.assertEqual(t.line(), "CAT is in this parlor's word list.")
 
 
 if __name__ == "__main__":

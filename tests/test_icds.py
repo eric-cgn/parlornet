@@ -38,7 +38,7 @@ O, N_, b, w, B, W = range(6)        # board.h's node enum: o light, n dark and e
 CELL = {" ": O, "-": N_, "b": b, "w": w, "B": B, "W": W}
 TO32 = {N_: ".", b: "x", B: "X", w: "o", W: "O"}
 REFUSALS = ("icds% It is not your move.", "icds% Game clock is paused,", "icds% Illegal move.",
-            "icds% Ambigous move.", "icds% It isn't your turn,")
+            "icds% Ambiguous move.", "icds% It isn't your turn,")
 RESULT = re.compile(r"\} (1-0|0-1|1/2-1/2|\*)$")
 SIMPLECH = ("   --------------- ", "   ~~~~~~~~~~~~~~~ ", ".  --------------- ", ".  ~~~~~~~~~~~~~~~ ",
             "*  --------------- ", "*  ~~~~~~~~~~~~~~~ ", "-  --------------- ", "-  ~~~~~~~~~~~~~~~ ")
@@ -289,7 +289,7 @@ class Unit(unittest.TestCase):
         s.core_req = req
         tr = A.Track("1", 0)
         steps, refusal = asyncio.run(s.resolve(tr, "2-18", v))
-        self.assertTrue(steps is None and refusal.startswith("Ambigous move."))
+        self.assertTrue(steps is None and refusal.startswith("Ambiguous move."))
         self.assertEqual(asyncio.run(s.resolve(tr, "2-9", v)), ("2x9", None))
         v["cells"] = v["cells"][:14] + "." + v["cells"][15:]           # no White man on 15: one line
         self.assertEqual(asyncio.run(s.resolve(tr, "2-18", v)), ("2x9x18", None))

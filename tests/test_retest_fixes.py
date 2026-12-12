@@ -22,7 +22,7 @@ WRONG = "Wrong guess 1"      # never SECRET
 RESET_ASKED = line("ASK", "password", "Password", "secret")     # after a reset: the temporary password went by mail
 NEW_PASSWORD = line("ASK", "password", "New password", "secret", "new")
 SIGNED_IN = line("OK", "-")
-WRONG_ANSWER = line("ERROR", "WRONG", "Wrong password; try again")
+WRONG_ANSWER = line("ERROR", "WRONG", "Wrong password. Try again.")
 
 
 class CheapHashes:

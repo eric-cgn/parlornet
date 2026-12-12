@@ -499,7 +499,7 @@ class Session:
         log(self.sid, "signed in as %s" % name)
         self.io.on_input = self.core.user_input     # every command typed from now on is activity
         await self.hub.enter(self)
-        self.post(notes + ["Welcome, %s. Type help for the commands; games here are unrated." % name,
+        self.post(notes + ["Welcome, %s. Type help for the commands. Games here are unrated." % name,
                            "Passes are made for you. Type set board 1 to get boards as text.",
                            BOT_HOWTO], prompt=False)
         await self.rejoin()

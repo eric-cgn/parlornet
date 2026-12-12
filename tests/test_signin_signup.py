@@ -128,7 +128,7 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         await say(srv, s, "ANSWER", "password", "Bo pass word")
         self.assertEqual(await say(srv, s, "ANSWER", "confirm", "Bo pass word"), T("OK", "-"))
         t = public()
-        self.assertEqual(await say(srv, t, "REGISTER", "BO"), T("ERROR", "NAMEINUSE", "the name BO is taken; choose another"))
+        self.assertEqual(await say(srv, t, "REGISTER", "BO"), T("ERROR", "NAMEINUSE", "the name BO is taken. Choose another."))
         self.assertEqual(await say(srv, t, "SIGNIN", "bo"), T("ASK", "password", "Password", "secret", "cred"))
         self.assertEqual(await say(srv, t, "ANSWER", "password", "Bo pass word"), T("OK", "-"))
         u = public()
@@ -142,7 +142,7 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "email")
         out = await req(srv, public(), "REGISTER", "tia")                       # straight to the address
         self.assertEqual(out, [T("INFO", "New account: tia."),
-                               T("INFO", "We email you a password to sign in with; then you choose your own."),
+                               T("INFO", "We email you a password to sign in with. Then you choose your own."),
                                T("ASK", "email", "Email address")])
 
     async def test_reserved_names_are_refused_at_the_core(self):
@@ -150,7 +150,7 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
             srv = server(signin, signup)
             for name in ("new", "Guest", "NEW"):
                 self.assertEqual(await say(srv, public(), "REGISTER", name),
-                                 T("ERROR", "RESERVED", "%s is a reserved word here; choose another name" % name.lower()), name)
+                                 T("ERROR", "RESERVED", "%s is a reserved word here. Choose another name." % name.lower()), name)
             self.assertIsNone(srv.accounts.player("new"))
             self.assertIsNone(srv.accounts.player("guest"))
             self.assertEqual(auth.create(srv.accounts, "guest")[1], "RESERVED")  # the last check too
@@ -160,11 +160,11 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         srv.accounts.server_name = "elmhall"
         for name in ("ParlorNet", "admin", "SYSOP", "root", "Elmhall"):
             self.assertEqual(await say(srv, public(), "REGISTER", name),
-                             T("ERROR", "RESERVED", "%s is a reserved word here; choose another name" % name.lower()), name)
+                             T("ERROR", "RESERVED", "%s is a reserved word here. Choose another name." % name.lower()), name)
         self.assertEqual(auth.create(srv.accounts, "parlornet")[1], "RESERVED")
 
     async def test_new_names_have_a_letter_and_join_with_one_mark(self):
-        rule = T("ERROR", "NAMERULE", "names need a letter; - and _ go between letters or digits")
+        rule = T("ERROR", "NAMERULE", "names need a letter, and - and _ go only between letters or digits")
         for signin, signup in (("none", None), ("password", None), ("password", "email")):
             srv = server(signin, signup)
             for name in ("1234", "0", "-x", "_amy", "amy-", "amy_", "a--b", "a_-b", "12-34"):

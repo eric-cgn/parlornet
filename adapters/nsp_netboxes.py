@@ -66,8 +66,8 @@ SLOT_IDS = {1: 1, 2: 3, 3: 4}   # the NetSprocket ID of the player in each other
 KINDS = "JOIN,CLIENT,LEAVE,START,CHAT,LINE,GONE,END"       # the events this extension acts on
 COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decline", "who", "tables", "top",
             "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"]
-NOTES = ["/open and /invite NAME take a size, such as 7x5 (boxes across and down; 5x5 if none), and /open "
-         "also 3 or 4 players.", "A game starts when every seat is taken."]
+NOTES = ["/open and /invite NAME take a size such as 7x5, which is boxes across and down. The default is 5x5. "
+         "/open also takes 3 or 4 players.", "A game starts when every seat is taken."]
 WELCOME = "Welcome, %s. Type /invite bot to play the bot, /open for anyone, or /help."
 REFUSE_SECS = 5.0           # a refused sign-in's reason stays this long before the connection closes
 SIZE_RE = re.compile(r"^([0-9]{1,2})x([0-9]{1,2})\Z", re.I)
@@ -301,8 +301,8 @@ class Session(GameSession):
             log(self.sid, "from the Mac: %s" % token)
             return
         log(self.sid, "the server refused %s: %s" % (token, final.replace("\t", " ")))
-        await self.say("* The server refused %s: %s. The game on your Mac no longer matches the server's, "
-                       "so it ends here." % (token, err_text(final)))
+        await self.say("* ParlorNet refused %s: %s. The game on your Mac no longer matches the game here, "
+                       "so it ends." % (token, err_text(final)))
         await self.msg(W.ABORT, W.abort())
         self.window = False
         await self.req("RESIGN", self.tid)
@@ -315,7 +315,7 @@ class Session(GameSession):
         await self.msg(W.STEP_OUT, W.step_out(slot), frm=W.HOST_ID)
         what = {"resign": "resigned", "timeout": "ran out of time"}.get(why, "left")
         if seat == self.seat:
-            await self.say("* You %s and are out of this game; the others play on." % what)
+            await self.say("* You %s and are out of this game. The others play on." % what)
         else:
             await self.say("* %s %s and is out of the game." % (self.name_of(seat), what))
 

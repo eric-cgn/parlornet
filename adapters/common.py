@@ -726,9 +726,9 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
             if prompt is None and ask.new:
                 return NEWPASS_TEXT
             if prompt is None:
-                return ("This client cannot answer the next question (%s); sign up or sign in on the web or "
+                return ("This client cannot answer the next question (%s). Sign up or sign in on the web or "
                         "by telnet." % ask.label)
-            return "No answer came to: %s. Log in again and type it at the prompt." % ask.label
+            return "No answer came to %s. Log in again and type it at the prompt." % ask.label
         answer = text_in(answer)
         if len(answer) > 64:
             return "That is not a valid answer to %s." % ask.label.lower()

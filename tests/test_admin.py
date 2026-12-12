@@ -269,7 +269,7 @@ class Requests(Base):
         ann = Session(FakeWriter(("127.0.0.1", 1)))
         await self.send(srv, ann, "SIGNIN", "ann")
         self.assertEqual((await self.send(srv, ann, "ANSWER", "password", "ann-Pass-word"))[-1],
-                         "ERROR\tWRONG\tWrong password; try again")
+                         "ERROR\tWRONG\tWrong password. Try again.")
         srv.player("ann").locked_until = 0
         await self.send(srv, ann, "SIGNIN", "ann")
         self.assertTrue((await self.send(srv, ann, "ANSWER", "password", r["code"]))[-1].startswith(
@@ -402,7 +402,7 @@ class TelnetText(unittest.TestCase):
         r = await self.req("reset", name="dan")
         self.assertTrue(r["ok"], r)
         self.assertTrue(r["code"] in r["text"], "the text gives the temporary password")
-        self.assertEqual(await self.send(srv, f, "LIST"), ["ERROR\tSIGNEDOUT\tyour session has ended; sign in again"])
+        self.assertEqual(await self.send(srv, f, "LIST"), ["ERROR\tSIGNEDOUT\tyour session has ended. Sign in again."])
         self.assertEqual(srv.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
         g = Session(None)
         await self.send(srv, g, "SIGNIN", "dan")
@@ -724,7 +724,7 @@ class LiveTUI(unittest.TestCase):
             c.send("\r\n")                                  # pc: CP437, the default
             c.until("one-time setup password", screen=True)
             c.send("wrong-pass-word\r")
-            c.until("Wrong password; try again", screen=True)    # the first: no wait yet
+            c.until("Wrong password. Try again.", screen=True)    # the first: no wait yet
             c.send("\r")
         finally:
             c.close()

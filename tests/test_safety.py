@@ -195,7 +195,7 @@ class Reports(Base):
         for _ in range(10):
             self.assertEqual(await ann.req("REPORT", "-", "", "spam"), ["OK"])
         self.assertEqual(await ann.req("REPORT", "-", "", "spam"),
-                         [tab("ERROR", "LIMIT", "you sent 10 reports in the last hour; try again later")])
+                         [tab("ERROR", "LIMIT", "you sent 10 reports in the last hour. Try again later.")])
         self.assertEqual(len(self.reports()), 10)
         self.assertEqual(await bob.req("REPORT", "-"), ["OK"])                          # per player
         for r in self.reports():
@@ -564,7 +564,7 @@ class Ignoring(Base):
         await ann.ok("IGNORE", "ADD", "bob")
         await ann.ok("IGNORE", "ADD", "cy")
         self.assertEqual(await ann.req("IGNORE", "ADD", "di"),
-                         [tab("ERROR", "LIMIT", "your ignore list is full (2); remove someone with /unignore NAME")])
+                         [tab("ERROR", "LIMIT", "your ignore list is full (2). Remove someone with /unignore NAME.")])
         self.assertEqual(await ann.req("IGNORE", "LIST"), [tab("IGNORE", "bob"), tab("IGNORE", "cy"), "OK\t2"])
         await al.sweep()
         if al.task:
@@ -943,7 +943,7 @@ class Consoles(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(self.sent), 2)
 
     async def test_a_refusal_is_said_in_plain_words(self):
-        con = self.console(lambda t: ([], tab("ERROR", "LIMIT", "you sent 10 reports in the last hour; try again later")))
+        con = self.console(lambda t: ([], tab("ERROR", "LIMIT", "you sent 10 reports in the last hour. Try again later.")))
         await con.handle("/report bob")
         self.assertEqual(self.said, ["Your report was not sent. You sent 10 reports in the last hour. Try again "
                                      "later."])

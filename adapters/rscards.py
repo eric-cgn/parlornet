@@ -614,7 +614,7 @@ class Session:
         while not self.link.closed:
             now = time.monotonic()
             if now - self.t0 > TERMINAL_SECS:
-                self.link.write_text("\nNo RSCARDS program answered; goodbye.\n")
+                self.link.write_text("\nNo RSCARDS program answered. Goodbye.\n")
                 return False
             if launched is not None and now - launched > LAUNCH_SECS:
                 launched, triggered = None, now          # launched, and no beacon came: try once more
@@ -707,7 +707,7 @@ class Session:
                 last_poll = time.monotonic()
                 await self.screen.poll()
             if time.monotonic() - self.last_input > IDLE_SECS:
-                self.display.say("Nothing happened for a long time; goodbye.")
+                self.display.say("Nothing happened for a long time. Goodbye.")
                 break
         if not self.link.closed:
             self.link.send(R.leave())

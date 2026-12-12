@@ -308,7 +308,7 @@ COMMANDS = ["list", "resign", "invite", "open", "join", "close", "accept", "decl
             "score", "phrases", "report", "ignore", "unignore", "ignored", "motd", "terms", "time", "quit", "help"]
 EVENT_KINDS = "*"       # every kind: a list of the ones used would not fit a request line with a long table number
 BEFORE_SIGNIN = ("signin", "help", "motd", "terms", "quit")
-NOTES = ["Send your board, then /invite bot or /invite NAME; the game starts when every fleet is in."]
+NOTES = ["Send your board, then /invite bot or /invite NAME. The game starts when every fleet is in."]
 SIGNIN_LINE = "Sign in: send the message /signin NAME PASSWORD"
 SLASH_RE = re.compile(r"(?<![\w:/])/(?=[a-z])")     # a command's slash in a line of text, not one in an address
 ids = itertools.count(1)
@@ -622,7 +622,7 @@ class Session:
         elif self.tid:
             await self.place()
         else:
-            await self.say("Your board is in. /invite bot to play the bot, /invite NAME, /open or /help.")
+            await self.say("Your board is in. Type /invite bot to play the bot, /invite NAME, /open or /help.")
 
     async def start_pressed(self):
         """The Start button. A game here starts by itself once every fleet at the table is ready, so this only
@@ -631,7 +631,7 @@ class Session:
         if not self.name:
             await self.say(["Sign in first.", SIGNIN_LINE])
         elif not self.tid:
-            await self.say("You have no game yet: /invite bot, /invite NAME or /open.")
+            await self.say("You have no game. Type /invite bot, /invite NAME or /open.")
         else:
             await self.say(await self.waiting_line())
 
@@ -763,7 +763,7 @@ class Session:
                     await self.say("Signing in took too long. Connect again to try again.")
                     self.close()
                 elif not (self.tid and not self.over) and idle > LOBBY_SECS:
-                    await self.say("Nothing happened for a long time; goodbye.")
+                    await self.say("Nothing happened for a long time. Goodbye.")
                     self.close()
             except (CoreError, OSError, asyncio.TimeoutError) as e:
                 log(self.sid, "poll: %s" % e)
@@ -942,8 +942,8 @@ class Session:
                 await self.say("%s %s." % (self.who(seat), "resigned" if how == "resign" else "ran out of time"))
                 await self.send(BNWIN, 0, 0, 1)
         else:
-            await self.say("The game at table %s was ended by the server." % self.tid)
-            await self.send(BNEXT, 1, 2, 0, text_msg("The game was ended by the server."))
+            await self.say("ParlorNet ended the game at table %s." % self.tid)
+            await self.send(BNEXT, 1, 2, 0, text_msg("ParlorNet ended the game."))
         self.fleet = None
         self.tid = None
         await self.say("Send a board for another game.")

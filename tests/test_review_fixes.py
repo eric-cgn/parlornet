@@ -455,7 +455,7 @@ class F02SmtpTls(unittest.TestCase):
                 s = public()
                 await say(srv, s, "SIGNIN", "alice")
                 return await say(srv, s, "ANSWER", "password", "reset")
-            self.assertEqual(asyncio.run(go()), line("ERROR", "NOMAIL", "the email could not be sent; try again later"))
+            self.assertEqual(asyncio.run(go()), line("ERROR", "NOMAIL", "the email could not be sent. Try again later."))
             self.assertEqual((relay.creds, relay.mails), ([], []))
             self.assertEqual(srv.players["alice"].temp, "")
             self.assertTrue(auth.check_password(SECRET, srv.players["alice"].cred), "the password is as it was")
@@ -482,7 +482,7 @@ class F03EveryCodeCounts(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(re.search(r"Password:\s+[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}\n", body(srv)), "the form")
         pw = mailed_password(srv)
         self.assertEqual(await say(srv, s, "ANSWER", "password", "abcd-efgh-jkmn"),
-                         line("ERROR", "WRONG", "Wrong password; try again"))
+                         line("ERROR", "WRONG", "Wrong password. Try again."))
         self.assertEqual(p.fails, 1)
         for want in ("ERROR\tWRONG\t", "ERROR\tLOCKED\twait=60 "):               # the third wrong answer locks it
             s = public()
@@ -756,7 +756,7 @@ class F07EmailAvailability(unittest.IsolatedAsyncioTestCase):
             srv.store.block_email("m%d@bounce.example" % i, "refused by the mail server")
         self.assertTrue(srv.new_signups_held())
         self.assertEqual(await self.signup(srv, "late", "late@example.org", "198.51.100.2"),
-                         line("ERROR", "PAUSED", "new email sign-ups are paused; try again later"))
+                         line("ERROR", "PAUSED", "new email sign-ups are paused. Try again later."))
         s = public()
         await say(srv, s, "SIGNIN", "alice")
         self.assertEqual(await say(srv, s, "ANSWER", "password", "reset"), line("ASK", "password", "Password", "secret"))
@@ -1129,7 +1129,7 @@ class F13SignupCost(unittest.IsolatedAsyncioTestCase):
         for i in range(n - 1):
             self.assertTrue((await say(srv, public(source="203.0.113.9"), "REGISTER", "q%d" % i)).startswith("ASK"))
         self.assertEqual(await say(srv, public(source="203.0.113.9"), "REGISTER", "qq"),
-                         line("ERROR", "BUSY", "wait=600 Too many sign-ups from your address; try again later"))
+                         line("ERROR", "BUSY", "wait=600 Too many sign-ups from your address. Try again later."))
         self.assertTrue((await say(srv, public(source="198.51.100.9"), "REGISTER", "qq")).startswith("ASK"))
         self.assertTrue((await say(srv, public(source="203.0.113.9"), "SIGNIN", "zz1")).startswith("ASK\tpassword\tPassword"))
 
@@ -1217,7 +1217,7 @@ class F15Informational(unittest.IsolatedAsyncioTestCase):
         s = public()
         await say(srv, s, "SIGNIN", "bo")
         self.assertEqual(await say(srv, s, "ANSWER", "password", code),
-                         line("ERROR", "WRONG", "Wrong password; try again"))    # past its time
+                         line("ERROR", "WRONG", "Wrong password. Try again."))    # past its time
         p.temp, p.locked_until = live, 0
         s = public()
         await say(srv, s, "SIGNIN", "bo")

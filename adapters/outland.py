@@ -1145,7 +1145,7 @@ class Session:
             await self.bring_back(*mine[0][:3])
         elif open_t:
             self.game = Game(open_t[0], open_t[1], None, 0, "waiting")
-            self.pub("Your table %s is open; web and telnet players can join it." % open_t[0])
+            self.pub("Your table %s is open. Web and telnet players can join it." % open_t[0])
 
     async def bring_back(self, tid, seat, opp, why=None):
         """A running game comes back as its opponent's challenge; accepting it shows the board."""
@@ -1153,7 +1153,7 @@ class Session:
         self.game = Game(tid, seat, opp, self.hub.id_of(opp), "invite")
         self.game.resume = True
         self.hub.sync()
-        self.pub(why or "Your game with %s at table %s goes on: accept the challenge to play it." % (opp, tid))
+        self.pub(why or "Your game with %s at table %s goes on. Accept the challenge to play it." % (opp, tid))
         self.send_rec(challenge_record(self.game.opp_id))
 
     def release(self, g, turn=-1):
@@ -1191,7 +1191,7 @@ class Session:
                 continue
             self.released[tid] = (seat, opp, v["turn"])
             if v["turn"] == seat and last != seat:
-                await self.bring_back(tid, seat, opp, "%s has moved in your game at table %s: accept the "
+                await self.bring_back(tid, seat, opp, "%s has moved in your game at table %s. Accept the "
                                                       "challenge to play it." % (opp, tid))
                 return
 
@@ -1494,7 +1494,7 @@ class Session:
             g.my_turn = True
             await self.poll_game()
         else:
-            self.pvt("It is %s's turn; the board will be brought up to date on yours." % g.opp)
+            self.pvt("It is %s's turn. Your board will be brought up to date." % g.opp)
 
     def send_opening(self, g):
         first, d0, d1 = g.opening
@@ -1710,7 +1710,7 @@ class Session:
             await self.poll_game()
             return
         if steps is None:
-            await self.resync(g, "That move could not be read; play it again.")
+            await self.resync(g, "That move could not be read. Play it again.")
             return
         applied, last, ended = 0, "", False
         for st in steps:
@@ -1770,7 +1770,7 @@ class Session:
             played.append(m)
             v = await self.view(g)
         await self.core_req("END", g.tid)
-        self.pvt("The server finished your turn with %s." % (" ".join(played) or "no move"))
+        self.pvt("ParlorNet finished your turn with %s." % (" ".join(played) or "no move"))
         g.client_turn, g.incomplete = False, 0
         self.last_moves = None
         await self.poll_game()
@@ -1826,7 +1826,7 @@ class Session:
                 self.send_rec(record(S_LEFT))
 
     async def on_draw(self, r):
-        self.pvt("Draws are not available here: play on, or resign.")
+        self.pvt("Draws are not available here. Play on, or resign.")
         self.send_rec(record(S_DRAWRET, 0))
 
     async def on_away(self, r):
@@ -2472,7 +2472,7 @@ class ReversiService:
         if not target or pid in (self.pid, self.server_id):
             self.send(rv_message(RV_M_NOT_FREE))
             if pid == self.server_id:
-                self.notice("%s is how the server talks to you. Invite a player, or the bot." % RV_SERVER)
+                self.notice("%s is how ParlorNet talks to you. Invite a player, or the bot." % RV_SERVER)
             return
         if self.game and self.game.state != "waiting":
             self.send(rv_message(RV_M_NOT_FREE))
@@ -2777,7 +2777,7 @@ class ReversiService:
             await self.bring_back(*mine[0][:3])
         elif open_t:
             self.game = RvGame(open_t[0], open_t[1], None, "waiting")
-            self.notice("Your table %s is open; web and telnet players can join it." % open_t[0])
+            self.notice("Your table %s is open. Web and telnet players can join it." % open_t[0])
 
     async def bring_back(self, tid, seat, opp, why=None):
         self.released.pop(tid, None)
@@ -2901,7 +2901,7 @@ class ReversiService:
             return
         brd = next((f for f in r.rules or () if f[0] == "BRD"), None)
         if brd and brd[1:3] != ["8", "8"]:
-            await self.elsewhere(g, "Table %s's board is %sx%s; Outland Reversi plays on 8x8 only. Play it %s."
+            await self.elsewhere(g, "Table %s's board is %sx%s. Outland Reversi plays on 8x8 only. Play it %s."
                                     % (g.tid, brd[1], brd[2], WHERE.text))
             return
         names = list(g.names)
@@ -2973,7 +2973,7 @@ class ReversiService:
         data, final = await self.core_req("MOVE", g.tid, sq)
         if not final.startswith("OK"):
             await self.elsewhere(g, "%s is not legal here (%s), so this board no longer matches the game. "
-                                    "Your game at table %s goes on; play it %s." % (sq, err_text(final), g.tid,
+                                    "Your game at table %s goes on. Play it %s." % (sq, err_text(final), g.tid,
                                                                                     WHERE.text))
             return
         g.told_turn = False

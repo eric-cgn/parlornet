@@ -166,7 +166,7 @@ class NoneNone(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await say(srv, c, "TOK", "abcd"), T("ERROR", "UNKNOWN", "no such request"))
         self.assertEqual(await say(srv, c, "SIGNOUT"), T("OK", "1"))
         self.assertEqual(await say(srv, frontend(), "SESSION", r.split("\t")[1]),
-                         T("ERROR", "NOSESSION", "no such session; sign in again"))
+                         T("ERROR", "NOSESSION", "there is no such session. Sign in again."))
 
 
 class PasswordPassword(unittest.IsolatedAsyncioTestCase):
@@ -203,11 +203,11 @@ class PasswordPassword(unittest.IsolatedAsyncioTestCase):
             c = public()
             await say(srv, c, "SIGNIN", "bo")
             self.assertEqual(await say(srv, c, "ANSWER", "password", "nope nope"),
-                             T("ERROR", "WRONG", "Wrong password; try again"))
+                             T("ERROR", "WRONG", "Wrong password. Try again."))
         c = public()
         await say(srv, c, "SIGNIN", "bo")
         self.assertRegex(await say(srv, c, "ANSWER", "password", "nope nope"),
-                         r"^ERROR\tLOCKED\twait=60 Wrong password; try again in 60 seconds$")
+                         r"^ERROR\tLOCKED\twait=60 Wrong password. Try again in 60 seconds.$")
         self.assertTrue((await say(srv, public(), "SIGNIN", "bo")).startswith("ERROR\tLOCKED\twait="))
         self.assertTrue((await say(srv, public(), "SIGNIN", "bo", "password=Bo secret 1")).startswith(
             "ERROR\tLOCKED\twait="))
@@ -225,7 +225,7 @@ class PasswordPassword(unittest.IsolatedAsyncioTestCase):
                          T("ASK", "confirm", "Type it again", "secret", "new"))
         self.assertEqual(await say(srv, f, "ANSWER", "confirm", "New secret 9"), "OK")
         self.assertEqual(await say(srv, f, "LIST"), "OK")
-        self.assertEqual(await say(srv, other, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended; sign in again"))
+        self.assertEqual(await say(srv, other, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again."))
         c = public()
         await say(srv, c, "SIGNIN", "bo")
         self.assertEqual(await say(srv, c, "ANSWER", "password", "New secret 9"), T("OK", "-"))
@@ -234,7 +234,7 @@ class PasswordPassword(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(good)
         self.assertTrue(code in text, "the text gives the password")
         self.assertTrue(re.fullmatch(TEMP_FORM, code), "not a temporary password")
-        self.assertEqual(await say(srv, f, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended; sign in again"))
+        self.assertEqual(await say(srv, f, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again."))
         c = public()
         await say(srv, c, "SIGNIN", "bo")
         self.assertTrue((await say(srv, c, "ANSWER", "password", "New secret 9")).startswith("ERROR\tWRONG"))
@@ -258,13 +258,13 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
         s = public()
         self.assertEqual((await say(srv, s, "SIGNIN", "eli")).split("\t")[:2], ["ERROR", "NOPLAYER"])
         self.assertEqual(await req(srv, s, "REGISTER", "eli"),
-                         inf("New account: eli.", "We email you a password to sign in with; then you choose your own.") +
+                         inf("New account: eli.", "We email you a password to sign in with. Then you choose your own.") +
                          [T("ASK", "email", "Email address")])
         self.assertEqual(await req(srv, s, "ANSWER", "email", "Eli@Example.org"),
                          inf("We emailed a password for eli to eli@example.org.",
                              "It works for 24 hours. Type it here, or sign in with it later.",
-                             "If you haven't received the email, it may take a while;",
-                             "you can ask again after 7 days.") +
+                             "The email may take a while.",
+                             "You can ask again after 7 days.") +
                          [T("ASK", "password", "Password from the email", "secret")])
         # the mail: the name, the password, where to sign in, and that it expires
         mail = srv.auth.mailer.last
@@ -286,7 +286,7 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
         row = srv.store.db.execute("SELECT temp FROM players WHERE key='eli'").fetchone()[0]
         self.assertTrue(row.startswith(str(int(p.pending))[:5]) and pw.replace("-", "") not in row, "stored as is")
         self.assertEqual(await say(srv, public(), "REGISTER", "eli"),
-                         T("ERROR", "NAMEINUSE", "the name eli is taken; choose another"))
+                         T("ERROR", "NAMEINUSE", "the name eli is taken. Choose another."))
         # the first sign-in with it confirms the account and asks at once for a password of the player's own
         self.assertEqual(await req(srv, s, "ANSWER", "password", pw.upper()),
                          inf("That was a temporary password. Choose a password of your own now.") + RULE +
@@ -337,12 +337,12 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await req(srv, f, "SIGNIN", "fia"),
                          inf("Type the password we emailed you.") + [T("ASK", "password", "Password", "secret", "cred")])
         self.assertEqual(await say(srv, f, "ANSWER", "password", "not-the-one"),
-                         T("ERROR", "WRONG", "Wrong password; try again"))
+                         T("ERROR", "WRONG", "Wrong password. Try again."))
         srv.players["fia"].locked_until = 0
         f = frontend()
         await say(srv, f, "SIGNIN", "fia")
         r = await say(srv, f, "ANSWER", "password", "reset")         # no reset before it is confirmed: a wrong one
-        self.assertEqual(r, T("ERROR", "WRONG", "Wrong password; try again"))
+        self.assertEqual(r, T("ERROR", "WRONG", "Wrong password. Try again."))
         f = frontend()
         await say(srv, f, "SIGNIN", "fia")
         r = await say(srv, f, "ANSWER", "password", "not-it-either")         # the third wrong answer locks it
@@ -379,7 +379,7 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
         await say(srv, s, "SIGNIN", "ida")
         self.assertEqual(await req(srv, s, "ANSWER", "password", "reset"),
                          inf("We emailed a new password to the address on file.",
-                             "It works for 24 hours; your old password works until you use it.",
+                             "It works for 24 hours. Your old password works until you use it.",
                              "Type the new one here, or sign in with it later.") +
                          [T("ASK", "password", "Password", "secret")])
         mail = srv.auth.mailer.last
@@ -452,7 +452,7 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
         s = public()
         await say(srv, s, "REGISTER", "fay9")
         self.assertEqual(await say(srv, s, "ANSWER", "email", "same@example.org"),
-                         T("ERROR", "BUSY", "wait=3600 Too many emails to this address; try again in an hour"))
+                         T("ERROR", "BUSY", "wait=3600 Too many emails to this address. Try again in an hour."))
         self.assertIsNone(srv.players.get("fay9"))                           # refused: nothing was made
         srv.store.block_email("bounced@example.org", "test")
         s = public()
@@ -470,7 +470,7 @@ class EmailSignUp(unittest.IsolatedAsyncioTestCase):
             c = frontend("outland")
             if caps == "s":
                 self.assertEqual(await say(srv, c, "REGISTER", "newbie", "caps=" + caps),
-                                 T("ERROR", "CANNOT", "this client cannot show the next step; use the web or telnet"))
+                                 T("ERROR", "CANNOT", "this client cannot show the next step. Use the web or telnet."))
             # the note is optional
             self.assertEqual(await say(srv, c, "SIGNIN", "ola", "caps=" + caps),
                              T("ASK", "password", "Password", "secret", "cred"))
@@ -532,7 +532,7 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await say(srv, c, "SESSION", sid), T("OK", "sam"))
         self.assertEqual(await say(srv, c, "LIST"), "OK")
         next(iter(srv.accounts.sessions.values())).created -= 61
-        self.assertEqual(await say(srv, c, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended; sign in again"))
+        self.assertEqual(await say(srv, c, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again."))
         self.assertEqual(await say(srv, c, "LIST"), T("ERROR", "NOHELO", "sign in first"))
         self.assertTrue((await say(srv, frontend(), "SESSION", sid)).startswith("ERROR\tNOSESSION"))
 
@@ -565,7 +565,7 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await say(srv, frontend(), "SESSION", sid_a)).startswith("ERROR\tNOSESSION"))
         self.assertEqual(await say(srv, frontend(), "SESSION", sid_b), T("OK", "una"))
         self.assertEqual(await say(srv, b, "SIGNOUT", "all"), T("OK", "2"))
-        self.assertEqual(await say(srv, p, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended; sign in again"))
+        self.assertEqual(await say(srv, p, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again."))
         self.assertTrue((await say(srv, frontend(), "SESSION", sid_b)).startswith("ERROR\tNOSESSION"))
         self.assertEqual(await say(srv, frontend(), "SESSION", sid_o), T("OK", "vic"))
         self.assertEqual(await say(srv, public(), "SIGNOUT"), T("ERROR", "NOHELO", "sign in first"))
@@ -575,18 +575,18 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         srv = server("none")
         live, sid = await self.signed_in(srv, "wes")
         self.assertTrue(srv.accounts.suspend("wes"))
-        self.assertEqual(await say(srv, live, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended; sign in again"))
+        self.assertEqual(await say(srv, live, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again."))
         self.assertTrue((await say(srv, frontend(), "SESSION", sid)).startswith("ERROR\tNOSESSION"))
         self.assertEqual(await say(srv, frontend(), "SIGNIN", "wes"), T("ERROR", "SUSPENDED", "this name is suspended"))
         srv.accounts.suspend("wes", False)
         live, sid = await self.signed_in(srv, "wes")
         self.assertTrue(srv.accounts.delete("wes"))
-        self.assertEqual(await say(srv, live, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended; sign in again"))
+        self.assertEqual(await say(srv, live, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again."))
         self.assertTrue((await say(srv, frontend(), "SESSION", sid)).startswith("ERROR\tNOSESSION"))
         live, sid = await self.signed_in(srv, "xan")
         srv.set_setting("auth.signin", "password")       # sessions made under none do not carry over
         self.assertEqual(srv.auth.name, "password+password")
-        self.assertEqual(await say(srv, live, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended; sign in again"))
+        self.assertEqual(await say(srv, live, "LIST"), T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again."))
         self.assertTrue((await say(srv, frontend(), "SESSION", sid)).startswith("ERROR\tNOSESSION"))
 
     async def test_failed_resumes_are_refused_after_three(self):

@@ -847,7 +847,7 @@ class PasswordEmail(MailCapture, Stack):
         b = self.browser()
         st, _, _, body = b.login("pem", "Pem-Pass-word")     # the field is no answer to these steps
         self.assertIn("New account: pem.", body)               # (no account: New account, its own page)
-        self.assertIn("We email you a password to sign in with; then you choose your own.", body)
+        self.assertIn("We email you a password to sign in with. Then you choose your own.", body)
         st, _, _, body = self.step(b, body, "email", "bounced@example.org")   # from the blocked file
         self.assertIn("Mail to that address cannot be delivered", body)
         self.assertIn("<h1>New account</h1>", plain(body))     # back to the New account page, not sign-in
@@ -1005,7 +1005,7 @@ class WebNone(Stack):
         self.assertIn("You are <b>nia</b>", b.go(loc)[3])
         for word in ("new", "Guest"):                               # reserved: nobody can sign up as these
             body = b.post("/signup.htm", {"n": word})[3]
-            self.assertIn("is a reserved word here; choose another name", body)
+            self.assertIn("is a reserved word here. Choose another name.", body)
 
 
 class VT:

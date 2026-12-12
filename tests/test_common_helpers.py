@@ -154,7 +154,7 @@ class SignUpByEmail(unittest.IsolatedAsyncioTestCase):
         why = await sign_in_lines(Conn(self.rig), "eve", None, t.prompt, t.show, "any")
         self.assertEqual([label for label, _ in t.asked], ["Sign up as eve? (y/n)", "Email address"])
         self.assertEqual(t.shown[0], "eve is not signed up on this server.")
-        self.assertTrue(why.startswith("No answer came to: Email address"), why)
+        self.assertTrue(why.startswith("No answer came to Email address"), why)
 
     async def test_no_makes_no_account_and_asks_nothing_more(self):
         t = Typed("n")

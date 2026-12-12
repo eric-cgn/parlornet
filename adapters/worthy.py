@@ -1091,10 +1091,10 @@ class Session:
             return
         if self.console is None:
             self.pending = number
-            await self.say("Sign in first (/signin and your password); then %s starts." % name)
+            await self.say("Sign in first with /signin and your password. Then %s starts." % name)
             return
         if self.game and self.game.tid and self.game.started and not self.game.over:
-            await self.say("Your game at table %s is still on: /resign it first." % self.game.tid)
+            await self.say("Your game at table %s is still on. Type /resign to end it first." % self.game.tid)
             return
         self.game = Game(number)
         self.need = 6
@@ -1116,7 +1116,7 @@ class Session:
         self.send_text([(opp or HOST_NAME)[:16]])
         mover = "you move first" if g.board.first == "dos" else "your opponent moves first"
         log(self.sid, "game %s, seed %d: %s" % (MENU[g.number], g.seed, mover))
-        lines = ["%s; %s." % (GAME_TEXT[g.number], mover)]
+        lines = ["%s. %s." % (GAME_TEXT[g.number], mover[:1].upper() + mover[1:])]
         if self.join_later:
             tid, seat, opp, how = self.join_later
             if seat == g.seat:
@@ -1129,7 +1129,7 @@ class Session:
             lines.append("At table %s you would move %s: press F10 and pick the game again." % (
                 tid, "first" if seat == 0 else "second"))
         else:
-            lines.append("/invite bot plays the bot; /invite NAME, /open, /join, /accept.")
+            lines.append("/invite bot plays the bot. The other commands are /invite NAME, /open, /join and /accept.")
         await self.say(lines)
 
     async def leave(self):
@@ -1222,7 +1222,7 @@ class Session:
         log(self.sid, "from the PC: %s (%s)" % (value, final.replace("\t", " ")))
         if final.split("\t")[0] != "OK":
             g.over = True
-            await self.end_on_pc(["The server did not take your move: %s." % err_text(final),
+            await self.end_on_pc(["ParlorNet did not take your move: %s." % err_text(final),
                                   "This game goes on at table %s on the web or by telnet." % g.tid])
 
     async def parlor_turn(self):
@@ -1285,7 +1285,7 @@ class Session:
                 if g and g.tid:
                     await self.table_events(g)
                 if not (g and g.started and not g.over) and now - self.last_typed > LOBBY_SECS:
-                    await self.say("Nothing happened for a long time; goodbye.")
+                    await self.say("Nothing happened for a long time. Goodbye.")
                     await asyncio.sleep(2)
                     self.stop()
                 if not (g and g.started) and now - last_ivl >= INVITE_SECS:
@@ -1407,7 +1407,7 @@ class Session:
         if why == "resign":
             text = "You resigned." if seat == g.seat else "%s resigned: you win." % opp
         elif why == "timeout":
-            text = "Your time at the server ran out: %s wins." % opp if seat == g.seat else \
+            text = "Your time ran out. %s wins." % opp if seat == g.seat else \
                 "%s's time ran out: you win." % opp
         elif why == "draw":
             text = "The game is a draw (%s)." % (" ".join(a[1:]) or "agreed")

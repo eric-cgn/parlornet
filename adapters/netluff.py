@@ -534,7 +534,7 @@ class Session:
                 await self.say("%s invites you to Five in a Row: /accept %s" % (i["from"], i["from"]))
                 page = True
             else:
-                await self.say("%s invites you to another game; NetLuff plays Five in a Row only." % i["from"])
+                await self.say("%s invites you to another game. NetLuff plays Five in a Row only." % i["from"])
         if page:
             await self.send(PE)
 
@@ -566,7 +566,7 @@ class Session:
                 elif self.tid:
                     await self.table_events()
                 if self.name and not self.tid and not self.over and now - self.last_typed > LOBBY_SECS:
-                    await self.send(*self.lines("Nothing happened for a long time; goodbye."), QT)
+                    await self.send(*self.lines("Nothing happened for a long time. Goodbye."), QT)
                     self.stop()
                 if self.name and not self.started and not self.closing and now - last_ivl >= INVITE_SECS:
                     last_ivl = now

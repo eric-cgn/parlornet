@@ -657,7 +657,7 @@ class Fibs(Stack):
         g.until_raw("\n>")
         self.password_for("taken1")
         g.send("name taken1")                               # a name in use: taken, never a sign-in here
-        self.assertIn("The name taken1 is taken; choose another", g.until_raw("\n>"))
+        self.assertIn("The name taken1 is taken. Choose another.", g.until_raw("\n>"))
         g.send("name guest")                                # a reserved word
         self.assertIn("Guest is a reserved word here", g.until_raw("\n>"))
         g.send("name gus_w")
@@ -1031,7 +1031,7 @@ class SessionEnded(unittest.IsolatedAsyncioTestCase):
     async def serve(self, r, w):
         try:
             while await r.readline():
-                w.write(b"ERROR\tSIGNEDOUT\tyour session has ended; sign in again\r\n")
+                w.write(b"ERROR\tSIGNEDOUT\tyour session has ended. Sign in again.\r\n")
                 await w.drain()
         except ConnectionError:
             pass

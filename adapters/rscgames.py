@@ -102,7 +102,7 @@ def signin_scene(s, label, note=()):
                              txt(4, 3, "Board games: Reversi, Backgammon, Checkers, Mancala,", pal.text),
                              txt(4, 4, "Five in a Row, Dots and Boxes, Naval Combat, Grid Words,", pal.text),
                              txt(4, 5, "Rummy Tile Classic and Cannon Fire.", pal.text),
-                             txt(4, 7, "Sign in with your ParlorNet name; a new name signs up.", pal.dim),
+                             txt(4, 7, "Sign in with your ParlorNet name. A new name signs up.", pal.dim),
                              txt(4, 8, "Type in the field and press RETURN.", pal.dim)],
                scroll=(20, 4, pal.msg_bg), entry=False)
     line_item(sc, "label", 4, 10, label, pal.good, R.BLACK, 70)
@@ -124,7 +124,7 @@ LEFT_COLS = ((8, 144, "pick"), (160, 40, "bot"), (216, 48, "open"))           # 
 RIGHT_COLS = ((328, 208, "list"), (544, 40, "accept"), (592, 32, "decline"))  # the lists' grid; on the other
                                                                                # tables' rows the second is Watch
 LOBBY_HELP = ["Click Bot to play the bot, Open to wait for a player, or a game of yours to go back to it.",
-              "Type /invite NAME to invite a player to the game whose name you clicked; /help lists commands."]
+              "Type /invite NAME to invite a player to the game whose name you clicked. Type /help for the commands."]
 
 
 class Lobby:
@@ -242,7 +242,7 @@ class Lobby:
                 txt(41, 7, "Invitations", pal.head), txt(41, 11, "Other tables", pal.head),
                 txt(1, 15, "Click Bot to play the bot, or Open to wait for a player.", pal.dim),
                 txt(1, 16, "Click a game's name to choose it for /invite NAME and /open.", pal.dim),
-                txt(1, 17, "Type on the bottom line: /help lists the commands.", pal.dim),
+                txt(1, 17, "Type on the bottom line. Type /help for the commands.", pal.dim),
                 txt(1, 18, "Click another table to join it, or Watch to watch its game.", pal.dim)]
         for i, (key, _, _) in enumerate(self.games):
             base += [txt(2, 3 + i, GAME_NAMES[key], pal.text),
@@ -338,7 +338,7 @@ class Lobby:
     async def typed(self, text):
         if await self.console.handle(text):
             return
-        self.s.say("Chat goes to the players at a table. Commands start with /; /help lists them.")
+        self.s.say("Chat goes to the players at a table. Commands start with /. Type /help for a list.")
 
     async def new_table(self, key, bot):
         g = next((g for g in self.games if g[0] == key), None)
@@ -356,7 +356,7 @@ class Lobby:
             return
         if bot:
             _, final = await self.s.req("INVITE", tid, botflag.next_name([self.s.name]) or "bot")
-            self.s.say("You invited the bot to table %s; it sits down in a few seconds." % tid
+            self.s.say("You invited the bot to table %s. It sits down in a few seconds." % tid
                        if final.startswith("OK") else "Can't invite the bot: %s" % err_text(final))
         else:
             self.s.say("Your %s table %s is open. Anyone can join it." % (GAME_NAMES[key], tid))
@@ -811,7 +811,7 @@ class GameScreen:
         if name == "bot":
             name = botflag.next_name([n for n in self.names if n != "-"]) or "bot"
             _, final = await self.s.req("INVITE", self.tid, name)
-            self.s.say("You invited the bot; it sits down in a few seconds." if final.startswith("OK")
+            self.s.say("You invited the bot. It sits down in a few seconds." if final.startswith("OK")
                        else "Can't invite the bot: %s" % err_text(final))
             return
         await self.game_button(name)
@@ -1445,7 +1445,7 @@ class Backgammon(GameScreen):
             if phase != "move":
                 self.s.say("Done ends a turn once its steps are played.")
             elif self.v["moves"]:
-                self.s.say("Play your steps first; the dice show what is left.")
+                self.s.say("Play your steps first. The dice show what is left.")
             else:
                 await self.staged("END")
         elif name == "undo":

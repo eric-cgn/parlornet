@@ -570,7 +570,7 @@ class IosPassword(unittest.TestCase):
         self.assertIn("\r\nPassword: ", text)
         leave(c, self.ios)
         for name, password, reason in (("waytoolongname", "", "Names are"),
-                                       ("tyra", "", "No answer came to: Password.")):    # prompted, nothing typed
+                                       ("tyra", "", "No answer came to Password.")):    # prompted, nothing typed
             c = Eclipse(self.ios)
             ok, asked, text = c.login(name, password)
             self.assertFalse(ok)
@@ -790,7 +790,7 @@ class IosEmail(unittest.TestCase):
         leave(e, self.ios)
         for name, password, reason in (
                 ("newbie", "x", "newbie is not signed up on this server. Sign up as newbie? (y/n): "),
-                ("tia", "", "No answer came to: Password."),
+                ("tia", "", "No answer came to Password."),
                 ("tia", "Not-her-pass1", "Wrong password")):
             e = Eclipse(self.ios)
             ok, asked, text = e.login(name, password)

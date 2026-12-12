@@ -43,7 +43,7 @@ The greeting names both in the fields `AUTH=password` and `SIGNUP=email` after t
 
 ## Wrong answers
 
-Every wrong answer counts toward the name's lockout: a wrong password, a wrong temporary password, or a sign-in key the server does not take (Staying signed in, below). The first two wrong answers in a row are only refused (`ERROR WRONG Wrong password; try again`). The third locks the name for 1 minute and the fifth for 15 minutes, and the wait grows by the same factor each time to at most 4 hours. The count survives restarts, and each 8 hours without a wrong answer halve it. A refusal with a wait carries it for programs: `ERROR LOCKED wait=60 Wrong password; try again in 60 seconds`. A right answer clears the count, and so does a right temporary password (the mailbox is proven).
+Every wrong answer counts toward the name's lockout: a wrong password, a wrong temporary password, or a sign-in key the server does not take (Staying signed in, below). The first two wrong answers in a row are only refused (`ERROR WRONG Wrong password. Try again.`). The third locks the name for 1 minute and the fifth for 15 minutes, and the wait grows by the same factor each time to at most 4 hours. The count survives restarts, and each 8 hours without a wrong answer halve it. A refusal with a wait carries it for programs: `ERROR LOCKED wait=60 Wrong password. Try again in 60 seconds.`. A right answer clears the count, and so does a right temporary password (the mailbox is proven).
 
 **Budgets per address and for the server.** A wrong answer for a name its client address has not signed in from in the last 30 days also counts against that address (12 a day) and the whole server (48 a day); once either is spent, untrusted addresses are refused before anything is checked (`ERROR LOCKED wait=N Too many wrong answers from your address`, `ERROR BUSY wait=N Too many wrong answers on this server; try later, or answer reset`). An address a player signed in from is never held up by them. docs/security-design.md has the arithmetic.
 
@@ -94,13 +94,13 @@ The password travels by mail, never through the server extension, and nothing bu
 
     > REGISTER^Itia
     < INFO^INew account: tia.
-    < INFO^IWe email you a password to sign in with; then you choose your own.
+    < INFO^IWe email you a password to sign in with. Then you choose your own.
     < ASK^Iemail^IEmail address
     > ANSWER^Iemail^Itia@example.org
     < INFO^IWe emailed a password for tia to tia@example.org.
     < INFO^IIt works for 24 hours. Type it here, or sign in with it later.
-    < INFO^IIf you haven't received the email, it may take a while;
-    < INFO^Iyou can ask again after 7 days.
+    < INFO^IThe email may take a while.
+    < INFO^IYou can ask again after 7 days.
     < ASK^Ipassword^IPassword from the email^Isecret
     > ANSWER^Ipassword^Iabcd-efgh-jkmn
     < INFO^IThat was a temporary password. Choose a password of your own now.
@@ -134,7 +134,7 @@ A password sign-up and sign-in:
 
 **Server extensions never volunteer a credential.** A server extension signs in with the name alone. If its client supplied a password with the login (the IOS or FIBS password, the Outland Gateway's password, the web form's field), that value answers only a question flagged `cred`, and only the first one; every other question is asked with the server's own label. If the server asks nothing (sign-in `none`) or nothing flagged `cred` (the confirm, the address and the mailed password of an email sign-up), the supplied value is dropped: never sent to the core, logged or kept.
 
-**What a server extension can show.** A server extension declares the kinds it can show with the option `caps=` of `SIGNIN` or `REGISTER`, one letter for each kind: `t` for `text`, `s` for `secret`, `y` for `yn` and `i` for `info`. Without `caps=` all four are assumed. A fifth letter, `m` for `more`, says that the extension reads a long text a page at a time, which makes the agreement question offer it the answer `show` (it is never assumed). When the next step needs a kind the server extension did not declare, the server refuses it with `ERROR CANNOT this client cannot show the next step; use the web or telnet`. When that step is the agreement question (The agreement step, above), the refusal is `ERROR AGREE To create an account, sign up on the web or by telnet first.` When that step is the new password after a temporary one, the refusal is `ERROR NEWPASS Sign in on the web or by telnet first to choose your password.` instead.
+**What a server extension can show.** A server extension declares the kinds it can show with the option `caps=` of `SIGNIN` or `REGISTER`, one letter for each kind: `t` for `text`, `s` for `secret`, `y` for `yn` and `i` for `info`. Without `caps=` all four are assumed. A fifth letter, `m` for `more`, says that the extension reads a long text a page at a time, which makes the agreement question offer it the answer `show` (it is never assumed). When the next step needs a kind the server extension did not declare, the server refuses it with `ERROR CANNOT this client cannot show the next step. Use the web or telnet.`. When that step is the agreement question (The agreement step, above), the refusal is `ERROR AGREE To create an account, sign up on the web or by telnet first.` When that step is the new password after a temporary one, the refusal is `ERROR NEWPASS Sign in on the web or by telnet first to choose your password.` instead.
 
 | Server extension | Declares | Sign-in | Sign-up and recovery |
 |---|---|---|---|
@@ -666,8 +666,8 @@ The turns of the account, its scores and its record of the players it met were d
 | `signup.address_cooldown` | 7 days (604800 seconds) | After a sign-up email to an address (the temporary password, or the notice to an address that already has a name), no other sign-up email goes to it for this long. |
 | `signup.max_pending` | 60 | Pending accounts (made by sign-up email and not yet signed into) at once. |
 
-- **One email per address.** Addresses are compared in lower case without surrounding spaces, as everywhere. A sign-up that gives an address in its cooldown is answered exactly like one whose mail went: the same lines, the same caps and counts (it is counted as a mail), about the same time, and it makes a pending account in the same way; but nothing is sent, and nothing signs in to that account. The lines after the address say so for everyone: "If you haven't received the email, it may take a while; you can ask again after 7 days." The cooldown starts when a mail goes and is not lengthened by later requests; a pending account's end does not lift it. Only the operator can (Status, Sign-ups). The database keeps no address for this, only a keyed hash (below).
-- **At most so many waiting.** A pending account takes a place when its address step is done and holds it, with its name, until someone signs into it or its 24 hours end. While every place is taken, a new sign-up is refused before anything is asked: `ERROR BUSY wait=N Too many sign-ups in progress; try again in ...` (the wait is until the oldest place frees). The web, telnet, FIBS and IOS show that text; the core's sweep deletes pending accounts as their time ends, which frees their places and their names. Another sign-up for a pending account's name is `ERROR NAMEINUSE`.
+- **One email per address.** Addresses are compared in lower case without surrounding spaces, as everywhere. A sign-up that gives an address in its cooldown is answered exactly like one whose mail went: the same lines, the same caps and counts (it is counted as a mail), about the same time, and it makes a pending account in the same way; but nothing is sent, and nothing signs in to that account. The lines after the address say so for everyone: "The email may take a while. you can ask again after 7 days." The cooldown starts when a mail goes and is not lengthened by later requests; a pending account's end does not lift it. Only the operator can (Status, Sign-ups). The database keeps no address for this, only a keyed hash (below).
+- **At most so many waiting.** A pending account takes a place when its address step is done and holds it, with its name, until someone signs into it or its 24 hours end. While every place is taken, a new sign-up is refused before anything is asked: `ERROR BUSY wait=N Too many sign-ups in progress. Try again in ...` (the wait is until the oldest place frees). The web, telnet, FIBS and IOS show that text; the core's sweep deletes pending accounts as their time ends, which frees their places and their names. Another sign-up for a pending account's name is `ERROR NAMEINUSE`.
 - **Recovery** (`reset` at the sign-in question) mails the address on file under its own caps below, and neither the cooldown nor the places apply to it. A pending account has no recovery: its mailed password is the only way in.
 
 **Caps.** parlord counts a send before it is made, in sliding windows kept in SQLite (so restarts do not reset them). Each default below is a setting (`email.limit.<key>`) the admin menus can change up to a ceiling:

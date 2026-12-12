@@ -1879,7 +1879,7 @@ class Server:
             if player:
                 player.conns += 1
         if ended:
-            return [err("SIGNEDOUT", "your session has ended; sign in again")]
+            return [err("SIGNEDOUT", "your session has ended. Sign in again.")]
         if verb not in SIGNIN_VERBS and sess.player is None:
             return [err("NOHELO", "sign in first")]
         try:
@@ -2706,15 +2706,15 @@ class Server:
         most = self.limit("games.active_max")
         if playing >= most:
             games = "%d game%s" % (playing, "" if playing == 1 else "s")
-            return err("LIMIT", ("you are playing %s, the most allowed here; finish one first" % games)
+            return err("LIMIT", ("you are playing %s, the most allowed here. Finish one first." % games)
                        if playing == most else
-                       "you are playing %s, over the %d allowed; finish one first" % (games, most))
+                       "you are playing %s, over the %d allowed. Finish one first." % (games, most))
         if not starts and waiting >= self.limit("games.waiting_per_type"):
             room = MAXLINE - len("ERROR\tLIMIT\t")
             tables = "%d %%s table%s" % (waiting, "" if waiting == 1 else "s")
             for name in (plugin.info["name"], plugin.info["type"]):      # the game's name, if it fits
-                for text in ("you are already waiting at %s; start or leave one",
-                             "you are waiting at %s; start or leave one"):
+                for text in ("you are already waiting at %s. Start or leave one.",
+                             "you are waiting at %s. Start or leave one."):
                     if len(text % (tables % name)) <= room:
                         return err("LIMIT", text % (tables % name))
             return err("LIMIT", "you are waiting at %d tables of this game" % waiting)
@@ -3338,7 +3338,7 @@ class Server:
         if not text:
             return [err("SYNTAX", "REPORTTEXT text")]
         if len(sess.report_more) >= Limits.report_more_lines:
-            return [err("LIMIT", "send the report now; it takes %d lines at most" % Limits.report_more_lines)]
+            return [err("LIMIT", "send the report now. It takes %d lines at most." % Limits.report_more_lines)]
         sess.report_more.append(text)
         return [ok()]
 
@@ -3360,12 +3360,12 @@ class Server:
         now = time.time()
         if me is not None:
             if self.store.report_count(now - 3600, reporter=me.name) >= Limits.reports_per_hour:
-                return [err("LIMIT", "you sent %d reports in the last hour; try again later" % Limits.reports_per_hour)]
+                return [err("LIMIT", "you sent %d reports in the last hour. Try again later." % Limits.reports_per_hour)]
         elif self.store.report_count(now - 3600, source=sess.source) >= Limits.reports_per_source_hour:
-            return [err("LIMIT", "this address sent %d reports in the last hour; try again later"
+            return [err("LIMIT", "this address sent %d reports in the last hour. Try again later."
                         % Limits.reports_per_source_hour)]
         elif self.store.report_count(now - 86400, reporter="") >= Limits.reports_visitors_per_day:
-            return [err("LIMIT", "the form has had many reports today; try again tomorrow")]
+            return [err("LIMIT", "the form has had many reports today. Try again tomorrow.")]
         illegal = pos[3].strip().lower() if len(pos) > 3 else ""
         if illegal not in ("", "illegal"):
             return [err("SYNTAX", "REPORT table [name] [text] [illegal]")]
@@ -3443,7 +3443,7 @@ class Server:
                               "%s hit the limit of ignored players" % me.name, me.name.lower(),
                               ["Nothing was changed for them. Their list is full, so /ignore is refused until "
                                "they remove someone with /unignore NAME."])
-            return [err("LIMIT", "your ignore list is full (%d); remove someone with /unignore NAME" % most)]
+            return [err("LIMIT", "your ignore list is full (%d). Remove someone with /unignore NAME." % most)]
         me.ignored.add(key)
         self.store.add_ignore(me.name, key)
         return [ok(target.name)]

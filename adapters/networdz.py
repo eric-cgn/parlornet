@@ -745,7 +745,7 @@ class Guest:
                     await self.say("Signing in took too long. Connect again to try again.")
                     self.close()
                 elif not self.started and now - self.last_typed > LOBBY_SECS:
-                    await self.say("Nothing happened for a long time; goodbye.")
+                    await self.say("Nothing happened for a long time. Goodbye.")
                     await self.send(msg_end("Z"))
                     self.close()
                 elif self.waiting and now > self.wait_until:

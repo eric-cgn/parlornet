@@ -540,7 +540,7 @@ class Alerts:
         if self.sent_today() >= max(1, self.cap() - 1):
             return "the daily cap of alerts (alerts.max_per_day) is reached"
         if self.sending:
-            return "an alert is being sent; try again in a moment"
+            return "an alert is being sent. Try again in a moment."
         now = self.clock()
         body = ("This test alert comes from the ParlorNet server %s at %s on %s. The alert settings work.\n\n%s\n"
                 % (self.srv.name, clock_text(now), date_text(now), self.footer()))

@@ -2122,8 +2122,8 @@ class Web:
                 self.ses_fails.setdefault(addr, []).append(time.time())
                 self.good.pop(hashlib.sha256(sid.encode("ascii", "replace")).hexdigest(), None)
                 if not cookieless and cookie_key(req):
-                    return await self.key_signin(req, "Your session has ended; sign in again.", CLEAR_COOKIE)
-                return await self.signin_page(req, "Your session has ended; sign in again.",
+                    return await self.key_signin(req, "Your session has ended. Sign in again.", CLEAR_COOKIE)
+                return await self.signin_page(req, "Your session has ended. Sign in again.",
                                               extra="" if cookieless else CLEAR_COOKIE)
             self.good[hashlib.sha256(sid.encode("ascii", "replace")).hexdigest()] = time.time()
             if req["method"] == "POST":
@@ -2153,7 +2153,7 @@ class Web:
         if lid:
             entry = self.signins.pop(lid, None)
             if entry is None:
-                return await self.signin_page(req, "That sign-in has expired; start again.")
+                return await self.signin_page(req, "That sign-in has expired. Start again.")
             core, name, kind = entry.core, entry.name, entry.kind
             field = (q.get("f") or [""])[0]
             value = typed_text((q.get("v") or [""])[0]).strip()
@@ -2338,7 +2338,7 @@ class Web:
             idata, _ = await core.req("INVITATIONS")
             wdata, wfinal = await core.req("WHO")
             self.remember_tables(parse_tables(tdata))
-            note = ("Your password is changed; you are signed out everywhere else."
+            note = ("Your password is changed. You are signed out everywhere else."
                     if arg("note") == "password" else "")
             return lobby_page(me, link, parse_games(gdata), parse_tables(tdata), note, auth=core.auth,
                               invites=parse_invites(idata), bots=botflag.bot_names(tdata),
@@ -2351,13 +2351,13 @@ class Web:
             if arg("save") == "1":
                 pal = PAL.from_fields(arg)
                 if pal is None:
-                    note = "Colors are written #RRGGBB, like #2f343b; nothing was changed."
+                    note = "Colors are written #RRGGBB, like #2f343b. Nothing was changed."
                 else:
                     try:
                         await core.pref_set(PAL.PREF_KEY, PAL.encode(pal))
                         note = "Saved."
                     except CoreError:
-                        note = "The server did not keep that; try again."
+                        note = "ParlorNet did not keep that. Try again."
             return colours_page(link, await self.gw_colours(core), note, tid)
         if path == BG_HOME_PAGE:
             tid = arg("t") if arg("t").isdigit() else ""
@@ -2369,7 +2369,7 @@ class Web:
                         return redirect(req, link("/table.htm", t=tid))
                     note = "Saved."
                 except CoreError:
-                    note = "The server did not keep that; try again."
+                    note = "ParlorNet did not keep that. Try again."
             return bghome_page(link, await self.bg_home(core), note)
         if path == ACTIVITY_PAGE:
             gdata, _ = await core.req("GAMES")
@@ -2417,7 +2417,7 @@ class Web:
                     if final.startswith("OK") and key in parse_privacy(offered):
                         _, final = await core.req("PROFILE", "SET", key, "on" if arg(field) == "1" else "off")
                 note = ("Saved." if final.startswith("OK") else REFUSAL if split_line(final)[1:2] == [REFUSED] else
-                        "The server did not keep that; try again.")
+                        "ParlorNet did not keep that. Try again.")
             pdata, _ = await core.req("PROFILE")
             return profile_page(link, parse_profile(pdata)["pref"], parse_privacy(pdata), note)
         if path == "/new.htm":
