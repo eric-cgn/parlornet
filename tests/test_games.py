@@ -235,7 +235,7 @@ class DroppedModule(unittest.TestCase):
         self.assertEqual(names[:2], ["Reversi", "Backgammon"])
         self.assertEqual(names[-1], "Test Dummy")
         self.assertIn("Rummy Tile Classic", names)
-        self.assertIn('<td align="center">2</td><td>not on this server</td>',
+        self.assertIn('<td align="center">2</td><td>not on this parlor</td>',
                       plain(W.games_html(parse_games(["GAME\treversi/1\tstandard\tR\t2\t2"]))))
         index = plain(W.games_html(self.hosted()))
         self.assertIn('<a name="testdummy"></a><a href="/games/testdummy.htm"><b>Test Dummy</b></a>', index)

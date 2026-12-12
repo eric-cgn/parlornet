@@ -211,7 +211,7 @@ class PendingSignUps(unittest.IsolatedAsyncioTestCase):
         srv.accounts.sweep(time.time() + auth.PENDING_SECS + 1)
         self.assertEqual(srv.accounts.signups.count(), 0)
         self.assertIsNone(srv.accounts.player("ann"))
-        self.assertEqual(await say(srv, s, "ANSWER", "password", pw), T("ERROR", "STATE", "no such player"))
+        self.assertEqual(await say(srv, s, "ANSWER", "password", pw), T("ERROR", "STATE", "there is no such player"))
         shift_log(srv)
         s2, out = await reach_password(srv, "ann", "ann2@example.org")          # the name is free again
         self.assertEqual(out[-1], ASKED)

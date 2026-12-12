@@ -78,7 +78,7 @@ class Request(Base):
         self.assertEqual(await ann.req("COMMAND", "who"), syntax)
         self.assertEqual(await ann.req("COMMAND", "1", "2", "/who"), syntax)
         self.assertTrue((await ann.req("COMMAND"))[-1].startswith("ERROR\tSYNTAX"))
-        self.assertEqual(await ann.req("COMMAND", "9", "/who"), ["ERROR\tNOTABLE\tno such table"])
+        self.assertEqual(await ann.req("COMMAND", "9", "/who"), ["ERROR\tNOTABLE\tthere is no such table"])
         tid = (await bob.req("NEW", "reversi", "standard"))[-1].split("\t")[1]
         await bob.ok("JOIN", tid)
         self.assertEqual(await ann.req("COMMAND", tid, "/who"), ["ERROR\tNOTAT\tsit or watch first"])

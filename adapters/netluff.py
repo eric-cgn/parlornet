@@ -699,14 +699,14 @@ class Session:
         if not (self.tid and self.started):
             self.dirty = True
             log(self.sid, "a move with no game: %s" % point(x, y))
-            await self.say(["That stone is not on the server: there is no game yet.",
+            await self.say(["There is no game, so that stone was not placed.",
                             "Click Disconnect, then Connect, to clear the board."])
             return
         _, final = await self.req("MOVE", self.tid, point(x, y))
         log(self.sid, "from the Mac: %s (%s)" % (point(x, y), final.replace("\t", " ")))
         if not is_ok(final):
             self.broken = True
-            await self.send(*self.lines(["The server did not take %s: %s." % (point(x, y), err_text(final)),
+            await self.send(*self.lines(["ParlorNet did not take %s: %s." % (point(x, y), err_text(final)),
                                          "NetLuff cannot take a stone back, so finish this game on the web "
                                          "or by telnet."]), sa(False))
 

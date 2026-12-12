@@ -198,8 +198,8 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         srv = server("none")
         s = public()
         self.assertEqual(await say(srv, s, "REGISTER", "ann"), T("OK", "-"))
-        self.assertEqual(await say(srv, s, "SIGNIN", "ann"), T("ERROR", "STATE", "already signed in"))
-        self.assertEqual(await say(srv, s, "REGISTER", "bob"), T("ERROR", "STATE", "already signed in"))
+        self.assertEqual(await say(srv, s, "SIGNIN", "ann"), T("ERROR", "STATE", "you are already signed in"))
+        self.assertEqual(await say(srv, s, "REGISTER", "bob"), T("ERROR", "STATE", "you are already signed in"))
 
 
 class NoPlaceholders(unittest.TestCase):

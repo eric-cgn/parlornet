@@ -322,7 +322,7 @@ def web_parts(v, tid, link, seat, names, sel):
     side += "\n<p>%s</p>" % "<br>".join(info)
     hint = ""
     if my_turn:
-        hint = " - click a line that is not drawn yet"
+        hint = " - click a line that is not drawn"
         hidden = hidden_fields(link("/move.htm", t=tid))
         side += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
                  '<input name="mv" size="7" maxlength="7"%s> <input type="submit" value="Draw">\n</form>'

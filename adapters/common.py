@@ -364,7 +364,7 @@ class CoreClient:
         except ConnectionRefusedError:
             raise
         except (ssl.SSLError, ConnectionError, asyncio.IncompleteReadError) as e:
-            raise CoreError("the core refused this frontend's key (%s)" % (getattr(e, "reason", None)
+            raise CoreError("ParlorNet refused this frontend's key (%s)" % (getattr(e, "reason", None)
                                                                          or type(e).__name__))
         so = w.get_extra_info("ssl_object")
         if so is None or so.version() != "TLSv1.3" or not so.session_reused:
@@ -388,7 +388,7 @@ class CoreClient:
     async def readline(self):
         line = await asyncio.wait_for(self.r.readline(), 35)
         if not line:
-            raise CoreError("the game server closed the connection")
+            raise CoreError("ParlorNet closed the connection")
         return line.decode("ascii", "replace").rstrip("\r\n")
 
     def user_input(self):
@@ -447,7 +447,7 @@ class CoreClient:
         if len(f) < 2 and self.sid:         # the end of a flow while signed in (a password change)
             return self.sid
         if len(f) < 2:
-            raise CoreError("the core sent no session")
+            raise CoreError("ParlorNet sent no session")
         self.name = name
         self.sid = f[1]
         return self.sid

@@ -130,7 +130,7 @@ A< ERROR^INOPLAYER^Ino account named ann here
 A> REGISTER^Iann
 A< OK^I-
 A> SIGNIN^Iann
-A< ERROR^ISTATE^Ialready signed in
+A< ERROR^ISTATE^Iyou are already signed in
 A> LIST
 A< TAG^I1
 A< OK
@@ -1422,7 +1422,7 @@ B< PROFILE^IPROGRAM^I1^IParlorNet for the Apple IIe 1.1
 B< PROFILE^IMACHINE^I1^IApple IIe (enhanced)
 B< OK
 B> PROFILE^Inobody
-B< ERROR^INOPLAYER^Ino player by that name
+B< ERROR^INOPLAYER^Ithere is no player by that name
 ```
 
 ### Scores and the leaderboard
@@ -1650,7 +1650,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `NEWLINE` | A line that does not end with the connection's line ending. It was not carried out. |
 | `NEWPASS` | A temporary password was right, but the frontend cannot ask for the new password. Sign in on the web or by telnet first. |
 | `NOAUTH` | `PASSWORD` or `KEY NEW` on a server whose sign-in has no password. |
-| `NOGAME` | `NEW`, `RULES` or `TOP` for a game this server does not host, or `RESIGN`, `MOVE` or `CHECK` at a table whose game is not running. |
+| `NOGAME` | `NEW`, `RULES` or `TOP` for a game this parlor does not host, or `RESIGN`, `MOVE` or `CHECK` at a table whose game is not running. |
 | `NOHELO` | The request needs a sign-in first. |
 | `NOIGNORE` | `IGNORE DELETE` for a name that is not on the list. |
 | `NOINVITE` | `UNINVITE` for an invitation that does not exist. |
@@ -1694,7 +1694,7 @@ A> PARLORNET/1
 A< PARLORNET/1^Iparlornet^IAUTH=none^ISIGNUP=none^ICHAT=open
 # A name the server does not have.
 A> FROB
-A< ERROR^IUNKNOWN^Ino such request
+A< ERROR^IUNKNOWN^Ithere is no such request
 # Most requests need a sign-in first.
 A> EVENTS^I1^I0
 A< ERROR^INOHELO^Isign in first
@@ -1702,9 +1702,9 @@ A> REGISTER^Iann
 A< OK^I-
 # No such table.
 A> EVENTS^I9^I0
-A< ERROR^INOTABLE^Ino such table
+A< ERROR^INOTABLE^Ithere is no such table
 A> NEW^Ichess^Istandard
-A< ERROR^INOGAME^Ithis server does not host that game
+A< ERROR^INOGAME^Ithis parlor does not host that game
 A> NEW^Ireversi^Ifancy
 A< ERROR^INORULES^Iunknown ruleset
 # An option the game refuses: its reason.
@@ -1751,9 +1751,9 @@ A< ERROR^INOSTAGE^Ithis game has no staged turns
 A> CHAT^I1
 A< ERROR^ISYNTAX^Itoo few fields
 A> JOIN^I1
-A< ERROR^ISTATE^Ialready seated
+A< ERROR^ISTATE^Iyou are already seated
 A> INVITE^I1^Inobody
-A< ERROR^INOPLAYER^Ino player by that name
+A< ERROR^INOPLAYER^Ithere is no player by that name
 A> PASSWORD
 A< ERROR^INOAUTH^Ithis server's sign-in has no password to change
 ```

@@ -238,7 +238,7 @@ class Scoring(Helpers):
                          [tab("RANK", 1, "ann", 8, 2, 0, 0, 0), tab("RANK", 2, "bob", 0, 0, 0, 0, 1), "OK\t3"])
         self.assertEqual(await bob.req("TOP", "game=checkers/1"),
                          [tab("RANK", 1, "bob", 2, 0, 1, 0, 0), tab("RANK", 1, "cy", 2, 0, 1, 0, 0), "OK\t2"])
-        self.assertEqual(await bob.req("TOP", "game=chess"), [tab("ERROR", "NOGAME", "this server does not host that game")])
+        self.assertEqual(await bob.req("TOP", "game=chess"), [tab("ERROR", "NOGAME", "this parlor does not host that game")])
         for bad in (("TOP", "x"), ("TOP", "1", "2"), ("TOP", "game=a", "game=b")):
             self.assertEqual(codes(await bob.req(*bad)), ["ERROR", "SYNTAX"], bad)
         self.assertEqual(len(await bob.req("TOP", "500")), 4, "at most top_max, here all 3")

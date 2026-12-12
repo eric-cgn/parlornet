@@ -298,7 +298,7 @@ class Web(Stack):
             W.S.DOCS[0] = ""
             page = W.moved_page({"headers": {}}, "/browsers.htm").decode("ascii")
             self.assertTrue(page.startswith("HTTP/1.0 404 "))
-            self.assertIn("The documentation is not served by this server.", page)
+            self.assertIn("The documentation is not served by this parlor.", page)
             self.assertNotIn(">Docs</a>", page)
         finally:
             W.S.DOCS[0] = old
@@ -329,10 +329,10 @@ class Web(Stack):
                       row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves"),
                       row("GAME", "go/1", "standard", "Go", 2, 2)])
         self.assertEqual((s["Reversi"], s["Grid Words"], s["Go"]), ("playable", "playable", "playable"))
-        self.assertEqual(s["Backgammon"], "not on this server")
+        self.assertEqual(s["Backgammon"], "not on this parlor")
         for t, m in built.items():
             if t not in ("reversi", "gridwords"):
-                self.assertEqual(s[m.NAME], "not on this server")
+                self.assertEqual(s[m.NAME], "not on this parlor")
         page = plain(W.games_html(parse_games([row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves")])))
         self.assertIn('<td align="center">2-4</td><td>playable</td>', page)
 
@@ -644,7 +644,7 @@ class Web(Stack):
         body = br["ros"].act("/join.htm?t=%s" % tid)[3]
         self.assertIn("by invitation only", body)
         body = br["pia"].act("/invite.htm?t=%s&who=nosuch" % tid)[3]
-        self.assertIn("No player by that name", body)
+        self.assertIn("There is no player by that name", body)
         st, loc, _, _ = br["pia"].act("/invite.htm?t=%s&who=quin&r=0" % tid)
         self.assertEqual(st, 302)
         body = br["pia"].go(loc)[3]

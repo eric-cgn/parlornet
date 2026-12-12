@@ -76,7 +76,7 @@ class N1WrongAnswerBudgets(CheapHashes, unittest.IsolatedAsyncioTestCase):
                 await guess(srv, "203.0.113.%d" % src, names[1 + k], WRONG)
                 k += 1
         r = await guess(srv, "198.51.100.99", names[-1], WRONG)
-        self.assertTrue(r.startswith("ERROR\tBUSY\twait=") and "on this server" in r, r)
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=") and "on this parlor" in r, r)
         # the trusted owner still gets checked (and in)
         self.assertEqual(await guess(srv, "192.0.2.50", "q00", SECRET), SIGNED_IN)
         # and recovery by mail still goes ahead for anyone, and its temporary password signs in

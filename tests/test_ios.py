@@ -684,7 +684,7 @@ class IosNeverVolunteers(unittest.TestCase):
                 return re.search(r"Password:\s+(\S+)", core.srv.auth.mailer.last["body"]).group(1)
             return ["y", "eve@example.org", mailed, "Eve-own-pass1", "Eve-own-pass1"]
         ok, asked, text, lines = self.run_ios("password", "email", "eve", "eve-Pass-word", typed=typed)
-        self.assertTrue(ok, "not signed in")
+        self.assertTrue(ok, "you are not signed in")
         self.assertEqual(asked["typed"], 5)
         for want in ("eve is not signed up on this server.", "Sign up as eve? (y/n): ", "Email address: ",
                      "We emailed a password for eve to eve@example.org.", "Password from the email: ",
@@ -763,7 +763,7 @@ class IosEmail(unittest.TestCase):
         pw = self.signup("tia", "tia@example.org")
         c = Eclipse(self.ios)                  # the mailed password in the password field, then two prompts
         ok, asked, text = c.login("tia", pw, typed=["Tia-own-pass1", "Tia-own-pass1"])
-        self.assertTrue(ok, "not signed in")
+        self.assertTrue(ok, "you are not signed in")
         self.assertEqual(asked, {"login:": 1, "password:": 1, "typed": 2})
         # (not "New password:": Eclipse would answer that with the password it keeps)
         for want in ("That was a temporary password. Choose a password of your own now.",
@@ -773,14 +773,14 @@ class IosEmail(unittest.TestCase):
         leave(c, self.ios)
         d = Eclipse(self.ios)                  # from then on, the password of their own
         ok, asked, text = d.login("tia", "Tia-own-pass1")
-        self.assertTrue(ok, "not signed in")
+        self.assertTrue(ok, "you are not signed in")
         self.assertEqual(asked, {"login:": 1, "password:": 1})
         leave(d, self.ios)
         e = Eclipse(self.ios)                  # sign up from the client's window: y, address, then sign in
         ok, asked, text = e.login("sue", "", typed=["y", "sue@example.org",
                                                     lambda: mailed_password(self.mails, "sue@example.org"),
                                                     "Sue-own-pass1", "Sue-own-pass1"])
-        self.assertTrue(ok, "not signed in")
+        self.assertTrue(ok, "you are not signed in")
         self.assertEqual(asked["typed"], 5)
         for want in ("sue is not signed up on this server.", "Sign up as sue? (y/n): ", "Email address: ",
                      "We emailed a password for sue to sue@example.org.", "Password from the email: "):

@@ -14,7 +14,7 @@ Requests and replies are JSON objects, one per line:
     > {"op": "set", "key": "server.name", "value": "myparlor"}
     < {"ok": true}
     > {"op": "suspend", "name": "eve"}
-    < {"ok": false, "error": "no such player"}
+    < {"ok": false, "error": "there is no such player"}
 
 Before anything else a connection signs in with the admin password. Until
 one is set, the core makes a one-time setup password at each start and prints
@@ -397,7 +397,7 @@ class Admin:
             return {"ok": False, "error": "sign in first"}
         fn = getattr(self, "op_" + op, None) if op.isidentifier() else None
         if fn is None or op == "login":
-            return {"ok": False, "error": "no such request"}
+            return {"ok": False, "error": "there is no such request"}
         r = fn(conn, req)
         if asyncio.iscoroutine(r):
             r = await r
@@ -667,7 +667,7 @@ class Admin:
     def _player(self, req):
         p = self.srv.player(str(req.get("name", "")))
         if p is None:
-            return None, {"ok": False, "error": "no such player"}
+            return None, {"ok": False, "error": "there is no such player"}
         return p, None
 
     # Account actions go through the accounts component (parlord/accounts.py):
@@ -794,7 +794,7 @@ class Admin:
             r = self.srv.store.report(int(req.get("id")))
         except (TypeError, ValueError):
             r = None
-        return (r, None) if r else (None, {"ok": False, "error": "no such report"})
+        return (r, None) if r else (None, {"ok": False, "error": "there is no such report"})
 
     def op_report_status(self, conn, req):
         """Mark a report acted on or dismissed (or new again)."""
@@ -868,7 +868,7 @@ class Admin:
 
     async def op_end_table(self, conn, req):
         ok = await self.srv.end_table(str(req.get("id", "")))
-        return {"ok": True} if ok else {"ok": False, "error": "no such table"}
+        return {"ok": True} if ok else {"ok": False, "error": "there is no such table"}
 
 
 def main(argv=None):

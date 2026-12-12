@@ -43,10 +43,10 @@ class Samples(unittest.TestCase):
 
     def test_replay_notices_a_changed_line(self):
         lines = doc_blocks()["errors"]
-        changed = [l.replace("no such table", "no table") for l in lines]
+        changed = [l.replace("there is no such table", "no table") for l in lines]
         problems = asyncio.run(P.replay("errors", changed))
         self.assertEqual(len(problems), 1)
-        self.assertIn("no such table", problems[0])
+        self.assertIn("there is no such table", problems[0])
 
     def test_no_real_credentials(self):
         """Only the made-up passwords and example.org addresses appear in the samples."""

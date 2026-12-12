@@ -355,7 +355,7 @@ class Refusals(Setup):
         self.assertEqual(err.getvalue(), "admin: a data request was made for the account bob; the mail could not be sent\n")
 
     async def test_no_such_player_and_not_signed_in(self):
-        self.assertEqual((await self.req(name="nobody"))["error"], "no such player")
+        self.assertEqual((await self.req(name="nobody"))["error"], "there is no such player")
         r = await self.adm.dispatch(PA.AdminConn(), {"op": "data_request", "name": "bob", "confirm": True})
         self.assertEqual(r["error"], "sign in first")
         self.assertEqual(self.sent, [])

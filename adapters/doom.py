@@ -866,9 +866,9 @@ class Session:
                "The boards here are ParlorNet's Grid Words tables. `join bd_<number>' goes to one."]
         boards = self.hub.boards()
         if not boards:
-            out.append("There are no boards here yet. `newboard' sets one up.")
+            out.append("There are no boards here. Type `newboard' to set one up.")
         for t in sorted(boards, key=lambda t: int(t["id"]) if t["id"].isdigit() else 0):
-            who = ", ".join(n for n in t["seated"] if n != "-") or "nobody yet"
+            who = ", ".join(n for n in t["seated"] if n != "-") or "nobody"
             what = "playing" if t["status"] == "playing" else "waiting for players"
             out.append("  %-8s %-8s %d/%d  %-20s %s" % (board_name(t["id"]), t["rules"], t["filled"], t["seats"],
                                                        what, who))

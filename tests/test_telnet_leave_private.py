@@ -35,7 +35,7 @@ class Core(FakeCore):
             return [], "OK\t7"
         if fields[0] == "INVITE" and self.no_player:
             self.reqs.append(" ".join(str(f) for f in fields))
-            return [], "ERROR\tNOPLAYER\tno such player"
+            return [], "ERROR\tNOPLAYER\tthere is no such player"
         return await FakeCore.req(self, *fields)
 
 

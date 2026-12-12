@@ -1867,7 +1867,7 @@ class Server:
         if sess.cls == allowance.DIALIN and not sess.call_noted and verb != "SOURCE":
             self.call_started(sess)
         if fn is None or spec is None:
-            return [err("UNKNOWN", "no such request")]
+            return [err("UNKNOWN", "there is no such request")]
         ended, player = self.accounts.current(sess)       # every request asks the accounts component
         if player is not sess.player:
             if sess.player:
@@ -1894,10 +1894,10 @@ class Server:
 
     def table_for(self, pos):
         if not pos or not pos[0]:
-            return None, [err("SYNTAX", "table id needed")]
+            return None, [err("SYNTAX", "give a table id")]
         t = self.tables.get(pos[0])
         if t is None:
-            return None, [err("NOTABLE", "no such table")]
+            return None, [err("NOTABLE", "there is no such table")]
         return t, None
 
     @staticmethod
@@ -1917,7 +1917,7 @@ class Server:
         the key first, the password when the key is refused. A key or a password is never logged, never stored
         in a record and never in a reply. Under sign-in none they are ignored."""
         if sess.player:
-            return [err("STATE", "already signed in")]
+            return [err("STATE", "you are already signed in")]
         name = pos[0]
         if not NAME_RE.match(name):
             return [err("SYNTAX", "a name is letters, digits, - and _ up to 12")]
@@ -2011,7 +2011,7 @@ class Server:
     async def cmd_session(self, sess, pos, opts):
         """Resume a session (extension channel only)."""
         if sess.player:
-            return [err("STATE", "already signed in")]
+            return [err("STATE", "you are already signed in")]
         return self.signed(sess, self.accounts.resume(sess, pos[0]), active=False)    # resuming is not activity
 
     async def cmd_signout(self, sess, pos, opts):
@@ -2350,7 +2350,7 @@ class Server:
         plugin = self.plugins.get(key)
         offered = self.offered()
         if plugin is None or not any(o.startswith(key + ":") for o in offered):
-            return [err("NOGAME", "this server does not host that game")]
+            return [err("NOGAME", "this parlor does not host that game")]
         if "%s:%s" % (key, pos[1]) not in offered:
             return [err("NORULES", "unknown ruleset")]
         lines = await self.static_data(plugin, pos[1], plugin.info["min"], {})
@@ -2633,11 +2633,11 @@ class Server:
         plugin = self.plugins.get(key)
         offered = self.offered()
         if plugin is None or not any(o.startswith(key + ":") for o in offered):
-            return [err("NOGAME", "this server does not host that game")]
+            return [err("NOGAME", "this parlor does not host that game")]
         if pos[1] not in plugin.info["rules"] or "%s:%s" % (key, pos[1]) not in offered:
             return [err("NORULES", "unknown ruleset")]
         if len(self.tables) >= self.limit("games.tables_max"):
-            return [err("FULL", "too many tables, try later")]
+            return [err("FULL", "there are too many tables. Try again later.")]
         if len(opts) > 6:
             return [err("SYNTAX", "at most 6 options")]
         game_opts = {}
@@ -2726,11 +2726,11 @@ class Server:
             return e
         async with t.cond:
             if t.status != "open":
-                return [err("CLOSED", "table is not open")]
+                return [err("CLOSED", "that table is not open")]
             name = sess.player.name
             key = name.lower()
             if t.seat_of(name) >= 0:
-                return [err("STATE", "already seated")]
+                return [err("STATE", "you are already seated")]
             inv = self.invite_shown(t, key)
             if t.vis == "private" and inv is None and key != t.owner.lower():
                 return [err("PRIVATE", "this table is by invitation only")]
@@ -2830,13 +2830,13 @@ class Server:
             if t.seat_of(me) < 0:
                 return [err("NOTSEATED", "only a player seated at the table can invite")]
             if t.status != "open":
-                return [err("CLOSED", "table is not open")]
+                return [err("CLOSED", "that table is not open")]
             p = self.players.get(pos[1].lower())
             if p is None:
-                return [err("NOPLAYER", "no player by that name")]
+                return [err("NOPLAYER", "there is no player by that name")]
             key = p.name.lower()
             if t.seat_of(p.name) >= 0:
-                return [err("STATE", "already seated")]
+                return [err("STATE", "you are already seated")]
             seat = -1
             if len(pos) > 2:
                 seat = int(pos[2])
@@ -2870,7 +2870,7 @@ class Server:
             if t.seat_of(me) < 0 and key != me.lower():
                 return [err("NOTSEATED", "only a player seated at the table can withdraw an invitation")]
             if key not in t.invites:
-                return [err("NOINVITE", "no such invitation")]
+                return [err("NOINVITE", "there is no such invitation")]
             self.drop_invite(t, key, "declined" if key == me.lower() else "withdrawn")
             self.save(t)
             t.cond.notify_all()
@@ -3086,7 +3086,7 @@ class Server:
         a range for every gap, and OK with the number of the newest turn kept."""
         rows = self.store.table_turns(tid, 0, Limits.turns_keep)
         if not rows:
-            return [err("NOTABLE", "no such table")]
+            return [err("NOTABLE", "there is no such table")]
         vis = "public" if all(r["vis"] == "public" for r in rows) else "private"
         if not self.claims_visible(sess, vis, [r["name"] for r in rows]):
             return [err("PRIVATE", "this table is by invitation only")]
@@ -3152,7 +3152,7 @@ class Server:
             if seat in t.gone:
                 return [err("STATE", "you have left this game")]
             if any(a.startswith("!") for a in tokens) and not (len(tokens) == 1 and tokens[0] in ("!undo", "!end")):
-                return [err("SYNTAX", "bad move")]
+                return [err("SYNTAX", "that is not a valid move")]
             if check and read is not None:
                 return [err("SYNTAX", "CHECK takes no read word")]
             r = await t.plugin.call({"op": "apply", "rules": t.rules, "state": t.state, "seat": seat,
@@ -3385,7 +3385,7 @@ class Server:
         if name:
             named = self.players.get(name.lower())
             if named is None or getattr(named, "pending", 0):
-                return [err("NOPLAYER", "no player by that name")]
+                return [err("NOPLAYER", "there is no player by that name")]
             if named is not me:
                 reported = named.name
         text = "".join(c for c in wire.text_in(pos[2] if len(pos) > 2 else "") if " " <= c <= "~").strip()
@@ -3431,7 +3431,7 @@ class Server:
             return [ok()]
         target = self.players.get(key)
         if target is None or getattr(target, "pending", 0):
-            return [err("NOPLAYER", "no player by that name")]
+            return [err("NOPLAYER", "there is no player by that name")]
         if target is me:
             return [err("SELF", "you cannot ignore yourself")]
         if key in me.ignored:
@@ -3565,7 +3565,7 @@ class Server:
             return [err("SYNTAX", "PROFILE [name] or PROFILE SET key value")]
         p = self.players.get(pos[0].lower()) if pos else sess.player
         if p is None or getattr(p, "pending", 0):
-            return [err("NOPLAYER", "no player by that name")]
+            return [err("NOPLAYER", "there is no player by that name")]
         out = [wire.join("PROFILE", "NAME", p.name)]
         pref = "" if getattr(p, "suspended", False) else self.store.profile_machine(p.name)
         if pref:
@@ -3608,7 +3608,7 @@ class Server:
             game = opts["game"].lower()
             gtype = next((k for k, p in self.plugins.items() if game in (k, p.info["type"])), None)
             if gtype is None:
-                return [err("NOGAME", "this server does not host that game")]
+                return [err("NOGAME", "this parlor does not host that game")]
         board = self.leaderboard(gtype)
         return [wire.join("RANK", *r[:7]) for r in board[:most]] + [ok(len(board))]
 

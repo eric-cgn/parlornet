@@ -253,7 +253,7 @@ class Bridge:
             try:
                 core = await self.server.connect(req)
             except (OSError, asyncio.TimeoutError, CoreError):
-                await out.text("ERROR\tBUSY\tthe game server isn't answering")
+                await out.text("ERROR\tBUSY\tParlorNet isn't answering")
                 await out.close(ERROR, "no core")
                 return
             await out.text(core.greeting)
@@ -383,7 +383,7 @@ class Conn:
         while True:
             raw = await self.core.r.readline()
             if not raw:
-                raise Closed(GOING, "the game server closed the connection")
+                raise Closed(GOING, "ParlorNet closed the connection")
             line = raw.decode("ascii", "replace").rstrip("\r\n")
             f = line.split("\t")
             final = f[0] in FINALS

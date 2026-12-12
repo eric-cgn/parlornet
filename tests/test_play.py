@@ -865,7 +865,7 @@ class WebOnly(Stack):
         for path in ("/play", "/play/", "/play/play.js"):
             st, loc, _, body = self.get(path)
             self.assertEqual((st, loc), (404, None), path)
-            self.assertIn("ParlorNet Play is not offered on this server.", body)
+            self.assertIn("ParlorNet Play is not offered on this parlor.", body)
         w = WS(self.web_port, origin="http://parlornet.org:6500", host="parlornet.org:6500")   # no WebSocket here
         self.addCleanup(w.close)
         self.assertEqual(w.status, 404)

@@ -221,7 +221,7 @@ class Reports(Base):
         self.assertGreater(len(r["reason"]), 200)
         self.assertEqual((await ann.req("REPORT"))[0][:12], "ERROR\tSYNTAX")
         carl = await self.player("carl")
-        self.assertEqual(await carl.req("REPORT", "99", "", "x"), [tab("ERROR", "NOTABLE", "no such table")])
+        self.assertEqual(await carl.req("REPORT", "99", "", "x"), [tab("ERROR", "NOTABLE", "there is no such table")])
 
     async def test_a_player_who_is_not_signed_in_cannot_report(self):
         out = await self.anonymous().req("REPORT", "-", "", "hello")
@@ -529,7 +529,7 @@ class Ignoring(Base):
         self.assertEqual(await ann.req("IGNORE", "ADD", "bob"), ["OK\tbob"])
         self.assertEqual(await ann.req("IGNORE", "ADD", "bob"), [tab("ERROR", "STATE", "already on your list")])
         self.assertEqual(await ann.req("IGNORE", "ADD", "ann"), [tab("ERROR", "SELF", "you cannot ignore yourself")])
-        self.assertEqual(await ann.req("IGNORE", "ADD", "zed"), [tab("ERROR", "NOPLAYER", "no player by that name")])
+        self.assertEqual(await ann.req("IGNORE", "ADD", "zed"), [tab("ERROR", "NOPLAYER", "there is no player by that name")])
         self.assertEqual(await ann.req("IGNORE", "LIST"), [tab("IGNORE", "bob"), "OK\t1"])
         self.assertEqual(await ann.req("IGNORE", "DELETE", "zed"), [tab("ERROR", "NOIGNORE", "that player is not on your list")])
         self.assertEqual(await ann.req("IGNORE", "DELETE", "bob"), ["OK"])
@@ -696,10 +696,10 @@ class AdminReports(Base):
         self.assertEqual((await self.op("reports", status="dismissed"))["reports"][0]["id"], newest["id"])
         self.assertEqual(await self.op("delete_report", id=first["id"]), {"ok": True})
         self.assertEqual([x["id"] for x in (await self.op("reports"))["reports"]], [newest["id"]])
-        self.assertEqual(await self.op("delete_report", id=first["id"]), {"ok": False, "error": "no such report"})
+        self.assertEqual(await self.op("delete_report", id=first["id"]), {"ok": False, "error": "there is no such report"})
         self.assertEqual(await self.op("report_status", id=newest["id"], status="x"),
                          {"ok": False, "error": "no such status"})
-        self.assertEqual(await self.op("mute", name="zed"), {"ok": False, "error": "no such player"})
+        self.assertEqual(await self.op("mute", name="zed"), {"ok": False, "error": "there is no such player"})
 
     async def test_marked_reports_come_first_while_they_are_new_and_show_the_mark(self):
         ann, bob = await self.player("ann"), await self.player("bob")
@@ -812,7 +812,7 @@ class ReportForm(Base):
         self.assertIn("200 OK", page.splitlines()[0])
         top = page.split("<form")[0]
         self.assertIn("Reports are easier if you type /report at the table.", top)
-        self.assertIn("The server then sees what was said at that table", top)
+        self.assertIn("ParlorNet then sees what was said at that table", top)
         for name in ("who", "where", "when", "what"):
             self.assertIn('name="%s"' % name, page)
         self.assertIn("You are not signed in.", page)

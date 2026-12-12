@@ -206,7 +206,7 @@ class Settings(LimitsBase):
         await self.open_table(amy)
         await self.open_table(bo)
         self.assertEqual(await self.last(amy, "NEW", "checkers", "american"),
-                         tab("ERROR", "FULL", "too many tables, try later"))
+                         tab("ERROR", "FULL", "there are too many tables. Try again later."))
 
 
 class Online(LimitsBase):

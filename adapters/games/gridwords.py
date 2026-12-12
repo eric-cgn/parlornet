@@ -737,7 +737,7 @@ def position_text(v):
             if len(word) > 1:
                 words.append("%s %s %s" % (sq_name(x, y), d, word))
     if not tiles:
-        return "No tiles on the board yet."
+        return "There are no tiles on the board."
     return "%s.%s" % (", ".join(words) or "One tile", " A lower case letter is a blank." if any(
         c.islower() for c in tiles.values()) else "")
 

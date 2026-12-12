@@ -923,7 +923,7 @@ class PasswordSignIn(Part):
         p = self.acc.player(pend["name"])
         if p is None:
             conn.pending = None
-            return ("err", "STATE", "no such player")
+            return ("err", "STATE", "there is no such player")
         step = pend["step"]
         if step == "password" and field == "key" and pend.get("flow") == "signin":
             return self.key_answer(conn, p, value)

@@ -28,7 +28,7 @@ class Core:
         for prefix, got in self.answers.items():
             if fields[:len(prefix)] == prefix:
                 return got.pop(0) if isinstance(got, list) else got
-        return [], T("ERROR", "UNKNOWN", "no such request")
+        return [], T("ERROR", "UNKNOWN", "there is no such request")
 
 
 def run(coro):
@@ -457,8 +457,8 @@ class Reading(unittest.TestCase):
     def test_final_lines(self):
         self.assertTrue(replies.is_ok(T("OK", "5")))
         self.assertFalse(replies.is_ok(T("ERROR", "OK")))
-        self.assertEqual(replies.err_code(T("ERROR", "NOPLAYER", "no player by that name")), "NOPLAYER")
-        self.assertEqual(replies.err_text(T("ERROR", "NOPLAYER", "no player by that name")), "no player by that name")
+        self.assertEqual(replies.err_code(T("ERROR", "NOPLAYER", "there is no player by that name")), "NOPLAYER")
+        self.assertEqual(replies.err_text(T("ERROR", "NOPLAYER", "there is no player by that name")), "there is no player by that name")
         self.assertEqual(replies.ok_fields(T("OK", "offline")), ["offline"])
 
     def test_client_lines(self):
@@ -497,7 +497,7 @@ class Commands(unittest.TestCase):
         run(c.handle("/who bob"))
         self.assertEqual(core.seen[:2], [("PROFILE", "bob"), ("WHO", "prefix=Bob")])
         self.assertEqual(said, ["Bob: idle 12m, plays on a Mac Plus.", "Bob sits at no table."])
-        core = Core({("PROFILE", "zed"): ([], T("ERROR", "NOPLAYER", "no player by that name"))})
+        core = Core({("PROFILE", "zed"): ([], T("ERROR", "NOPLAYER", "there is no player by that name"))})
         c, said = console(core)
         run(c.handle("/who zed"))
         self.assertEqual(said, ["No player called zed."])
@@ -568,7 +568,7 @@ class Commands(unittest.TestCase):
 
     def test_report_names_a_player_and_sends_the_long_rest_first(self):
         core = Core({("PROFILE", "dan"): ([T("PROFILE", "NAME", "dan")], OK),
-                     ("PROFILE", "the"): ([], T("ERROR", "NOPLAYER", "no player by that name")),
+                     ("PROFILE", "the"): ([], T("ERROR", "NOPLAYER", "there is no player by that name")),
                      ("REPORT",): ([], OK), ("REPORTTEXT",): ([], OK)})
         c, said = console(core, current=lambda: "7")
         run(c.handle("/report dan, rude"))
@@ -582,7 +582,7 @@ class Commands(unittest.TestCase):
         c, said = console(core)
         run(c.handle("/report"))
         self.assertEqual(core.seen, [("REPORT", "-")])
-        core = Core({("PROFILE",): ([], T("ERROR", "NOPLAYER", "no player by that name")),
+        core = Core({("PROFILE",): ([], T("ERROR", "NOPLAYER", "there is no player by that name")),
                      ("REPORT",): ([], OK), ("REPORTTEXT",): ([], OK)})
         c, said = console(core, current=lambda: "7")
         run(c.handle("/report " + " ".join(["words"] * 30)))

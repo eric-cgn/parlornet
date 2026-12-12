@@ -641,7 +641,7 @@ class GameScreen:
             parts = wrap_lines([self.over], 80 - self.PANEL)
             return parts[0], " ".join(parts[1:])
         if not self.playing():
-            return ("Waiting for players." if self.me >= 0 else "Not started yet."), \
+            return ("Waiting for players." if self.me >= 0 else "The game has not started."), \
                 ("Click Bot to play the bot." if self.me >= 0 else "")
         turn = self.v.get("turn", -1)
         if turn == self.me:
