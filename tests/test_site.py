@@ -408,8 +408,8 @@ class Site(Stack):
             for t, a in tags:
                 if t == "table" and a.get("summary"):
                     self.assertTrue(a["summary"].endswith("."), (name, a["summary"]))
-        self.assertIn('summary="The tables on this server', pages["/lobby.htm"])
-        self.assertIn('summary="The games this server plays', pages["/welcome.htm"])
+        self.assertIn('summary="The tables on this parlor', pages["/lobby.htm"])
+        self.assertIn('summary="The games this parlor plays', pages["/welcome.htm"])
         from adapters import web as W
         board = W.leaderboard_page([{"rank": 1, "name": "ann", "points": 4, "wins": 1, "draws": 0, "losses": 0,
                                      "resigns": 0}], 1, []).decode("latin-1")
@@ -620,7 +620,7 @@ class Site(Stack):
         self.assertNotIn('name="lid"', page)
         self.assertNotIn("pn", b.jar)
         st, _, _, page = b.post("/signup.htm", {"n": "ann", "agree": "yes"})               # a taken name: no sign-in from here
-        self.assertIn("The name ann is taken: choose another, or", page)
+        self.assertIn("The name ann is taken. Choose another name, or", page)
         self.assertNotIn('name="lid"', page)
         st, _, _, page = b.post("/signup.htm", {"n": "stranger", "agree": "yes"})           # New account: the sign-up steps
         self.assertIn("<h1>New account</h1>", plain(page))

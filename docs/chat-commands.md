@@ -29,7 +29,7 @@ Some services give players a chat-style console: a box where they type lines to 
 | `/ignored` | lists the players you ignore |
 | `/motd` | shows the message of the day |
 | `/terms` | shows the terms and privacy statement as text, or says that the server has none. A long one comes a screen at a time where the console pages, as telnet does with `-- more --` |
-| `/time` | shows how long you have been signed in and the server's time in UTC: "Signed in 12:34. Server time 21:05 UTC." From an hour on, the time signed in has hours too (1:02:05), and the two sentences then take a line each, so each fits a 40-column screen. Before signing in it shows the server's time alone. When the connection has a time limit (protocol.md, Time allowance), it says each limit as a sentence of its own: "This call has 63 minutes left. You have 40 minutes left this month." When the parlor's own time for the month is the shortest, it adds "The parlor's month has 10 minutes left." Each sentence is wrapped to fit 40 columns. |
+| `/time` | shows how long you have been signed in and the server's time in UTC: "Signed in 12:34. The time is 21:05 UTC." From an hour on, the time signed in has hours too (1:02:05), and the two sentences then take a line each, so each fits a 40-column screen. Before signing in it shows the server's time alone. When the connection has a time limit (protocol.md, Time allowance), it says each limit as a sentence of its own: "This call has 63 minutes left. You have 40 minutes left this month." When the parlor's own time for the month is the shortest, it adds "The parlor's month has 10 minutes left." Each sentence is wrapped to fit 40 columns. |
 | `/signin NAME PASSWORD` | signs in, on a console that signs in through chat |
 | `/quit` | signs out; `/bye` does the same |
 | `/help` | lists the commands this console offers |
@@ -42,7 +42,7 @@ The operator sets what players may say with the setting `chat.mode` (docs/accoun
 |---|---|
 | `open` | any line of up to 56 printable ASCII characters. This is the default, so a closed event or a private server needs no setup |
 | `preset` | only the phrases of a numbered list. A line that is only a number N says phrase N, and a line that matches a phrase, in any case, says that phrase. Every other line is refused with a private answer, "Chat here uses set phrases. Type /phrases to see them." The chat event carries the phrase's own text, so every client shows it as it shows any chat line |
-| `off` | nothing. A chat line is refused with "Chat is turned off on this server." |
+| `off` | nothing. A chat line is refused with "Chat is turned off on this parlor." |
 
 The 20 phrases that come with ParlorNet are, in this order: 1 Hello!, 2 Good luck!, 3 Have fun!, 4 Thanks for the game!, 5 Your turn., 6 Take your time., 7 One moment, please., 8 Are you still there?, 9 I have to go now., 10 Rematch?, 11 Nice move!, 12 Well played!, 13 Good game!, 14 Oops!, 15 Yes., 16 No., 17 Maybe., 18 Sure!, 19 Thank you!, 20 You're welcome. The operator can replace them with a file `phrases.txt` in the site directory (up to 40 phrases of at most 56 characters, one a line).
 

@@ -824,7 +824,7 @@ class TestAlert(Base):
         self.assertIsNone(await self.al.test())
         (to, subject, body), = self.alert_mail()
         self.assertEqual((to, subject), ("ops@example.org", "ParlorNet: test alert"))
-        self.assertIn("This test alert comes from the ParlorNet server test", body)
+        self.assertIn("This test alert is from the ParlorNet server test", body)
         self.assertEqual(self.al.sent_today(), 1)
         self.assertFalse(self.al.sending)
 
@@ -849,7 +849,7 @@ class Mailing(Base):
         self.al.event("signup.confirmed", "A new player, bea, signed up.", "bea signed up", "bea")
         await self.flush()
         (to, subject, body), = self.alert_mail()
-        self.assertTrue(body.startswith("This alert comes from the ParlorNet server test at "), body)
+        self.assertTrue(body.startswith("This alert is from the ParlorNet server test at "), body)
         for secret in (pw, "very-secret-relay-word", "Fresh-start9"):
             self.assertNotIn(secret, body)
         self.assertEqual(body.count("\n\n\n"), 0)

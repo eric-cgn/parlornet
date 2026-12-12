@@ -87,8 +87,8 @@ WHERE = Where()          # where else to play, from the server's name and its po
 # The login banner: ParlorNet's own words. It says what this service is and where FIBS itself is. (FIBS's
 # ASCII-art banner is not reproduced: no client needs it to log in.)
 BANNER = ("",
-          "This is ParlorNet's FIBS-protocol service for vintage Backgammon clients;",
-          "it is not FIBS. For FIBS, the First Internet Backgammon Server, telnet to",
+          "This is ParlorNet's FIBS-protocol service for vintage Backgammon clients.",
+          "It is not FIBS. For FIBS, the First Internet Backgammon Server, telnet to",
           "fibs.com 4321.",
           "",
           "Log in with your ParlorNet name and password. New here? Log in as guest.",
@@ -106,7 +106,7 @@ UNRATED = "0.00"
 BOT_HOWTO = "To play the bot, type invite bot 1 for a one-point match, or invite bot 5 for five points."
 SAVED_HOWTO = ["Type show saved to list your unfinished games.",
                "Type join and a player's name or a table number to go back to one."]
-LAST_LOGIN = "** Last login: not shown on this server."
+LAST_LOGIN = "** Last login: not shown here."
 # Clients that log in with a CLIP login line but cannot read CLIP's numbered lines. MacFIBS 3 has a
 # hidden "Use CLIP" setting that sends "login MacFIBS_3.0.6 1008 name password", but nothing in the
 # program handles the numbered lines that follow. These sessions get the same English lines as a
@@ -582,7 +582,7 @@ class Session:
         if not self.closing:
             self.post(["** Your session has ended. Please log in again."], prompt=False)
         self.closing = True
-        raise CoreError("your session has ended; sign in again", "SIGNEDOUT")
+        raise CoreError("your session has ended. Sign in again.", "SIGNEDOUT")
 
     def presence(self, new, gone):
         if not self.name or not self.toggles["notify"]:
@@ -603,7 +603,7 @@ class Session:
         return await self.io.readline(maxlen=MAX_LINE)
 
     async def full(self):
-        self.io.w.write(b"\r\n** Server is full, try again soon.\r\n")
+        self.io.w.write(b"\r\n** ParlorNet is full. Please try again in a few minutes.\r\n")
         await self.io.w.drain()
         raise Refused("full")
 
@@ -698,7 +698,7 @@ class Session:
                 await WHERE.update(self.core)
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
-                return "The game server isn't answering. Try again soon.", None
+                return "ParlorNet isn't answering. Please try again in a few minutes.", None
         unknown = "There is no account named %s here. New here? Log in as guest." % name
         return await sign_in_lines(self.core, name, password, self.prompt, self.show, mode, unknown), None
 
@@ -818,7 +818,7 @@ class Session:
         if handler:
             await handler(args, line)
         elif cmd in UNSUPPORTED:
-            await self.send(["** '%s' isn't available on this server." % cmd])
+            await self.send(["** '%s' isn't available here." % cmd])
         else:
             await self.send(["** Unknown command: '%s'" % word[:20]])
 
@@ -829,9 +829,9 @@ class Session:
             "(or just 13-7 8-7), roll, double, accept, reject, resign n|g|b, leave, board, pip,",
             "watch <name>, unwatch, look <name>, tell <name> <text>, say, kibitz, whisper, shout,",
             "toggle [<name>], set [<name> <value>], show games, away, back, bye.",
-            "Points are numbered for O (24 to 1); X counts 1 up to 24. Games are unrated.",
-            "Your opponent may be on the web or a terminal: everyone plays the same tables.",
-            "This is ParlorNet, not FIBS; type 'about' to read more."])
+            "O's points are numbered 24 to 1, and X's points are numbered 1 to 24. Games are unrated.",
+            "Your opponent may be on the web or a terminal. Everyone plays the same tables.",
+            "This is ParlorNet, not FIBS. Type 'about' to read more."])
 
     async def cmd_about(self, args, line):
         await self.send(ABOUT)
@@ -1004,12 +1004,12 @@ class Session:
             return
         s = self.hub.sessions.get(k)
         if k in self.hub.bots:
-            await self.send(["Information about %s:" % n, "  This is the server's bot.",
+            await self.send(["Information about %s:" % n, "  This is ParlorNet's bot.",
                              "  Type 'invite %s 1' to play against it." % n])
             return
         lines = ["Information about %s:" % n,
                  "  Logged in here with a FIBS-protocol client." if s else "  Online on the web or telnet.",
-                 "  No rating: games here are unrated."]
+                 "  No rating. Games here are unrated."]
         opp = self.opponent_of(k)
         if opp != "-":
             lines.append("  %s is playing with %s." % (n, opp))
@@ -1215,13 +1215,13 @@ class Session:
             await self.send(["** You invited %s to %s." % (name, match_words(length))])
         elif not self.offline and (opp.lower() in self.hub.bots or botflag.is_bot_name(opp)):
             await self.send(["** You invited %s to %s." % (name, match_words(length)),
-                             "%s is the server's bot. It will join you in a few seconds." % name])
+                             "%s is ParlorNet's bot. It will join you in a few seconds." % name])
         elif not self.offline:
             await self.send(["** You invited %s to %s." % (name, match_words(length)),
                              "%s is on the web or telnet and will see the invitation there." % name])
         else:
             await self.send(["** You invited %s to %s." % (name, match_words(length)),
-                             "%s is not online now. The invitation will wait for an hour." % name])
+                             "%s is not online now. The invitation stays open for an hour." % name])
 
     async def check_invitations(self):
         """Invitations made elsewhere (the web, telnet, the native protocol) are announced once, in FIBS's
@@ -1394,7 +1394,7 @@ class Session:
         if other:
             other.post(["** Player %s has left the game. The game was saved." % self.name])
         await self.send(["** You terminated the game. The game was saved.",
-                         "Your clock keeps running here; type 'join %s' to go on." % opp])
+                         "Your clock keeps running here. Type 'join %s' to go on." % opp])
 
     # ---- playing --------------------------------------------------------------------
     def my_track(self):
@@ -2057,7 +2057,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"Server is full, try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

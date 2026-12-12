@@ -565,7 +565,7 @@ class Fibs(Stack):
             text, replies = m.login(name, pw, clip)
             lines = [l for l in text.split("\r\n") if l]
             self.assertEqual(lines[-2:], ["** User %s authenticated." % name,
-                                          "** Last login: not shown on this server."], clip)
+                                          "** Last login: not shown here."], clip)
             self.assertFalse(re.search(r"(?m)^1 %s \d+" % name, text), clip)       # no CLIP welcome
             rows = [l.split() for l in replies["rawwho"].split("\r\n") if l.startswith("who: ")]
             self.assertIn(name, [r[3] for r in rows])
@@ -657,7 +657,7 @@ class Fibs(Stack):
         g.until_raw("\n>")
         self.password_for("taken1")
         g.send("name taken1")                               # a name in use: taken, never a sign-in here
-        self.assertIn("The name taken1 is taken; choose another", g.until_raw("\n>"))
+        self.assertIn("The name taken1 is taken. Choose another.", g.until_raw("\n>"))
         g.send("name guest")                                # a reserved word
         self.assertIn("Guest is a reserved word here", g.until_raw("\n>"))
         g.send("name gus_w")
@@ -690,8 +690,8 @@ class Fibs(Stack):
         self.assertIn("This is ParlorNet, not FIBS.", text)
         for cmd, want in (("about", "ParlorNet is not FIBS and is not affiliated with it. For FIBS, telnet to "
                                     "fibs.com 4321."),
-                          ("help", "This is ParlorNet, not FIBS; type 'about' to read more."),
-                          ("whois idris", "  No rating: games here are unrated.")):
+                          ("help", "This is ParlorNet, not FIBS. Type 'about' to read more."),
+                          ("whois idris", "  No rating. Games here are unrated.")):
             x.send(cmd)
             self.assertEqual(x.wait(lambda l: l == want), want)
         x.send("rawwho")
@@ -1031,7 +1031,7 @@ class SessionEnded(unittest.IsolatedAsyncioTestCase):
     async def serve(self, r, w):
         try:
             while await r.readline():
-                w.write(b"ERROR\tSIGNEDOUT\tyour session has ended; sign in again\r\n")
+                w.write(b"ERROR\tSIGNEDOUT\tyour session has ended. Sign in again.\r\n")
                 await w.drain()
         except ConnectionError:
             pass

@@ -1495,7 +1495,7 @@ class Server:
         dial-in extension when it carries the token of a check the extension made on its own connection (SOURCE
         kind=dialin), so a program that merely runs on a listed address cannot claim the dial-in class."""
         if self.conns >= Limits.max_conns:
-            writer.write(b"ERROR\tBUSY\tserver is full\r\n")
+            writer.write(b"ERROR\tBUSY\tthe parlor is full\r\n")
             writer.close()
             return
         self.conns += 1
@@ -1867,7 +1867,7 @@ class Server:
         if sess.cls == allowance.DIALIN and not sess.call_noted and verb != "SOURCE":
             self.call_started(sess)
         if fn is None or spec is None:
-            return [err("UNKNOWN", "no such request")]
+            return [err("UNKNOWN", "there is no such request")]
         ended, player = self.accounts.current(sess)       # every request asks the accounts component
         if player is not sess.player:
             if sess.player:
@@ -1879,7 +1879,7 @@ class Server:
             if player:
                 player.conns += 1
         if ended:
-            return [err("SIGNEDOUT", "your session has ended; sign in again")]
+            return [err("SIGNEDOUT", "your session has ended. Sign in again.")]
         if verb not in SIGNIN_VERBS and sess.player is None:
             return [err("NOHELO", "sign in first")]
         try:
@@ -1894,10 +1894,10 @@ class Server:
 
     def table_for(self, pos):
         if not pos or not pos[0]:
-            return None, [err("SYNTAX", "table id needed")]
+            return None, [err("SYNTAX", "give a table id")]
         t = self.tables.get(pos[0])
         if t is None:
-            return None, [err("NOTABLE", "no such table")]
+            return None, [err("NOTABLE", "there is no such table")]
         return t, None
 
     @staticmethod
@@ -1917,7 +1917,7 @@ class Server:
         the key first, the password when the key is refused. A key or a password is never logged, never stored
         in a record and never in a reply. Under sign-in none they are ignored."""
         if sess.player:
-            return [err("STATE", "already signed in")]
+            return [err("STATE", "you are already signed in")]
         name = pos[0]
         if not NAME_RE.match(name):
             return [err("SYNTAX", "a name is letters, digits, - and _ up to 12")]
@@ -2011,7 +2011,7 @@ class Server:
     async def cmd_session(self, sess, pos, opts):
         """Resume a session (extension channel only)."""
         if sess.player:
-            return [err("STATE", "already signed in")]
+            return [err("STATE", "you are already signed in")]
         return self.signed(sess, self.accounts.resume(sess, pos[0]), active=False)    # resuming is not activity
 
     async def cmd_signout(self, sess, pos, opts):
@@ -2250,7 +2250,7 @@ class Server:
         n = sum(1 for q in self.players.values() if not bots.is_bot(q) and self.signed_in(q))
         if n < most:
             return None
-        return err("BUSY", "wait=60 the server is full (%d players), try again later" % most)
+        return err("BUSY", "wait=60 the parlor is full (%d players). Try again later." % most)
 
     def signed(self, sess, r, active=True):
         if r[0] == "ask":
@@ -2350,7 +2350,7 @@ class Server:
         plugin = self.plugins.get(key)
         offered = self.offered()
         if plugin is None or not any(o.startswith(key + ":") for o in offered):
-            return [err("NOGAME", "this server does not host that game")]
+            return [err("NOGAME", "this parlor does not host that game")]
         if "%s:%s" % (key, pos[1]) not in offered:
             return [err("NORULES", "unknown ruleset")]
         lines = await self.static_data(plugin, pos[1], plugin.info["min"], {})
@@ -2633,11 +2633,11 @@ class Server:
         plugin = self.plugins.get(key)
         offered = self.offered()
         if plugin is None or not any(o.startswith(key + ":") for o in offered):
-            return [err("NOGAME", "this server does not host that game")]
+            return [err("NOGAME", "this parlor does not host that game")]
         if pos[1] not in plugin.info["rules"] or "%s:%s" % (key, pos[1]) not in offered:
             return [err("NORULES", "unknown ruleset")]
         if len(self.tables) >= self.limit("games.tables_max"):
-            return [err("FULL", "too many tables, try later")]
+            return [err("FULL", "there are too many tables. Try again later.")]
         if len(opts) > 6:
             return [err("SYNTAX", "at most 6 options")]
         game_opts = {}
@@ -2706,15 +2706,15 @@ class Server:
         most = self.limit("games.active_max")
         if playing >= most:
             games = "%d game%s" % (playing, "" if playing == 1 else "s")
-            return err("LIMIT", ("you are playing %s, the most allowed here; finish one first" % games)
+            return err("LIMIT", ("you are playing %s, the most allowed here. Finish one first." % games)
                        if playing == most else
-                       "you are playing %s, over the %d allowed; finish one first" % (games, most))
+                       "you are playing %s, over the %d allowed. Finish one first." % (games, most))
         if not starts and waiting >= self.limit("games.waiting_per_type"):
             room = MAXLINE - len("ERROR\tLIMIT\t")
             tables = "%d %%s table%s" % (waiting, "" if waiting == 1 else "s")
             for name in (plugin.info["name"], plugin.info["type"]):      # the game's name, if it fits
-                for text in ("you are already waiting at %s; start or leave one",
-                             "you are waiting at %s; start or leave one"):
+                for text in ("you are already waiting at %s. Start or leave one.",
+                             "you are waiting at %s. Start or leave one."):
                     if len(text % (tables % name)) <= room:
                         return err("LIMIT", text % (tables % name))
             return err("LIMIT", "you are waiting at %d tables of this game" % waiting)
@@ -2726,11 +2726,11 @@ class Server:
             return e
         async with t.cond:
             if t.status != "open":
-                return [err("CLOSED", "table is not open")]
+                return [err("CLOSED", "that table is not open")]
             name = sess.player.name
             key = name.lower()
             if t.seat_of(name) >= 0:
-                return [err("STATE", "already seated")]
+                return [err("STATE", "you are already seated")]
             inv = self.invite_shown(t, key)
             if t.vis == "private" and inv is None and key != t.owner.lower():
                 return [err("PRIVATE", "this table is by invitation only")]
@@ -2830,13 +2830,13 @@ class Server:
             if t.seat_of(me) < 0:
                 return [err("NOTSEATED", "only a player seated at the table can invite")]
             if t.status != "open":
-                return [err("CLOSED", "table is not open")]
+                return [err("CLOSED", "that table is not open")]
             p = self.players.get(pos[1].lower())
             if p is None:
-                return [err("NOPLAYER", "no player by that name")]
+                return [err("NOPLAYER", "there is no player by that name")]
             key = p.name.lower()
             if t.seat_of(p.name) >= 0:
-                return [err("STATE", "already seated")]
+                return [err("STATE", "you are already seated")]
             seat = -1
             if len(pos) > 2:
                 seat = int(pos[2])
@@ -2870,7 +2870,7 @@ class Server:
             if t.seat_of(me) < 0 and key != me.lower():
                 return [err("NOTSEATED", "only a player seated at the table can withdraw an invitation")]
             if key not in t.invites:
-                return [err("NOINVITE", "no such invitation")]
+                return [err("NOINVITE", "there is no such invitation")]
             self.drop_invite(t, key, "declined" if key == me.lower() else "withdrawn")
             self.save(t)
             t.cond.notify_all()
@@ -3086,7 +3086,7 @@ class Server:
         a range for every gap, and OK with the number of the newest turn kept."""
         rows = self.store.table_turns(tid, 0, Limits.turns_keep)
         if not rows:
-            return [err("NOTABLE", "no such table")]
+            return [err("NOTABLE", "there is no such table")]
         vis = "public" if all(r["vis"] == "public" for r in rows) else "private"
         if not self.claims_visible(sess, vis, [r["name"] for r in rows]):
             return [err("PRIVATE", "this table is by invitation only")]
@@ -3152,7 +3152,7 @@ class Server:
             if seat in t.gone:
                 return [err("STATE", "you have left this game")]
             if any(a.startswith("!") for a in tokens) and not (len(tokens) == 1 and tokens[0] in ("!undo", "!end")):
-                return [err("SYNTAX", "bad move")]
+                return [err("SYNTAX", "that is not a valid move")]
             if check and read is not None:
                 return [err("SYNTAX", "CHECK takes no read word")]
             r = await t.plugin.call({"op": "apply", "rules": t.rules, "state": t.state, "seat": seat,
@@ -3338,7 +3338,7 @@ class Server:
         if not text:
             return [err("SYNTAX", "REPORTTEXT text")]
         if len(sess.report_more) >= Limits.report_more_lines:
-            return [err("LIMIT", "send the report now; it takes %d lines at most" % Limits.report_more_lines)]
+            return [err("LIMIT", "send the report now. It takes %d lines at most." % Limits.report_more_lines)]
         sess.report_more.append(text)
         return [ok()]
 
@@ -3360,12 +3360,12 @@ class Server:
         now = time.time()
         if me is not None:
             if self.store.report_count(now - 3600, reporter=me.name) >= Limits.reports_per_hour:
-                return [err("LIMIT", "you sent %d reports in the last hour; try again later" % Limits.reports_per_hour)]
+                return [err("LIMIT", "you sent %d reports in the last hour. Try again later." % Limits.reports_per_hour)]
         elif self.store.report_count(now - 3600, source=sess.source) >= Limits.reports_per_source_hour:
-            return [err("LIMIT", "this address sent %d reports in the last hour; try again later"
+            return [err("LIMIT", "this address sent %d reports in the last hour. Try again later."
                         % Limits.reports_per_source_hour)]
         elif self.store.report_count(now - 86400, reporter="") >= Limits.reports_visitors_per_day:
-            return [err("LIMIT", "the form has had many reports today; try again tomorrow")]
+            return [err("LIMIT", "the form has had many reports today. Try again tomorrow.")]
         illegal = pos[3].strip().lower() if len(pos) > 3 else ""
         if illegal not in ("", "illegal"):
             return [err("SYNTAX", "REPORT table [name] [text] [illegal]")]
@@ -3385,7 +3385,7 @@ class Server:
         if name:
             named = self.players.get(name.lower())
             if named is None or getattr(named, "pending", 0):
-                return [err("NOPLAYER", "no player by that name")]
+                return [err("NOPLAYER", "there is no player by that name")]
             if named is not me:
                 reported = named.name
         text = "".join(c for c in wire.text_in(pos[2] if len(pos) > 2 else "") if " " <= c <= "~").strip()
@@ -3431,7 +3431,7 @@ class Server:
             return [ok()]
         target = self.players.get(key)
         if target is None or getattr(target, "pending", 0):
-            return [err("NOPLAYER", "no player by that name")]
+            return [err("NOPLAYER", "there is no player by that name")]
         if target is me:
             return [err("SELF", "you cannot ignore yourself")]
         if key in me.ignored:
@@ -3443,7 +3443,7 @@ class Server:
                               "%s hit the limit of ignored players" % me.name, me.name.lower(),
                               ["Nothing was changed for them. Their list is full, so /ignore is refused until "
                                "they remove someone with /unignore NAME."])
-            return [err("LIMIT", "your ignore list is full (%d); remove someone with /unignore NAME" % most)]
+            return [err("LIMIT", "your ignore list is full (%d). Remove someone with /unignore NAME." % most)]
         me.ignored.add(key)
         self.store.add_ignore(me.name, key)
         return [ok(target.name)]
@@ -3565,7 +3565,7 @@ class Server:
             return [err("SYNTAX", "PROFILE [name] or PROFILE SET key value")]
         p = self.players.get(pos[0].lower()) if pos else sess.player
         if p is None or getattr(p, "pending", 0):
-            return [err("NOPLAYER", "no player by that name")]
+            return [err("NOPLAYER", "there is no player by that name")]
         out = [wire.join("PROFILE", "NAME", p.name)]
         pref = "" if getattr(p, "suspended", False) else self.store.profile_machine(p.name)
         if pref:
@@ -3596,7 +3596,7 @@ class Server:
         players with a score. Bots are never listed. Allowed before signing in; ERROR NOSCORES when the setting
         scores.show is off."""
         if not self.scores_shown():
-            return [err("NOSCORES", "this server shows no scores")]
+            return [err("NOSCORES", "this parlor shows no scores")]
         most = None
         if pos and pos[0] != "":
             if not pos[0].isdigit():
@@ -3608,7 +3608,7 @@ class Server:
             game = opts["game"].lower()
             gtype = next((k for k, p in self.plugins.items() if game in (k, p.info["type"])), None)
             if gtype is None:
-                return [err("NOGAME", "this server does not host that game")]
+                return [err("NOGAME", "this parlor does not host that game")]
         board = self.leaderboard(gtype)
         return [wire.join("RANK", *r[:7]) for r in board[:most]] + [ok(len(board))]
 

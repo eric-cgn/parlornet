@@ -442,7 +442,7 @@ class Play(PlayStack):
         # no public https address: no push notifications, and the page has no key
         self.assertIn('<meta name="pn-push" content="">', body)
         r, data = self.http("POST", "/play/push", "op=kinds&kinds=turn", {"Origin": "http://" + HOST})
-        self.assertEqual((r.status, json.loads(data)["error"]), (503, "Notifications are not offered on this server."))
+        self.assertEqual((r.status, json.loads(data)["error"]), (503, "Notifications are not offered on this parlor."))
 
     def test_page_parts(self):
         """The release's parts for the Home Screen and notifications: the manifest, the service worker and the
@@ -865,7 +865,7 @@ class WebOnly(Stack):
         for path in ("/play", "/play/", "/play/play.js"):
             st, loc, _, body = self.get(path)
             self.assertEqual((st, loc), (404, None), path)
-            self.assertIn("ParlorNet Play is not offered on this server.", body)
+            self.assertIn("ParlorNet Play is not offered on this parlor.", body)
         w = WS(self.web_port, origin="http://parlornet.org:6500", host="parlornet.org:6500")   # no WebSocket here
         self.addCleanup(w.close)
         self.assertEqual(w.status, 404)

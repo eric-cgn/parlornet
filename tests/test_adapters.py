@@ -178,7 +178,7 @@ def fields_of(line):
 
 class Native:
     """A plain-protocol connection to the core's public port, signed in by password: the name, then the
-    password when the server asks for it (twice for a name that is new: sign-up). For tests that need
+    password when ParlorNet asks for it (twice for a name that is new: sign-up). For tests that need
     the core's own view of a game a browser is playing."""
 
     def __init__(self, port, name, password):
@@ -298,7 +298,7 @@ class Web(Stack):
             W.S.DOCS[0] = ""
             page = W.moved_page({"headers": {}}, "/browsers.htm").decode("ascii")
             self.assertTrue(page.startswith("HTTP/1.0 404 "))
-            self.assertIn("The documentation is not served by this server.", page)
+            self.assertIn("The documentation is not served by this parlor.", page)
             self.assertNotIn(">Docs</a>", page)
         finally:
             W.S.DOCS[0] = old
@@ -329,10 +329,10 @@ class Web(Stack):
                       row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves"),
                       row("GAME", "go/1", "standard", "Go", 2, 2)])
         self.assertEqual((s["Reversi"], s["Grid Words"], s["Go"]), ("playable", "playable", "playable"))
-        self.assertEqual(s["Backgammon"], "not on this server")
+        self.assertEqual(s["Backgammon"], "not on this parlor")
         for t, m in built.items():
             if t not in ("reversi", "gridwords"):
-                self.assertEqual(s[m.NAME], "not on this server")
+                self.assertEqual(s[m.NAME], "not on this parlor")
         page = plain(W.games_html(parse_games([row("GAME", "gridwords/1", "standard", "Grid Words", 2, 4, "nomoves")])))
         self.assertIn('<td align="center">2-4</td><td>playable</td>', page)
 
@@ -644,7 +644,7 @@ class Web(Stack):
         body = br["ros"].act("/join.htm?t=%s" % tid)[3]
         self.assertIn("by invitation only", body)
         body = br["pia"].act("/invite.htm?t=%s&who=nosuch" % tid)[3]
-        self.assertIn("No player by that name", body)
+        self.assertIn("There is no player by that name", body)
         st, loc, _, _ = br["pia"].act("/invite.htm?t=%s&who=quin&r=0" % tid)
         self.assertEqual(st, 302)
         body = br["pia"].go(loc)[3]
@@ -847,7 +847,7 @@ class PasswordEmail(MailCapture, Stack):
         b = self.browser()
         st, _, _, body = b.login("pem", "Pem-Pass-word")     # the field is no answer to these steps
         self.assertIn("New account: pem.", body)               # (no account: New account, its own page)
-        self.assertIn("We email you a password to sign in with; then you choose your own.", body)
+        self.assertIn("We email you a password to sign in with. Then you choose your own.", body)
         st, _, _, body = self.step(b, body, "email", "bounced@example.org")   # from the blocked file
         self.assertIn("Mail to that address cannot be delivered", body)
         self.assertIn("<h1>New account</h1>", plain(body))     # back to the New account page, not sign-in
@@ -967,7 +967,7 @@ class PasswordEmail(MailCapture, Stack):
         a.send(temp + "\r\n")
         a.until("New password")
         a.send("\r\n")
-        a.until("Your password is not chosen yet. Sign in again with the password from the email\r\nto choose it.")
+        a.until("You have not chosen a password. Sign in again with the password from the email\r\nto choose one.")
         # cut at a space to fit 79 columns (telnet.say)
         a.until("Login")
         a.send("tod\r\n")
@@ -1005,7 +1005,7 @@ class WebNone(Stack):
         self.assertIn("You are <b>nia</b>", b.go(loc)[3])
         for word in ("new", "Guest"):                               # reserved: nobody can sign up as these
             body = b.post("/signup.htm", {"n": word})[3]
-            self.assertIn("is a reserved word here; choose another name", body)
+            self.assertIn("is a reserved word here. Choose another name.", body)
 
 
 class VT:
@@ -1249,7 +1249,7 @@ class Telnet(TelnetBase):
         b.send("/quit\r")
         b.until("Sign out?", screen=True)
         b.send("y")
-        b.until("Bye.")
+        b.until("Goodbye.")
         b.close()
         self.assertEqual(b.vt.errors, [])
         a.send("\r\n")
@@ -1293,7 +1293,7 @@ class TelnetFullScreen(TelnetBase):
     def test_menu_and_board_by_keys(self):
         a, b = Client(self.tel_port), Client(self.tel_port, enc="utf-8")
         self.login(a, "ann", "1")                        # PC characters
-        a.until("You have no games yet. Press N to open a table.", screen=True)
+        a.until("You have no games. Press N to open a table.", screen=True)
         a.send("n")                                      # N: the game picker, Reversi first
         a.until("Which game do you want to play?", screen=True)
         a.send("\r")
@@ -1311,7 +1311,7 @@ class TelnetFullScreen(TelnetBase):
         self.assertIn("1 hour", scr)
 
         self.login(b, "bob", "2")                        # Unicode characters
-        b.until("ann (with telnet) waits at table 1. Press Enter to sit down.", screen=True)
+        b.until("ann (with telnet) is waiting at table 1. Press Enter to sit down.", screen=True)
         b.send("\r")                                     # Enter: sit down
         b.until("Reversi, table 1, with ann", screen=True)
         b.until("Waiting for ann.", screen=True)
@@ -1349,7 +1349,7 @@ class TelnetFullScreen(TelnetBase):
             c.send("/quit\r")
             c.until("Sign out?", screen=True)
             c.send("y")
-            c.until("Bye.")
+            c.until("Goodbye.")
             c.close()
             self.assertEqual(c.vt.errors, [])
 
@@ -1392,7 +1392,7 @@ class TelnetBackgammon(TelnetBase):
         self.assertIn("Backgammon", a.vt.lines()[0])
 
         self.login(b, "bert", "3")                        # ASCII characters
-        b.until("bea (with telnet) waits at table 1. Press Enter to sit down.", screen=True)
+        b.until("bea (with telnet) is waiting at table 1. Press Enter to sit down.", screen=True)
         b.send("\r")
         b.until("Backgammon, table 1, with bea", screen=True)
         self.assertIn("(O)", b.vt.text())                 # ASCII checkers and frame
@@ -1415,7 +1415,7 @@ class TelnetBackgammon(TelnetBase):
         self.assertGreaterEqual(steps, 2)
         m.until("E end turn", screen=True)                # the keys line offers it now
         m.send(self.ESC)                                  # Esc stops the countdown: the move waits
-        m.until("Your move waits. Press Enter to send it", screen=True)
+        m.until("Your move is ready. Press Enter to send it", screen=True)
         m.send("e")
         m.until("Waiting for", screen=True)
         o.until("%s moves" % who, screen=True)            # the other player sees the steps
@@ -1431,7 +1431,7 @@ class TelnetBackgammon(TelnetBase):
             c.send("/quit\r")
             c.until("Sign out?", screen=True)
             c.send("y")
-            c.until("Bye.")
+            c.until("Goodbye.")
             c.close()
             self.assertEqual(c.vt.errors, [])
             self.assertNotIn("\x1b[?1000h", c.raw.decode("latin-1"))   # no terminal type: no mouse
@@ -1462,7 +1462,7 @@ class TelnetMouse(TelnetBase):
         a.until("Each turn has 1 hour.", screen=True)
 
         self.login(b, "max", "1")
-        b.until("mia (with telnet (xterm-256color)) waits", screen=True)
+        b.until("mia (with telnet (xterm-256color)) is waiting", screen=True)
         b.send("\r")
         b.until("Reversi, table 1, with mia", screen=True)
 
@@ -1479,7 +1479,7 @@ class TelnetMouse(TelnetBase):
         a.send("/quit\r")
         a.until("Sign out?", screen=True)
         a.click(*a.find("Yes"))
-        a.until("Bye.")
+        a.until("Goodbye.")
         self.assertIn("\x1b[?1000l\x1b[?1006l", a.raw.decode("latin-1"))
         self.assertEqual(a.vt.errors, [])
         for c in (a, b):

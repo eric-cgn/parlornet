@@ -65,7 +65,7 @@ def parse_line(tok, st):
         return "a line is its two dots, like a1-b1"
     d1, d2 = parse_dot(m.group(1), st), parse_dot(m.group(2), st)
     if d1 is None or d2 is None:
-        return "no such dot on this board"
+        return "there is no such dot on this board"
     (x1, y1), (x2, y2) = sorted([d1, d2], key=lambda d: (d[1], d[0]))
     if y1 == y2 and x2 == x1 + 1:
         return ("h", x1, y1)
@@ -188,11 +188,11 @@ def op_view(req):
     if st["over"]:
         status = "Game over: " + " ".join(result_text(st))
     elif seat == st["turn"]:
-        status = "Your move again: you closed a box" if st["again"] else "Your move"
+        status = "Your move again. You closed a box." if st["again"] else "Your move"
     elif seat < 0 or seat >= st["n"]:
         status = "Seat %d to move" % st["turn"]
     elif gone[seat]:
-        status = "You have left this game; seat %d to move" % st["turn"]
+        status = "You have left this game. Seat %d is to move." % st["turn"]
     elif st["n"] == 2:
         status = "Waiting for the other player"
     else:

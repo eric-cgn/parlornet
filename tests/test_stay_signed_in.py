@@ -29,7 +29,7 @@ from speed import pending  # noqa: E402
 
 PW, NEW_PW = "Swordfish 1997", "Swordfish 1998"
 KEY = r"^OK\t[A-Za-z0-9_-]{22}$"
-SIGNED_OUT = T("ERROR", "SIGNEDOUT", "your session has ended; sign in again")
+SIGNED_OUT = T("ERROR", "SIGNEDOUT", "your session has ended. Sign in again.")
 NOKEY = T("ERROR", "NOKEY", auth.NOKEY_TEXT)
 
 
@@ -167,7 +167,7 @@ class Refusal(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await say(srv, c, "KEY", "NEW")).startswith("ERROR\tSTATE"))
         c = public()                                         # both refused: the wrong password is what is said
         self.assertEqual(await say(srv, c, "SIGNIN", "ivo", "key=" + "B" * 22, "password=" + "Wrong-pass-1"),
-                         T("ERROR", "WRONG", "Wrong password; try again"))
+                         T("ERROR", "WRONG", "Wrong password. Try again."))
 
     async def test_after_an_email_sign_up(self):
         """A pending account has no key to sign in with. The first sign-in, once the player chose a password
@@ -366,17 +366,17 @@ class Lockout(unittest.IsolatedAsyncioTestCase):
         await account(srv, "tia")
         c = public()
         await say(srv, c, "SIGNIN", "tia")
-        self.assertEqual(await say(srv, c, "ANSWER", "password", "nope"), T("ERROR", "WRONG", "Wrong password; try again"))
+        self.assertEqual(await say(srv, c, "ANSWER", "password", "nope"), T("ERROR", "WRONG", "Wrong password. Try again."))
         self.assertEqual((await key_in(srv, "tia", "A" * 22))[0], NOKEY)
         await say(srv, c, "SIGNIN", "tia")
         self.assertEqual(await say(srv, c, "ANSWER", "password", "nope"),
-                         T("ERROR", "LOCKED", "wait=60 Wrong password; try again in 60 seconds"))
+                         T("ERROR", "LOCKED", "wait=60 Wrong password. Try again in 60 seconds."))
 
     async def test_a_wrong_password_in_the_request_counts_too(self):
         srv = server("password", "password")
         await account(srv, "tom")
         r = await say(srv, public(), "SIGNIN", "tom", "password=" + "Wrong-pass-1")
-        self.assertEqual(r, T("ERROR", "WRONG", "Wrong password; try again"))
+        self.assertEqual(r, T("ERROR", "WRONG", "Wrong password. Try again."))
         self.assertEqual(srv.players["tom"].fails, 1)
 
     async def test_a_spent_address_budget_holds_wrong_keys(self):

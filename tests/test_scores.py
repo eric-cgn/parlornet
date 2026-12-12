@@ -238,7 +238,7 @@ class Scoring(Helpers):
                          [tab("RANK", 1, "ann", 8, 2, 0, 0, 0), tab("RANK", 2, "bob", 0, 0, 0, 0, 1), "OK\t3"])
         self.assertEqual(await bob.req("TOP", "game=checkers/1"),
                          [tab("RANK", 1, "bob", 2, 0, 1, 0, 0), tab("RANK", 1, "cy", 2, 0, 1, 0, 0), "OK\t2"])
-        self.assertEqual(await bob.req("TOP", "game=chess"), [tab("ERROR", "NOGAME", "this server does not host that game")])
+        self.assertEqual(await bob.req("TOP", "game=chess"), [tab("ERROR", "NOGAME", "this parlor does not host that game")])
         for bad in (("TOP", "x"), ("TOP", "1", "2"), ("TOP", "game=a", "game=b")):
             self.assertEqual(codes(await bob.req(*bad)), ["ERROR", "SYNTAX"], bad)
         self.assertEqual(len(await bob.req("TOP", "500")), 4, "at most top_max, here all 3")
@@ -262,7 +262,7 @@ class Scoring(Helpers):
         self.srv.set_setting("scores.show", "off")
         await bob.ok("RESIGN", t.id)
         self.assertEqual(self.score("ann")[0], 4, "games are still scored")
-        self.assertEqual(await ann.req("TOP"), [tab("ERROR", "NOSCORES", "this server shows no scores")])
+        self.assertEqual(await ann.req("TOP"), [tab("ERROR", "NOSCORES", "this parlor shows no scores")])
         self.assertEqual(await self.profile(ann, "ann"), [tab("PROFILE", "NAME", "ann"),
                                                           tab("PROFILE", "GAME", "reversi/1", 1)])
         self.srv.set_setting("scores.show", "on")
@@ -439,7 +439,7 @@ class ChatCommands(Helpers):
         ann, bob = await self.player("ann"), await self.player("bob")
         c, said = self.console(bob)
         await c.handle("/top")
-        self.assertEqual(said, ["No scores yet.", SCORES_NOTE])
+        self.assertEqual(said, ["There are no scores.", SCORES_NOTE])
         t = await self.table("reversi", ann, bob)
         await bob.ok("RESIGN", t.id)
         del said[:]
@@ -460,7 +460,7 @@ class ChatCommands(Helpers):
         del said[:]
         await c.handle("/top")
         await c.handle("/score")
-        self.assertEqual(said, ["This server shows no scores.", "This server shows no scores."])
+        self.assertEqual(said, ["This parlor shows no scores.", "This parlor shows no scores."])
 
     def test_every_console_offers_them(self):
         from adapters import awale, batnav, netluff, nsp_netboxes, outland
@@ -605,7 +605,7 @@ class ScoresOff(Stack):
         s.sendall(b"top\r\n")
         out = self.until(s, "scores.")
         s.close()
-        self.assertIn("This server shows no scores.", out)
+        self.assertIn("This parlor shows no scores.", out)
 
     until = TPW.TelnetProfiles.until
 

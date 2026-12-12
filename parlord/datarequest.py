@@ -155,7 +155,7 @@ def mail_text(srv, p, data):
     (BODY_MAX characters), else a short body and one attached file, the data as JSON."""
     head = ("This is the data that the ParlorNet server %s holds about your account %s, as you asked the operator "
             "of the server. Times are UTC.\n\n" % (srv.name, p.name))
-    foot = "\nIf you did not ask for this, contact the operator of the server.\n"
+    foot = "\nIf you did not ask for this, contact the operator of the parlor.\n"
     body = text(data)
     if len(body) <= BODY_MAX:
         return SUBJECT, head + body + foot, None

@@ -78,7 +78,7 @@ class Request(Base):
         self.assertEqual(await ann.req("COMMAND", "who"), syntax)
         self.assertEqual(await ann.req("COMMAND", "1", "2", "/who"), syntax)
         self.assertTrue((await ann.req("COMMAND"))[-1].startswith("ERROR\tSYNTAX"))
-        self.assertEqual(await ann.req("COMMAND", "9", "/who"), ["ERROR\tNOTABLE\tno such table"])
+        self.assertEqual(await ann.req("COMMAND", "9", "/who"), ["ERROR\tNOTABLE\tthere is no such table"])
         tid = (await bob.req("NEW", "reversi", "standard"))[-1].split("\t")[1]
         await bob.ok("JOIN", tid)
         self.assertEqual(await ann.req("COMMAND", tid, "/who"), ["ERROR\tNOTAT\tsit or watch first"])
@@ -120,7 +120,7 @@ class Request(Base):
         cut = await ann.req("LIST", "open")
         self.assertIn("MORE", [l.split("\t")[0] for l in cut])          # the core cuts the list after 2 rows
         said = await self.says(ann, "/list")
-        self.assertEqual(len(re.findall(r"Table \d+: p\d waits", said)), 5)
+        self.assertEqual(len(re.findall(r"Table \d+: p\d is waiting", said)), 5)
 
 
 class Lobby(Base):
@@ -134,7 +134,7 @@ class Lobby(Base):
             self.assertFalse(any(l.startswith("/%s" % name) for l in help_), name)
         self.assertEqual(await self.says(ann, "/who"), "Online: ann.")
         self.assertEqual(await self.says(ann, "/score bob"), "No player called bob.")
-        self.assertRegex(await self.says(ann, "/time"), r"^(Signed in \d+:\d\d\. )?Server time \d\d:\d\d UTC\.$")
+        self.assertRegex(await self.says(ann, "/time"), r"^(Signed in \d+:\d\d\. )?The time is \d\d:\d\d UTC\.$")
         self.assertEqual(await self.says(ann, "/list"),
                          "You have no games in progress. No open tables are waiting for a player.")
         self.assertEqual(await self.says(ann, "/dance"), "No such command: /dance. Type /help for the commands.")
@@ -152,13 +152,13 @@ class Lobby(Base):
         self.assertIn("Welcome.", said)
         self.assertEqual(said[-1], commands.MOTD_BOTTOM)
         self.assertEqual(await self.says(ann, "/score"), "ann: 0 points: 0 wins, 0 draws, 0 losses, 0 resigned.")
-        self.assertEqual(await self.says(ann, "/top"), "No scores yet. " + commands.SCORES_NOTE)
+        self.assertEqual(await self.says(ann, "/top"), "There are no scores. " + commands.SCORES_NOTE)
         said = info(await self.cmd(ann, "/privacy"))
-        self.assertEqual(said[0], "Invitations: anyone can invite you.")
+        self.assertEqual(said[0], "Anyone can invite you.")
         said = await self.says(ann, "/privacy invites known")
-        self.assertEqual(said, "Invitations: only players you have shared a table with can invite you. "
-                         "Statistics: other players can see your score, counts and rank. "
-                         "Presence: other players see you as online while you are signed in.")
+        self.assertEqual(said, "Only players you have shared a table with can invite you. "
+                         "Other players can see your score, counts and rank. "
+                         "Other players see you as online while you are signed in.")
         self.assertTrue(self.srv.store.choice("ann", "invites.known"))
         self.assertEqual(await self.says(ann, "/ignored"), "You ignore nobody.")
         await self.player("bob")
@@ -172,20 +172,20 @@ class Lobby(Base):
         self.assertEqual(await self.says(ann, "/open chess"), "There is no game called chess here. The games are "
                          "backgammon, cannonfire, checkers, dotsandboxes, fiveinarow, gridwords, mancala, navalcombat, "
                          "reversi and rummytile.")
-        self.assertEqual(await self.says(ann, "/open Grid_Words"), "Your table 1 is open: anyone can join it. "
+        self.assertEqual(await self.says(ann, "/open Grid_Words"), "Your table 1 is open. Anyone can join it. "
                          "/close closes it.")
         t = self.srv.tables["1"]
         self.assertEqual((t.type, t.rules, t.seats[0]), ("gridwords", "standard", "ann"))
-        self.assertIn("Table 1: ann waits for a player. Type /join 1 to sit down.", await self.says(bob, "/list"))
+        self.assertIn("Table 1: ann is waiting for a player. Type /join 1 to sit down.", await self.says(bob, "/list"))
         self.assertEqual(await self.says(bob, "/join ann"), "You sat down at table 1 with ann.")
         self.assertEqual(t.status, "playing")
 
     async def test_the_tables_of_a_player_name_each_game_with_its_own_name(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         await self.says(ann, "/open Grid_Words")
-        self.assertEqual(await self.says(bob, "/tables ann"), "Table 1, Grid Words: ann waits. /join 1")
+        self.assertEqual(await self.says(bob, "/tables ann"), "Table 1, Grid Words: ann is waiting. /join 1")
         said = await self.says(bob, "/who ann")
-        self.assertRegex(said, r"^ann: online\. Table 1, Grid Words: ann waits\. /join 1$")
+        self.assertRegex(said, r"^ann: online\. Table 1, Grid Words: ann is waiting\. /join 1$")
 
     async def test_invitations_are_answered_in_their_dialog(self):
         ann, bob = await self.player("ann"), await self.player("bob")
@@ -257,7 +257,7 @@ class WaitingTable(Base):
     async def test_close_and_typed_moves_before_the_start(self):
         ann, bob = await self.player("ann"), await self.player("bob")
         tid = await self.table(ann)
-        self.assertEqual(await self.says(ann, "/d3", at=tid), "The game at table 1 has not started yet.")
+        self.assertEqual(await self.says(ann, "/d3", at=tid), "The game at table 1 has not started.")
         await bob.ok("WATCH", tid)
         self.assertEqual(await self.says(bob, "/close", at=tid), "Table 1 can be closed only while you wait there alone.")
         self.assertEqual(await self.says(ann, "/close", at=tid), "Your table 1 is closed.")
@@ -405,7 +405,7 @@ class WithTheBot(unittest.TestCase):
             self.assertEqual(c.req("REGISTER", "amy")[-1], "OK\t-")
             until(lambda: any(l.startswith("PLAYER\tbot\t") for l in c.req("WHO")), "the bot to sign in")
             opened = c.req("COMMAND", "/open reversi")         # (the bot's open tables have the first numbers)
-            self.assertRegex(opened[0], r"^INFO\tYour table \d+ is open: anyone can join it\. /close closes it\.$")
+            self.assertRegex(opened[0], r"^INFO\tYour table \d+ is open\. Anyone can join it\. /close closes it\.$")
             tid = opened[0].split()[3]
             self.assertEqual(c.req("COMMAND", tid, "/invite bot"),
                              ["INFO\tYou invited the bot to table %s. It will sit down in a few seconds." % tid, "OK"])

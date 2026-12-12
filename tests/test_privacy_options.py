@@ -536,17 +536,17 @@ class Commands(Base):
     async def test_privacy_shows_and_changes_the_options(self):
         ann = await self.player("ann")
         self.assertEqual(inf(await ann.req("COMMAND", "/privacy")), [
-            "Invitations: anyone can invite you.",
-            "Statistics: other players can see your score, counts and rank.",
-            "Presence: other players see you as online while you are signed in."] + USAGE)
+            "Anyone can invite you.",
+            "Other players can see your score, counts and rank.",
+            "Other players see you as online while you are signed in."] + USAGE)
         self.assertEqual(inf(await ann.req("COMMAND", "/privacy invites known")), [
-            "Invitations: only players you have shared a table with can invite you.",
-            "Statistics: other players can see your score, counts and rank.",
-            "Presence: other players see you as online while you are signed in."])
+            "Only players you have shared a table with can invite you.",
+            "Other players can see your score, counts and rank.",
+            "Other players see you as online while you are signed in."])
         self.assertEqual(inf(await ann.req("COMMAND", "/privacy stats hidden")), [
-            "Invitations: only players you have shared a table with can invite you.",
-            "Statistics: no other player can see your score, counts or rank.",
-            "Presence: other players see you as online while you are signed in."])
+            "Only players you have shared a table with can invite you.",
+            "No other player can see your score, counts or rank.",
+            "Other players see you as online while you are signed in."])
         self.assertEqual(await self.options(ann), on_off("on", "on"))
         await ann.req("COMMAND", "/privacy invites anyone")
         await ann.req("COMMAND", "/privacy stats shown")

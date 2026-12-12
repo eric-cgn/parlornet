@@ -78,7 +78,7 @@ The **greeting** is one line.
 - `CHAT=` is what players may say. It is `open` (any line), `preset` (only the phrases of the server's list, which `CHATMODE` returns) or `off`. A client that does not know the field ignores it, and a server without it is `open`.
 - `LABEL=` appears only when the operator named the credential. A frontend shows it in place of its own word for the credential. An example is `LABEL=Club password`.
 
-A server that is full sends `ERROR BUSY server is full` (ending CR LF) as soon as the connection opens, without waiting for the first line, and closes it.
+A server that is full sends `ERROR BUSY the parlor is full` (ending CR LF) as soon as the connection opens, without waiting for the first line, and closes it.
 
 The samples in this guide use CR LF. Every public-port connection in them starts with `PARLORNET/1`, and the greeting is the reply to it.
 
@@ -130,7 +130,7 @@ A< ERROR^INOPLAYER^Ino account named ann here
 A> REGISTER^Iann
 A< OK^I-
 A> SIGNIN^Iann
-A< ERROR^ISTATE^Ialready signed in
+A< ERROR^ISTATE^Iyou are already signed in
 A> LIST
 A< TAG^I1
 A< OK
@@ -193,7 +193,7 @@ A< MORE
 A> LIST
 A< TAG^I1
 A< OK
-# Nothing waits for MORE now.
+# Nothing is waiting for MORE now.
 A> MORE
 A< ERROR^ISTATE^Ino reply is waiting for MORE
 # Any size from 1 is valid. A part always holds at least one line.
@@ -303,18 +303,18 @@ C< PARLORNET/1^Iparlornet^IAUTH=password^ISIGNUP=password^ICHAT=open
 C> SIGNIN^Ibo
 C< ASK^Ipassword^IPassword^Isecret^Icred
 C> ANSWER^Ipassword^Iswordfish 1997
-C< ERROR^IWRONG^IWrong password; try again
+C< ERROR^IWRONG^IWrong password. Try again.
 C> SIGNIN^Ibo
 C< ASK^Ipassword^IPassword^Isecret^Icred
 C> ANSWER^Ipassword^Iswordfish 1997
-C< ERROR^IWRONG^IWrong password; try again
+C< ERROR^IWRONG^IWrong password. Try again.
 C> SIGNIN^Ibo
 C< ASK^Ipassword^IPassword^Isecret^Icred
 C> ANSWER^Ipassword^Iswordfish 1997
-C< ERROR^ILOCKED^Iwait=60 Wrong password; try again in 60 seconds
+C< ERROR^ILOCKED^Iwait=60 Wrong password. Try again in 60 seconds.
 # While it is locked (no address on file), nothing is checked.
 C> SIGNIN^Ibo
-C< ERROR^ILOCKED^Iwait=<n> Too many wrong answers for bo; try again in <n> seconds
+C< ERROR^ILOCKED^Iwait=<n> Too many wrong answers for bo. Try again in <n> seconds.
 # Sign out; the connection can sign in again.
 A> SIGNOUT
 A< OK^I1
@@ -322,7 +322,7 @@ D> PARLORNET/1
 D< PARLORNET/1^Iparlornet^IAUTH=password^ISIGNUP=password^ICHAT=open
 # A client that cannot hide what is typed says so with caps=.
 D> REGISTER^Icy^Icaps=ti
-D< ERROR^ICANNOT^Ithis client cannot show the next step; use the web or telnet
+D< ERROR^ICANNOT^Ithis client cannot show the next step. Use the web or telnet.
 ```
 
 A question that is asked again, after a password that was too short or two that did not match, has no `cred` flag. A password the frontend took at its own login screen answers only the first credential question, never a repeated one.
@@ -349,7 +349,7 @@ B> PARLORNET/1
 B< PARLORNET/1^Iparlornet^IAUTH=password^ISIGNUP=password^ICHAT=open
 # A taken name is refused; REGISTER never signs in.
 B> REGISTER^Ibo
-B< ERROR^INAMEINUSE^Ithe name bo is taken; choose another
+B< ERROR^INAMEINUSE^Ithe name bo is taken. Choose another.
 # Signing in.
 B> SIGNIN^Ibo
 B< ASK^Ipassword^IPassword^Isecret^Icred
@@ -359,7 +359,7 @@ C> PARLORNET/1
 C< PARLORNET/1^Iparlornet^IAUTH=password^ISIGNUP=password^ICHAT=open
 # Words some frontends take at their login prompt are reserved.
 C> REGISTER^Iguest
-C< ERROR^IRESERVED^Iguest is a reserved word here; choose another name
+C< ERROR^IRESERVED^Iguest is a reserved word here. Choose another name.
 ```
 
 **Signing in with one request.** A frontend that already holds the credential sends it with `SIGNIN`, and the server asks nothing.
@@ -407,7 +407,7 @@ E> PARLORNET/1
 E< PARLORNET/1^Iparlornet^IAUTH=password^ISIGNUP=password^ICHAT=open
 # A wrong password is refused as at the question. The sign-in is over, and it starts again with a new SIGNIN.
 E> SIGNIN^Ibo^Ipassword=two swordfish 1998
-E< ERROR^IWRONG^IWrong password; try again
+E< ERROR^IWRONG^IWrong password. Try again.
 E> SIGNIN^Ibo
 E< ASK^Ipassword^IPassword^Isecret^Icred
 E> ANSWER^Ipassword^Iswordfish 1997
@@ -432,13 +432,13 @@ A< PARLORNET/1^Iparlornet^IAUTH=password^ISIGNUP=email^ICHAT=open
 # A free name under sign-up email: give an address.
 A> REGISTER^Iuna
 A< INFO^INew account: una.
-A< INFO^IWe email you a password to sign in with; then you choose your own.
+A< INFO^IWe email you a password to sign in with. Then you choose your own.
 A< ASK^Iemail^IEmail address
 A> ANSWER^Iemail^Iuna@example.org
 A< INFO^IWe emailed a password for una to una@example.org.
 A< INFO^IIt works for 24 hours. Type it here, or sign in with it later.
-A< INFO^IIf you haven't received the email, it may take a while;
-A< INFO^Iyou can ask again after 7 days.
+A< INFO^IThe email may take a while.
+A< INFO^IYou can ask again after 7 days.
 A< ASK^Ipassword^IPassword from the email^Isecret
 # The temporary password from the mail. It confirms the account, and a password of the player's own comes next.
 A> ANSWER^Ipassword^I<mailed>
@@ -465,7 +465,7 @@ B< ASK^Ipassword^IPassword^Isecret^Icred
 # A forgotten password: a temporary one goes to the address on file.
 B> ANSWER^Ipassword^Ireset
 B< INFO^IWe emailed a new password to the address on file.
-B< INFO^IIt works for 24 hours; your old password works until you use it.
+B< INFO^IIt works for 24 hours. Your old password works until you use it.
 B< INFO^IType the new one here, or sign in with it later.
 B< ASK^Ipassword^IPassword^Isecret
 B> ANSWER^Ipassword^I<mailed>
@@ -485,7 +485,7 @@ A frontend that cannot ask a further question after its login screen cannot choo
 
 **Sign-up limits.** An address gets one sign-up email, the password or that notice, and then none for a while. The wait is 7 days by default. A sign-up that gives the address again in that time gets the same lines as one whose mail went, but no mail goes and nothing signs in to that account. At most a set number of pending accounts may wait at once, 60 by default. While they are all taken, a new sign-up is refused before anything is asked, and one that waited at its address question is refused there.
 
-    ERROR BUSY wait=1740 Too many sign-ups in progress; try again in 29 minutes
+    ERROR BUSY wait=1740 Too many sign-ups in progress. Try again in 29 minutes.
 
 A pending account holds its name, so another sign-up for that name is `ERROR NAMEINUSE` until the account is confirmed or deleted.
 
@@ -493,9 +493,9 @@ A pending account holds its name, so another sign-up for that name is `ERROR NAM
 
 ### Lockouts
 
-Every wrong password counts against the name. The first two are only refused with `ERROR WRONG Wrong password; try again`. After the third the name is locked for 1 minute, and after the fifth for 15 minutes. The wait keeps growing to at most 4 hours. The refusal says how long, both for programs and for people.
+Every wrong password counts against the name. The first two are only refused with `ERROR WRONG Wrong password. Try again.`. After the third the name is locked for 1 minute, and after the fifth for 15 minutes. The wait keeps growing to at most 4 hours. The refusal says how long, both for programs and for people.
 
-    ERROR LOCKED wait=60 Wrong password; try again in 60 seconds
+    ERROR LOCKED wait=60 Wrong password. Try again in 60 seconds.
 
 While a name is locked, `SIGNIN name` is refused at once with `ERROR LOCKED wait=N ...`. There is one exception. If the account has an address on file or a temporary password, the question is still asked, with a note that sign-in waits. Until the wait is over only `reset` and a temporary password are checked. Besides each name's own count, wrong answers from an address the player has not signed in from lately count against that address and against the whole server. They are refused with `ERROR LOCKED` or `ERROR BUSY` and a `wait=`. Sign-ups started from one address are limited too (`ERROR BUSY wait=600 ...`). A frontend never needs to count anything itself. It shows the text, and a program waits `wait=N` seconds before trying again.
 
@@ -534,10 +534,10 @@ A< ERROR^INOTFRONTEND^ISESSION is only for server extensions
 Y> SIGNOUT
 Y< OK^I1
 X> LIST
-X< ERROR^ISIGNEDOUT^Iyour session has ended; sign in again
+X< ERROR^ISIGNEDOUT^Iyour session has ended. Sign in again.
 Z< PARLORNET/1^Iparlornet^IAUTH=none^ISIGNUP=none^ICHAT=open
 Z> SESSION^I<sid>
-Z< ERROR^INOSESSION^Ino such session; sign in again
+Z< ERROR^INOSESSION^Ithere is no such session. Sign in again.
 ```
 
 A frontend on the public port can ignore `SESSION` and `SOURCE`, but it may meet `ERROR SIGNEDOUT`. That happens after `SIGNOUT all` from another place, or a password change.
@@ -920,7 +920,7 @@ C< OK
 C> LIST
 C< TAG^I1
 C< OK
-# With cy's invitation gone there is room for another. An invitation to a player who is not online waits for them.
+# With cy's invitation gone there is room for another. An invitation to a player who is not online stays open for them.
 A> INVITE^I1^Idan
 A< OK^Ioffline
 # bo sits in the seat held for him; the game starts.
@@ -1166,7 +1166,7 @@ B< OK^I6
 C> EVENTS^I1^I0^Ikinds=-
 C< EVENT^I1^I1..6^I-
 C< OK^I6
-# bob waits for ann's move. Nothing has happened since event 6.
+# bob is waiting for ann's move. Nothing has happened since event 6.
 B> EVENTS^I1^I6^Ikinds=BOARD,SOW,CHAT^Iflags=M^Iwait=20
 # ann plays. She wants no events back: kinds=-.
 A> MOVE^I1^I@6/-^I3
@@ -1185,11 +1185,11 @@ B< OK^I11
 # cy ignores ann.
 C> IGNORE^IADD^Iann
 C< OK^Iann
-# cy waits for chat.
+# cy is waiting for chat.
 C> EVENTS^I1^I6^Ikinds=CHAT^Iwait=30
 A> CHAT^I1^Ihello cy
 A< OK
-# ann's line is ignored, so cy's wait goes on. cy stops it.
+# ann's line is ignored, so cy keeps waiting. cy stops it.
 C> STOP
 C< EVENT^I1^I7..12^I-
 C< OK^I12
@@ -1422,7 +1422,7 @@ B< PROFILE^IPROGRAM^I1^IParlorNet for the Apple IIe 1.1
 B< PROFILE^IMACHINE^I1^IApple IIe (enhanced)
 B< OK
 B> PROFILE^Inobody
-B< ERROR^INOPLAYER^Ino player by that name
+B< ERROR^INOPLAYER^Ithere is no player by that name
 ```
 
 ### Scores and the leaderboard
@@ -1632,7 +1632,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `BADKEY` | `PREFS` with a key that is not 1 to 12 of letters, digits, `_` and `-`, or `PROFILE SET` with a field that is not known. |
 | `BADOPT` | An option the request does not know, or an option on `NEW` that the server or the game refuses. The text says why and never repeats the value. |
 | `BADVALUE` | `PREFS SET` with a value that is not 1 to 56 printable ASCII characters, or `PROFILE SET` with a value that is not `on` or `off`. |
-| `BUSY` | A limit was reached. Too many sign-ups, wrong answers, password checks or mails came from an address or on the server (with `wait=`), or as many players are signed in as the server allows (`ERROR BUSY wait=60 the server is full (200 players), try again later`, at `SIGNIN` or `REGISTER`), or there are too many connections (`ERROR BUSY server is full`, before the greeting, and the connection is closed). |
+| `BUSY` | A limit was reached. Too many sign-ups, wrong answers, password checks or mails came from an address or on the server (with `wait=`), or as many players are signed in as the server allows (`ERROR BUSY wait=60 the parlor is full (200 players). Try again later.`, at `SIGNIN` or `REGISTER`), or there are too many connections (`ERROR BUSY the parlor is full`, before the greeting, and the connection is closed). |
 | `CANCELLED` | The player answered `no`, `n` or nothing to the agreement question. |
 | `CANNOT` | The next sign-in step is of a kind the frontend did not declare with `caps=`. |
 | `CHATOFF` | The server's chat mode is `off`. |
@@ -1650,7 +1650,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `NEWLINE` | A line that does not end with the connection's line ending. It was not carried out. |
 | `NEWPASS` | A temporary password was right, but the frontend cannot ask for the new password. Sign in on the web or by telnet first. |
 | `NOAUTH` | `PASSWORD` or `KEY NEW` on a server whose sign-in has no password. |
-| `NOGAME` | `NEW`, `RULES` or `TOP` for a game this server does not host, or `RESIGN`, `MOVE` or `CHECK` at a table whose game is not running. |
+| `NOGAME` | `NEW`, `RULES` or `TOP` for a game this parlor does not host, or `RESIGN`, `MOVE` or `CHECK` at a table whose game is not running. |
 | `NOHELO` | The request needs a sign-in first. |
 | `NOIGNORE` | `IGNORE DELETE` for a name that is not on the list. |
 | `NOINVITE` | `UNINVITE` for an invitation that does not exist. |
@@ -1694,7 +1694,7 @@ A> PARLORNET/1
 A< PARLORNET/1^Iparlornet^IAUTH=none^ISIGNUP=none^ICHAT=open
 # A name the server does not have.
 A> FROB
-A< ERROR^IUNKNOWN^Ino such request
+A< ERROR^IUNKNOWN^Ithere is no such request
 # Most requests need a sign-in first.
 A> EVENTS^I1^I0
 A< ERROR^INOHELO^Isign in first
@@ -1702,9 +1702,9 @@ A> REGISTER^Iann
 A< OK^I-
 # No such table.
 A> EVENTS^I9^I0
-A< ERROR^INOTABLE^Ino such table
+A< ERROR^INOTABLE^Ithere is no such table
 A> NEW^Ichess^Istandard
-A< ERROR^INOGAME^Ithis server does not host that game
+A< ERROR^INOGAME^Ithis parlor does not host that game
 A> NEW^Ireversi^Ifancy
 A< ERROR^INORULES^Iunknown ruleset
 # An option the game refuses: its reason.
@@ -1751,18 +1751,18 @@ A< ERROR^INOSTAGE^Ithis game has no staged turns
 A> CHAT^I1
 A< ERROR^ISYNTAX^Itoo few fields
 A> JOIN^I1
-A< ERROR^ISTATE^Ialready seated
+A< ERROR^ISTATE^Iyou are already seated
 A> INVITE^I1^Inobody
-A< ERROR^INOPLAYER^Ino player by that name
+A< ERROR^INOPLAYER^Ithere is no player by that name
 A> PASSWORD
-A< ERROR^INOAUTH^Ithis server's sign-in has no password to change
+A< ERROR^INOAUTH^Ithis parlor's sign-in has no password to change
 ```
 
 ### Limits
 
 - **Requests**: 10 a second on one connection, with bursts of up to 30. Over that, the answer is `ERROR RATE slow down` and the request is not done.
-- **Connections**: 120 on the public port (`ERROR BUSY server is full` when full).
-- **Players**: 200 signed in at once, bots not counted (`players.online_max`). Past that, signing in is `ERROR BUSY wait=60 the server is full (200 players), try again later`, though a player already signed in may sign in again elsewhere. `WHO` lists as many, and the bots.
+- **Connections**: 120 on the public port (`ERROR BUSY the parlor is full` when full).
+- **Players**: 200 signed in at once, bots not counted (`players.online_max`). Past that, signing in is `ERROR BUSY wait=60 the parlor is full (200 players). Try again later.`, though a player already signed in may sign in again elsewhere. `WHO` lists as many, and the bots.
 - **Lines**: 127 characters, without the line ending, both ways. A TAB counts as one character.
 - **Tables**: 400 on the server. Per player, 20 games being played and 2 open tables of each game waited at, and a time per turn of at most 5 days. `LIST` lists at most 20 tables besides the player's own, and the operator can change all of these. A table has 20 watchers, and invitations out at a table go up to twice its free seats. A table nobody joined is removed after 24 hours with nothing happening at it, and a finished table after a day.
 - **Events**: a table holds its last 500 events. The turn records are kept longer.
@@ -2463,7 +2463,7 @@ A< EVENT^I1^I9..10^I-
 A< OK^I10
 # One move a turn.
 A> MOVE^I1^I@10/MOVE,FIRE,HIT,DMG,FALL,DIE,NEXT,END^IMOVE^IR^I2
-A< ERROR^IILLEGAL^Ione move a turn, and you have moved: now fire
+A< ERROR^IILLEGAL^Ione move a turn, and you have moved, so now fire
 # CHECK checks the shot's numbers only.
 A> CHECK^I1^IFIRE^I73^I98
 A< OK^Iangle 73 power 98
@@ -3158,7 +3158,7 @@ A< W^I0
 A< Q^Imove
 A< L^I0^I80
 A< CLK^I0^I<secs>^I86400
-A< S^IYour move: you must capture
+A< S^IYour move. You must capture.
 A< M^I15x22
 A< OK^I20
 A> MOVE^I1^I@20/STEP,JUMP,CROWN,UNDO,DRAW,ACCEPT,REJECT,NEXT,END^I15x22
@@ -3303,7 +3303,7 @@ A< Y^I3^Ig8-i8
 A< Y^I2^Ig2-g3
 A< L^I5^I5
 A< CLK^I0^I<secs>^I86400
-A< S^IFleet placed: ready when you are
+A< S^IFleet placed. Ready when you are.
 A< OK^I8
 A> MOVE^I1^I@8/READY,NEXT^Iready
 A< EVENT^I1^I9^IREADY^I0

@@ -202,18 +202,18 @@ def op_view(req):
         status = "Game over: " + result_text(st["result"])
     elif q == "draw":
         if seat == st["turn"]:
-            status = "Your opponent offers a draw: accept or reject"
+            status = "Your opponent offers a draw. Accept or reject."
         elif seat == off["seat"]:
             status = "Waiting for the answer to your draw offer"
         else:
             status = "%s offers a draw" % side[off["seat"]]
     elif seat == st["turn"]:
         if q == "done":
-            status = "Turn complete: END to finish, UND to take back"
+            status = "Turn complete. END to finish, UND to take back."
         elif path:
             status = "Keep jumping"
         elif all_jumps(st["cells"], seat):
-            status = "Your move: you must capture"
+            status = "Your move. You must capture."
         else:
             status = "Your move"
     elif seat < 0:

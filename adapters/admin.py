@@ -53,7 +53,7 @@ SIGNIN_METHODS = [("none", "a name alone: a LAN, a conference, a festival"),
                   ("password", "name plus a password the player chose")]
 SIGNUP_METHODS = [("none", "claim a free name (with sign-in none)"),
                   ("password", "choose a password, type it again (with sign-in password)"),
-                  ("email", "mail a password to an address; the player then chooses one (with sign-in "
+                  ("email", "mail a password to an address, then the player chooses one (with sign-in "
                             "password)")]
 AGE_CHOICES = [("0", "no age rule"), ("13", "13 or older"), ("16", "16 or older"), ("18", "18 or older")]
 LIMIT_TAGS = {"per_address_hour": "Address/hour", "per_address_day": "Address/day",
@@ -645,7 +645,7 @@ class Admin:
     async def sign_in(self, configured):
         ui = self.ui
         if not configured:
-            text = ("ParlorNet is not set up yet. Type the one-time setup password from the container's "
+            text = ("ParlorNet is not set up. Type the one-time setup password from the container's "
                     "log (docker logs <container>).")
             title = "First-time setup"
         else:
@@ -747,7 +747,7 @@ class Admin:
                     await self.set("server.name", v)
             elif tag == "Message":
                 v = await ui.editbox("Message of the day", "Shown to players before they sign in (telnet, the "
-                                     "web, IOS clients). Plain text; a blank line between paragraphs.",
+                                     "web, IOS clients). Plain text, with a blank line between paragraphs.",
                                      e["server.motd"])
                 if v is not None:
                     await self.set("server.motd", v)
@@ -816,7 +816,7 @@ class Admin:
             await self.ui.msgbox("Sign-in", r["note"])
         g = await self.get()
         if g and g["effective"]["auth.signup"] == "email" and g["effective"]["email.transport"] == "log":
-            await self.ui.msgbox("Email", "No SMTP relay is set yet: until one is, mails go nowhere and only "
+            await self.ui.msgbox("Email", "No SMTP relay is set. Until one is, mails go nowhere and only "
                                  "their address and subject are logged. Set it up in this menu.")
 
     async def signin(self):
@@ -947,7 +947,7 @@ class Admin:
 
     SIGNUP_TAGS = [("signup.max_pending", "Pending at most", "New accounts nobody has signed into yet, at "
                     "once (%d to %d). Each is deleted after 24 hours if nobody signs in. Over the limit, new "
-                    "sign-ups are refused: too many sign-ups in progress."),
+                    "sign-ups are refused with too many sign-ups in progress."),
                    ("signup.address_cooldown", "Address cooldown", "After a sign-up email (a password or the "
                     "notice to an address in use), none to that address again for this long, like 7d "
                     "(%s to %s).")]
@@ -1021,19 +1021,19 @@ class Admin:
     COUNTS = [
         ("Players online", "players.online_max", 200, "players signed in at once, at most",
          "The most players signed in at once, on every frontend together (a web session counts until it ends). "
-         "Past it, a sign-in is refused with a note that the server is full; players already signed in can "
+         "Past it, a sign-in is refused because the parlor is full. Players already signed in can "
          "sign in again elsewhere. Bots are exempt. A whole number from 1 to 5000; 0 or empty for the "
          "default, 200."),
         ("Active games", "games.active_max", 20, "games a player plays at once",
          "The most games one player may be playing at once. At that many, they cannot sit down at another table "
          "until a game ends. Games already waiting can still start, so a player can go over this by the tables "
          "they were waiting at. Bots are exempt. A whole number from 1 to 999; 0 or empty for the default, 20."),
-        ("Waiting tables", "games.waiting_per_type", 2, "open tables a player waits at, per game",
+        ("Waiting tables", "games.waiting_per_type", 2, "open tables a player is waiting at, per game",
          "The most open tables of one game, such as Reversi, that one player may sit at waiting for opponents. "
          "Other games are counted on their own. Bots are exempt. A whole number from 1 to 99; 0 or empty for "
          "the default, 2."),
         ("Tables", "games.tables_max", 400, "tables on the server, finished included",
-         "The most tables on the server, open, playing and finished (kept a day) together. Past it, new tables "
+         "The most tables on the parlor, open, playing and finished (kept a day) together. Past it, new tables "
          "are refused until some go. Each takes up to about 100 KB of memory. A whole number from 1 to 5000; 0 "
          "or empty for the default, 400."),
         ("Open tables kept", "games.open_hours", 24, "hours an unjoined open table stays",
@@ -1140,7 +1140,7 @@ class Admin:
             if not r:
                 return
             if not r["accounts"]:
-                await ui.msgbox("Accounts", "No account matches." if q else "There are no accounts yet.")
+                await ui.msgbox("Accounts", "No account matches." if q else "There are no accounts.")
                 return
             items = []
             for a in r["accounts"]:
@@ -1172,7 +1172,7 @@ class Admin:
             a["email"] or "none", "" if a["verified"] or not a["email"] else " (unverified)", ago(a["created"]),
             ago(a["last_seen"]), " Locked for %s after wrong answers." % fmt_secs(a["locked"]) if a["locked"] else "")
         if a.get("pending"):
-            text += (" Nobody has signed in with the password mailed at sign-up yet; the account is deleted in %s"
+            text += (" Nobody has signed in with the password mailed at sign-up. The account is deleted in %s"
                      " unless someone does." % fmt_secs(a["pending"]))
         if a.get("agreed_at"):
             text += " Agreed to the age and terms %s%s." % (ago(a["agreed_at"]), (
@@ -1307,8 +1307,8 @@ class Admin:
                       for tag, key, default, what in self.POINTS]
             items.append(("Reset scores", "every player's score back to 0"))
             tag = await ui.menu("Scores", "Every finished game at a public table scores points, against the bot too. "
-                                "Private tables score nothing. On a public server any score is easy to get: "
-                                "the leaderboard is meant for conferences, festivals and LAN parties.", items, sel)
+                                "Private tables score nothing. On a public server any score is easy to get. "
+                                "The leaderboard is meant for conferences, festivals and LAN parties.", items, sel)
             if tag is None:
                 return
             sel = [t for t, _ in items].index(tag)
@@ -1548,13 +1548,13 @@ class Admin:
                      ("Providers", names[:44]),
                      ("Counts", "%d dropped, %d errors, %d refused" % (a["dropped"], a["errors"], a["refused"])),
                      ("Clear", "clear the built-in database now")]
-            tag = await ui.menu("Analytics", "Events from the core and the extensions go to providers, which "
+            tag = await ui.menu("Analytics", "Events from ParlorNet and its extensions go to providers, which "
                                 "record or forward them. Extension: %s." % state, items, sel)
             if tag is None:
                 return
             sel = [t for t, _ in items].index(tag)
             if tag == "Analytics":
-                v = await ui.radiolist("Analytics", "Whether events are collected. Off, the core drops them at "
+                v = await ui.radiolist("Analytics", "Whether events are collected. When off, they are dropped at "
                                        "once. A restart is needed to stop or start the extension.",
                                        [("on", "on"), ("off", "off")], "on" if a["enabled"] else "off")
                 if v is not None:
@@ -1575,7 +1575,7 @@ class Admin:
                 lines = ["%-22s %d handled, %d dropped, %d errors%s" % (
                     p["name"][:22], p["handled"], p["dropped"], p["errors"],
                     " (" + p["last_error"][:30] + ")" if p.get("last_error") else "") for p in a["providers"]]
-                lines += ["The core dropped %d events from a full queue and refused %d malformed ones."
+                lines += ["ParlorNet dropped %d events from a full queue and refused %d malformed ones."
                           % (a["dropped_core"], a["refused"])]
                 lines += ["A custom file was skipped: %s: %s" % (f, w) for f, w in a["problems"]]
                 await ui.msgbox("Providers", "", lines=lines)
@@ -1622,7 +1622,7 @@ async def main_session(io, args):
         core.source = peer[0] if peer else ""       # wrong admin passwords lock this address only
         hello = await core.req("hello")
     except (OSError, asyncio.TimeoutError, CoreGone, ValueError):
-        io.write("The ParlorNet server is not answering yet. Try again in a moment.\n")
+        io.write("ParlorNet is not answering. Try again in a moment.\n")
         await io.flush()
         return
     try:
@@ -1659,7 +1659,7 @@ async def serve(args):
     async def handle(reader, writer):
         nonlocal sessions
         if sessions >= MAX_SESSIONS:
-            writer.write(b"The admin screens are busy; try again soon.\r\n")
+            writer.write(b"The admin screens are busy. Try again in a few minutes.\r\n")
             writer.close()
             return
         sessions += 1

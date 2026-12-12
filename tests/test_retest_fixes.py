@@ -22,7 +22,7 @@ WRONG = "Wrong guess 1"      # never SECRET
 RESET_ASKED = line("ASK", "password", "Password", "secret")     # after a reset: the temporary password went by mail
 NEW_PASSWORD = line("ASK", "password", "New password", "secret", "new")
 SIGNED_IN = line("OK", "-")
-WRONG_ANSWER = line("ERROR", "WRONG", "Wrong password; try again")
+WRONG_ANSWER = line("ERROR", "WRONG", "Wrong password. Try again.")
 
 
 class CheapHashes:
@@ -76,7 +76,7 @@ class N1WrongAnswerBudgets(CheapHashes, unittest.IsolatedAsyncioTestCase):
                 await guess(srv, "203.0.113.%d" % src, names[1 + k], WRONG)
                 k += 1
         r = await guess(srv, "198.51.100.99", names[-1], WRONG)
-        self.assertTrue(r.startswith("ERROR\tBUSY\twait=") and "on this server" in r, r)
+        self.assertTrue(r.startswith("ERROR\tBUSY\twait=") and "on this parlor" in r, r)
         # the trusted owner still gets checked (and in)
         self.assertEqual(await guess(srv, "192.0.2.50", "q00", SECRET), SIGNED_IN)
         # and recovery by mail still goes ahead for anyone, and its temporary password signs in

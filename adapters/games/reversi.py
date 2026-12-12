@@ -19,15 +19,17 @@ ORDER = 1                   # first in the build order (README.md)
 PLAYERS = "2"
 ABOUT = (
     "Two players take turns placing discs on a square board, each disc showing its owner's color. "
-    "Placing a disc so that a straight line of the opponent's discs lies between it and another of the "
-    "mover's own discs turns that whole line over to the mover's color; every move must turn over at "
-    "least one disc. When neither player can move, the one with more discs on the board wins.",
-    ["Standard rules: an 8 by 8 board with four discs in the center to start; the first seat moves first; "
-     "a player with no legal move passes automatically; the game ends when neither player can move or "
-     "the board is full, and more discs wins.",
-     "Board size: the game type takes any even size from 4 by 4 to 10 by 10. The web site, telnet and IOS "
-     "clients start 8 by 8 games; other sizes can be asked for over the native protocol.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
+    "Placing a disc so that a straight line of the opponent's discs lies between it and another of "
+    "the mover's own discs turns that whole line over to the mover's color. Every move must turn "
+    "over at least one disc. When neither player can move, the one with more discs on the board "
+    "wins.",
+    ["Standard rules use an 8 by 8 board with four discs in the center to start. The first seat "
+     "moves first. A player with no legal move passes automatically. The game ends when neither "
+     "player can move or the board is full, and more discs wins.",
+     "A table can be any even size from 4 by 4 to 10 by 10. The web site, telnet and IOS clients "
+     "start 8 by 8 games. Other sizes can be asked for over the native protocol.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet."])
 
 
 # ---- the view and the events (docs/types/reversi-1.md) ------------------------------
@@ -163,7 +165,7 @@ class ReversiBase(GameBase):
                       "and brackets mark the last disc placed.",
                       "",
                       "Passing",
-                      "When you have no move, the server passes your turn for you. The",
+                      "When you have no move, ParlorNet passes your turn for you. The",
                       "game ends when neither player can move, and more discs win."]
 
     parse = staticmethod(parse_view)

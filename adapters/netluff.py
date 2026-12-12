@@ -337,7 +337,7 @@ class Session:
             self.core = None
             log(self.sid, "the core is not answering: %s" % e)
             await self.send(ip(HOST_NAME), nm(HOST_NAME), sa(False),
-                            *self.lines("The game server is not answering. Try again soon."))
+                            *self.lines("ParlorNet is not answering. Please try again in a few minutes."))
             await asyncio.sleep(1)
             return
         await self.send(ip(HOST_NAME), nm(HOST_NAME), sa(False))
@@ -466,7 +466,7 @@ class Session:
                 await self.say("Chat reaches your opponent once you have a table. /help for the commands.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             log(self.sid, "command failed: %s" % e)
-            await self.say("The server is not answering just now.")
+            await self.say("ParlorNet is not answering just now.")
 
     async def do_signin(self, cmd):
         if self.name:
@@ -503,7 +503,7 @@ class Session:
             await self.say(no_wait(why))
             return
         if self.ticket is not None and not self.ticket.sign_in():
-            await self.say("The server is full. Try again soon.")
+            await self.say("ParlorNet is full. Please try again in a few minutes.")
             self.closing = True
             return
         self.name = self.core.name or name
@@ -534,7 +534,7 @@ class Session:
                 await self.say("%s invites you to Five in a Row: /accept %s" % (i["from"], i["from"]))
                 page = True
             else:
-                await self.say("%s invites you to another game; NetLuff plays Five in a Row only." % i["from"])
+                await self.say("%s invites you to another game. NetLuff plays Five in a Row only." % i["from"])
         if page:
             await self.send(PE)
 
@@ -566,7 +566,7 @@ class Session:
                 elif self.tid:
                     await self.table_events()
                 if self.name and not self.tid and not self.over and now - self.last_typed > LOBBY_SECS:
-                    await self.send(*self.lines("Nothing happened for a long time; goodbye."), QT)
+                    await self.send(*self.lines("Nothing happened for a long time. Goodbye."), QT)
                     self.stop()
                 if self.name and not self.started and not self.closing and now - last_ivl >= INVITE_SECS:
                     last_ivl = now
@@ -699,14 +699,14 @@ class Session:
         if not (self.tid and self.started):
             self.dirty = True
             log(self.sid, "a move with no game: %s" % point(x, y))
-            await self.say(["That stone is not on the server: there is no game yet.",
+            await self.say(["There is no game, so that stone was not placed.",
                             "Click Disconnect, then Connect, to clear the board."])
             return
         _, final = await self.req("MOVE", self.tid, point(x, y))
         log(self.sid, "from the Mac: %s (%s)" % (point(x, y), final.replace("\t", " ")))
         if not is_ok(final):
             self.broken = True
-            await self.send(*self.lines(["The server did not take %s: %s." % (point(x, y), err_text(final)),
+            await self.send(*self.lines(["ParlorNet did not take %s: %s." % (point(x, y), err_text(final)),
                                          "NetLuff cannot take a stone back, so finish this game on the web "
                                          "or by telnet."]), sa(False))
 
@@ -718,7 +718,7 @@ class Session:
         why = a[0] if a else ""
         seat = int(a[1]) if len(a) > 1 and a[1].isdigit() else -1
         if why == "win":
-            text = "You made five in a row: you win." if seat == self.seat else "%s wins." % self.opp
+            text = "You made five in a row. You win." if seat == self.seat else "%s wins." % self.opp
         elif why == "resign":
             text = "You resigned." if seat == self.seat else "%s resigned: you win." % self.opp
         elif why == "timeout":

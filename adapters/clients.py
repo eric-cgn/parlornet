@@ -309,7 +309,7 @@ BROWSERS = [
              "`Install-Mill-2.1.2.hqx`, `Install-Mill-2.1.2.bin` or `Mill-2.1.2.image`."),),
            version="2.1.2"),
     Client("netscape", "Netscape Navigator", "browser", "1995",
-           "1.1 (March-April 1995) added tables; forms and server-side image maps were there from 1.0. "
+           "1.1 (March-April 1995) added tables. Forms and server-side image maps were there from 1.0. "
            "Client-side maps came with 2.0 (1996), cell colors with 3.0.",
            "Mac System 7 (68020+, PowerPC), Windows 3.1-NT",
            (("mac", ("68020", "ppc")), ("win", ("x86",))),
@@ -324,7 +324,7 @@ BROWSERS = [
              "`n16e304.exe`, the 3.04 installer for Windows 3.1.")),
            version="3.01 (Mac), 3.04 (Windows)"),
     Client("msie", "Internet Explorer", "browser", "1995",
-           "2.0 for Windows (November 1995) has tables, forms and image maps; 2.0 for the Mac followed in April "
+           "2.0 for Windows (November 1995) has tables, forms and image maps. 2.0 for the Mac followed in April "
            "1996.",
            "Mac System 7 (68030+, PowerPC), Windows 95",
            (("mac", ("68020", "ppc")), ("win", ("x86",))),
@@ -365,21 +365,21 @@ BROWSERS = [
              "The classic versions, 2.9.9 and 3.0.5."),),
            version="2.9.9 (68k), 3.0.5 (PowerPC)"),
     Client("aweb", "AWeb-II", "browser", "c. 1996",
-           "AWeb 2.1 (November 1996) brought the tables promised with 2.0; the 3.x manual lists tables and "
+           "AWeb 2.1 (November 1996) brought the tables promised with 2.0. The 3.x manual lists tables and "
            "client-side image maps. 3.4 is the open-source release.",
            "Amiga OS 3 (68020+)", (("amiga", ("68020",)),),
            ((ARCHIVE, "Aminet", "https://aminet.net/comm/www/AWeb_APL34_full_020.lha",
              "`AWeb_APL34_full_020.lha`."),),
            version="3.4 APL"),
     Client("cab", "CAB", "browser", "c. 1996",
-           "A review of CAB 1.41 lists forms, tables and image maps; 0.98 (1995) had no forms. The review is "
+           "A review of CAB 1.41 lists forms, tables and image maps. Version 0.98 (1995) had no forms. The review is "
            "undated.",
            "Atari ST, STe, TT, Falcon (68000+)", (("atari", ("68000", "68020")),),
            ((ARCHIVE, "atariuptodate", "https://www.atariuptodate.de/en/873/cab",
              "Cover disks with CAB 1.5 and 2.0."),),
            version="1.5"),
     Client("firefox", "Firefox", "browser", "2002",
-           "First released as Phoenix 0.1 in 2002; renamed Firefox for 1.0 in 2004.",
+           "First released as Phoenix 0.1 in 2002. It was renamed Firefox for 1.0 in 2004.",
            "Windows, macOS, Linux (x86-64, ARM)",
            (("win", ("x86", "x64", "arm")), ("macos", ("x64", "arm")), ("linux", ("x64", "arm"))),
            ((AUTHOR, "Mozilla", "https://www.mozilla.org/firefox/", "Free and open source."),)),
@@ -414,7 +414,7 @@ TELNETS = [
            version="2.7b4", has=dict(arrows="yes", colour="yes (most ANSI colors, 2.7)",
                                      glyphs="no CP437 without the BBS font patch")),
     Client("better-telnet", "BetterTelnet", "telnet", "c. 1997",
-           "Rolf Braun's BetterTelnet grew out of NCSA Telnet 2.7; its 1.0 notes are undated, and Info-Mac's "
+           "Rolf Braun's BetterTelnet grew out of NCSA Telnet 2.7. Its 1.0 notes are undated, and Info-Mac's "
            "1.2.2 is from November 1997. 2.0fc1 is the last.",
            "Mac System 7 (68020+, PowerPC)", (("mac", ("68020", "ppc")),),
            ((AUTHOR, "Rolf Braun", "https://www.club.cc.cmu.edu/~rbraun/files/bettertelnet-2.0fc1.sit.bin",
@@ -431,8 +431,8 @@ TELNETS = [
              "`nifty-telnet-11.hqx`."),),
            version="1.1", has=dict(arrows="yes", colour="not confirmed", glyphs="not confirmed; pick ansi")),
     Client("tera-term", "Tera Term", "telnet", "1994",
-           "Takashi Teranishi's Tera Term came out in 1994 for Windows 3.1; Pro 2.3 (March 1998) is for "
-           "Windows 95 and NT; the Tera Term Project continues it (5.x).",
+           "Takashi Teranishi's Tera Term came out in 1994 for Windows 3.1. Pro 2.3 (March 1998) is for "
+           "Windows 95 and NT. The Tera Term Project continues it (5.x).",
            "Windows 3.1 and later (x86, x86-64)", (("win", ("x86", "x64")),),
            ((AUTHOR, "Tera Term Project", "https://teratermproject.github.io/index-en.html",
              "Current versions for current Windows, open source."),
@@ -442,7 +442,7 @@ TELNETS = [
            version="Pro 2.3, or 5.x", has=dict(arrows="yes", colour="yes (5.x; 2.3 not confirmed)",
                                                glyphs="UTF-8 in 5.x")),
     Client("ms-kermit", "MS-DOS Kermit", "telnet", "1982",
-           "Columbia University's Kermit for the PC dates from 1982; TCP/IP is built in from 3.11 (1991), ANSI "
+           "Columbia University's Kermit for the PC dates from 1982. TCP/IP is built in from 3.11 (1991), ANSI "
            "color and CP437 line drawing from 3.14 (1995). 3.15 (1997) is the last.",
            "MS-DOS (x86)", (("dos", ("x86",)),),
            ((AUTHOR, "The Kermit Project", "https://www.kermitproject.org/mskermit.html",
@@ -452,7 +452,7 @@ TELNETS = [
              "`msk315.zip`.")),
            version="3.15", has=dict(arrows="yes", colour="yes", glyphs="CP437")),
     Client("telnet-windows", "Telnet (Windows)", "telnet", "1995",
-           "Windows 95 and NT came with Microsoft Telnet 1.0; Windows 2000 and later have a console telnet.",
+           "Windows 95 and NT came with Microsoft Telnet 1.0. Windows 2000 and later have a console telnet.",
            "Windows 95 and later (x86, x86-64, ARM)", (("win", ("x86", "x64", "arm")),),
            ((BUNDLE, "Windows", None,
              "Windows 95 to XP have it; from Windows Vista on it is an optional feature."),),
@@ -481,8 +481,7 @@ TELNETS = [
              "The `.lha` package."),),
            version="0.29", has=dict(arrows="not confirmed", colour="yes", glyphs="CP437")),
     Client("telvt102", "TelVT102", "telnet", "c. 1998",
-           "Boris Cahan's TelVT102 was called the best VT100 client for the ST in a 1998 comp.sys.atari.st "
-           "post; its release date was not found.",
+           "Boris Cahan's TelVT102 was called the best VT100 client for the ST in a 1998 comp.sys.atari.st post. Its release date was not found.",
            "Atari ST, STe, TT, Falcon (68000+)", (("atari", ("68000", "68020")),),
            ((ARCHIVE, "atariuptodate", "https://atariuptodate.de/en/968/telvt102",
              "2.02r, freeware, on a FaST Club disk (`.st`)."),),
@@ -495,8 +494,7 @@ TELNETS = [
 
 PERIOD = [
     Client("eclipse", "Reversi The Eclipse", "period", "c. 1997",
-           "1.2, the last version, was uploaded to Info-Mac by Freeverse Software in November 1997; the dates of "
-           "earlier versions were not found.",
+           "1.2, the last version, was uploaded to Info-Mac by Freeverse Software in November 1997. The dates of earlier versions were not found.",
            "Mac OS 7-9 (68020+, PowerPC)", (("mac", ("68020", "ppc")),),
            ((ARCHIVE, "Info-Mac", INFO_MAC + "game/reversi-the-eclipse-12.hqx",
              "`reversi-the-eclipse-12.hqx`, 2,609,150 bytes."),
@@ -515,8 +513,7 @@ PERIOD = [
                       short="1.2 with the fix, Mac OS (68020+)"),
                Rating(NOT_RATED, "mac", ("ppc",), "1.2",
                       "The PowerPC code does not have the 68k bug and needs no patch, and the program has connected "
-                      "to ParlorNet from Mac OS 9.2.2 on PowerPC, but no whole game on PowerPC has been recorded "
-                      "yet. " + A_REAL_TEST))),
+                      "to ParlorNet from Mac OS 9.2.2 on PowerPC, but no whole game on PowerPC has been recorded. " + A_REAL_TEST))),
     Client("olios", "OLIOS", "period", "c. 1994",
            "The OLIOS 0.95 sources are dated 1994-95.",
            "Unix with X11, OpenLook (SPARC)", (("unix", ("sparc",)),),
@@ -555,14 +552,14 @@ PERIOD = [
                Rating(NOT_RATED, "mac", ("ppc",), "3 r6, PowerPC build",
                       "The PowerPC build has not been tried, only the 68K build. " + A_REAL_TEST))),
     Client("fibsw", "FIBS/W", "period", "1994",
-           "Robin Davies' FIBS/W came in 1994; 1.30 is from January 1995.",
+           "Robin Davies' FIBS/W came in 1994. Version 1.30 is from January 1995.",
            "Windows 3.1 (x86)", (("win", ("x86",)),),
            ((ARCHIVE, "Discmaster (CICA archive)", DISCMASTER + "file/35794/cica.zip/cica/WIN3/GAMES/FIBSW130.ZIP",
              "`FIBSW130.ZIP`."),),
            version="1.30", status="untested", games=("backgammon",), port=6505, protocol="fibs", style="fibs",
            status_note="Scripted clients that follow FIBS/W's login scripts have been tested. FIBS/W itself has not."),
     Client("xfibs", "xfibs", "period", "c. 1995",
-           "The 0.8 manual page is dated 22 August 1995; no earlier release was found.",
+           "The 0.8 manual page is dated 22 August 1995. No earlier release was found.",
            "Unix with X11 and Motif (source)", (("unix", ("sparc", "x86")),),
            ((ARCHIVE, "Discmaster (X.Org contrib)", DISCMASTER + "file/29292/2014.06.x.org.tar/x.org/contrib/games/"
              "xfibs08.tar.gz",
@@ -600,7 +597,7 @@ PERIOD = [
                       "Backgammon has signed in and started a game against the bot on the same emulated Mac, but no "
                       "whole game has been played with it. " + A_REAL_TEST, games=("backgammon",)))),
     Client("bobgrid", "BobGrid", "period", "1999",
-           "Mark Watkins wrote BobGrid in 1999 as a graphical front end for DOoM; 2.3, from October 1999, is the "
+           "Mark Watkins wrote BobGrid in 1999 as a graphical front end for DOoM. Version 2.3, from October 1999, is the "
            "last version.",
            "Windows 95 and later, Unix, Linux (Java 1.1)",
            (("win", ("x86",)), ("unix", ("sparc", "x86")), ("linux", ("x86",))),
@@ -718,7 +715,7 @@ PERIOD = [
            version="0.50 (btwin 0.48)", games=("navalcombat",), port=6514, protocol="batnav", style="batnav",
            status_note="xbtclient 0.50 (the 1997 binary, on an emulated 32-bit Debian 6), nbtclient 0.50 and 0.60's "
                        "GTK client have played whole games against the bot. btwin 0.48 has connected and signed in under "
-                       "Wine; a game with it is still to be played.",
+                       "Wine; no game with it has been played.",
            ratings=(
                Rating(GOLD, "linux", ("x86",), "nbtclient 0.50",
                       "The ncurses client, built from the 0.50 source on Debian 8, played a whole game against the "
@@ -759,9 +756,9 @@ PERIOD = [
                Rating(GOLD, "mac", ("ppc",), "1.4",
                       "Played on emulated Power Macs with Mac OS 9.2.2: a whole game against the bot, won, and a "
                       "game between two copies of NetLuff through the parlor. NetLuff always connects to port 1744, "
-                      "so the parlor must publish that port; the program itself is not changed.", "2026-11-23"),)),
+                      "so the parlor must publish that port. The program itself is not changed.", "2026-11-23"),)),
     Client("xcheckers", "xcheckers", "period", "2000",
-           "Peter Chiocchetti's README for xcheckers is dated 17 March 2000; 2.2.3 is the last version.",
+           "Peter Chiocchetti's README for xcheckers is dated 17 March 2000. Version 2.2.3 is the last version.",
            "Linux and Unix with X11 and a telnet program", (("linux", ("x86",)), ("unix", ("x86",))),
            ((AUTHOR, "Peter Chiocchetti", "http://arton.cunst.net/xcheckers/",
              "The author's page, with `xcheckers-2.2.3.tar.gz`: the source, with the simplech engine. GPL."),),
@@ -775,7 +772,7 @@ PERIOD = [
                       "board and played whole games by dragging pieces, with a double jump dragged in one go and "
                       "another a jump at a time.", "2026-11-24"),)),
     Client("worthy-opponent", "Worthy Opponent", "period", "1990",
-           "Future Ideas Today's Worthy Opponent came out in 1988; version 2.0 is dated January 1990.",
+           "Future Ideas Today's Worthy Opponent came out in 1988. Version 2.0 is dated January 1990.",
            "MS-DOS with a Hayes modem (x86)", (("dos", ("x86",)),),
            ((ARCHIVE, "Discmaster (GameWare Collection CD, 1993)", DISCMASTER + "file/13114/"
              "GameWare%20Collection%20%28CMS%20Software%29%20%281993%29.iso/games/w_games/worthy.zip",
@@ -811,7 +808,7 @@ PERIOD = [
                       "not a patch. Real Windows has not been tried.",
                       "2026-11-25", short="2.0, Windows (x86)"),)),
     Client("rscards", "RSCARDS (GEnie)", "period", "1987",
-           "J. Weaver Jr.'s front ends for GEnie's graphics games date from 1984 to 1994; GEnie ran the games from "
+           "J. Weaver Jr.'s front ends for GEnie's graphics games date from 1984 to 1994. GEnie ran the games from "
            "about 1987 to 1995. The Mac version 5.0 is dated January 1994 and the IBM PC version 5.02 October 1994.",
            "Mac, MS-DOS, Commodore 128, Amiga; serial line",
            (("mac", ("68000", "68020")), ("dos", ("x86",)), ("c64", ("6502",)), ("amiga", ("68000",))),
@@ -897,7 +894,7 @@ PERIOD = [
 
 UNSUPPORTED_CLIENTS = [
     Client("koth", "KOTH (King of the Hill)", "period", "1999",
-           "KOTH's 0.3 pre-release came out in June 1999 and 0.7.6 in August 1999; 0.8.0, from February 2003, is "
+           "KOTH's 0.3 pre-release came out in June 1999 and 0.7.6 in August 1999. Version 0.8.0, from February 2003, is "
            "the last.",
            "Unix and Linux with LibGGI (source)", (("unix", ("sparc", "x86")), ("linux", ("x86", "x64"))),
            ((AUTHOR, "KOTH's home page", "https://www.nongnu.org/koth/", "The project's page, with its news."),
@@ -918,17 +915,16 @@ UNSUPPORTED_CLIENTS = [
              "IMG%2046%20Vol%205-3.iso/Shareware/Dome%20Wars%201.2",
              "The Dome Wars 1.2 folder, with the program, its graphics and its Read Me."),
             (ARCHIVE, "Macintosh Garden", "http://macintoshgarden.org/games/dome-wars",
-             "Other versions; the 1.5.1 Read Me says to use 1.2b1 for network games.")),
+             "Other versions. The 1.5.1 Read Me says to use 1.2b1 for network games.")),
            version="1.2b1", games=("cannonfire",),
            ratings=(Rating(UNSUPPORTED, "mac", ("ppc",), "1.2b1",
                            "Every Mac in a Dome Wars game flies each shell, digs the craters and deals the damage "
                            "with its own code, and no message can say where a shell went. A server could only reset "
                            "the world after each shot, so a player would see the shell land in one place and the "
                            "world jump to another. A fair game would need Dome Wars' own physics on the server, "
-                           "which ParlorNet does not plan.", "2026-11-23"),)),
+                           "which ParlorNet does not have.", "2026-11-23"),)),
     Client("xscrabble", "XScrabble", "period", "1994",
-           "Matt Chapman's XScrabble 1.0 is from November 1994; Jean-Pierre Demailly's 2.x versions followed, 2.12 "
-           "among them.",
+           "Matt Chapman's XScrabble 1.0 is from November 1994. Jean-Pierre Demailly's 2.x versions followed. Version 2.12 is among them.",
            "Unix with X11 (source)", (("unix", ("sparc", "x86")), ("linux", ("x86", "x64"))),
            ((ARCHIVE, "NetBSD's source archive", "https://cdn.netbsd.org/pub/pkgsrc/distfiles/xscrabble-1.0.tar.gz",
              "`xscrabble-1.0.tar.gz`, the 1.0 source."),
@@ -1014,8 +1010,7 @@ MACHINES = [
 ABBR = {"reversi": "Rv", "backgammon": "Bg", "gridwords": "GW", "cannonfire": "CF", "dotsandboxes": "DB",
         "fiveinarow": "5R", "mancala": "Mn", "checkers": "Ck", "navalcombat": "NC", "rummytile": "RT"}
 SYMBOLS = (("N", "native client"), ("T", "telnet only"), ("W", "web only"), ("-", "nothing"))
-GRID_MEDALS = ("A medal beside N is the rating of a native client on that machine, one for each rated client; "
-               "the client&#39;s page explains it.")
+GRID_MEDALS = ("A medal beside N is the rating of a native client on that machine, one for each rated client. The client&#39;s page explains it.")
 
 
 def abbr(gtype):
@@ -1255,10 +1250,10 @@ def getting_it(c, host):
 
 # What a mailed temporary password asks of a client that cannot prompt: its first use is on the web or by
 # telnet, where the new password is chosen.
-FIRST_ELSEWHERE = ("If the server emailed you a password, for a new account or after `reset`, use it once on the "
+FIRST_ELSEWHERE = ("If ParlorNet emailed you a password, for a new account or after `reset`, use it once on the "
                    "web or by telnet to choose your own. Then sign in here with your own password.")
 # The same for a client whose prompts or window ask for the new password (where: "the prompts" and the like).
-EMAILED = "If the server emailed you a password, %s then ask you to choose your own and type it twice."
+EMAILED = "If ParlorNet emailed you a password, %s then ask you to choose your own and type it twice."
 # A new account where the program itself can sign up.
 NEW_ASKS = ("Some servers then ask you to type a password twice. Others ask for your email address and email "
             "you a password, and your first sign-in with it asks you to choose your own.")
@@ -1283,7 +1278,7 @@ SIGNIN = {
         "none": "Use your name as the login name.",
         "password": "Use your name as the login name and your ParlorNet password as the password. " +
                     EMAILED % "the client's window will",
-        "new": "To sign up, log in with a name that has no account. The server's questions, such as "
+        "new": "To sign up, log in with a name that has no account. ParlorNet's questions, such as "
                "`Sign up as tia? (y/n): ` or `Email address: `, appear in the client's window, and you answer "
                "them there. You can also make the account first on the web site (New account) or by telnet "
                "(`new`).",
@@ -1332,14 +1327,14 @@ SIGNIN = {
                 "Config.",
         "password": "Send the message `/signin name password`. In nbtclient, send `\\signin name password` "
                     "instead, because its message field takes the slash key as a backspace. " + FIRST_ELSEWHERE,
-        "new": MAKE_FIRST + " On a server with passwords, the name the client sends when it connects does not "
+        "new": MAKE_FIRST + " On a parlor with passwords, the name the client sends when it connects does not "
                "sign you in.",
     },
     "rscards": {
         "none": "In graphics mode, type your name in the first field and press RETURN.",
         "password": "In graphics mode, type your name in the first field and your ParlorNet password in the "
                     "second. The password does not show. " + EMAILED % "the next fields",
-        "new": "Type a new name in the first field. The server asks whether to make the account, and the "
+        "new": "Type a new name in the first field. ParlorNet asks whether to make the account, and the "
                "fields that follow ask for its password.",
     },
     "netluff": {
@@ -1384,9 +1379,9 @@ def signin_html(style, auth=None, host=HOST):
     method = auth[0] if auth else None
     items = []
     for m, label in SIGNIN_METHODS:
-        here = " (this server)" if m == method else ""
+        here = " (this parlor)" if m == method else ""
         items.append("<b>%s%s:</b> %s" % (label, here, text(SIGNIN[style][m], host)))
-    which = "" if auth else p("Each server uses one of these methods. Its Sign in page shows which one.", 2)
+    which = "" if auth else p("Each parlor uses one of these methods. Its Sign in page shows which one.", 2)
     return (which + ul(items) + p("<b>New account:</b> " + text(SIGNIN[style]["new"], host)) +
             p("%s covers signing up and signing in under each method." %
               a(PROTOCOLS_DOC + "#signing-up-and-signing-in", "Supported protocols"), 2))
@@ -1416,7 +1411,7 @@ def contents(clients):
     return p(" | ".join(a(c.href(), esc(c.name)) for c in clients), 2)
 
 
-HOST_NOTE = ("In these steps, %s means the name of the ParlorNet server you play on. The ports shown are the "
+HOST_NOTE = ("In these steps, %s means the name of the parlor you play on. The ports shown are the "
              "usual ones." % HOST)
 
 
@@ -1462,7 +1457,7 @@ def telnet_body(host=HOST, auth=None):
                 "Arrow keys, ANSI color and IBM PC (CP437) or UTF-8 line characters are optional."]) +
             h2("setup", "Setting up") +
             ul([text("Connect to `{host}`, port `6502` (`telnet {host} 6502`).", host),
-                "Set the terminal type to ANSI or VT100. Your program reports it to the server, and xterm-class "
+                "Set the terminal type to ANSI or VT100. Your program reports it to ParlorNet, and xterm-class "
                 "terminals also get UTF-8 and the mouse. ParlorNet picks the display from that type, and a program "
                 "that reports none gets <tt>plain</tt>. To choose for yourself, press Enter while the first line "
                 "says &quot;Press Enter to choose a terminal type.&quot; A menu then shows a sample line in each "

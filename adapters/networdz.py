@@ -640,7 +640,7 @@ class Guest:
             self.core = None
         await self.lobby()
         if self.core is None:
-            await self.say("The game server is not answering. Try again soon.")
+            await self.say("ParlorNet is not answering. Please try again in a few minutes.")
             self.close()
             return
         asyncio.ensure_future(self.greet())
@@ -745,7 +745,7 @@ class Guest:
                     await self.say("Signing in took too long. Connect again to try again.")
                     self.close()
                 elif not self.started and now - self.last_typed > LOBBY_SECS:
-                    await self.say("Nothing happened for a long time; goodbye.")
+                    await self.say("Nothing happened for a long time. Goodbye.")
                     await self.send(msg_end("Z"))
                     self.close()
                 elif self.waiting and now > self.wait_until:
@@ -1092,7 +1092,7 @@ class Guest:
                 await self.say("Chat reaches the other players once you sit at a table.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             log(self.sid, "command failed: %s" % e)
-            await self.say("The server is not answering just now.")
+            await self.say("ParlorNet is not answering just now.")
 
     async def do_signin(self, cmd):
         if self.name:
@@ -1127,7 +1127,7 @@ class Guest:
             await self.say(no_wait(why))
             return
         if self.ticket is not None and not self.ticket.sign_in():
-            await self.say("The server is full. Try again soon.")
+            await self.say("ParlorNet is full. Please try again in a few minutes.")
             self.close()
             return
         self.name = self.core.name or name

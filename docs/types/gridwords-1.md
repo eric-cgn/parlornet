@@ -77,7 +77,7 @@ A server extension whose program receives every rack and the bag, as the Netword
 
 ## The word list
 
-The plugin reads a text file, one word per line (2-15 letters A-Z, any case; other lines are skipped), named by the operator's environment setting `GRIDWORDS_WORDS`, else `plugins/gridwords/words.txt`. It is read once and again when the file changes. Without one, `NEW` fails with `ERROR BADOPT this server has no word list for Grid Words yet`. The list and its license are the operator's choice; the type contract does not depend on which. (This is the one file the plugin reads.)
+The plugin reads a text file, one word per line (2-15 letters A-Z, any case; other lines are skipped), named by the operator's environment setting `GRIDWORDS_WORDS`, else `plugins/gridwords/words.txt`. It is read once and again when the file changes. Without one, `NEW` fails with `ERROR BADOPT this parlor has no word list for Grid Words`. The list and its license are the operator's choice; the type contract does not depend on which. (This is the one file the plugin reads.)
 
 The server ships ENABLE 1.0 (1997, public domain) as `plugins/gridwords/words.txt`: 172,823 words, of which the plugin takes the 168,551 of 2-15 letters. `plugins/gridwords/SOURCES.md` records where it comes from and its checksums.
 

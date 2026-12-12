@@ -194,7 +194,7 @@ class Intake:
         """The refusal as (status, error) or None, for a request's head."""
         now = self.clock()
         if self.count(self.fails, addr, self.fail_limit[1], now) >= self.fail_limit[0]:
-            return 429, "too many wrong keys from this address; try again later"
+            return 429, "too many wrong keys from this address. Try again later."
         if path != "/events":
             return 404, "the intake is at /events"
         if method != "POST":
@@ -203,7 +203,7 @@ class Intake:
             self.count(self.fails, addr, self.fail_limit[1], now, add=True)
             return 401, "the X-Analytics-Key header is missing or wrong"
         if self.count(self.posts, addr, self.rate[1], now) >= self.rate[0]:
-            return 429, "too many posts from this address; try again in a minute"
+            return 429, "too many posts from this address. Try again in a minute."
         self.count(self.posts, addr, self.rate[1], now, add=True)
         return None
 

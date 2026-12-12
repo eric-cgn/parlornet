@@ -236,7 +236,7 @@ class Gate:
         self.pending_max = pending_max or max(PENDING_MAX, max_signed)
         self.signed = 0
         self.pending = {}           # address key -> [Ticket, ...] still signing in
-        self.notice = b"\r\nServer is full, try again soon.\r\n"     # to a connection closed for a newcomer
+        self.notice = b"\r\nParlorNet is full. Please try again in a few minutes.\r\n"     # to a connection closed for a newcomer
 
     def admit(self, addr, writer=None):
         """A ticket for a new connection, or None: the signed-in places are
@@ -364,7 +364,7 @@ class CoreClient:
         except ConnectionRefusedError:
             raise
         except (ssl.SSLError, ConnectionError, asyncio.IncompleteReadError) as e:
-            raise CoreError("the core refused this frontend's key (%s)" % (getattr(e, "reason", None)
+            raise CoreError("ParlorNet refused this frontend's key (%s)" % (getattr(e, "reason", None)
                                                                          or type(e).__name__))
         so = w.get_extra_info("ssl_object")
         if so is None or so.version() != "TLSv1.3" or not so.session_reused:
@@ -388,7 +388,7 @@ class CoreClient:
     async def readline(self):
         line = await asyncio.wait_for(self.r.readline(), 35)
         if not line:
-            raise CoreError("the game server closed the connection")
+            raise CoreError("ParlorNet closed the connection")
         return line.decode("ascii", "replace").rstrip("\r\n")
 
     def user_input(self):
@@ -447,7 +447,7 @@ class CoreClient:
         if len(f) < 2 and self.sid:         # the end of a flow while signed in (a password change)
             return self.sid
         if len(f) < 2:
-            raise CoreError("the core sent no session")
+            raise CoreError("ParlorNet sent no session")
         self.name = name
         self.sid = f[1]
         return self.sid
@@ -643,7 +643,7 @@ async def confirm_signup(name, prompt, show=None):
     the answer to the next question is an address that gets a mail: "Sign up as tia? (y/n)". Asked again for any
     other answer. -> None for yes, else the reason to show."""
     if show is not None:
-        await show(["%s is not signed up on this server." % name])
+        await show(["%s is not signed up on this parlor." % name])
     while True:
         said = (await prompt("Sign up as %s? (y/n)" % name, False)).strip().lower()
         if said in ("y", "yes"):
@@ -651,7 +651,7 @@ async def confirm_signup(name, prompt, show=None):
         if said in ("n", "no"):
             return "Not signed up"
         if not said:
-            return "No answer came to: Sign up as %s? (y/n). Log in again and type it at the prompt." % name
+            return "No answer came to \"Sign up as %s? (y/n)\". Log in again and type it at the prompt." % name
 
 
 async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any", unknown=None):
@@ -726,9 +726,9 @@ async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any"
             if prompt is None and ask.new:
                 return NEWPASS_TEXT
             if prompt is None:
-                return ("This client cannot answer the next question (%s); sign up or sign in on the web or "
+                return ("This client cannot answer the next question (%s). Sign up or sign in on the web or "
                         "by telnet." % ask.label)
-            return "No answer came to: %s. Log in again and type it at the prompt." % ask.label
+            return "No answer came to %s. Log in again and type it at the prompt." % ask.label
         answer = text_in(answer)
         if len(answer) > 64:
             return "That is not a valid answer to %s." % ask.label.lower()

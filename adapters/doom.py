@@ -70,10 +70,10 @@ COLS = "abcdefghijklmno"
 BANNER = ["",
           "This is ParlorNet's DOoM-protocol service for crossword-game clients. It is",
           "not DOoM: it speaks DOoM's commands so that BobGrid, MUD clients and telnet",
-          "programs can play ParlorNet's Grid Words against anyone on this server.",
+          "programs can play ParlorNet's Grid Words against anyone here.",
           "",
           "To log on:  connect name password",
-          "New here?   request name   (the server then asks what it needs)",
+          "New here?   request name   (ParlorNet then asks what it needs)",
           "Enter `help intro' for introductory help, or `quit' to leave.",
           ""]
 BOT_HOWTO = "To play the bot, type invite bot, and the bot joins you on a new board within a few seconds."
@@ -83,9 +83,9 @@ ABOUT = ["This is ParlorNet's DOoM-protocol service. ParlorNet is not DOoM and i
 
 HELP = {
     "intro": ["help intro", "",
-              "This server speaks the commands of DOoM, a crossword-game server of the 1990s, so that",
+              "ParlorNet speaks the commands of DOoM, a crossword-game server of the 1990s, so that",
               "its clients can play ParlorNet's Grid Words. There is one room, the Gaming Room, and a",
-              "board for every Grid Words table on the server, named bd_ and the table's number.",
+              "board for every Grid Words table here, named bd_ and the table's number.",
               "`look' lists the boards. `join bd_12' goes to a board, where you watch the game, and",
               "`join' there sits you down. A game starts when every seat is taken.",
               "", "See also: play1 play2 player1 invite"],
@@ -94,18 +94,18 @@ HELP = {
     "connect": ["help connect", "",
                 "Usage: connect <name> <password>",
                 "       co <name> <password>", "",
-                "The password is your ParlorNet password. With a password the server emailed you,",
+                "The password is your ParlorNet password. With a password ParlorNet emailed you,",
                 "you are then asked to choose your own. To make an account, type `request <name>' and",
                 "answer the questions, or sign up on the web or by telnet."],
     "play1": ["help play1", "",
               "`newboard' makes a board for a new game and sits you at it (`newboard 3' for three",
               "players, `newboard 2 10m' for ten minutes a turn, and a rules name such as",
               "`newboard standard' for those rules). `invite <name>' asks someone to it,",
-              "and `invite bot' asks the server's bot. Anyone can `join bd_<number>' to watch, and",
+              "and `invite bot' asks ParlorNet's bot. Anyone can `join bd_<number>' to watch, and",
               "`join' there to sit down in a free seat. The game starts when every seat is taken.",
               "", "(continued in `help play2')"],
     "play2": ["help play2 (continued from `help play1')", "",
-              "On your turn, `place' a word (see `help place'): the server shows what it scores.",
+              "On your turn, `place' a word (see `help place'). ParlorNet shows what it scores.",
               "`commit' plays it, and `undo' takes it back. Instead, `exchange <tiles>' (`?' is a",
               "blank) or `pass'. `b' shows the board, `track' the unseen tiles, `time' the scores and",
               "the clock, `log' and `log2' the game so far. `resign' gives the game up.",
@@ -121,14 +121,14 @@ HELP = {
               "first (8D) for a word across and the column first (D8) for a word down.  In the",
               "third, say `a' for across or `d' for down.  Write out the whole word, letters",
               "already on the board included.  In a word in MiXeD CAse the lower-case letters are",
-              "blanks; a letter after _ or -, or in ( ), is a blank too.",
+              "blanks. A letter after _ or -, or in ( ), is a blank too.",
               "E.g. place 8d MUZJiKS, place ill(i)quid i8"],
     "invite": ["help invite", "",
                "Invitations are ParlorNet's own addition to the DOoM commands.",
                "invite <name>     ask a player to your board (a new board if you are not at one)",
                "accept <name>     sit down at the board <name> invited you to",
                "decline <name>    decline an invitation", "",
-               "`invite bot' asks the server's bot, which plays at once. Invitations made on the web",
+               "`invite bot' asks ParlorNet's bot, which plays at once. Invitations made on the web",
                "or by telnet arrive here as a line of text."],
     "player1": ["help player1", "",
                 "Command  Description",
@@ -141,20 +141,20 @@ HELP = {
                 "go       Go to a board, or to the Gaming Room.",
                 "help     List help files.",
                 "home     Go back to the Gaming Room.",
-                "join     Go to a board or player; at a board, sit down.",
+                "join     Go to a board or player. At a board, sit down.",
                 "", "(continued in `help player2')"],
     "player2": ["help player2 (continued from `help player1')", "",
                 "Command  Description",
                 "kibitz   Speak at a board without sitting down (k for short).",
                 "log      Look at a board's log.  log2: the same in two columns.",
                 "look     Look at the room or a board.",
-                "ospd     Check words in this server's word list (also ods, osw, sowpods).",
+                "ospd     Check words in this parlor's word list (also ods, osw, sowpods).",
                 "option   Set or display an option.",
                 "page     Speak privately to a player.",
                 "quit     Disconnect from the server.",
                 "say      Speak to everyone in the room.",
                 "who      List the players who are online.",
-                "about    What this server is."],
+                "about    About this service."],
 }
 HELP["here"] = HELP["play2"]
 HELP["about"] = ["help about", ""] + ABOUT
@@ -304,7 +304,7 @@ def refusal_text(reason, x=None, y=None, d=None):
     if r.startswith("the word must join"):
         return "That word would not touch any others."
     if r.startswith("not in the word list: "):
-        return "Not in this server's word list: %s." % ", ".join(r[22:].split())
+        return "Not in this parlor's word list: %s." % ", ".join(r[22:].split())
     if r.startswith("not your turn"):
         return "It's not your turn."
     return r[:1].upper() + r[1:] + ("" if r.endswith(".") else ".")
@@ -780,7 +780,7 @@ class Session:
                     continue
                 if refusal is None:
                     if self.ticket is not None and not self.ticket.sign_in():
-                        await self.send(["The server is full. Try again soon."])
+                        await self.send(["ParlorNet is full. Please try again in a few minutes."])
                         raise Refused("full")
                     self.name = self.core.name
                     return
@@ -803,7 +803,7 @@ class Session:
                 self.server = (split_line(self.core.greeting)[1:2] or [SERVER])[0]
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
-                return "The game server isn't answering. Try again soon."
+                return "ParlorNet isn't answering. Please try again in a few minutes."
         unknown = "There is no player named %s here. To make an account, enter `request %s'." % (name, name)
         r = await sign_in_lines(self.core, name, password, self.prompt, self.show, mode, unknown)
         if r and "wrong password" in r.lower():
@@ -829,7 +829,7 @@ class Session:
     def connector_who(self):
         rows = ["Who          Idle  Where in VR"]
         for n, idle, bot in sorted(self.hub.online, key=lambda e: e[0].lower()):
-            rows.append("%-12s %5s  %s" % (n, idle_text(idle), "(the server's bot)" if bot else ""))
+            rows.append("%-12s %5s  %s" % (n, idle_text(idle), "(ParlorNet's bot)" if bot else ""))
         for c in sorted(self.hub.connectors, key=lambda c: c.sid):
             rows.append("%-12s %5s  %s" % ("#%d" % c.sid, "-", "the login area"))
         return rows
@@ -843,7 +843,7 @@ class Session:
         self.io.on_input = self.core.user_input     # every command typed from now on is activity
         await self.hub.enter(self)
         await self.hub.rulesets(self)
-        lines = ["", "Welcome, %s. This is ParlorNet's crossword room; games here are unrated." % self.name]
+        lines = ["", "Welcome, %s. This is ParlorNet's crossword room. Games here are unrated." % self.name]
         lines += framed_motd(motd) + [BOT_HOWTO, "Enter `help intro' to begin, `look' to see the boards, or `who' "
                                                  "for the players."]
         await self.send(lines)
@@ -863,12 +863,12 @@ class Session:
     # ---- the room and the boards ------------------------------------------------------------
     def room_lines(self):
         out = ["%s [%s:gaming]" % (ROOM, getattr(self, "server", SERVER)),
-               "The boards here are the server's Grid Words tables. `join bd_<number>' goes to one."]
+               "The boards here are ParlorNet's Grid Words tables. `join bd_<number>' goes to one."]
         boards = self.hub.boards()
         if not boards:
-            out.append("There are no boards here yet. `newboard' sets one up.")
+            out.append("There are no boards here. Type `newboard' to set one up.")
         for t in sorted(boards, key=lambda t: int(t["id"]) if t["id"].isdigit() else 0):
-            who = ", ".join(n for n in t["seated"] if n != "-") or "nobody yet"
+            who = ", ".join(n for n in t["seated"] if n != "-") or "nobody"
             what = "playing" if t["status"] == "playing" else "waiting for players"
             out.append("  %-8s %-8s %d/%d  %-20s %s" % (board_name(t["id"]), t["rules"], t["filled"], t["seats"],
                                                        what, who))
@@ -959,7 +959,7 @@ class Session:
         if seat < 0:
             _, final = await self.core_req("WATCH", tid)
             if err_code(final) == "PRIVATE":
-                await self.send(["The room is locked: that game is by invitation only."])
+                await self.send(["The room is locked. That game is by invitation only."])
                 return False
             if not is_ok(final):
                 await self.send(["I don't know anything called `%s'." % board_name(tid)])
@@ -1081,7 +1081,7 @@ class Session:
                 continue
             s = self.hub.sessions.get(k)
             if k in self.hub.bots:
-                where, doing = "(the server's bot)", "ready to play"
+                where, doing = "(ParlorNet's bot)", "ready to play"
             elif s:
                 where = board_name(s.here) if s.here else ROOM
                 doing = s.doing or ("playing" if s.here and s.seat >= 0 else "kibitzing" if s.here else "")
@@ -1143,7 +1143,7 @@ class Session:
             await self.cmd_look(args, line)
             return
         if not self.here:
-            await self.send(["That's not a board: you are in the %s. `join bd_<number>' goes to one." % ROOM])
+            await self.send(["That's not a board. You are in the %s. `join bd_<number>' goes to one." % ROOM])
             return
         v = await self.view(self.here)
         if v:
@@ -1227,7 +1227,7 @@ class Session:
             return
         await self.send(["You set up %s for %d players (%s rules) and join the game." % (board_name(tid), players,
                                                                                          rules),
-                         "Enter `invite <name>' to ask someone, or `invite bot' for the server's bot."])
+                         "Enter `invite <name>' to ask someone, or `invite bot' for ParlorNet's bot."])
 
     async def rules(self):
         """The server's first Grid Words ruleset, its default."""
@@ -1259,7 +1259,7 @@ class Session:
             await self.send(["Waiting for players to join. The game starts by itself when every seat is taken."])
 
     async def cmd_reset(self, args, line):
-        await self.send(["Boards here are not reset: a new game is a new board (`newboard')."])
+        await self.send(["Boards here are not reset. A new game is a new board (`newboard')."])
 
     async def cmd_flip(self, args, line):
         lines = ["%s flips a coin." % self.name, "It lands %s." % random.choice(("heads", "tails"))]
@@ -1376,14 +1376,14 @@ class Session:
         await self.send(["Games here end by themselves, so there is nothing to extend."])
 
     async def cmd_withdraw(self, args, line):
-        await self.send(["You can't withdraw that move: every play here is checked against the word list."])
+        await self.send(["You can't withdraw that move. A play with a word that is not in the word list is refused as you make it."])
 
     async def cmd_challenge(self, args, line):
-        await self.send(["Every word is checked against this server's word list when it is played, so there is "
+        await self.send(["A word that is not in this parlor's word list is refused when it is played, so there is "
                          "nothing to challenge. `ospd <words>' looks words up."])
 
     async def cmd_pause(self, args, line):
-        await self.send(["The clock can't be paused here: each turn has the table's time limit."])
+        await self.send(["The clock can't be paused here. Each turn has the table's time limit."])
 
     async def cmd_resume(self, args, line):
         await self.send(["The clock is running." if self.here else "You aren't at a board."])
@@ -1416,7 +1416,7 @@ class Session:
             return (t["id"], None) if t else (None, why)
         if self.here:
             return self.here, None
-        return None, "That's not a board: name one (`log2 bd_<number>') or go to one."
+        return None, "That's not a board. Name one (`log2 bd_<number>') or go to one."
 
     async def cmd_track(self, args, line):
         await self.hub.poll(self, silent=True)
@@ -1461,7 +1461,7 @@ class Session:
 
     async def cmd_time(self, args, line):
         if not self.here:
-            await self.send(["That's not a board: you are in the %s." % ROOM])
+            await self.send(["That's not a board. You are in the %s." % ROOM])
             return
         v = await self.view(self.here)
         if not v or not v["rows"]:
@@ -1526,7 +1526,7 @@ class Session:
             return
         o = self.hub.sessions.get(who.lower())
         if o is None:
-            await self.send(["%s is not something that can be paged: only players connected here can be." % who])
+            await self.send(["%s is not something that can be paged. Only players connected here can be paged." % who])
             return
         o.post(['%s%s pages you: "%s"' % (o.beep(), self.name, text)])
         await self.send(['You page %s: "%s"' % (o.name, text)])
@@ -1561,7 +1561,7 @@ class Session:
             return
         o = self.hub.sessions.get(args[0].lower())
         if o is None:
-            await self.send(["%s is not something that can be paged: only players connected here can be."
+            await self.send(["%s is not something that can be paged. Only players connected here can be paged."
                              % args[0]])
             return
         o.post(["%s%s beeps you." % (o.beep(), self.name)])
@@ -1593,14 +1593,14 @@ class Session:
             return
         words = await asyncio.to_thread(word_list)
         if not words:
-            await self.send(["This server's word list can't be looked at from here; words are checked when "
+            await self.send(["This parlor's word list can't be looked at from here. Words are checked when "
                              "they are played."])
             return
         bad = [w.upper() for w in args if w.upper() not in words]
         if bad:
-            await self.send(["Not in this server's word list: %s." % ", ".join(bad)])
+            await self.send(["Not in this parlor's word list: %s." % ", ".join(bad)])
         else:
-            await self.send(["%s %s in this server's word list." % (", ".join(w.upper() for w in args),
+            await self.send(["%s %s in this parlor's word list." % (", ".join(w.upper() for w in args),
                                                                     "is" if len(args) == 1 else "are all")])
 
     async def cmd_doing(self, args, line):
@@ -1622,7 +1622,7 @@ class Session:
                          "the %s." % ROOM])
 
     async def cmd_none(self, args, line):
-        await self.send(["That isn't available on this server."])
+        await self.send(["That isn't available here."])
 
     # ---- invitations (ParlorNet's own) -----------------------------------------------------------
     async def cmd_invite(self, args, line):
@@ -1655,9 +1655,9 @@ class Session:
         name = self.hub.everyone().get(who.lower(), who)
         lines = ["You invite %s to %s." % (name, board_name(tid))]
         if ok_fields(final) == ["offline"]:
-            lines.append("%s is not online now. The invitation will wait for an hour." % name)
+            lines.append("%s is not online now. The invitation stays open for an hour." % name)
         elif who.lower() in self.hub.bots or botflag.is_bot_name(who):
-            lines.append("%s is the server's bot. It will join you in a few seconds." % name)
+            lines.append("%s is ParlorNet's bot. It will join you in a few seconds." % name)
         elif who.lower() not in self.hub.sessions:
             lines.append("%s is %s and will see the invitation there." % (name, WHERE))
         await self.send(lines)
@@ -1680,7 +1680,7 @@ class Session:
             await self.send(["%s didn't invite you." % args[0]])
             return
         if inv["key"] != GW:
-            await self.send(["That invitation is to %s; you can play it %s." % (game_name(inv["key"]), WHERE)])
+            await self.send(["That invitation is to %s. You can play it %s." % (game_name(inv["key"]), WHERE)])
             return
         await self.leave_here()
         _, final = await self.core_req("JOIN", inv["id"])
@@ -1820,7 +1820,7 @@ class Session:
                         out.append("%s loses %d point%s for the tiles left on the rack (%s)." % (
                             self.who_at(s), -n, "" if n == -1 else "s", doom_rack(a[2])))
                 elif kind == "END":
-                    who = "The server"
+                    who = "ParlorNet"
                     if a[:1] == ["resign"] and len(a) > 1:
                         out.append("%s resigns." % self.who_at(int(a[1])))
                     elif a[:1] == ["timeout"] and len(a) > 1:
@@ -1978,7 +1978,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"The server is full. Try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

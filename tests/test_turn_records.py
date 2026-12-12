@@ -239,7 +239,7 @@ class Profiles(RigCase):
         self.assertEqual((await self.own(ann))[1], tab("PROFILE", "PREFERRED", "m" * 40))
         self.assertEqual(await ann.req("PROFILE", "SET", "machine", " "), ["OK"])
         self.assertEqual(await self.own(ann), [tab("PROFILE", "NAME", "ann"), score])
-        self.assertEqual(await ann.req("PROFILE", "nobody"), [tab("ERROR", "NOPLAYER", "no player by that name")])
+        self.assertEqual(await ann.req("PROFILE", "nobody"), [tab("ERROR", "NOPLAYER", "there is no player by that name")])
         self.assertEqual(codes(await ann.req("PROFILE", "SET", "mood", "happy")), ["ERROR", "BADKEY"])
         self.assertEqual(codes(await ann.req("PROFILE", "a", "b")), ["ERROR", "SYNTAX"])
         # what was played at public tables is counted

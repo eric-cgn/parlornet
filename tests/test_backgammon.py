@@ -445,7 +445,7 @@ class TelnetCountdowns(unittest.TestCase):
         self.t[0] += 60
         asyncio.run(g.tick())
         self.assertNotIn("MOVE 3 roll", core.reqs)
-        self.assertIn("The dice wait for you. Press Enter when you want to roll.", self.line(g))
+        self.assertIn("Press Enter when you want to roll.", self.line(g))
         asyncio.run(g.on_key("d"))                          # then the player can double
         self.assertIn("MOVE 3 double", core.reqs)
 
@@ -486,7 +486,7 @@ class TelnetCountdowns(unittest.TestCase):
         self.t[0] += 60
         asyncio.run(g.tick())
         self.assertNotIn("END 3", core.reqs)
-        self.assertIn("Your move waits. Press Enter to send it, or U to undo a step.", self.line(g))
+        self.assertIn("Your move is ready. Press Enter to send it, or U to undo a step.", self.line(g))
         g, core = self.screen("pc", "done")                 # undoing a step stops it as well
         asyncio.run(g.tick())
         self.assertFalse(asyncio.run(g.key_seen("u")))

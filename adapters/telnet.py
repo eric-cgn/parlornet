@@ -1169,7 +1169,7 @@ class AnsiView:
     async def show(self, full=False):
         if self.too_small():
             cols, rows = self.io.size
-            self.io.write(CLEAR + "Your window is %dx%d.\r\nParlorNet needs 80x24:\r\nplease make it larger."
+            self.io.write(CLEAR + "Your window is %dx%d.\r\nParlorNet needs 80x24.\r\nPlease make it larger."
                           % (cols, rows))
             await self.io.flush()
             self.s.painter.invalidate()     # repaint everything once it is big enough
@@ -1628,7 +1628,7 @@ class MenuBase:
             for name in names:
                 _, final = await self.s.core.req("INVITE", tid, name)
                 if split_line(final)[:2] == ["ERROR", "NOPLAYER"]:
-                    await self.notice("There is no player called %s, so table %s waits for you to invite someone." % (
+                    await self.notice("There is no player called %s, so table %s is ready for you to invite someone." % (
                         name, tid) if private else "There is no player called %s, so table %s is open to anyone." % (
                         name, tid))
         return await self.enter(tid, watch=False)
@@ -1947,7 +1947,7 @@ class AnsiMenu(MenuBase, AnsiView):
 
     def describe(self):
         if not self.items:
-            return "You have no games yet. Press N to open a table."
+            return "You have no games. Press N to open a table."
         kind, x = self.items[self.sel]
         if kind == "tutorial":
             return "Press Enter to run the tutorial. It is not played on the parlor."
@@ -1969,8 +1969,8 @@ class AnsiMenu(MenuBase, AnsiView):
         if x["status"] == "open":
             if not seats:
                 return "Table %s is open. Press Enter to sit down." % x["id"]
-            return with_clients(["%%s waits at table %s. Press Enter to sit down." % x["id"],
-                                 "%%s waits at table %s." % x["id"]], seats, cl, ", ", w)
+            return with_clients(["%%s is waiting at table %s. Press Enter to sit down." % x["id"],
+                                 "%%s is waiting at table %s." % x["id"]], seats, cl, ", ", w)
         return with_clients(["%%s play at table %s. Press Enter to watch." % x["id"],
                              "%%s play at table %s." % x["id"]], seats, cl, " and ", w)
 
@@ -1981,16 +1981,16 @@ class AnsiMenu(MenuBase, AnsiView):
         if moves:
             cv.put(1, 1, ("It's your turn at table %s." % and_list(moves[:8]))[:COLS - 2], A_YELLOW)
         elif not [it for it in self.mine if it[0] == "table"]:
-            cv.put(1, 1, "You have no games yet. Press N to open a table.", A_TEXT)
+            cv.put(1, 1, "You have no games. Press N to open a table.", A_TEXT)
         else:
             cv.put(1, 1, "Welcome, %s. Pick a table with %s and press Enter." % (
                 self.s.name, self.move_set().upper() or "the arrows"), A_TEXT)
         self.panel(cv, 0, self.MINE_TOP, self.MINE_ROWS, "Your tables",
                    "%5s  %-8s  %-16s  %-10s  %s" % ("Table", "Game", "Opponent", "Per turn", "Status"),
-                   self.mine, 0, "You have no games yet. Press N to open a table.")
+                   self.mine, 0, "You have no games. Press N to open a table.")
         self.panel(cv, 1, self.OTHER_TOP, self.OTHER_ROWS, "Other tables",
                    "%5s  %-8s  %-24s  %-10s  %s" % ("Table", "Game", "Players", "Per turn", ""),
-                   self.others, len(self.mine), "Nobody else has a table yet. Press N to open one.")
+                   self.others, len(self.mine), "No other player has a table. Press N to open one.")
         cv.put(1, ROWS - 3, self.describe()[:COLS - 2], A_TEXT)
         self.input_line(cv)
         if self.buf:
@@ -2064,7 +2064,7 @@ class AnsiMenu(MenuBase, AnsiView):
         next sign-in (keep_moves)."""
         cur = MOVE_ORDER.index(self.s.moves) if getattr(self.s, "moves", "") in MOVE_ORDER else 0
         i = await self.choose("Movement keys", ["Letters that move the cursor as the arrow",
-                                                "keys do; the arrows always work too.",
+                                                "keys do. The arrows always work too.",
                                                 "The choice is kept for your next visit."],
                               [move_label(m) for m in MOVE_ORDER], cur)
         if i is None:
@@ -2131,7 +2131,7 @@ class AnsiMenu(MenuBase, AnsiView):
     async def show_text(self, title, lines):
         if len(lines) > HELP_ROWS:
             return await self.pages(title, text_pages(lines))
-        await self.message(title, lines or ["Nothing yet."])
+        await self.message(title, lines or ["There is nothing to show."])
 
     async def ask_machine(self):
         return ((await self.ask_text("Preferred machine", ["The machine you like to play on, shown on",
@@ -2280,7 +2280,7 @@ class GameBase:
         if self.me < 0:
             return "You are watching this table."
         if not self.playing():
-            return self.over_sentence() if self.over else "The game has not started yet."
+            return self.over_sentence() if self.over else "The game has not started."
         return "It is %s's turn." % self.who(self.name(self.v["turn"] if seat is None else seat))
 
     def offer(self):
@@ -2307,12 +2307,12 @@ class GameBase:
         "resign": "/resign gives up the game, after asking first.",
         "invite": "/invite brings a player to this table, and /invite bot brings in the bot.",
         "uninvite": "/uninvite takes back an invitation you sent.",
-        "phrases": "/phrases lists what you can say, when this server uses set phrases.",
+        "phrases": "/phrases lists what you can say when this parlor uses set phrases.",
         "report": "/report tells the operator about a player or a problem. Nobody else sees it.",
         "ignore": "/ignore NAME hides a player's chat from you, and /unignore NAME brings it back.",
         "unignore": "/unignore NAME shows a player's chat again.",
         "ignored": "/ignored lists the players you ignore.",
-        "time": "/time shows the time signed in and the server's time.",
+        "time": "/time shows the time signed in and the time of day.",
         "who": "/who lists who is online, and /who with a name shows one player.",
         "list": "/list shows your games and the open tables.",
         "leave": "/leave goes back to the lobby. The game goes on without you.",
@@ -2836,7 +2836,7 @@ class AnsiGame(GameBase, AnsiView):
         """The box over the board before the game starts."""
         box(cv, self.g, x0, y0, w, 5, A_POP, double=True, fill=A_POP)
         cv.put(x0 + 2, y0 + 1, ("Table %s is open." % self.tid).center(w - 4), A_POP)
-        cv.put(x0 + 2, y0 + 3, "Nobody has joined yet.".center(w - 4), A_POPDIM)
+        cv.put(x0 + 2, y0 + 3, "Nobody has joined.".center(w - 4), A_POPDIM)
 
     # ---- running ---------------------------------------------------------
     async def run(self):
@@ -3340,7 +3340,7 @@ class Session:
         frontend, and the bot), as one line."""
         data, final = await self.core.req("WHO")
         if not final.startswith("OK"):
-            return "This server does not list who is online."
+            return "This parlor does not list who is online."
         players = parse_players(data)
         bots = {n.lower() for n, bot in players if bot}
         names = [botflag.label(n, bots) for n in botflag.listed(players)]
@@ -3368,7 +3368,7 @@ class Session:
         out = []
         for t in parse_turns(data):
             out += textwrap.wrap("%s: %s" % (turn_time(t["at"]), turn_sentence(t)), width, subsequent_indent="  ")
-        return out or ["No turns at public tables yet."]
+        return out or ["There are no turns at public tables."]
 
     async def cmd(self, line, tid=None, sure=False):
         """One command line on the server: COMMAND [table] [YES] /line (docs/protocol.md, Commands) -> (the dialog
@@ -3572,8 +3572,8 @@ async def answer_asks(io, core, ask, login=False):
         value = await (io.read_secret() if ask.secret else io.readline())
         if not value:
             if login and ask.new and not ask.cred:
-                say(io, "Your password is not chosen yet. Sign in again with the password from the email to "
-                        "choose it.")
+                say(io, "You have not chosen a password. Sign in again with the password from the email to "
+                        "choose one.")
             return None
         try:
             return await core.answer(ask.field, value)
@@ -3636,7 +3636,7 @@ async def sign_in(io, args, ticket=None, core=None):
         try:
             text = (await asyncio.wait_for(io.readline(), LOGIN_SECS)).strip()
         except asyncio.TimeoutError:
-            io.write("\nNo name came; bye.\n")
+            io.write("\nNo name was typed. Goodbye.\n")
             await io.flush()
             return None
         if ticket is not None:
@@ -3668,7 +3668,7 @@ async def sign_in(io, args, ticket=None, core=None):
                     claimed = True
                 except (OSError, asyncio.TimeoutError, CoreError):
                     core = None
-                    io.write("The game server isn't answering. Try again soon.\n")
+                    io.write("ParlorNet isn't answering. Please try again in a few minutes.\n")
                     await io.flush()
                     return None
             try:
@@ -3688,7 +3688,7 @@ async def sign_in(io, args, ticket=None, core=None):
                 else:
                     say(io, "Can't sign in: %s" % re.sub(r"^wait=\d+ ", "", str(e)))
         if ticket is not None and not ticket.sign_in():
-            io.write("Server is full, try again soon.\n")
+            io.write("ParlorNet is full. Please try again in a few minutes.\n")
             await io.flush()
             await core.finish()
             return None
@@ -3738,7 +3738,7 @@ async def title_page(io, mode, ticket=None):
     try:
         await asyncio.wait_for(io.readline(), LOGIN_SECS)
     except asyncio.TimeoutError:
-        io.write("\nNo key came; bye.\n")
+        io.write("\nNo key was pressed. Goodbye.\n")
         await io.flush()
         return None
     if ticket is not None:
@@ -3795,7 +3795,7 @@ async def main_session(io, args, ticket=None, title_first=True, telnet=True, cor
                 io.write("Your terminal says it is %s.\n" % ttype)
             signed = await sign_in(io, args, ticket, core)
     except TimeoutError:
-        io.write("\nSigning in took too long; bye.\n")
+        io.write("\nSigning in took too long. Goodbye.\n")
         await io.flush()
         return
     if signed is None:
@@ -3822,7 +3822,7 @@ async def main_session(io, args, ticket=None, title_first=True, telnet=True, cor
             await keep_moves(core, moves)
         io.on_input = core.user_input           # every key from now on is activity (CoreClient.user_input)
         await Session(io, core, mode, name, moves).run()
-        io.write((CLEAR if mode != "plain" else "\n") + "Bye. Your games stay open; come back any time.\n")
+        io.write((CLEAR if mode != "plain" else "\n") + "Goodbye. Your games stay open. Come back any time.\n")
         await io.flush()
     finally:
         await core.finish()     # the session lives only as long as the telnet connection
@@ -3838,7 +3838,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"Server is full, try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

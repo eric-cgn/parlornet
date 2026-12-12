@@ -138,7 +138,7 @@ def reserved(name, server_name=None):
 
 
 def reserved_refusal(name):
-    return ("err", "RESERVED", "%s is a reserved word here; choose another name" % name.lower())
+    return ("err", "RESERVED", "%s is a reserved word here. Choose another name." % name.lower())
 
 
 def new_name_refusal(name, server_name=None):
@@ -146,7 +146,7 @@ def new_name_refusal(name, server_name=None):
     if reserved(name, server_name):
         return reserved_refusal(name)
     if not NEW_NAME_RE.match(name or ""):
-        return ("err", "NAMERULE", "names need a letter; - and _ go between letters or digits")
+        return ("err", "NAMERULE", "names need a letter, and - and _ go only between letters or digits")
     return None
 
 
@@ -417,7 +417,7 @@ class Part:
         """("err", "LOCKED", text) while the player is locked out, else None."""
         left = int(p.locked_until - time.time()) if p else 0
         if left > 0:
-            return ("err", "LOCKED", "wait=%d Too many wrong answers for %s; try again in %s"
+            return ("err", "LOCKED", "wait=%d Too many wrong answers for %s. Try again in %s."
                     % (left, p.name, wait_text(left)))
         return None
 
@@ -448,8 +448,8 @@ class Part:
     def missed(self, p, what, conn=None):
         secs = self.count_miss(p, conn)
         if not secs:            # one of the first tries: no wait yet
-            return ("err", "WRONG", "Wrong %s; try again" % what)
-        return ("err", "LOCKED", "wait=%d Wrong %s; try again in %s" % (secs, what, wait_text(secs)))
+            return ("err", "WRONG", "Wrong %s. Try again." % what)
+        return ("err", "LOCKED", "wait=%d Wrong %s. Try again in %s." % (secs, what, wait_text(secs)))
 
     def passed(self, p):
         if p.fails or p.locked_until:
@@ -559,19 +559,19 @@ class MailOut:
         source = getattr(conn, "source", None)
         self.read_blocked_file()
         if self.acc.settings.get("email.paused") == "1":
-            return ("err", "PAUSED", "email sign-up is paused on this server; try again later")
+            return ("err", "PAUSED", "email sign-up is paused here. Try again later.")
         if st.email_blocked(addr):
             return ("err", "NOMAIL", "mail to that address cannot be delivered")
         if getattr(conn, "mails", 0) >= L("per_connection"):
-            return ("err", "BUSY", "wait=0 too many emails on this connection; reconnect to try again")
+            return ("err", "BUSY", "wait=0 too many emails on this connection. Reconnect to try again.")
         if source:
             refusal = None
             if st.email_count(now - 3600, source=source)[0] >= L("per_source_hour"):
-                refusal = ("err", "BUSY", "wait=3600 Too many emails asked from your address; try again in an hour")
+                refusal = ("err", "BUSY", "wait=3600 Too many emails asked from your address. Try again in an hour.")
             elif st.email_count(now - 86400, source=source)[0] >= L("per_source_day"):
                 refusal = ("err", "BUSY", "wait=86400 Too many emails asked from your address today")
             elif kind == "signup" and st.blocked_for_source(source, now - 86400) >= SOURCE_BOUNCES:
-                refusal = ("err", "BUSY", "wait=86400 Mail asked from your address bounced; try again tomorrow")
+                refusal = ("err", "BUSY", "wait=86400 Mail asked from your address bounced. Try again tomorrow.")
             if refusal:
                 return refusal
         if kind == "recovery":
@@ -582,10 +582,10 @@ class MailOut:
             if not getattr(conn, "operator", False) and st.email_count(
                     now - 86400, name=name, source=source or "", kind=("recovery", "recovery-own"))[0] \
                     >= RECOVERY_PER_REQUESTER:
-                return ("err", "BUSY", "wait=86400 You asked for this name's recovery twice today; try again tomorrow")
+                return ("err", "BUSY", "wait=86400 You asked for this name's recovery twice today. Try again tomorrow.")
             if getattr(conn, "operator", False) or self.acc.is_trusted(name, source):
                 if now - st.email_count(now - 3600, addr=addr, kind="recovery-own")[1] < 60:
-                    return ("err", "BUSY", "wait=60 An email just went to this address; try again in a minute")
+                    return ("err", "BUSY", "wait=60 An email just went to this address. Try again in a minute.")
                 return self.server_recovery_caps(st, now, L, own=True)
         # Recovery to an address on file counts only recovery mail to it, so sign-ups naming that
         # address (each sends its owner a notice) cannot use up its owner's recovery.
@@ -595,18 +595,18 @@ class MailOut:
         skip = None if ak else (invitemail.KIND, DATAREQUEST_KIND)
         n, last = st.email_count(now - 3600, addr=addr, kind=ak, skip=skip)
         if now - last < 60:
-            return ("err", "BUSY", "wait=%d An email just went to this address; try again in a minute"
+            return ("err", "BUSY", "wait=%d An email just went to this address. Try again in a minute."
                     % (60 - (now - last) + 1))
         if n >= L("per_address_hour"):
-            return ("err", "BUSY", "wait=3600 Too many emails to this address; try again in an hour")
+            return ("err", "BUSY", "wait=3600 Too many emails to this address. Try again in an hour.")
         if st.email_count(now - 86400, addr=addr, kind=ak, skip=skip)[0] >= L("per_address_day"):
-            return ("err", "BUSY", "wait=86400 Too many emails to this address today; try again tomorrow")
+            return ("err", "BUSY", "wait=86400 Too many emails to this address today. Try again tomorrow.")
         shared = ("signup", "recovery", "admin")        # not the owners' own recovery mail
         # (recovery: no hourly cap per name; each asking address has its own two a day, so one
         # address cannot use up the name's hour, and it takes two to use up its day)
         if (kind != "recovery" and st.email_count(now - 3600, name=name, kind=shared)[0] >= L("per_name_hour")) or \
                 st.email_count(now - 86400, name=name, kind=shared)[0] >= L("per_name_day"):
-            return ("err", "BUSY", "wait=3600 Too many emails for this name; try again later")
+            return ("err", "BUSY", "wait=3600 Too many emails for this name. Try again later.")
         if kind == "recovery":
             return self.server_recovery_caps(st, now, L)
         alert = self.acc.alerts.event
@@ -616,23 +616,23 @@ class MailOut:
                 alert("signup.limit", "Sign-up mail was refused, because %d went out in the last %s and "
                       "email.limit.%s is %d." % (n, word, key, L(key)),
                       "sign-up mail is full for this %s (%d sent)" % (word, n), word)
-                return ("err", "BUSY", "wait=300 Sign-up is busy just now; try again in a few minutes")
+                return ("err", "BUSY", "wait=300 Sign-up is busy just now. Try again in a few minutes.")
         n = st.email_count(self.since(now, 86400), kind="signup")[0]
         if n >= L("per_day"):
             alert("signup.limit", "Sign-up mail was refused, because %d went out today and email.limit.per_day "
                   "is %d." % (n, L("per_day")), "sign-up mail is full for today (%d sent)" % n, "day")
-            return ("err", "BUSY", "wait=86400 Email sign-up is full for today; try again tomorrow")
+            return ("err", "BUSY", "wait=86400 Email sign-up is full for today. Try again tomorrow.")
         n = st.email_count(now - 86400, new=True)[0]
         if n >= L("new_per_day"):
             alert("signup.limit", "Sign-up mail was refused, because %d went to new addresses today and "
                   "email.limit.new_per_day is %d." % (n, L("new_per_day")),
                   "sign-up mail to new addresses is full for today (%d sent)" % n, "new")
-            return ("err", "BUSY", "wait=86400 New sign-ups are full for today; try again tomorrow")
+            return ("err", "BUSY", "wait=86400 New sign-ups are full for today. Try again tomorrow.")
         if self.acc.new_signups_held():
             alert("signup.limit", "New sign-up mail is held, because mail asked for from more than 3 client "
                   "addresses bounced in a day. Resume it in the admin menus, under Sign-in, Sending.",
                   "new sign-up mail is held after bounces", "held")
-            return ("err", "PAUSED", "new email sign-ups are paused; try again later")
+            return ("err", "PAUSED", "new email sign-ups are paused. Try again later.")
         return None
 
     def since(self, now, secs):
@@ -649,15 +649,15 @@ class MailOut:
         mailed password), so strangers' resets never use up the owners'."""
         if own:
             if st.email_count(self.since(now, 3600), kind="recovery-own")[0] >= L("own_recovery_per_hour"):
-                return ("err", "BUSY", "wait=300 Email is busy just now; try again in a few minutes")
+                return ("err", "BUSY", "wait=300 Email is busy just now. Try again in a few minutes.")
             if st.email_count(self.since(now, 86400), kind="recovery-own")[0] >= L("own_recovery_per_day"):
-                return ("err", "BUSY", "wait=86400 Email is full for today; try again tomorrow")
+                return ("err", "BUSY", "wait=86400 Email is full for today. Try again tomorrow.")
             return None
         if st.email_count(self.since(now, 60), kind="recovery")[0] >= L("recovery_per_minute") or \
                 st.email_count(self.since(now, 3600), kind="recovery")[0] >= L("recovery_per_hour"):
-            return ("err", "BUSY", "wait=300 Email is busy just now; try again in a few minutes")
+            return ("err", "BUSY", "wait=300 Email is busy just now. Try again in a few minutes.")
         if st.email_count(self.since(now, 86400), kind="recovery")[0] >= L("recovery_per_day"):
-            return ("err", "BUSY", "wait=86400 Email is full for today; try again tomorrow")
+            return ("err", "BUSY", "wait=86400 Email is full for today. Try again tomorrow.")
         return None
 
     SEND_SECS_MAX = 15.0
@@ -692,7 +692,7 @@ class MailOut:
         self.acc.alerts.event("mail.failed", "A %s mail to %s could not be sent: %s." % (
             "sign-up" if kind == "signup" else "recovery", addr, self.mailer.error or "unknown error"),
             "mail could not be sent", kind)
-        return ("err", "NOMAIL", "the email could not be sent; try again later")
+        return ("err", "NOMAIL", "the email could not be sent. Try again later.")
 
     def welcome(self, conn, name, addr, pw):
         """A sign-up's mail: the name, its temporary password, where to sign in, and that it expires.
@@ -707,8 +707,8 @@ class MailOut:
         """A forgotten password's mail to the address on file: a temporary password. None, or the refusal."""
         body = ("Someone asked for a new password for %s on %s, perhaps you.\n\n%s\n\n"
                 "%s It works for %s. When you sign in with it, you choose a new password. Until then "
-                "your old password keeps working.\n\nIf you did not ask for this, ignore this message; "
-                "nothing changes.\n" % (p.name, self.issuer, "\n".join(password_lines(p.name, pw)),
+                "your old password keeps working.\n\nIf you did not ask for this, ignore this message. "
+                "Nothing changes.\n" % (p.name, self.issuer, "\n".join(password_lines(p.name, pw)),
                                         self.where(p.name), TEMP_TEXT))
         return self.send(conn, p.name, p.email, "Your new ParlorNet password", body, kind="recovery")
 
@@ -735,9 +735,9 @@ class MailOut:
         server's name and the terms page's address: no password, key or other private data."""
         lines = ["The account %s on the ParlorNet server %s was deleted. Its profile, scores and game record "
                  "were deleted as well." % (name, self.issuer), "",
-                 "If you did not expect this, contact the operator of the server."]
+                 "If you did not expect this, contact the operator of the parlor."]
         if terms_url:
-            lines.append("The terms and privacy page of the server is at %s." % terms_url)
+            lines.append("The terms and privacy page of the parlor is at %s." % terms_url)
         return DELETED_SUBJECT, "\n".join(lines) + "\n"
 
     def datarequest_caps(self, addr, bcc=None):
@@ -836,9 +836,9 @@ class MailOut:
                       "To stop these mails, open the profile settings page at %sprofile.htm and clear the "
                       "box about email, or type /privacy mail off at a console." % web]
         else:
-            lines += ["To answer the invitation, sign in to the server. It stays open for up to an hour.", "",
+            lines += ["To answer the invitation, sign in to ParlorNet. It stays open for up to an hour.", "",
                       "To stop these mails, type /privacy mail off at a console, or clear the box about email "
-                      "on the profile settings page of the server's web site."]
+                      "on the profile settings page of the parlor's web site."]
         return "ParlorNet: %s invited you to play %s" % (inviter, game), "\n".join(lines) + "\n"
 
     def held(self, conn, name, addr):
@@ -854,7 +854,7 @@ class MailOut:
         return self.send(conn, name, addr, "Your ParlorNet address",
                          "Someone asked to sign up a new name on %s with this address. It already has a\n"
                          "name there: %s. To play, sign in as %s. If you forgot your password, answer\n"
-                         "reset when the server asks for it, and we email you a new one.\n\n"
+                         "reset when ParlorNet asks for it, and we email you a new one.\n\n"
                          "If you did not ask for this, ignore this message.\n"
                          % (self.issuer, owner.name, owner.name))
 
@@ -874,7 +874,7 @@ class NoneSignIn(Part):
 
 
 RESET_SENT = ["We emailed a new password to the address on file.",
-              "It works for 24 hours; your old password works until you use it.",
+              "It works for 24 hours. Your old password works until you use it.",
               "Type the new one here, or sign in with it later."]
 CHANGE_NOW = ["That was a temporary password. Choose a password of your own now."]
 
@@ -905,7 +905,7 @@ class PasswordSignIn(Part):
         conn.pending = {"flow": "signin", "name": p.name, "step": "password"}
         if lock:
             left = int(p.locked_until - time.time())
-            note = ["Too many wrong answers for %s: sign-in waits %s." % (p.name, wait_text(left))]
+            note = ["Too many wrong answers for %s. Sign-in is on hold for %s." % (p.name, wait_text(left))]
             if self.recoverable(p):
                 note.append("Answer reset to get a new password by email now.")
         elif p.pending:
@@ -923,7 +923,7 @@ class PasswordSignIn(Part):
         p = self.acc.player(pend["name"])
         if p is None:
             conn.pending = None
-            return ("err", "STATE", "no such player")
+            return ("err", "STATE", "there is no such player")
         step = pend["step"]
         if step == "password" and field == "key" and pend.get("flow") == "signin":
             return self.key_answer(conn, p, value)
@@ -1184,8 +1184,8 @@ class Signups:
 
     def again_lines(self):
         """Shown after every sign-up mail step, whether a mail went or not."""
-        return ["If you haven't received the email, it may take a while;",
-                "you can ask again after %s." % period_text(self.cooldown)]
+        return ["The email may take a while.",
+                "You can ask again after %s." % period_text(self.cooldown)]
 
     def count(self, now=None):
         return self.acc.pending_count(now)
@@ -1201,7 +1201,7 @@ class Signups:
         self.acc.alerts.event("signup.limit", "Sign-ups were refused, because %s to be confirmed and "
                               "signup.max_pending is %d." % (waits, self.setting("signup.max_pending")),
                               "sign-ups refused, %s to be confirmed" % waits, "pending")
-        return ("err", "BUSY", "wait=%d Too many sign-ups in progress; try again in %s" % (left, wait_text(left)))
+        return ("err", "BUSY", "wait=%d Too many sign-ups in progress. Try again in %s." % (left, wait_text(left)))
 
     def first_mail(self, h, now=None):
         """True if no sign-up email went to this address within the cooldown; the cooldown starts now
@@ -1251,7 +1251,7 @@ class EmailSignUp(Part):
 
     @staticmethod
     def address_question(first=()):
-        info = ["We email you a password to sign in with; then you choose your own."]
+        info = ["We email you a password to sign in with. Then you choose your own."]
         return ask("email", "Email address", info=list(first) + info)
 
     def answer(self, conn, field, value):
@@ -1400,13 +1400,13 @@ class Auth:
         if refusal:
             return refusal
         if p is not None:
-            return ("err", "NAMEINUSE", "the name %s is taken; choose another" % name)
+            return ("err", "NAMEINUSE", "the name %s is taken. Choose another." % name)
         if not self.signup_allowed(getattr(conn, "source", None)):
             self.acc.analytics.report("limit.hit", addr=getattr(conn, "source", None), limit="signup")
             self.acc.alerts.event("signup.limit", "Sign-ups from %s were refused, because that address already "
                                   "started %d in %d minutes." % (conn.source, SIGNUPS_PER_SOURCE[0], SIGNUPS_PER_SOURCE[1] // 60),
                                   "too many sign-ups from %s" % conn.source, "source " + conn.source)
-            return ("err", "BUSY", "wait=600 Too many sign-ups from your address; try again later")
+            return ("err", "BUSY", "wait=600 Too many sign-ups from your address. Try again later.")
         refusal = input_refusal(self.acc, "name", name)      # after the count above, so trying names is limited
         if refusal:
             return refusal
@@ -1444,5 +1444,5 @@ class Auth:
 
     def change_begin(self, conn, p):
         if not hasattr(self.signin, "change_begin"):
-            return ("err", "NOAUTH", "this server's sign-in has no password to change")
+            return ("err", "NOAUTH", "this parlor's sign-in has no password to change")
         return self.signin.change_begin(conn, p)

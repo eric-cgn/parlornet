@@ -350,7 +350,7 @@ class Session:
         """The member for a player, added to the channel when missing."""
         m = self.by_name(name)
         if m is None:
-            m = await self.add(name, "The server's bot." if botflag.is_bot_name(name) else "A ParlorNet player.",
+            m = await self.add(name, "ParlorNet's bot." if botflag.is_bot_name(name) else "A ParlorNet player.",
                                bot=botflag.is_bot_name(name))
         return m
 
@@ -384,7 +384,7 @@ class Session:
         except (OSError, asyncio.TimeoutError, CoreError) as e:
             self.core = None
             log(self.sid, "the core is not answering: %s" % e)
-            await self.say("The server is not answering just now. Connect again later.")
+            await self.say("ParlorNet is not answering just now. Connect again later.")
             return False
 
     async def sign_in(self, name, password):
@@ -402,7 +402,7 @@ class Session:
         if why:
             return no_wait(why)
         if self.ticket is not None and not self.ticket.sign_in():
-            return "The server is full. Try again soon."
+            return "ParlorNet is full. Please try again in a few minutes."
         self.name = self.core.name or name
         log(self.sid, "signed in as %s" % self.name)
         self.core.user_input()
@@ -423,7 +423,7 @@ class Session:
         if why:
             log(self.sid, "sign-in refused")
             await self.say(why)
-            if why == "The server is full. Try again soon.":
+            if why == "ParlorNet is full. Please try again in a few minutes.":
                 self.closing = True
                 self.w.close()
 
@@ -595,7 +595,7 @@ class Session:
         if not await self.connect_core():
             self.closing = True
             return
-        self.server_member = await self.add("ParlorNet", "The server: it answers !help typed below.", server=True)
+        self.server_member = await self.add("ParlorNet", "ParlorNet answers when you type !help below.", server=True)
         if self.mac_rule != RULE_NAME:
             await self.say("ParlorNet plays Awale's Awale rule: choose Rules > Awale.")
         motd = await self.motd()
@@ -648,7 +648,7 @@ class Session:
                 await self.say("Chat goes to your opponent during a game. !help lists the commands.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             log(self.sid, "command failed: %s" % e)
-            await self.say("The server is not answering just now.")
+            await self.say("ParlorNet is not answering just now.")
 
     async def before_signin(self, cmd):
         if cmd.name == "help":
@@ -721,7 +721,7 @@ class Session:
                            "!resign." % (m.name, self.tid))
         elif self.state == "challenging" and self.opp is m and self.tid and not self.started:
             await self.req("LEAVE", self.tid)
-            await self.say("You withdrew the challenge; table %s is closed." % self.tid)
+            await self.say("You withdrew the challenge. Table %s is closed." % self.tid)
             self.reset()
 
     async def seated(self, tid, seat, opp, how):
@@ -760,7 +760,7 @@ class Session:
                 continue
             if i["rules"] != RULES:
                 self.declined.add(i["id"])
-                await self.say("%s invited you to Mancala with %s rules at table %s; Awale plays Oware rules "
+                await self.say("%s invited you to Mancala with %s rules at table %s. Awale plays Oware rules "
                                "only, so play that one on the web or by telnet." % (i["from"], i["rules"], i["id"]))
                 continue
             if self.offers:
@@ -794,7 +794,7 @@ class Session:
                     await self.refresh()
                     await self.check_invitations()
                 if not self.tid and now - self.last_typed > LOBBY_SECS:
-                    await self.say("Nothing happened for a long time; goodbye.")
+                    await self.say("Nothing happened for a long time. Goodbye.")
                     self.closing = True
                     self.w.close()
             except (CoreError, OSError, asyncio.TimeoutError, ConnectionError) as e:
@@ -928,7 +928,7 @@ class Session:
         _, final = await self.req("MOVE", self.tid, str(hole + 1))
         if not is_ok(final):
             log(self.sid, "move refused: %s" % final)
-            await self.say("The server refused that move (%s). Finish the game on the web or by telnet: "
+            await self.say("ParlorNet refused that move (%s). Finish the game on the web or by telnet at "
                            "table %s." % (err_text(final), self.tid))
             self.state = "over"
 
@@ -946,8 +946,8 @@ class Session:
                                else "Can't resign table %s: %s" % (self.tid, err_text(final)))
             else:
                 log(self.sid, "the Mac ended table %s (reason %d) before the server" % (self.tid, reason))
-                await self.say("Your game goes on at the server: table %s. Finish it on the web or by telnet, "
-                               "or !resign %s." % (self.tid, self.tid))
+                await self.say("Your game goes on at table %s. Finish it on the web or by telnet, "
+                               "or type !resign %s." % (self.tid, self.tid))
         await self.game_over()
 
     async def mac_free(self):
@@ -956,7 +956,7 @@ class Session:
             await self.game_over()
         elif self.state in ("starting", "playing"):
             log(self.sid, "the Mac left its game at table %s" % self.tid)
-            await self.say("Your game goes on at the server: table %s." % self.tid)
+            await self.say("Your game goes on at table %s." % self.tid)
             await self.game_over()
 
     async def game_over(self):
@@ -1017,7 +1017,7 @@ class Session:
             text = "Neither side can feed the other."
         else:
             await self.ended_msg(DEADLOCK, WON if opp > me else LOST if me > opp else DRAWN)
-            text = "The server ended the game; Awale shows it as a deadlock."
+            text = "ParlorNet ended the game. Awale shows it as a deadlock."
         result = "you won" if me > opp else "%s won" % self.opp.name if opp > me else "a draw"
         await self.say("%s Final score %d to %d at table %s: %s." % (text, me, opp, self.tid, result))
 
@@ -1063,7 +1063,7 @@ class Console(chatcmd.Console):
                 raise
             rules = ""
         if rules and rules != RULES:
-            await self.say("Table %s plays %s rules; Awale plays Oware rules only." % (tid, rules))
+            await self.say("Table %s plays %s rules. Awale plays Oware rules only." % (tid, rules))
             return None
         return await super().sit(tid, seat, opp, how)
 
@@ -1101,7 +1101,7 @@ class Service:
 async def serve(args):
     svc = Service(args)
     gate = Gate(MAX_SESSIONS)
-    gate.notice = b"ERROR :Server is full, try again soon.\r\n"
+    gate.notice = b"ERROR :ParlorNet is full. Please try again in a few minutes.\r\n"
 
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)

@@ -708,7 +708,7 @@ class EclipsePage(Built):
         for credit in ("Eric", "Claude", "Anthropic", "credits"):
             self.assertNotIn(credit, body)
         self.check_downloads(body, "eclipse-68k-fix")
-        self.assertIn('the full text is in the <a href="download/eclipse-68k-fix-readme.txt">README.txt</a>',
+        self.assertIn('The full text is in the <a href="download/eclipse-68k-fix-readme.txt">README.txt</a>',
                       plain(body))
         self.assertIn('<a href="https://github.com/eric-cgn/parlornet-eclipse-fix">eric-cgn/parlornet-eclipse-fix</a>',
                       body)
@@ -1113,7 +1113,7 @@ class ClientsData(unittest.TestCase):
     def test_a_server_marks_its_own_method(self):
         """signin_html marks a server's method when it is given one; the docs site gives none."""
         from adapters import clients as C
-        self.assertIn("<b>Password (this server):</b>", C.signin_html("web", ("password", "Password", "password")))
+        self.assertIn("<b>Password (this parlor):</b>", C.signin_html("web", ("password", "Password", "password")))
         self.assertNotIn("(this server)", C.signin_html("web"))
 
     def test_original_servers_are_promoted(self):

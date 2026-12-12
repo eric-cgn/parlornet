@@ -204,8 +204,8 @@ class Splitting(unittest.TestCase):
         self.assertEqual(native.page(lines, 1, b"\r\n"), (["A" * 40, "MORE"], ["B" * 40, "OK"]))
         self.assertEqual(native.page(["B" * 40, "OK"], 1, b"\r\n"), (["B" * 40, "MORE"], ["OK"]))
         self.assertEqual(native.page(["OK"], 1, b"\r\n"), (["OK"], None), "a final line on its own is never cut")
-        self.assertEqual(native.page(["ERROR\tNOTABLE\tno such table"], 1, b"\r\n"),
-                         (["ERROR\tNOTABLE\tno such table"], None))
+        self.assertEqual(native.page(["ERROR\tNOTABLE\tthere is no such table"], 1, b"\r\n"),
+                         (["ERROR\tNOTABLE\tthere is no such table"], None))
 
     def test_a_list_cut_by_rows_ends_its_part_at_its_own_more_line(self):
         lines = ["TABLE\ta", "TABLE\tb", "TAG\t1", "MORE\t5", "TABLE\tc", "OK"]

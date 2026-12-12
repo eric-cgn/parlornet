@@ -88,7 +88,7 @@ def eclipse_fix_body():
         p("You need a 68k Mac with System 7 or later. (The patcher also runs on PowerPC Macs, as a 68k "
           "application, but they do not need the fix.)") +
         "<ol>\n%s</ol>\n" % "".join("<li>%s\n" % font(s) for s in steps) +
-        p("It changes nothing, and says why, if the copy is not exactly Reversi The Eclipse 1.2 as shipped, if "
+        p("It changes nothing, and says why, if the copy is not Reversi The Eclipse 1.2, if "
           "it is already fixed, if the file or the disk is locked, or if the game is running.") +
         p("Then open the game&#39;s Internet Othello Server dialog and type <tt>%s</tt> as the host, the name "
           "of the ParlorNet server you play on, and <tt>6503</tt> as the port. The IOS part of the %s tells you "
@@ -97,17 +97,14 @@ def eclipse_fix_body():
         downloads.downloads_html(SLUG, README) +
         h2("game", "The game") +
         p("Reversi The Eclipse was shareware, US$19.95, and Freeverse no longer sells it. Version 1.2, uploaded "
-          "to Info-Mac by Freeverse in November 1997, was the last; the copy above is that upload.") +
+          "to Info-Mac by Freeverse in November 1997, was the last.") +
         h2("search", "Was it ever fixed?") +
-        p("No later version or patch was ever published. A search in November 2026 of the Info-Mac archive and "
-          "its Hyperarchive mirror, Freeverse&#39;s own pages from 1998 to 2002 in the Wayback Machine, "
-          "Macintosh Repository, Macintosh Garden, Othello sites and the Usenet Mac games groups found nothing "
-          "after 1.2 and no report of this bug; Freeverse&#39;s FAQ said &quot;There are no known bugs in "
+        p("No later version or patch was ever published, and no report of this bug exists. Freeverse&#39;s FAQ said &quot;There are no known bugs in "
           "Eclipse&quot;. It probably went unnoticed because the game&#39;s Internet play stopped working on "
           "every Mac soon after release, when the server moved and was later replaced by the Generic Game "
           "Server.") +
         h2("licence", "License") +
-        p("Eclipse 68k Fix is free software under the MIT license; the full text is in the %s. Its source is in "
+        p("Eclipse 68k Fix is free software under the MIT license. The full text is in the %s. Its source is in "
           "%s." % (downloads.readme_link(README),
                    a(downloads.repo_url(downloads.ECLIPSE_REPO), downloads.ECLIPSE_REPO))) +
         p("Reversi The Eclipse is by Lars Graulund and was published by Freeverse Software. This patcher is not "

@@ -134,7 +134,7 @@ def game_rows(hosted=None):
             if g["min"] is not None:
                 players = _players(g["min"], g["max"])
         elif hosted is not None:
-            status = "not on this server"
+            status = "not on this parlor"
         out.append({"name": name, "type": gtype, "players": players or "-", "status": status})
     return out
 
@@ -188,12 +188,12 @@ def games_html(hosted=None, scores=False):
                      esc(r["players"]), esc(r["status"]),
                      esc(first_sentence(about[0])) if about else "-"])
     return (h2("games", "Games") +
-            p("These are the games ParlorNet plays, listed in the order they were added. ParlorNet wrote each "
-              "one itself from the game&#39;s public rules and gives it a generic name. You can play the ones "
-              "marked playable on this server now, and each game&#39;s page has its rules and the programs "
+            p("These are the games ParlorNet plays, listed in the order they were added. Each one is "
+              "ParlorNet&#39;s own and has a generic name. You can play the ones "
+              "marked playable on this parlor, and each game&#39;s page has its rules and the programs "
               "that play it.", 2) +
             data_table(["Picture", "Game", "Players", "Status", "What it is"], rows,
-                       "The games this server plays, one row each, with its players, its status here and what it is.",
+                       "The games this parlor plays, one row each, with its players, its status here and what it is.",
                        "100%", (None, None, "center")) +
             (p("Every finished game scores points: see who leads on the %s." % a(LEADERBOARD_PAGE, "leaderboard"), 2)
              if scores else ""))
@@ -285,7 +285,7 @@ def credits_page(nav=None):
                      a(c["source"], esc(c["shows"])), html_text(c["author"]),
                      a(c["license_url"], esc(c["license"])) if c["license_url"] else esc(c["license"])])
     body = (h1("Picture credits") +
-            p("The photos of the computers on the welcome page come from Wikimedia Commons. Each row names what "
+            p("The photos of the computers on the welcome page are from Wikimedia Commons. Each row names what "
               "the photo shows, which links to its page there, and its author and license.") +
             S.plain_table(["Picture", "Shows", "Author", "License"], rows,
                           "The photos on the welcome page, each with what it shows, its author and its license.") +
@@ -442,7 +442,7 @@ def moved_page(req, path, q=None):
     if target is None:
         return None
     if not docs_link():
-        return notice("Not found", "Not here", "The documentation is not served by this server.",
+        return notice("Not found", "Not here", "The documentation is not served by this parlor.",
                       [("/welcome.htm", "Welcome")], 404)
     loc = docs_link(target)
     return respond(301, bare_page("Moved", "<p>This page has moved to ParlorNet Docs, at %s.</p>"
@@ -851,7 +851,7 @@ def unknown_name_html(name):
 
 
 def taken_name_html(name):
-    return "The name %s is taken: choose another, or %s if it is yours." % (esc(name), a(SIGNIN_PAGE, "sign in"))
+    return "The name %s is taken. Choose another name, or %s if it is yours." % (esc(name), a(SIGNIN_PAGE, "sign in"))
 
 
 def note_html(message, raw=False):
@@ -1018,9 +1018,9 @@ def lobby_page(me, link, games, tables, note="", auth="password", invites=(), bo
         rows.append([esc(t["id"]), esc(names.get(t["key"], t["key"].split("/")[0])), esc(status),
                      "%d/%d" % (t["filled"], t["seats"]), who, act])
     tbl = (data_table(["#", "Game", "Status", "Seats", "Players", "Action"], rows,
-                     "The tables on this server, one row each, with its game, status, seats and players, and a link "
+                     "The tables on this parlor, one row each, with its game, status, seats and players, and a link "
                      "to join, watch or go to it.", "100%", ("right",)) if rows else
-           p("No tables yet. Start one below."))
+           p("There are no tables. Start one below."))
     if more:
         tbl += p("%d more %s not listed." % (more, "table is" if more == 1 else "tables are"), 2)
     inv_html = ""
@@ -1133,7 +1133,7 @@ def play_moved(req, protocols):
     if link:
         return notice("ParlorNet Play", "ParlorNet Play", "ParlorNet Play, for modern browsers and phones, has "
                       "its own port.", [(link, "ParlorNet Play"), ("/welcome.htm", "Welcome")])
-    return notice("Not found", "Not found", "ParlorNet Play is not offered on this server.",
+    return notice("Not found", "Not found", "ParlorNet Play is not offered on this parlor.",
                   [("/welcome.htm", "Welcome")], 404)
 
 
@@ -1169,7 +1169,7 @@ def colours_page(link, value, note="", tid=""):
     steps = lobby_steps(link, *([(back, "Table %s" % tid)] if tid else []), (None, "Grid Words colors"))
     body = (h1("Grid Words colors") +
             (p("<b>%s</b>" % esc(note)) if note else "") +
-            p("Choose the colors of your Grid Words board; other players don&#39;t see them. Premium squares "
+            p("Choose the colors of your Grid Words board. Other players don&#39;t see them. Premium squares "
               "keep their names (3W triple word, 2W double word, 3L triple letter, 2L double letter) and word "
               "squares keep a frame in any colors. Your choice is kept for your next visit, here and in the "
               "modern client.") +
@@ -1192,7 +1192,7 @@ def bghome_page(link, value, note=""):
                             ("left", "On the left, with points 1 to 6 at the bottom left (the mirror image)")))
     body = (h1("Backgammon board") +
             (p("<b>%s</b>" % esc(note)) if note else "") +
-            p("Choose which side your home board is drawn on. Only your own view changes: the points keep "
+            p("Choose which side your home board is drawn on. Only your own view changes. The points keep "
               "their numbers, and moves are written the same either way. Your choice is kept for your next "
               "visit, here and in the modern client.") +
             '<form action="%s" method="get">\n%s%s\n<br><input type="submit" value="Save"></form>\n'
@@ -1333,7 +1333,7 @@ def activity_page(link, turns, gam):
     body = (h1("Activity") +
             p("The latest turns at public tables, newest first: who played, what, and the program and machine "
               "they played with, as their program says. Turns at private tables are never shown here.", 2) +
-            ("<ul>\n%s</ul>\n" % items if items else p("No turns yet.")) +
+            ("<ul>\n%s</ul>\n" % items if items else p("There are no turns.")) +
             p(a(link(ACTIVITY_PAGE), "Refresh") + " | " + a(link(PLAYER_PAGE), "Your profile")))
     return respond(200, page("ParlorNet activity", body, nav=signed_in_nav(link), compact=True,
                              crumbs=lobby_steps(link, (None, "Activity"))))
@@ -1351,7 +1351,7 @@ def keys_html(link, keys):
     return (h2(None, "Stay signed in") +
             p("These computers stay signed in as you. Each one forgets you when you sign out there, and all of "
               "them do when you change your password. A computer you leave unused for a while (90 days unless "
-              "this server says otherwise) is forgotten too. Forget any you do not know or no longer use.") +
+              "this parlor says otherwise) is forgotten too. Forget any you do not know or no longer use.") +
             (data_table(["Computer", "Made", "Last used", "Action"], rows,
                         "The computers that stay signed in as you, with the day each was made and last used, and a "
                         "link to forget it.", None, (None, None, None, None)) +
@@ -1366,7 +1366,7 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
     name = prof["name"]
     mine = name.lower() == me.lower()
     pref = (p("Preferred machine: <b>%s</b>" % esc(prof["pref"])) if prof["pref"] else
-            p("No preferred machine given yet."))
+            p("No preferred machine is set."))
     if mine:
         pref += p(a(link(PROFILE_PAGE), "Change your preferred machine or your privacy options"), 2)
     if prof.get("hidden") and not mine:     # the core sends nothing else: only the name and the machine
@@ -1385,7 +1385,7 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
     played = (data_table(["Game", "Games played"], rows,
                         "The games played to the end at public tables, and how many of each.", None,
                         (None, "right")) if rows else
-              p("No games played to the end at public tables yet.", 2))
+              p("No games have been played to the end at public tables.", 2))
     used = "<br>\n".join(data_table([title, "Turns"], [[esc(v), str(n)] for v, n in items],
                                     "The turns played at public tables, by %s." % title.lower(), None,
                                     (None, "right"))
@@ -1393,11 +1393,11 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
     body = (h1(esc(name)) + (p("<b>%s</b>" % esc(STAY_NOTES[note])) if mine and note in STAY_NOTES else "") +
             pref + h2(None, "Games") + played +
             h2(None, "Played with") +
-            (used or p("No program or machine named yet: a program that says what it is (with IDENTIFY) shows up "
+            (used or p("No program or machine has been named. A program that says what it is shows up "
                        "here.", 2)) +
             h2(None, "Latest turns") +
             ("<ul>\n%s</ul>\n" % "".join("<li>%s\n" % turn_html(t, link, gam) for t in turns) if turns else
-             p("No turns at public tables yet.", 2)) +
+             p("There are no turns at public tables.", 2)) +
             p("The games and what they were played with are counted from public tables only." +
               (" The score counts every game." if sc else ""), 1) +
             (keys_html(link, keys) if mine and keys is not None else ""))
@@ -1418,7 +1418,7 @@ def profile_page(link, pref, privacy, note=""):
             % (PROFILE_PAGE, hidden_fields(link(PROFILE_PAGE))) +
             h2(None, "Preferred machine") +
             p("Which computer do you like to play on? It shows on your profile for other players to see. Up to "
-              "40 letters, digits and punctuation; leave it empty to clear it.") +
+              "40 letters, digits and punctuation. Leave it empty to clear it.") +
             '<p>%s <input name="m" size="24" maxlength="40" value="%s"%s></p>\n'
             % (font(S.label("m", "Machine:")), esc(pref), ident("m", "Your preferred machine")) +
             h2(None, "Privacy") +
@@ -1435,13 +1435,13 @@ def profile_page(link, pref, privacy, note=""):
             option("ao", "appear.offline", "Appear offline",
                    "Appear offline to other players while you are signed in",
                    "Other players see you as offline while you are signed in. You are left out of the players "
-                   "online and of the notices when players arrive and leave, and an invitation to you waits for "
-                   "you as it does for a player who is away. You can still play, chat and use every page. "
+                   "online and of the notices when players arrive and leave. An invitation to you stays open "
+                   "for an hour, as it does for a player who is away. You can still play, chat and use every page. "
                    "The players at a table you sit at still see you there.") +
             (option("mi", "mail.invites", "Email me when someone invites me to a table",
                     "Email me when someone invites me to a table",
                     "The email goes to the address on your account, and only while you are not online. It names "
-                    "the player and the game, and it holds nothing they typed. The server limits how many "
+                    "the player and the game, and it holds nothing they typed. ParlorNet limits how many "
                     "you get in a day.")
              if "mail.invites" in privacy else "") +
             '<p><input type="submit" value="Save"></p>\n</form>\n' +
@@ -1469,7 +1469,7 @@ def report_page(message="", me=None, csrf="", values=None, nav=None):
                    % (font(S.label("rp-" + name, label + ":")), name, min(size, 24), size, esc(values.get(name, "")),
                       ident("rp-" + name, "%s, %s" % (label, hint)), font(esc(hint), 2))
                    for name, label, size, hint in REPORT_FIELDS)
-    who = ("You are signed in as <b>%s</b>, so the report comes from that name." % esc(me) if me else
+    who = ("You are signed in as <b>%s</b>, so the report goes out under that name." % esc(me) if me else
            "You are not signed in. The report is kept with your address, so the operator can tell reports "
            "apart, and with whatever you write here.")
     check = '<input type="hidden" name="x" value="%s">' % esc(csrf) if me else ""
@@ -1484,7 +1484,7 @@ def report_page(message="", me=None, csrf="", values=None, nav=None):
                font("Tick this if what you report may be against the law. The operator sees these reports first.",
                     2)))
     body = (h1("Report a problem") + (p("<b>%s</b>" % esc(message)) if message else "") +
-            callout(p("<b>Reports are easier if you type /report at the table.</b> The server then sees what was "
+            callout(p("<b>Reports are easier if you type /report at the table.</b> ParlorNet then sees what was "
                       "said at that table, and this page cannot show it. Type <b>/report</b>, the name of the "
                       "player if you like, and a few words about what is wrong. Use this page only when you "
                       "cannot do that.")) +
@@ -1536,7 +1536,7 @@ def leaderboard_page(rows, total, gam, gtype=None, nav=None, refresh=None):
               "a loss 1, and resigning or running out of time 0." if not gtype else
               "The points earned in %s since the scores were last reset." % esc(name), 2) +
             p(pick, 2) +
-            (table + (p(shown, 2) if shown else "") if rows else p("No scores yet: finish a game to get one.")) +
+            (table + (p(shown, 2) if shown else "") if rows else p("There are no scores. Finish a game to get one.")) +
             callout(p(esc(SCORES_NOTE), 2)) +
             p(a(board(g=gtype), "Refresh") + " | " + a("/lobby.htm", "Lobby")))
     steps = [WELCOME_STEP] + ([(board(), "Leaderboard"), (None, name)] if gtype else [(None, "Leaderboard")])
@@ -1618,8 +1618,8 @@ def invite_html(tid, link, private, invited, bot=None):
     who = ", ".join("%s (%s)" % (esc(n), a(link("/uninvite.htm", t=tid, who=n), "withdraw")) for n in invited)
     bot_link = ("<br>\n%s: it sits down in a few seconds." % a(link("/invite.htm", t=tid, who=bot), "Invite the bot")
                 if bot else "")
-    return p("%s%s%s" % ("This table is private: only invited players can sit down.<br>\n" if private else "",
-                         "Invited: " + who if who else "Nobody invited yet.", bot_link), 2) + """<form action="/invite.htm" method="get">
+    return p("%s%s%s" % ("This table is private. Only invited players can sit down.<br>\n" if private else "",
+                         "Invited: " + who if who else "Nobody is invited.", bot_link), 2) + """<form action="/invite.htm" method="get">
 %s
 %s
 </form>""" % (hidden, font('%s: <input name="who" size="12" maxlength="12"%s> '
@@ -1925,11 +1925,11 @@ class Web:
         finally:
             core.close()
         if split_line(final)[:2] == ["ERROR", "NOGAME"]:
-            return notice("Not found", "This server has no game %s." % gtype,
+            return notice("Not found", "This parlor has no game %s." % gtype,
                           links=[(LEADERBOARD_PAGE, "The leaderboard")], status=404)
         if not final.startswith("OK"):
             self.scores_seen = False
-            return notice("Not found", "This server shows no leaderboard.", links=[("/welcome.htm", "Welcome")],
+            return notice("Not found", "This parlor shows no leaderboard.", links=[("/welcome.htm", "Welcome")],
                           status=404)
         self.scores_seen = True
         f = final.split()
@@ -2122,8 +2122,8 @@ class Web:
                 self.ses_fails.setdefault(addr, []).append(time.time())
                 self.good.pop(hashlib.sha256(sid.encode("ascii", "replace")).hexdigest(), None)
                 if not cookieless and cookie_key(req):
-                    return await self.key_signin(req, "Your session has ended; sign in again.", CLEAR_COOKIE)
-                return await self.signin_page(req, "Your session has ended; sign in again.",
+                    return await self.key_signin(req, "Your session has ended. Sign in again.", CLEAR_COOKIE)
+                return await self.signin_page(req, "Your session has ended. Sign in again.",
                                               extra="" if cookieless else CLEAR_COOKIE)
             self.good[hashlib.sha256(sid.encode("ascii", "replace")).hexdigest()] = time.time()
             if req["method"] == "POST":
@@ -2153,7 +2153,7 @@ class Web:
         if lid:
             entry = self.signins.pop(lid, None)
             if entry is None:
-                return await self.signin_page(req, "That sign-in has expired; start again.")
+                return await self.signin_page(req, "That sign-in has expired. Start again.")
             core, name, kind = entry.core, entry.name, entry.kind
             field = (q.get("f") or [""])[0]
             value = typed_text((q.get("v") or [""])[0]).strip()
@@ -2338,7 +2338,7 @@ class Web:
             idata, _ = await core.req("INVITATIONS")
             wdata, wfinal = await core.req("WHO")
             self.remember_tables(parse_tables(tdata))
-            note = ("Your password is changed; you are signed out everywhere else."
+            note = ("Your password is changed. You are signed out everywhere else."
                     if arg("note") == "password" else "")
             return lobby_page(me, link, parse_games(gdata), parse_tables(tdata), note, auth=core.auth,
                               invites=parse_invites(idata), bots=botflag.bot_names(tdata),
@@ -2351,13 +2351,13 @@ class Web:
             if arg("save") == "1":
                 pal = PAL.from_fields(arg)
                 if pal is None:
-                    note = "Colors are written #RRGGBB, like #2f343b; nothing was changed."
+                    note = "Colors are written #RRGGBB, like #2f343b. Nothing was changed."
                 else:
                     try:
                         await core.pref_set(PAL.PREF_KEY, PAL.encode(pal))
                         note = "Saved."
                     except CoreError:
-                        note = "The server did not keep that; try again."
+                        note = "ParlorNet did not keep that. Try again."
             return colours_page(link, await self.gw_colours(core), note, tid)
         if path == BG_HOME_PAGE:
             tid = arg("t") if arg("t").isdigit() else ""
@@ -2369,7 +2369,7 @@ class Web:
                         return redirect(req, link("/table.htm", t=tid))
                     note = "Saved."
                 except CoreError:
-                    note = "The server did not keep that; try again."
+                    note = "ParlorNet did not keep that. Try again."
             return bghome_page(link, await self.bg_home(core), note)
         if path == ACTIVITY_PAGE:
             gdata, _ = await core.req("GAMES")
@@ -2417,7 +2417,7 @@ class Web:
                     if final.startswith("OK") and key in parse_privacy(offered):
                         _, final = await core.req("PROFILE", "SET", key, "on" if arg(field) == "1" else "off")
                 note = ("Saved." if final.startswith("OK") else REFUSAL if split_line(final)[1:2] == [REFUSED] else
-                        "The server did not keep that; try again.")
+                        "ParlorNet did not keep that. Try again.")
             pdata, _ = await core.req("PROFILE")
             return profile_page(link, parse_profile(pdata)["pref"], parse_privacy(pdata), note)
         if path == "/new.htm":
@@ -2425,10 +2425,10 @@ class Web:
             gdata, _ = await core.req("GAMES")
             offered = [g for g in parse_games(gdata) if g["key"] == key]     # one per ruleset, the default first
             if not offered:
-                return error_page("This server doesn't host that game.", lobby)
+                return error_page("This parlor doesn't host that game.", lobby)
             g = next((g for g in offered if g["rules"] == arg("ru")), None) if arg("ru") else offered[0]
             if g is None:
-                return error_page("This server doesn't have those rules for that game.",
+                return error_page("This parlor doesn't have those rules for that game.",
                                   lobby)
             turn = arg("turn") if re.match(r"^\d{1,4}[smhd]?\Z", arg("turn")) else "1d"
             vis = ["vis=private"] if arg("vis") == "private" else []
@@ -2742,7 +2742,7 @@ class Web:
         # connections, and each request counts against its own client's address (req["src"])
         proxied = trusted_proxy(as_ip(peer[0]) if peer else None, PROXIES)
         if self.active >= MAX_REQUESTS or (not proxied and self.active_by.get(addr, 0) >= REQUESTS_PER_ADDR):
-            writer.write(notice("Busy", "Busy, try again.", "This server has too many requests in progress.",
+            writer.write(notice("Busy", "Busy, try again.", "ParlorNet has too many requests in progress.",
                                 status=503))
             writer.close()
             return
@@ -2832,12 +2832,12 @@ class Web:
                "peer": client, "src": addr_key(client), "ismap": ismap}
         try:
             if req["method"] == "POST" and not origin_ok(req):
-                out = notice("No", "That request did not come from this site.", links=[("/welcome.htm", "Welcome")],
+                out = notice("No", "That request was not made on this site.", links=[("/welcome.htm", "Welcome")],
                              status=403)
             else:
                 out = await self.route(req)
         except (CoreError, OSError, asyncio.TimeoutError):
-            out = notice("Busy", "The game server isn't answering.", links=[("/welcome.htm", "Try again")],
+            out = notice("Busy", "ParlorNet isn't answering.", links=[("/welcome.htm", "Try again")],
                          status=503)
         report.event("web.page", addr=client, path=req["path"][:100],
                      status=int(out[9:12]) if out[9:12].isdigit() else 0,

@@ -25,11 +25,11 @@ RULEBOOKS = [
     Rulebook("fiveinarow-rulebook", "Five in a Row", "Five in a Row [ParlorNet]",
              "Five in a Row on a 15 by 15 board: five or more in a line wins"),
     Rulebook("gridwords-rulebook", "Grid Words", "Grid Words [ParlorNet]",
-             "Grid Words, the crossword game, with the board and letter values of each table's rules; on a parlor only"),
+             "Grid Words, the crossword game, with the board and letter values of each table's rules. It plays on a parlor only"),
     Rulebook("rummytile-rulebook", "Rummy Tile", "Rummy Tile [ParlorNet]",
-             "Rummy Tile, tile rummy for two by the standard rules; on a parlor only"),
+             "Rummy Tile, tile rummy for two by the standard rules. It plays on a parlor only"),
     Rulebook("cannonfire-rulebook", "Cannon Fire", "Cannon Fire [ParlorNet]",
-             "Cannon Fire, two tanks shelling each other across a landscape; on a parlor only"),
+             "Cannon Fire, two tanks shelling each other across a landscape. It plays on a parlor only"),
 ]
 
 
@@ -78,8 +78,7 @@ def body():
         h1("ParlorNet game rulebooks for GameMaster") +
         p("Rulebooks for GameMaster 1.0.0, the Macintosh game program of 1991, that play ParlorNet&#39;s games. "
           "Each plays on a parlor, against the bot or another player; Checkers, Mancala and Five in a Row also "
-          "play between two Macs like any other rulebook. The %s starts the games on a parlor. GameMaster and its own rulebooks are not included; "
-          "the %s says where to find them." % (a("/parlornet-rulebook.html", "ParlorNet rulebook"),
+          "play between two Macs like any other rulebook. The %s starts the games on a parlor. GameMaster and its own rulebooks are not included. The %s says where to find them." % (a("/parlornet-rulebook.html", "ParlorNet rulebook"),
                                                a(C.BY_ID["gamemaster"].href(), "GameMaster page"))) +
         p(" | ".join(a("#" + n, t) for n, t in parts), 2) +
         h2("games", "The games") +
@@ -105,7 +104,7 @@ def body():
         p("The same three files are also on the %s on GitHub."
           % a(downloads.release_page(downloads.GAMEMASTER_REPO), "release of %s" % downloads.GAMEMASTER_REPO)) +
         h2("licence", "License") +
-        p("The rulebooks are free software under the MIT license; the full text is in the %s. Their source "
+        p("The rulebooks are free software under the MIT license. The full text is in the %s. Their source "
           "is in %s. The installer is made with %s, which carries parts of newlib, Multiversal Interfaces, "
           "and the Retro68 and GCC runtimes; their notices are in EUP&#39;s licenses folder."
           % (downloads.readme_link(README), a(SOURCE, downloads.GAMEMASTER_REPO),
