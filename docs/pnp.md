@@ -1755,7 +1755,7 @@ A< ERROR^ISTATE^Iyou are already seated
 A> INVITE^I1^Inobody
 A< ERROR^INOPLAYER^Ithere is no player by that name
 A> PASSWORD
-A< ERROR^INOAUTH^Ithis server's sign-in has no password to change
+A< ERROR^INOAUTH^Ithis parlor's sign-in has no password to change
 ```
 
 ### Limits

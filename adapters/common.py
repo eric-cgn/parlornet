@@ -643,7 +643,7 @@ async def confirm_signup(name, prompt, show=None):
     the answer to the next question is an address that gets a mail: "Sign up as tia? (y/n)". Asked again for any
     other answer. -> None for yes, else the reason to show."""
     if show is not None:
-        await show(["%s is not signed up on this server." % name])
+        await show(["%s is not signed up on this parlor." % name])
     while True:
         said = (await prompt("Sign up as %s? (y/n)" % name, False)).strip().lower()
         if said in ("y", "yes"):

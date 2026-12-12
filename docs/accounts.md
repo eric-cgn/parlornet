@@ -472,7 +472,7 @@ To answer the invitation, sign in at https://games.example.org/. It stays open f
 To stop these mails, open the profile settings page at https://games.example.org/profile.htm and clear the box about email, or type /privacy mail off at a console.
 ```
 
-A server with no web address says "sign in to the server" and "on the profile settings page of the server's web site" instead.
+A server with no web address says "sign in to the server" and "on the profile settings page of the parlor's web site" instead.
 
 ## Account management interface
 

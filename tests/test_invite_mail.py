@@ -37,10 +37,10 @@ WITH_WEB = (
 NO_WEB = (
     "ann invited you to a game of Dots and Boxes on the ParlorNet server games.example.org.\n"
     "\n"
-    "To answer the invitation, sign in to the server. It stays open for up to an hour.\n"
+    "To answer the invitation, sign in to ParlorNet. It stays open for up to an hour.\n"
     "\n"
     "To stop these mails, type /privacy mail off at a console, or clear the box about email on the profile "
-    "settings page of the server's web site.\n")
+    "settings page of the parlor's web site.\n")
 OPTIONS = ("invites.known", "stats.hidden", "appear.offline", "mail.invites")
 BASE_OPTIONS = [tab("PROFILE", "invites.known", "off"), tab("PROFILE", "stats.hidden", "off"),
                 tab("PROFILE", "appear.offline", "off")]

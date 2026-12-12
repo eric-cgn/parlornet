@@ -178,7 +178,7 @@ def fields_of(line):
 
 class Native:
     """A plain-protocol connection to the core's public port, signed in by password: the name, then the
-    password when the server asks for it (twice for a name that is new: sign-up). For tests that need
+    password when ParlorNet asks for it (twice for a name that is new: sign-up). For tests that need
     the core's own view of a game a browser is playing."""
 
     def __init__(self, port, name, password):

@@ -686,7 +686,7 @@ class IosNeverVolunteers(unittest.TestCase):
         ok, asked, text, lines = self.run_ios("password", "email", "eve", "eve-Pass-word", typed=typed)
         self.assertTrue(ok, "you are not signed in")
         self.assertEqual(asked["typed"], 5)
-        for want in ("eve is not signed up on this server.", "Sign up as eve? (y/n): ", "Email address: ",
+        for want in ("eve is not signed up on this parlor.", "Sign up as eve? (y/n): ", "Email address: ",
                      "We emailed a password for eve to eve@example.org.", "Password from the email: ",
                      "That was a temporary password. Choose a password of your own now.",
                      "New password (8 or more characters): ", "Type it again: "):
@@ -782,14 +782,14 @@ class IosEmail(unittest.TestCase):
                                                     "Sue-own-pass1", "Sue-own-pass1"])
         self.assertTrue(ok, "you are not signed in")
         self.assertEqual(asked["typed"], 5)
-        for want in ("sue is not signed up on this server.", "Sign up as sue? (y/n): ", "Email address: ",
+        for want in ("sue is not signed up on this parlor.", "Sign up as sue? (y/n): ", "Email address: ",
                      "We emailed a password for sue to sue@example.org.", "Password from the email: "):
             self.assertIn(want, text)
         self.assertLess(text.index("Sign up as sue?"), text.index("Email address"))
         self.assertEqual(e.raw_line(), " [sue(-) connected")
         leave(e, self.ios)
         for name, password, reason in (
-                ("newbie", "x", "newbie is not signed up on this server. Sign up as newbie? (y/n): "),
+                ("newbie", "x", "newbie is not signed up on this parlor. Sign up as newbie? (y/n): "),
                 ("tia", "", "No answer came to Password."),
                 ("tia", "Not-her-pass1", "Wrong password")):
             e = Eclipse(self.ios)

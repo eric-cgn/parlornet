@@ -735,9 +735,9 @@ class MailOut:
         server's name and the terms page's address: no password, key or other private data."""
         lines = ["The account %s on the ParlorNet server %s was deleted. Its profile, scores and game record "
                  "were deleted as well." % (name, self.issuer), "",
-                 "If you did not expect this, contact the operator of the server."]
+                 "If you did not expect this, contact the operator of the parlor."]
         if terms_url:
-            lines.append("The terms and privacy page of the server is at %s." % terms_url)
+            lines.append("The terms and privacy page of the parlor is at %s." % terms_url)
         return DELETED_SUBJECT, "\n".join(lines) + "\n"
 
     def datarequest_caps(self, addr, bcc=None):
@@ -836,9 +836,9 @@ class MailOut:
                       "To stop these mails, open the profile settings page at %sprofile.htm and clear the "
                       "box about email, or type /privacy mail off at a console." % web]
         else:
-            lines += ["To answer the invitation, sign in to the server. It stays open for up to an hour.", "",
+            lines += ["To answer the invitation, sign in to ParlorNet. It stays open for up to an hour.", "",
                       "To stop these mails, type /privacy mail off at a console, or clear the box about email "
-                      "on the profile settings page of the server's web site."]
+                      "on the profile settings page of the parlor's web site."]
         return "ParlorNet: %s invited you to play %s" % (inviter, game), "\n".join(lines) + "\n"
 
     def held(self, conn, name, addr):
@@ -854,7 +854,7 @@ class MailOut:
         return self.send(conn, name, addr, "Your ParlorNet address",
                          "Someone asked to sign up a new name on %s with this address. It already has a\n"
                          "name there: %s. To play, sign in as %s. If you forgot your password, answer\n"
-                         "reset when the server asks for it, and we email you a new one.\n\n"
+                         "reset when ParlorNet asks for it, and we email you a new one.\n\n"
                          "If you did not ask for this, ignore this message.\n"
                          % (self.issuer, owner.name, owner.name))
 
@@ -1444,5 +1444,5 @@ class Auth:
 
     def change_begin(self, conn, p):
         if not hasattr(self.signin, "change_begin"):
-            return ("err", "NOAUTH", "this server's sign-in has no password to change")
+            return ("err", "NOAUTH", "this parlor's sign-in has no password to change")
         return self.signin.change_begin(conn, p)

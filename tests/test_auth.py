@@ -162,7 +162,7 @@ class NoneNone(unittest.IsolatedAsyncioTestCase):
         c = frontend()
         self.assertEqual(await say(srv, c, "SESSION", r.split("\t")[1]), T("OK", "ann"))
         self.assertEqual(await say(srv, c, "PASSWORD"),
-                         T("ERROR", "NOAUTH", "this server's sign-in has no password to change"))
+                         T("ERROR", "NOAUTH", "this parlor's sign-in has no password to change"))
         self.assertEqual(await say(srv, c, "TOK", "abcd"), T("ERROR", "UNKNOWN", "there is no such request"))
         self.assertEqual(await say(srv, c, "SIGNOUT"), T("OK", "1"))
         self.assertEqual(await say(srv, frontend(), "SESSION", r.split("\t")[1]),

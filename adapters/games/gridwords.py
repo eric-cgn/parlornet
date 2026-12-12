@@ -685,8 +685,8 @@ def play_forms(v, tid, link, seat, start):
                % (_hidden(link, "/move.htm", tid), play_fields(sq, d, letters, "play")))
     out.append('<form action="/check.htm" method="get">%s%s <input type="submit" value="Check score"></form>'
                % (_hidden(link, "/check.htm", tid), play_fields(sq, d, letters, "chk")))
-    out.append("<p><font size=\"2\">Columns are a to o, rows 1 to 15. Check score asks the server, which "
-               "also looks the words up; nothing is played.</font></p>")
+    out.append("<p><font size=\"2\">Columns are a to o, rows 1 to 15. Check score asks ParlorNet, which "
+               "also looks the words up. Nothing is played.</font></p>")
     if v["bag"] >= 7:
         out.append('<form action="/move.htm" method="get">%s<input name="mv" size="14" maxlength="12" '
                    'value="EXCH "%s> <input type="submit" value="Exchange"> %s</form>'

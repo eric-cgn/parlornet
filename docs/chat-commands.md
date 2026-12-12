@@ -42,7 +42,7 @@ The operator sets what players may say with the setting `chat.mode` (docs/accoun
 |---|---|
 | `open` | any line of up to 56 printable ASCII characters. This is the default, so a closed event or a private server needs no setup |
 | `preset` | only the phrases of a numbered list. A line that is only a number N says phrase N, and a line that matches a phrase, in any case, says that phrase. Every other line is refused with a private answer, "Chat here uses set phrases. Type /phrases to see them." The chat event carries the phrase's own text, so every client shows it as it shows any chat line |
-| `off` | nothing. A chat line is refused with "Chat is turned off on this server." |
+| `off` | nothing. A chat line is refused with "Chat is turned off on this parlor." |
 
 The 20 phrases that come with ParlorNet are, in this order: 1 Hello!, 2 Good luck!, 3 Have fun!, 4 Thanks for the game!, 5 Your turn., 6 Take your time., 7 One moment, please., 8 Are you still there?, 9 I have to go now., 10 Rematch?, 11 Nice move!, 12 Well played!, 13 Good game!, 14 Oops!, 15 Yes., 16 No., 17 Maybe., 18 Sure!, 19 Thank you!, 20 You're welcome. The operator can replace them with a file `phrases.txt` in the site directory (up to 40 phrases of at most 56 characters, one a line).
 

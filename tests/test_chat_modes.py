@@ -23,7 +23,7 @@ from parlord.core import Limits  # noqa: E402
 from speed import pending  # noqa: E402
 
 PRESET_ANSWER = "Chat here uses set phrases. Type /phrases to see them."
-OFF_ANSWER = "Chat is turned off on this server."
+OFF_ANSWER = "Chat is turned off on this parlor."
 MUTED_ANSWER = "Your chat is turned off."
 
 

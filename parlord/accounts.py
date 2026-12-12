@@ -734,7 +734,7 @@ class Accounts:
         if p is None:
             return ("err", "NOHELO", "you are not signed in")
         if not self.keys_offered(p):
-            return ("err", "NOAUTH", "this server signs in without a password, so there is no key to keep")
+            return ("err", "NOAUTH", "this parlor signs in without a password, so there is no key to keep")
         if not getattr(conn, "key_ok", False):
             return ("err", "STATE", "a key is given right after signing in with your password")
         if len(self.live_keys(rec.key)) >= KEYS_MAX:

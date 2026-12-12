@@ -801,7 +801,7 @@ The setting `chat.mode` (docs/accounts.md) says what players may say. The greeti
 
 - `open` is the default. Any line of printable ASCII is chat, cut to 56 characters.
 - `preset` lets through only the phrases of a numbered list, from 1. A line that is only a number N says phrase N, and a line that matches a phrase in any case says that phrase. The event carries the phrase as it is written in the list, so a client shows it as it shows any chat line. Any other line is `ERROR PRESET Chat here uses set phrases. Type /phrases to see them.` The list has the 20 phrases that come with ParlorNet, or up to 40 phrases of at most 56 characters from the operator's `phrases.txt`.
-- `off` refuses every line with `ERROR CHATOFF Chat is turned off on this server.`
+- `off` refuses every line with `ERROR CHATOFF Chat is turned off on this parlor.`
 
 The mode holds for `CHAT` and for every channel a server extension carries itself, which asks `CHAT - text` first. A bare number is therefore chat in every chat box and a phrase in preset mode, and a client that also types moves must play a line that is a move before it says one. `ERROR MUTED` is checked in every mode but off. A player whose chat the operator turned off (muting, in docs/accounts.md) gets `ERROR MUTED Your chat is turned off.`, and nobody sees the line. The bot's own lines are not held to the mode. `REPORT` takes free text in every mode.
 

@@ -165,7 +165,7 @@ class ReversiBase(GameBase):
                       "and brackets mark the last disc placed.",
                       "",
                       "Passing",
-                      "When you have no move, the server passes your turn for you. The",
+                      "When you have no move, ParlorNet passes your turn for you. The",
                       "game ends when neither player can move, and more discs win."]
 
     parse = staticmethod(parse_view)

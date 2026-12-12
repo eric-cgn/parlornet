@@ -198,7 +198,7 @@ class Sending(Setup):
         self.assertIn("holds about your account bob", args[2])
         self.assertIn("Email address: " + ADDR, args[2])
         self.assertIn("good game everyone", args[2])
-        self.assertTrue(args[2].rstrip().endswith("If you did not ask for this, contact the operator of the server."))
+        self.assertTrue(args[2].rstrip().endswith("If you did not ask for this, contact the operator of the parlor."))
         self.assertEqual(kw, {"bcc": None, "attachment": None})
         self.assertNotIn("bcc", self.mailer.last)
 

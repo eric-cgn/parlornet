@@ -565,7 +565,7 @@ class Fibs(Stack):
             text, replies = m.login(name, pw, clip)
             lines = [l for l in text.split("\r\n") if l]
             self.assertEqual(lines[-2:], ["** User %s authenticated." % name,
-                                          "** Last login: not shown on this server."], clip)
+                                          "** Last login: not shown here."], clip)
             self.assertFalse(re.search(r"(?m)^1 %s \d+" % name, text), clip)       # no CLIP welcome
             rows = [l.split() for l in replies["rawwho"].split("\r\n") if l.startswith("who: ")]
             self.assertIn(name, [r[3] for r in rows])
@@ -690,8 +690,8 @@ class Fibs(Stack):
         self.assertIn("This is ParlorNet, not FIBS.", text)
         for cmd, want in (("about", "ParlorNet is not FIBS and is not affiliated with it. For FIBS, telnet to "
                                     "fibs.com 4321."),
-                          ("help", "This is ParlorNet, not FIBS; type 'about' to read more."),
-                          ("whois idris", "  No rating: games here are unrated.")):
+                          ("help", "This is ParlorNet, not FIBS. Type 'about' to read more."),
+                          ("whois idris", "  No rating. Games here are unrated.")):
             x.send(cmd)
             self.assertEqual(x.wait(lambda l: l == want), want)
         x.send("rawwho")
