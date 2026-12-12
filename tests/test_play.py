@@ -442,7 +442,7 @@ class Play(PlayStack):
         # no public https address: no push notifications, and the page has no key
         self.assertIn('<meta name="pn-push" content="">', body)
         r, data = self.http("POST", "/play/push", "op=kinds&kinds=turn", {"Origin": "http://" + HOST})
-        self.assertEqual((r.status, json.loads(data)["error"]), (503, "Notifications are not offered on this server."))
+        self.assertEqual((r.status, json.loads(data)["error"]), (503, "Notifications are not offered on this parlor."))
 
     def test_page_parts(self):
         """The release's parts for the Home Screen and notifications: the manifest, the service worker and the

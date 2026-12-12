@@ -708,7 +708,7 @@ class EclipsePage(Built):
         for credit in ("Eric", "Claude", "Anthropic", "credits"):
             self.assertNotIn(credit, body)
         self.check_downloads(body, "eclipse-68k-fix")
-        self.assertIn('the full text is in the <a href="download/eclipse-68k-fix-readme.txt">README.txt</a>',
+        self.assertIn('The full text is in the <a href="download/eclipse-68k-fix-readme.txt">README.txt</a>',
                       plain(body))
         self.assertIn('<a href="https://github.com/eric-cgn/parlornet-eclipse-fix">eric-cgn/parlornet-eclipse-fix</a>',
                       body)

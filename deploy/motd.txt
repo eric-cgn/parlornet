@@ -7,11 +7,12 @@
 | game programs from 25 to 50 years   |
 | ago play online again. Telnet, the  |
 | web and your own client work too.   |
-| Ten games. Alone? Invite the bot.   |
+| There are ten games. If you are     |
+| alone, invite the bot.              |
 |                                     |
 | For a new account, log in as "new"  |
 | by telnet, or use New account on    |
 | the web. We email you a password.   |
 +-------------------------------------+
-Server setting: deploy/motd.txt,
-last changed 2026-11-27.
+The operator can change this message
+in the admin menus.

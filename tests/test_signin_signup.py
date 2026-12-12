@@ -45,8 +45,8 @@ class MessageOfTheDay(unittest.TestCase):
 
     def test_the_shipped_file(self):
         """An ASCII box under 40 columns (a 40-column screen shows it whole, without the cursor wrapping onto
-        a blank line), then where the text lives and when it last changed: plain text an operator deletes or
-        rewrites. It names no address, so it fits any server."""
+        a blank line), then two lines that say the operator can change it: plain text an operator deletes or
+        rewrites. It names no address, so it fits any parlor."""
         with open(MOTD_FILE, encoding="ascii") as f:
             lines = f.read().rstrip("\n").split("\n")
         self.assertTrue(all(len(l) <= 39 and l == l.rstrip() for l in lines), [len(l) for l in lines])
@@ -56,8 +56,8 @@ class MessageOfTheDay(unittest.TestCase):
         bottom = lines.index(rule, 1)
         box = lines[1:bottom]
         self.assertTrue(all(len(l) == len(rule) and l.startswith("| ") and l.endswith(" |") for l in box))
-        self.assertEqual(lines[bottom + 1], "Server setting: deploy/motd.txt,")
-        self.assertRegex(lines[bottom + 2], r"^last changed \d{4}-\d\d-\d\d\.$")
+        self.assertEqual(lines[bottom + 1], "The operator can change this message")
+        self.assertEqual(lines[bottom + 2], "in the admin menus.")
         self.assertEqual(len(lines), bottom + 3)
         self.assertNotIn("{", "".join(lines))
         self.assertNotIn("parlornet.org", "".join(lines))
@@ -66,7 +66,7 @@ class MessageOfTheDay(unittest.TestCase):
         self.assertTrue(text.startswith("ParlorNet: %s." % TAGLINE), text)
         for fact in ("game programs from 25 to 50 years ago play online again", "Reversi The Eclipse",
                      "Outland's Backgammon", "GameMaster",
-                     "Telnet, the web and your own client work too.", "Ten games. Alone? Invite the bot.",
+                     "Telnet, the web and your own client work too.", "There are ten games. If you are alone, invite the bot.",
                      'For a new account, log in as "new" by telnet, or use New account on the web.',
                      "We email you a password."):
             self.assertIn(fact, text)

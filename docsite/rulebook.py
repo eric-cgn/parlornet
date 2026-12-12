@@ -81,7 +81,7 @@ def body():
         p("The ParlorNet rulebook comes in %s, with ParlorNet&#39;s game rulebooks."
           % a("/gamemaster-rulebooks.html#download", "Install ParlorNet Rulebooks")) +
         h2("licence", "License") +
-        p("The ParlorNet rulebook is free software under the MIT license; the full text is in the %s. Its "
+        p("The ParlorNet rulebook is free software under the MIT license. The full text is in the %s. Its "
           "source is in %s of %s." % (downloads.readme_link(README), a(SOURCE, "rulebooks/parlornet"),
                                       a(downloads.repo_url(downloads.GAMEMASTER_REPO), downloads.GAMEMASTER_REPO))) +
         p("GameMaster is by Rhys Hollow, with Peter N. Lewis and Quinn. This rulebook is not affiliated with "

@@ -651,7 +651,7 @@ async def confirm_signup(name, prompt, show=None):
         if said in ("n", "no"):
             return "Not signed up"
         if not said:
-            return "No answer came to: Sign up as %s? (y/n). Log in again and type it at the prompt." % name
+            return "No answer came to \"Sign up as %s? (y/n)\". Log in again and type it at the prompt." % name
 
 
 async def sign_in_lines(core, name, password, prompt=None, show=None, mode="any", unknown=None):

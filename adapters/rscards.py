@@ -108,12 +108,12 @@ WELCOME = "ParlorNet: GEnie's RSCARDS games."
 GUIDE = ("This is ParlorNet's RSCARDS service, for",      # 40 columns at most: a Commodore's screen
          "GEnie's RSCARDS graphics programs.",
          "",
-         "With RSCARDS: run it now.",
+         "With RSCARDS, run it now.",
          " IBM PC: go to DOS and type RSCARDS 1",
          "  (or the number of your COM port).",
          " Mac: File > RSCARDS (Command-R).",
          "",
-         "Without it: press T for the text games",
+         "Without it, press T for the text games",
          "here, or telnet to port 6502 next time.")
 ids = itertools.count(1)
 

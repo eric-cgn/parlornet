@@ -718,7 +718,7 @@ class Session:
         why = a[0] if a else ""
         seat = int(a[1]) if len(a) > 1 and a[1].isdigit() else -1
         if why == "win":
-            text = "You made five in a row: you win." if seat == self.seat else "%s wins." % self.opp
+            text = "You made five in a row. You win." if seat == self.seat else "%s wins." % self.opp
         elif why == "resign":
             text = "You resigned." if seat == self.seat else "%s resigned: you win." % self.opp
         elif why == "timeout":

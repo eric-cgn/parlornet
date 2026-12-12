@@ -112,15 +112,14 @@ DOC_GROUPS = [
         ("/docs/bandwidth.html", "Bandwidth", "shows what a game costs on a slow line."),
         ("/docs/design.html", "Frontend design", "says how a frontend should look and work, with the principles, "
          "the program flow from connecting to signing out, and the words every frontend shares."),
-        ("/docs/design/trust.html", "Trust", "sets the rules that clients and server extensions follow, so that "
-         "the server decides."),
+        ("/docs/design/trust.html", "Trust", "sets the rules that clients and server extensions follow, so that the parlor decides."),
     ]),
     ("For operators and developers", [
         (running.PAGE, running.TITLE, "shows how to run a parlor of your own, from the quick start to installing "
          "on a Docker host, ParlorNet Play over HTTPS and the admin menus."),
         (PROJECT_URL, "Source code", "is the project's home on GitHub."),
         ("/docs/adapters.html", "Server extensions", "explains how the server extensions are built."),
-        ("/docs/architecture.html", "Architecture", "describes the core, the games and the server extensions."),
+        ("/docs/architecture.html", "Architecture", "describes ParlorNet, its games and the server extensions."),
         ("/docs/games-howto.html", "Adding a game", "explains how to write a game's plugin and its web and "
          "telnet module."),
         ("/docs/plugins.html", "Game plugins", "describes the plugin interface."),
