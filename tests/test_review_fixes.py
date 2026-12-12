@@ -150,7 +150,7 @@ class F01Gate(unittest.TestCase):
         a = [g.admit("192.0.2.1", w) for w in ws]
         self.assertTrue(all(t is not None for t in a))  # a third from one address is let in...
         self.assertTrue(ws[0].closed)                   # ...and that address's oldest goes
-        self.assertIn(b"Server is full", ws[0].data)
+        self.assertIn(b"ParlorNet is full", ws[0].data)
         self.assertFalse(a[0].sign_in())                # a closed one cannot sign in
         a[1].touch()                                    # a[1] is active, so a[2] is the idler
         others = [g.admit("192.0.2.%d" % i, Writer()) for i in range(2, 6)]
@@ -284,7 +284,7 @@ class F01Adapters(unittest.TestCase):
                     data = s.recv(4096)
                 except OSError:
                     data = b""
-                refused += b"Server is full" in data
+                refused += b"ParlorNet is full" in data
             self.assertGreaterEqual(refused, 2)
         finally:
             for s in socks:

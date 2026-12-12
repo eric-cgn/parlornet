@@ -490,7 +490,7 @@ class Doom(Stack):
         made = t.until(lambda l: l.startswith("You invite bot to bd_"))
         tid = re.search(r"bd_(\d+)", made[-1]).group(1)
         self.assertIn("You set up bd_%s and join the game." % tid, made)
-        self.assertEqual(t.line(), "bot is the server's bot. It will join you in a few seconds.")
+        self.assertEqual(t.line(), "bot is ParlorNet's bot. It will join you in a few seconds.")
         t.until("bot joins the game.")
         t.until("dora starts the game.")
         t.send("resign")
@@ -544,7 +544,7 @@ class Doom(Stack):
         got = t.until(lambda l: l.startswith("Enter `invite <name>'"))
         tid = re.search(r"bd_(\d+)", got[-2]).group(1)
         self.assertEqual(got[-2:], ["You set up bd_%s for 2 players (standard rules) and join the game." % tid,
-                                    "Enter `invite <name>' to ask someone, or `invite bot' for the server's bot."])
+                                    "Enter `invite <name>' to ask someone, or `invite bot' for ParlorNet's bot."])
         t.send("invite webb")
         self.assertEqual(t.until(lambda l: l.startswith("You invite")), ["You invite webb to bd_%s." % tid])
         self.assertEqual(t.line(), "webb is on the web or by telnet and will see the invitation there.")

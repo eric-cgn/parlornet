@@ -1397,7 +1397,7 @@ def player_page(me, link, prof, turns, gam, keys=None, note=""):
                        "here.", 2)) +
             h2(None, "Latest turns") +
             ("<ul>\n%s</ul>\n" % "".join("<li>%s\n" % turn_html(t, link, gam) for t in turns) if turns else
-             p("No turns at public tables yet.", 2)) +
+             p("There are no turns at public tables.", 2)) +
             p("The games and what they were played with are counted from public tables only." +
               (" The score counts every game." if sc else ""), 1) +
             (keys_html(link, keys) if mine and keys is not None else ""))
@@ -1536,7 +1536,7 @@ def leaderboard_page(rows, total, gam, gtype=None, nav=None, refresh=None):
               "a loss 1, and resigning or running out of time 0." if not gtype else
               "The points earned in %s since the scores were last reset." % esc(name), 2) +
             p(pick, 2) +
-            (table + (p(shown, 2) if shown else "") if rows else p("No scores yet: finish a game to get one.")) +
+            (table + (p(shown, 2) if shown else "") if rows else p("There are no scores. Finish a game to get one.")) +
             callout(p(esc(SCORES_NOTE), 2)) +
             p(a(board(g=gtype), "Refresh") + " | " + a("/lobby.htm", "Lobby")))
     steps = [WELCOME_STEP] + ([(board(), "Leaderboard"), (None, name)] if gtype else [(None, "Leaderboard")])
@@ -1929,7 +1929,7 @@ class Web:
                           links=[(LEADERBOARD_PAGE, "The leaderboard")], status=404)
         if not final.startswith("OK"):
             self.scores_seen = False
-            return notice("Not found", "This server shows no leaderboard.", links=[("/welcome.htm", "Welcome")],
+            return notice("Not found", "This parlor shows no leaderboard.", links=[("/welcome.htm", "Welcome")],
                           status=404)
         self.scores_seen = True
         f = final.split()
@@ -2837,7 +2837,7 @@ class Web:
             else:
                 out = await self.route(req)
         except (CoreError, OSError, asyncio.TimeoutError):
-            out = notice("Busy", "The game server isn't answering.", links=[("/welcome.htm", "Try again")],
+            out = notice("Busy", "ParlorNet isn't answering.", links=[("/welcome.htm", "Try again")],
                          status=503)
         report.event("web.page", addr=client, path=req["path"][:100],
                      status=int(out[9:12]) if out[9:12].isdigit() else 0,

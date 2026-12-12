@@ -236,7 +236,7 @@ class Gate:
         self.pending_max = pending_max or max(PENDING_MAX, max_signed)
         self.signed = 0
         self.pending = {}           # address key -> [Ticket, ...] still signing in
-        self.notice = b"\r\nServer is full, try again soon.\r\n"     # to a connection closed for a newcomer
+        self.notice = b"\r\nParlorNet is full. Please try again in a few minutes.\r\n"     # to a connection closed for a newcomer
 
     def admit(self, addr, writer=None):
         """A ticket for a new connection, or None: the signed-in places are

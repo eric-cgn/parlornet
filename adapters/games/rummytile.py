@@ -24,28 +24,30 @@ NAME = "Rummy Tile Classic"
 ORDER = 10
 PLAYERS = "2-4"
 ABOUT = (
-    "Two to four players each hold a rack of numbered tiles in four colors and take turns laying them "
-    "on a shared table in sets: runs of one color in sequence and groups of one number in different "
-    "colors. Once a player has made a first meld, the whole table is theirs to rearrange on their turn, "
-    "splitting and joining sets, as long as every set is sound when the turn ends. The first to empty "
-    "the rack wins.",
-    ["Standard rules: 106 tiles (1 to 13 in red, blue, black and yellow, two of each, and two jokers); 14 "
-     "tiles each; a run is three or more tiles of one color in sequence (no wrapping past 13), a group "
-     "three or four tiles of one number in different colors; a joker stands for any tile.",
-     "A turn is a series of steps that may take sets apart and put them together in any way; at the end "
-     "of the turn every set on the table must be valid and at least one tile must have come from the "
-     "rack, or the turn is undone and the player draws a tile. A player who plays nothing draws a tile.",
-     "The first meld must be worth at least 30 points, made only of the player's own tiles; until it is "
-     "made, the sets already on the table cannot be touched.",
-     "A joker on the table can be taken back into play by a player who has made the first meld, by "
-     "playing the tile it stood for from the rack in the same turn; the joker must be used again in the "
+    "Two to four players each hold a rack of numbered tiles in four colors and take turns laying "
+    "them on a shared table in sets: runs of one color in sequence and groups of one number in "
+    "different colors. Once a player has made a first meld, the whole table is theirs to rearrange "
+    "on their turn, splitting and joining sets, as long as every set is sound when the turn ends. "
+    "The first to empty the rack wins.",
+    ["Standard rules use 106 tiles: 1 to 13 in red, blue, black and yellow, two of each, and two "
+     "jokers. Each player starts with 14 tiles. A run is three or more tiles of one color in "
+     "sequence, with no wrapping past 13. A group is three or four tiles of one number in "
+     "different colors. A joker stands for any tile.",
+     "A turn is a series of steps that may take sets apart and put them together in any way. At "
+     "the end of the turn every set on the table must be valid, and at least one tile must have "
+     "come from the rack. Otherwise the turn is undone and the player draws a tile. A player who "
+     "plays nothing draws a tile.",
+     "The first meld must be worth at least 30 points and made only of the player's own tiles. "
+     "Until it is made, the sets already on the table cannot be touched.",
+     "A player who has made the first meld can take a joker on the table back into play by playing "
+     "the tile it stood for from the rack in the same turn. The joker must be used again in the "
      "same turn and never returns to a rack.",
-     "The game ends when a player empties the rack, or when the pool is empty and every player in turn "
-     "has passed. Remaining tiles count their numbers, a joker 30: the lowest rack wins and each other "
-     "player loses the difference, which the winner gains.",
-     "Seats: two to four, chosen when a table is started (on the web site and telnet, or players=3 or 4 "
-     "over the native protocol). When one of three or four players resigns or runs out of time, the "
-     "others play on. Time per turn: chosen when a table is started."])
+     "The game ends when a player empties the rack, or when the pool is empty and every player in "
+     "turn has passed. Remaining tiles count their numbers, and a joker counts 30. The lowest rack "
+     "wins, and each other player loses the difference, which the winner gains.",
+     "A table has two to four seats, chosen when it is started (on the web site and telnet, or "
+     "players=3 or 4 over the native protocol). When one of three or four players resigns or runs "
+     "out of time, the others play on. You choose the time per turn when you start a table."])
 
 COLOUR_NAMES = {"R": "red", "B": "blue", "K": "black", "Y": "yellow", "J": "joker"}
 WEB_COLOURS = {"R": "#C00000", "B": "#0000C0", "K": "#000000", "Y": "#A06000", "J": "#800080"}

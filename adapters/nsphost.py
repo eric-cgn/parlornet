@@ -124,7 +124,7 @@ class Join(Wire):
         log(self.sid, "join, player type %d (the name is logged once it is signed in, the password never)" % self.ptype)
         why = await self.sign_in(name, password)
         if why is None and self.ticket is not None and not self.ticket.sign_in():
-            why = "the server is full"
+            why = "ParlorNet is full"
         if why is not None:
             log(self.sid, "refused: %s" % why)
             text = why if why in (NEWPASS_TEXT, AGREE_TEXT) else "Check your ParlorNet name and password: %s." % why.rstrip(".")
@@ -277,7 +277,7 @@ class GameSession(Wire):
                 await self.say("Chat goes to your opponent once you have a table. /help for the commands.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             log(self.sid, "command failed: %s" % e)
-            await self.say("The server is not answering just now.")
+            await self.say("ParlorNet is not answering just now.")
 
     async def poll(self):
         while not self.closing:

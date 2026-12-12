@@ -876,7 +876,7 @@ class Session:
                 self.core = None
                 log(self.sid, "the core is not answering: %s" % e)
                 self.send_cmd("ET\r")
-                await self.say("The game server is not answering. Try again soon.")
+                await self.say("ParlorNet is not answering. Please try again in a few minutes.")
                 await asyncio.sleep(5)
                 return
             self.send_cmd("ET\r")
@@ -963,7 +963,7 @@ class Session:
                         await self.game_key(c)
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             log(self.sid, "frame: %s" % e)
-            await self.say("The server is not answering just now.")
+            await self.say("ParlorNet is not answering just now.")
 
     async def command(self):
         data = bytes(self.cmd)
@@ -1062,7 +1062,7 @@ class Session:
             await self.say(no_wait(why))
             return
         if self.ticket is not None and not self.ticket.sign_in():
-            await self.say("The server is full. Try again soon.")
+            await self.say("ParlorNet is full. Please try again in a few minutes.")
             self.stop()
             return
         self.name = self.core.name or name
@@ -1205,8 +1205,8 @@ class Session:
         if not (g.tid and g.started):
             g.waiting.append(move)
             if len(g.waiting) == 1:
-                await self.say("Your move waits until your opponent sits down." if not g.tid
-                               else "Your move waits for the game to start.")
+                await self.say("Your move is kept until your opponent sits down." if not g.tid
+                               else "Your move is kept until the game starts.")
             return
         await self.send_move(move)
 
@@ -1505,7 +1505,7 @@ class Console(chatcmd.Console):
         if tid is None:
             return
         await self.on_seated(tid, self.s.game.seat, None, "open")
-        await self.say("Your table %s is open: anyone can join it. /close closes it." % tid)
+        await self.say("Your table %s is open. Anyone can join it. /close closes it." % tid)
 
     async def do_invite(self, cmd):
         """As the shared /invite, with the PC's seat from its draw and the guest in the other."""
@@ -1537,7 +1537,7 @@ class Console(chatcmd.Console):
             return
         await self.on_seated(tid, self.s.game.seat, name, "invite")
         if final.split("\t") == ["OK", "offline"]:
-            await self.say("%s is not online now. Your invitation waits at table %s." % (name, tid))
+            await self.say("%s is not online now. Your invitation stays open at table %s." % (name, tid))
         elif botflag.is_bot_name(name):
             await self.say("You invited the bot to table %s. It will accept in a few seconds." % tid)
         else:

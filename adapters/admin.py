@@ -1021,7 +1021,7 @@ class Admin:
     COUNTS = [
         ("Players online", "players.online_max", 200, "players signed in at once, at most",
          "The most players signed in at once, on every frontend together (a web session counts until it ends). "
-         "Past it, a sign-in is refused with a note that the server is full; players already signed in can "
+         "Past it, a sign-in is refused because the parlor is full. Players already signed in can "
          "sign in again elsewhere. Bots are exempt. A whole number from 1 to 5000; 0 or empty for the "
          "default, 200."),
         ("Active games", "games.active_max", 20, "games a player plays at once",
@@ -1307,8 +1307,8 @@ class Admin:
                       for tag, key, default, what in self.POINTS]
             items.append(("Reset scores", "every player's score back to 0"))
             tag = await ui.menu("Scores", "Every finished game at a public table scores points, against the bot too. "
-                                "Private tables score nothing. On a public server any score is easy to get: "
-                                "the leaderboard is meant for conferences, festivals and LAN parties.", items, sel)
+                                "Private tables score nothing. On a public server any score is easy to get. "
+                                "The leaderboard is meant for conferences, festivals and LAN parties.", items, sel)
             if tag is None:
                 return
             sel = [t for t, _ in items].index(tag)
@@ -1622,7 +1622,7 @@ async def main_session(io, args):
         core.source = peer[0] if peer else ""       # wrong admin passwords lock this address only
         hello = await core.req("hello")
     except (OSError, asyncio.TimeoutError, CoreGone, ValueError):
-        io.write("The ParlorNet server is not answering yet. Try again in a moment.\n")
+        io.write("ParlorNet is not answering. Try again in a moment.\n")
         await io.flush()
         return
     try:

@@ -207,38 +207,38 @@ class TimeCommand(unittest.TestCase):
 
     def test_time(self):
         self.assertEqual(self.said((["TIME\t754\t2026-11-24T21:05:33Z\tleft=unl\tcall=unl\tmonth=unl"], "OK")),
-                         ["Signed in 12:34. Server time 21:05 UTC."])
+                         ["Signed in 12:34. The time is 21:05 UTC."])
         self.assertEqual(self.said((["TIME\t3725\t2026-11-24T09:00:00Z\tleft=unl\tcall=unl\tmonth=unl"], "OK")),      # two lines on 40 columns
-                         ["Signed in 1:02:05.", "Server time 09:00 UTC."])
+                         ["Signed in 1:02:05.", "The time is 09:00 UTC."])
         self.assertEqual(self.said((["TIME\t5\t2026-11-24T00:00:00Z\tleft=unl\tcall=unl\tmonth=unl"], "OK")),
-                         ["Signed in 0:05. Server time 00:00 UTC."])
+                         ["Signed in 0:05. The time is 00:00 UTC."])
         self.assertEqual(self.said((["TIME\t0\t2026-11-24T00:00:00Z\tleft=unl\tcall=unl\tmonth=unl"], "OK")),        # not signed in yet
-                         ["Server time 00:00 UTC."])
+                         ["The time is 00:00 UTC."])
         self.assertEqual(self.said(([], "ERROR\tBUSY\tTry again in a moment.")), ["Try again in a moment."])    # an error says its text
-        self.assertEqual(self.said(([], "OK")), ["The server's time is not known."])
+        self.assertEqual(self.said(([], "OK")), ["The time is not known."])
 
     def test_time_left(self):
         """A connection with time limits: the call's and the player's month, each in whole minutes, and the
         parlor's month when it is the shortest."""
         self.assertEqual(self.said((["TIME\t754\t2026-11-24T21:05:33Z\tleft=2400\tcall=3800\tmonth=2400"], "OK")),
-                         ["Signed in 12:34. Server time 21:05 UTC.", "This call has 63 minutes left.",
+                         ["Signed in 12:34. The time is 21:05 UTC.", "This call has 63 minutes left.",
                           "You have 40 minutes left this month."])
         self.assertEqual(self.said((["TIME\t754\t2026-11-24T21:05:33Z\tleft=600\tcall=3800\tmonth=2400"], "OK")),
-                         ["Signed in 12:34. Server time 21:05 UTC.", "This call has 63 minutes left.",
+                         ["Signed in 12:34. The time is 21:05 UTC.", "This call has 63 minutes left.",
                           "You have 40 minutes left this month.", "The parlor's month has 10 minutes left."])
         self.assertEqual(self.said((["TIME\t754\t2026-11-24T21:05:33Z\tleft=59\tcall=119\tmonth=59"], "OK")),
-                         ["Signed in 12:34. Server time 21:05 UTC.", "This call has 1 minute left.",
+                         ["Signed in 12:34. The time is 21:05 UTC.", "This call has 1 minute left.",
                           "You have less than a minute left this", "month."])
         self.assertEqual(self.said((["TIME\t0\t2026-11-24T21:05:33Z\tleft=3800\tcall=3800\tmonth=unl"], "OK")),
-                         ["Server time 21:05 UTC.", "This call has 63 minutes left."])     # not signed in yet
+                         ["The time is 21:05 UTC.", "This call has 63 minutes left."])     # not signed in yet
 
     def test_help_and_fits_a_40_column_screen(self):
-        self.assertIn("/time: time signed in, server time", CC.help_lines(CC.NAMES))
+        self.assertIn("/time: time signed in and the time", CC.help_lines(CC.NAMES))
         for secs in (0, 3599, 3600, 86399, 999999):
             for line in CC.time_text(["TIME\t%d\t2026-11-24T23:59:59Z\tleft=%d\tcall=%d\tmonth=%d" % ((secs,) + (44640 * 60,) * 3)], "OK"):
                 self.assertLessEqual(len(line), 40, line)
         self.assertEqual(CC.time_text(["TIME\t3725\t2026-11-24T09:00:00Z\tleft=unl\tcall=unl\tmonth=unl"], "OK", width=80),
-                         ["Signed in 1:02:05. Server time 09:00 UTC."])
+                         ["Signed in 1:02:05. The time is 09:00 UTC."])
 
     def test_against_the_core(self):
         async def go():
@@ -260,7 +260,7 @@ class TimeCommand(unittest.TestCase):
             pub.close()
             return said
         said = asyncio.run(go())
-        self.assertTrue(re.match(r"^Signed in 12:3[45]\. Server time \d\d:\d\d UTC\.\Z", said[0]), said)
+        self.assertTrue(re.match(r"^Signed in 12:3[45]\. The time is \d\d:\d\d UTC\.\Z", said[0]), said)
 
 
 @slow
@@ -274,7 +274,7 @@ class TelnetTime(TelnetBase):
         time.sleep(1.2)                             # signed in a second ago: TIME says 1 or more
         a.send("time\r\n")
         out = a.until("UTC.")
-        self.assertTrue(re.search(r"Signed in \d+:\d\d\. Server time \d\d:\d\d UTC\.", out), out)
+        self.assertTrue(re.search(r"Signed in \d+:\d\d\. The time is \d\d:\d\d UTC\.", out), out)
         a.send("help\r\n")
         self.assertIn("/time the time signed in", a.until("/quit "))
         a.close()

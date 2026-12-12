@@ -185,7 +185,7 @@ class Session(GameSession):
                 return line if len(line) <= CHAT_WIDTH else "Their move: %s left." % chatcmd.clock_text(left)
             return None
         if self.tid:
-            return "Table %s waits for its players." % self.tid
+            return "Table %s is waiting for its players." % self.tid
         return "Type /invite bot to play the bot, or /help."
 
     # ---- the table ----------------------------------------------------------------------------------------

@@ -611,13 +611,13 @@ class Commands(Base):
     async def test_privacy_shows_and_changes_the_mail_option(self):
         ann = await self.player("ann")
         out = inf(await ann.ok("COMMAND", "/privacy"))
-        self.assertEqual(out[3], "Email: you get an email when someone invites you to a table.")
+        self.assertEqual(out[3], "You get an email when someone invites you to a table.")
         self.assertIn("/privacy mail on or off", " ".join(out))
         out = inf(await ann.ok("COMMAND", "/privacy mail off"))
-        self.assertEqual(out[3], "Email: you get no email when someone invites you to a table.")
+        self.assertEqual(out[3], "You get no email when someone invites you to a table.")
         self.assertIn(tab("PROFILE", "mail.invites", "off"), await ann.ok("PROFILE"))
         out = inf(await ann.ok("COMMAND", "/privacy mail on"))
-        self.assertEqual(out[3], "Email: you get an email when someone invites you to a table.")
+        self.assertEqual(out[3], "You get an email when someone invites you to a table.")
         self.assertIn(tab("PROFILE", "mail.invites", "on"), await ann.ok("PROFILE"))
 
     async def test_a_word_it_does_not_know_changes_nothing(self):
@@ -630,8 +630,8 @@ class Commands(Base):
         self.srv.settings["invites.mail"] = "off"
         ann = await self.player("ann")
         out = inf(await ann.ok("COMMAND", "/privacy"))
-        self.assertEqual([l for l in out if l.startswith(("Invitations", "Statistics"))], out[:2])
-        self.assertNotIn("Email", " ".join(out))
+        self.assertEqual(out[:2], ["Anyone can invite you.", "Other players can see your score, counts and rank."])
+        self.assertNotIn("an email", " ".join(out))
         self.assertNotIn("mail", " ".join(inf(await ann.ok("COMMAND", "/privacy mail off"))))
         self.assertEqual(options(await ann.ok("PROFILE")), BASE_OPTIONS)
 

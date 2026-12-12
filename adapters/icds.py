@@ -382,7 +382,7 @@ class Session:
             else:
                 refusal = "Log in with your name, or as guest."
             if refusal is None and self.ticket is not None and not self.ticket.sign_in():
-                refusal = "Server is full, try again soon."
+                refusal = "ParlorNet is full. Please try again in a few minutes."
                 tries = MAX_LOGIN_TRIES
             if refusal is None:
                 log(self.sid, "signed in as %s" % name)
@@ -423,7 +423,7 @@ class Session:
                 await self.core.source(self.addr)
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
-                return "The game server isn't answering. Try again soon."
+                return "ParlorNet isn't answering. Please try again in a few minutes."
         unknown = "There is no account named %s here. New here? Log in as guest." % name
         return await sign_in_lines(self.core, name, password, self.prompt, self.show, mode, unknown)
 
@@ -585,7 +585,7 @@ class Session:
             self.reply("%s is not online." % args[0])
             return
         if k in bots:
-            self.reply("%s is the server's bot. Type match %s to play it." % (disp, disp))
+            self.reply("%s is ParlorNet's bot. Type match %s to play it." % (disp, disp))
             return
         lines = ["%s is online %s." % (disp, "here (ICDS)" if k in self.hub.sessions else "elsewhere on this parlor")]
         for t in await self.tables():
@@ -595,7 +595,7 @@ class Session:
                 lines.append("%s plays game %d (%s vs. %s)." % (disp, self.hub.number(t["id"]), t["seated"][0],
                                                                t["seated"][1]))
             elif t["status"] == "open" and t["vis"] == "public":
-                lines.append("%s waits at open table %s: /join %s sits down there." % (disp, t["id"], t["id"]))
+                lines.append("%s is waiting at open table %s. Type /join %s to sit down." % (disp, t["id"], t["id"]))
         self.reply(lines)
 
     # ---- tables -----------------------------------------------------------------------------------------
@@ -692,7 +692,7 @@ class Session:
         side = SIDES[seat]
         if ok_fields(final) == ["offline"]:
             self.reply(["Issuing: %s (%s) %s, unrated checkers." % (self.name, side, opp),
-                        "%s is not online now. The challenge waits for an hour." % opp])
+                        "%s is not online now. The challenge stays open for an hour." % opp])
         elif botflag.is_bot_name(opp):
             self.reply("Issuing: %s (%s) %s, unrated checkers. The bot sits down in a few seconds." %
                        (self.name, side, opp))
@@ -1155,7 +1155,7 @@ class Session:
         lines = await self.board_lines(tr, status)
         if self.style == "5" and status:
             lines = lines + [status]
-        self.notify(lines or ["The game has not started yet."])
+        self.notify(lines or ["The game has not started."])
 
     async def poller(self):
         n = 0
@@ -1232,7 +1232,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"Server is full, try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

@@ -350,7 +350,7 @@ class Session:
         """The member for a player, added to the channel when missing."""
         m = self.by_name(name)
         if m is None:
-            m = await self.add(name, "The server's bot." if botflag.is_bot_name(name) else "A ParlorNet player.",
+            m = await self.add(name, "ParlorNet's bot." if botflag.is_bot_name(name) else "A ParlorNet player.",
                                bot=botflag.is_bot_name(name))
         return m
 
@@ -384,7 +384,7 @@ class Session:
         except (OSError, asyncio.TimeoutError, CoreError) as e:
             self.core = None
             log(self.sid, "the core is not answering: %s" % e)
-            await self.say("The server is not answering just now. Connect again later.")
+            await self.say("ParlorNet is not answering just now. Connect again later.")
             return False
 
     async def sign_in(self, name, password):
@@ -402,7 +402,7 @@ class Session:
         if why:
             return no_wait(why)
         if self.ticket is not None and not self.ticket.sign_in():
-            return "The server is full. Try again soon."
+            return "ParlorNet is full. Please try again in a few minutes."
         self.name = self.core.name or name
         log(self.sid, "signed in as %s" % self.name)
         self.core.user_input()
@@ -423,7 +423,7 @@ class Session:
         if why:
             log(self.sid, "sign-in refused")
             await self.say(why)
-            if why == "The server is full. Try again soon.":
+            if why == "ParlorNet is full. Please try again in a few minutes.":
                 self.closing = True
                 self.w.close()
 
@@ -648,7 +648,7 @@ class Session:
                 await self.say("Chat goes to your opponent during a game. !help lists the commands.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             log(self.sid, "command failed: %s" % e)
-            await self.say("The server is not answering just now.")
+            await self.say("ParlorNet is not answering just now.")
 
     async def before_signin(self, cmd):
         if cmd.name == "help":
@@ -1101,7 +1101,7 @@ class Service:
 async def serve(args):
     svc = Service(args)
     gate = Gate(MAX_SESSIONS)
-    gate.notice = b"ERROR :Server is full, try again soon.\r\n"
+    gate.notice = b"ERROR :ParlorNet is full. Please try again in a few minutes.\r\n"
 
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)

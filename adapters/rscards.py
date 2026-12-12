@@ -798,7 +798,7 @@ class Session:
                     except (OSError, asyncio.TimeoutError, CoreError) as e:
                         log(self.sid, "the core is not answering: %s" % e)
                         self.core = None
-                        await self.ask("The game server is not answering. Try again soon.", note=())
+                        await self.ask("ParlorNet is not answering. Please try again in a few minutes.", note=())
                         return False
                 shown = []
 
@@ -813,7 +813,7 @@ class Session:
                 why = await sign_in_lines(self.core, name, None, prompt, show, "any")
                 if why is None:
                     if self.ticket is not None and not self.ticket.sign_in():
-                        await self.ask("The server is full. Try again soon.")
+                        await self.ask("ParlorNet is full. Please try again in a few minutes.")
                         return False
                     self.name = self.core.name or name
                     log(self.sid, "signed in as %s" % self.name)
@@ -839,7 +839,7 @@ class Service:
 async def serve(args):
     svc = Service(args)
     gate = Gate(MAX_SESSIONS)
-    gate.notice = b"\r\nThe server is full; try again soon.\r\n"
+    gate.notice = b"\r\nParlorNet is full. Please try again in a few minutes.\r\n"
 
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)

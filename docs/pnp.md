@@ -78,7 +78,7 @@ The **greeting** is one line.
 - `CHAT=` is what players may say. It is `open` (any line), `preset` (only the phrases of the server's list, which `CHATMODE` returns) or `off`. A client that does not know the field ignores it, and a server without it is `open`.
 - `LABEL=` appears only when the operator named the credential. A frontend shows it in place of its own word for the credential. An example is `LABEL=Club password`.
 
-A server that is full sends `ERROR BUSY server is full` (ending CR LF) as soon as the connection opens, without waiting for the first line, and closes it.
+A server that is full sends `ERROR BUSY the parlor is full` (ending CR LF) as soon as the connection opens, without waiting for the first line, and closes it.
 
 The samples in this guide use CR LF. Every public-port connection in them starts with `PARLORNET/1`, and the greeting is the reply to it.
 
@@ -1632,7 +1632,7 @@ An `ERROR` line is `ERROR code text`. A frontend acts on the code and shows the 
 | `BADKEY` | `PREFS` with a key that is not 1 to 12 of letters, digits, `_` and `-`, or `PROFILE SET` with a field that is not known. |
 | `BADOPT` | An option the request does not know, or an option on `NEW` that the server or the game refuses. The text says why and never repeats the value. |
 | `BADVALUE` | `PREFS SET` with a value that is not 1 to 56 printable ASCII characters, or `PROFILE SET` with a value that is not `on` or `off`. |
-| `BUSY` | A limit was reached. Too many sign-ups, wrong answers, password checks or mails came from an address or on the server (with `wait=`), or as many players are signed in as the server allows (`ERROR BUSY wait=60 the server is full (200 players), try again later`, at `SIGNIN` or `REGISTER`), or there are too many connections (`ERROR BUSY server is full`, before the greeting, and the connection is closed). |
+| `BUSY` | A limit was reached. Too many sign-ups, wrong answers, password checks or mails came from an address or on the server (with `wait=`), or as many players are signed in as the server allows (`ERROR BUSY wait=60 the parlor is full (200 players). Try again later.`, at `SIGNIN` or `REGISTER`), or there are too many connections (`ERROR BUSY the parlor is full`, before the greeting, and the connection is closed). |
 | `CANCELLED` | The player answered `no`, `n` or nothing to the agreement question. |
 | `CANNOT` | The next sign-in step is of a kind the frontend did not declare with `caps=`. |
 | `CHATOFF` | The server's chat mode is `off`. |
@@ -1761,8 +1761,8 @@ A< ERROR^INOAUTH^Ithis server's sign-in has no password to change
 ### Limits
 
 - **Requests**: 10 a second on one connection, with bursts of up to 30. Over that, the answer is `ERROR RATE slow down` and the request is not done.
-- **Connections**: 120 on the public port (`ERROR BUSY server is full` when full).
-- **Players**: 200 signed in at once, bots not counted (`players.online_max`). Past that, signing in is `ERROR BUSY wait=60 the server is full (200 players), try again later`, though a player already signed in may sign in again elsewhere. `WHO` lists as many, and the bots.
+- **Connections**: 120 on the public port (`ERROR BUSY the parlor is full` when full).
+- **Players**: 200 signed in at once, bots not counted (`players.online_max`). Past that, signing in is `ERROR BUSY wait=60 the parlor is full (200 players). Try again later.`, though a player already signed in may sign in again elsewhere. `WHO` lists as many, and the bots.
 - **Lines**: 127 characters, without the line ending, both ways. A TAB counts as one character.
 - **Tables**: 400 on the server. Per player, 20 games being played and 2 open tables of each game waited at, and a time per turn of at most 5 days. `LIST` lists at most 20 tables besides the player's own, and the operator can change all of these. A table has 20 watchers, and invitations out at a table go up to twice its free seats. A table nobody joined is removed after 24 hours with nothing happening at it, and a finished table after a day.
 - **Events**: a table holds its last 500 events. The turn records are kept longer.

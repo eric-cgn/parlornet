@@ -271,7 +271,7 @@ class Commands(Base):
     async def test_phrases_in_each_mode(self):
         ann = await self.player("ann")
         self.assertEqual(await self.cmd(ann, "/phrases"),
-                         ["Chat here is free: type what you want to say. There are no set phrases."])
+                         ["Chat here is free. Type what you want to say. There are no set phrases."])
         self.mode("off")
         self.assertEqual(await self.cmd(ann, "/phrases"), [OFF_ANSWER])
         self.mode("preset")

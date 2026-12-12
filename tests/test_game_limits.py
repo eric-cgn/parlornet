@@ -215,7 +215,7 @@ class Online(LimitsBase):
     async def test_a_full_server_refuses_new_sign_ins(self):
         self.srv.set_setting("players.online_max", "2")
         amy, bo = await self.player("amy"), await self.player("bo")
-        busy = tab("ERROR", "BUSY", "wait=60 the server is full (2 players), try again later")
+        busy = tab("ERROR", "BUSY", "wait=60 the parlor is full (2 players). Try again later.")
         cy = self.anonymous()
         self.assertEqual(await self.last(cy, "SIGNIN", "cy"), busy)
         self.assertEqual(await self.last(cy, "REGISTER", "cy"), busy)
@@ -229,7 +229,7 @@ class Online(LimitsBase):
         await cy.ok("REGISTER", "cy")
         self.assertTrue(amy.sess.player and bot.sess.player)
         from adapters.common import no_wait         # how the frontends show it
-        self.assertEqual(no_wait(busy.split("\t")[2]), "The server is full (2 players), try again later")
+        self.assertEqual(no_wait(busy.split("\t")[2]), "The parlor is full (2 players). Try again later.")
 
     async def test_who_lists_as_many(self):
         self.srv.set_setting("players.online_max", "3")

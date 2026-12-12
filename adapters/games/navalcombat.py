@@ -21,22 +21,27 @@ NAME = "Naval Combat"
 ORDER = 9
 PLAYERS = "2"
 ABOUT = (
-    "Each player secretly places a fleet of ships on their own 10 by 10 grid. Then the two take turns "
-    "firing a shot at a square of the other's grid and are told whether it was a hit or a miss, and when "
-    "a ship goes down. The first to sink the whole of the other fleet wins.",
-    ["Classic rules: a fleet of five ships, of 5, 4, 3, 3 and 2 squares, each placed straight across or "
-     "down; ships may touch but not overlap. The first seat fires first, one shot a turn, hit or miss.",
-     "Batnav rules (the fleet of the 1990s batnav network game): ten ships, four of 1 square, three of 2, "
-     "two of 3 and one of 4, which may not touch, not even at a corner; played the same way.",
-     "Placing the fleet: ships go on one at a time, largest first, from one end to the other; the server "
-     "can place the rest at random. Each player then says ready, and shooting starts when both are.",
-     "Hidden fleets: the server never shows a ship to the other player or to watchers, not even when the "
-     "game ends; a ship is shown to everyone only once every square of it has been hit.",
-     "Salvo rules (GameMaster's BattleShips on the Mac): the classic fleet, and each turn is a salvo of six "
-     "shots, however many ships are left. GameMaster works out the hits on the Mac, so each player's program "
-     "is sent the other fleet when shooting starts. The web and telnet never show it, but a program could.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet). "
-     "While the fleets are placed, the clock runs for the first player still placing."])
+    "Each player secretly places a fleet of ships on their own 10 by 10 grid. Then the two take "
+    "turns firing a shot at a square of the other's grid and are told whether it was a hit or a "
+    "miss, and when a ship goes down. The first to sink the whole of the other fleet wins.",
+    ["Classic rules give each player a fleet of five ships of 5, 4, 3, 3 and 2 squares, each "
+     "placed straight across or down. Ships may touch but not overlap. The first seat fires first, "
+     "one shot a turn, hit or miss.",
+     "Batnav rules use the fleet of the 1990s batnav network game: ten ships, four of 1 square, "
+     "three of 2, two of 3 and one of 4. Ships may not touch, not even at a corner. Play is the "
+     "same.",
+     "Ships are placed one at a time, largest first, from one end to the other, and ParlorNet can "
+     "place the rest at random. Each player then says ready, and shooting starts when both are "
+     "ready.",
+     "Fleets stay hidden. ParlorNet never shows a ship to the other player or to watchers, not "
+     "even when the game ends. A ship is shown to everyone only once every square of it has been "
+     "hit.",
+     "Salvo rules come from GameMaster's BattleShips on the Mac. They use the classic fleet, and "
+     "each turn is a salvo of six shots, however many ships are left. GameMaster works out the "
+     "hits on the Mac, so each player's program is sent the other fleet when shooting starts. The "
+     "web and telnet never show it, but a program could.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet. While the fleets are placed, the clock runs for the first player still placing."])
 
 RULE_NAMES = {"classic": "Classic: five ships", "batnav": "Batnav: ten ships",
               "salvo": "Salvo: six shots a turn"}

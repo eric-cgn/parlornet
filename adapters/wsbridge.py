@@ -244,7 +244,7 @@ class Bridge:
         ticket = self.gate.admit(req["peer"], writer)
         out = Sender(writer)
         if ticket is None:
-            await out.text("ERROR\tBUSY\tserver is full")
+            await out.text("ERROR\tBUSY\tthe parlor is full")
             await out.close(POLICY, "busy")
             return
         core = None
@@ -410,7 +410,7 @@ class Conn:
                     self.name = f[1].lower()
                     self.bridge.server.note_resumed(self.req.get("sid"))
                     if not self.admit():
-                        await self.out.text("ERROR\tBUSY\tserver is full")
+                        await self.out.text("ERROR\tBUSY\tthe parlor is full")
                         raise Closed(POLICY, "busy")
                 elif verb == "SIGNOUT":
                     self.signed, self.name = False, None
@@ -436,7 +436,7 @@ class Conn:
 
     async def signed_in(self, sid):
         if not self.admit():
-            await self.out.text("ERROR\tBUSY\tserver is full")
+            await self.out.text("ERROR\tBUSY\tthe parlor is full")
             raise Closed(POLICY, "busy")
         await self.out.text("HANDLE\t%s" % self.bridge.handoff(sid))
 

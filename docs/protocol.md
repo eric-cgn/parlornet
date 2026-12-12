@@ -65,7 +65,7 @@ On the public port (6501) the client speaks first. Its first line is the protoco
 - A client should send a two-byte ending in one write, so the second byte is not late.
 - After that, each line the client sends must end with exactly that ending. A CR or LF that is not part of the connection's ending ends a line that is refused with `ERROR NEWLINE lines end with E here` (`E` is `CR LF`, `CR`, `LF CR` or `LF`) and not carried out. The connection stays open. An empty line with the right ending is ignored.
 - No other bytes are treated specially. Telnet negotiation (IAC) is not understood on this port. The telnet extension has its own port, 6502.
-- A server that is full sends `ERROR BUSY server is full` (ending CR LF) at once on connecting and closes the connection.
+- A server that is full sends `ERROR BUSY the parlor is full` (ending CR LF) at once on connecting and closes the connection.
 - The extension channel does not use these rules. There the server sends the greeting as soon as the TLS handshake is done, and lines end with CR LF.
 - A dial-in gateway may put a PROXY header before the opening (Dial-in gateways, below). A call that comes through the dial-in extension on 6521 starts the same way, within that extension's window of 15 seconds.
 
@@ -154,7 +154,7 @@ A browser cannot open a TCP connection, so the Play extension (adapters/playserv
 - **Greeting.** The server speaks first, with the core's greeting line. There is no opening to send first, since that is the public port's rule.
 - **What differs from the extension channel.** The Play extension sends `SOURCE` with the browser's address before anything else, for the per-address limits. That is the peer's address or, from a proxy listed in the setting `play.proxies`, the last address in `X-Forwarded-For` that is not a listed proxy. The extension channel's own requests are refused with `ERROR NOTFRONTEND`. They are `SOURCE`, `SERVICE`, `TABLEDATA`, `NOTICES`, `INTEGRITY`, `ANALYTICS`, and `SESSION` with a session id.
 - **Handles and cookies.** A sign-in's reply is `OK -`, as on the public port, and never the session id. Before it comes a data line `HANDLE handle`, a one-time handle (60 seconds) that the page trades for the Play extension's own session cookie, `pnplay` (`Path=/play/`, `HttpOnly`, `SameSite=Strict`, and `Secure` when the public URL is https), by `POST /play/session` with `h=handle`. A POST whose `Origin` is another site is refused. `SESSION` alone resumes the session in that cookie, if the handshake carried one, and answers `OK name` or `ERROR NOSESSION`. Staying signed in (below) works the same way. The reply to `KEY NEW` is `OK -`, with a `HANDLE handle` line before it that `POST /play/session` trades for a second cookie, `pnplaykey`, with the same attributes and a long life, so the key never reaches the page either. When `SESSION` alone finds no session to resume and the handshake carried that cookie, the extension signs in with its key itself and answers `OK name`, with a `HANDLE` line for the new session first, or `ERROR NOKEY` when the key was refused. `POST /play/session` with `out=1` clears both cookies. The web extension's cookie (`pn`) is neither read nor set. `PREFS` uses the namespace Play shares with the 1997 pages (`web`, in Data kept per extension and player, below).
-- **Limits and timeouts.** At most 20 WebSockets may be still signing in (4 from one address, IPv6 by its /48, and a fifth closes that address's least active one) and 50 signed in. Past those, the answer is `ERROR BUSY server is full` and a close. A WebSocket that has not signed in after 10 minutes is closed (`ERROR IDLE sign in first`). The server pings every 30 seconds and closes a client silent for 75. The client may send at most 20 frames a second (a burst of 60). The core's own rate limit and idle time (15 minutes without a request) apply as on any connection.
+- **Limits and timeouts.** At most 20 WebSockets may be still signing in (4 from one address, IPv6 by its /48, and a fifth closes that address's least active one) and 50 signed in. Past those, the answer is `ERROR BUSY the parlor is full` and a close. A WebSocket that has not signed in after 10 minutes is closed (`ERROR IDLE sign in first`). The server pings every 30 seconds and closes a client silent for 75. The client may send at most 20 frames a second (a burst of 60). The core's own rate limit and idle time (15 minutes without a request) apply as on any connection.
 - **Over HTTPS.** A page loaded over HTTPS must use `wss://`. The web extension speaks plain HTTP. A TLS terminator in front of it must pass the upgrade through, and send the `Origin` and `Host` it received.
 
 ```
@@ -282,7 +282,7 @@ S< OK^I-
 
 **Rules and limits.**
 
-- Wrong answers lock the name (`ERROR LOCKED wait=N text`). A name that is not signed in already is refused at once with `ERROR BUSY wait=60 the server is full (200 players), try again later` when as many players are signed in as the server allows (`players.online_max`, 200, bots not counted).
+- Wrong answers lock the name (`ERROR LOCKED wait=N text`). A name that is not signed in already is refused at once with `ERROR BUSY wait=60 the parlor is full (200 players). Try again later.` when as many players are signed in as the server allows (`players.online_max`, 200, bots not counted).
 - `SIGNIN` of a name with no account counts against the client address as a sign-up does (20 in 10 minutes, then `ERROR BUSY wait=N text`).
 - `REGISTER` follows the sign-up method's steps for a new name. Under sign-up `email` it goes straight to the address. A name that has an account is `ERROR NAMEINUSE`. A reserved word is `ERROR RESERVED`. That covers `new`, `guest`, `parlornet`, `unknown` (the word that stands for the name of a deleted account), the server's name and staff titles such as `admin` (docs/accounts.md). A new name must have at least one letter and have `-` and `_` only between letters or digits (`ERROR NAMERULE`). The bot's names (`bot`, `bot1` to `bot3`, docs/bot.md) are `ERROR RESERVED` for every connection but the bot's own.
 - Under sign-up `email` the address step makes a pending account and mails it a temporary password, and the dialog goes on with a question for it (docs/accounts.md). While as many pending accounts as the server allows are waiting, a new sign-up is refused at once with `ERROR BUSY wait=N text`. A pending account holds its name, so a sign-up for it is `ERROR NAMEINUSE` (docs/accounts.md, Sign-up limits).
@@ -500,8 +500,8 @@ What stays visible to those who play there, because it is part of playing, is th
 
 ```
 C> COMMAND^I/privacy
-S< INFO^IInvitations: anyone can invite you.
-S< INFO^IStatistics: other players can see your score, counts and rank.
+S< INFO^IAnyone can invite you.
+S< INFO^IOther players can see your score, counts and rank.
 S< INFO^IType /privacy to see them, /privacy invites known or anyone, or /privacy
 S< INFO^Istats hidden or shown.
 S< OK
@@ -1062,7 +1062,7 @@ An `ERROR` line is `ERROR code text`. The text is for the player and may change,
 | `TOOLONG` | A line of more than 127 characters. The connection is closed. |
 | `NEWLINE` | A line ended with a CR or LF that is not the connection's ending. It is not run. |
 | `PROTOCOL`, `VERSION` | The opening was not `PARLORNET/1`, or was another version. The connection is closed. |
-| `BUSY` | The server is full, or a limit on sign-ups or mail was reached. The text may start with `wait=N`. |
+| `BUSY` | The parlor is full, or a limit on sign-ups or mail was reached. The text may start with `wait=N`. |
 | `RATE` | Too many requests too fast. The request is not run. |
 | `IDLE` | The connection was silent for too long. It is closed. |
 | `LIMIT` | A limit of the table, of the player's account or of the time allowance was reached. The text says which. |

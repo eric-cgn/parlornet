@@ -1495,7 +1495,7 @@ class Server:
         dial-in extension when it carries the token of a check the extension made on its own connection (SOURCE
         kind=dialin), so a program that merely runs on a listed address cannot claim the dial-in class."""
         if self.conns >= Limits.max_conns:
-            writer.write(b"ERROR\tBUSY\tserver is full\r\n")
+            writer.write(b"ERROR\tBUSY\tthe parlor is full\r\n")
             writer.close()
             return
         self.conns += 1
@@ -2250,7 +2250,7 @@ class Server:
         n = sum(1 for q in self.players.values() if not bots.is_bot(q) and self.signed_in(q))
         if n < most:
             return None
-        return err("BUSY", "wait=60 the server is full (%d players), try again later" % most)
+        return err("BUSY", "wait=60 the parlor is full (%d players). Try again later." % most)
 
     def signed(self, sess, r, active=True):
         if r[0] == "ask":
@@ -3596,7 +3596,7 @@ class Server:
         players with a score. Bots are never listed. Allowed before signing in; ERROR NOSCORES when the setting
         scores.show is off."""
         if not self.scores_shown():
-            return [err("NOSCORES", "this server shows no scores")]
+            return [err("NOSCORES", "this parlor shows no scores")]
         most = None
         if pos and pos[0] != "":
             if not pos[0].isdigit():

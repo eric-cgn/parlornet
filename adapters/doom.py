@@ -101,7 +101,7 @@ HELP = {
               "`newboard' makes a board for a new game and sits you at it (`newboard 3' for three",
               "players, `newboard 2 10m' for ten minutes a turn, and a rules name such as",
               "`newboard standard' for those rules). `invite <name>' asks someone to it,",
-              "and `invite bot' asks the server's bot. Anyone can `join bd_<number>' to watch, and",
+              "and `invite bot' asks ParlorNet's bot. Anyone can `join bd_<number>' to watch, and",
               "`join' there to sit down in a free seat. The game starts when every seat is taken.",
               "", "(continued in `help play2')"],
     "play2": ["help play2 (continued from `help play1')", "",
@@ -128,7 +128,7 @@ HELP = {
                "invite <name>     ask a player to your board (a new board if you are not at one)",
                "accept <name>     sit down at the board <name> invited you to",
                "decline <name>    decline an invitation", "",
-               "`invite bot' asks the server's bot, which plays at once. Invitations made on the web",
+               "`invite bot' asks ParlorNet's bot, which plays at once. Invitations made on the web",
                "or by telnet arrive here as a line of text."],
     "player1": ["help player1", "",
                 "Command  Description",
@@ -780,7 +780,7 @@ class Session:
                     continue
                 if refusal is None:
                     if self.ticket is not None and not self.ticket.sign_in():
-                        await self.send(["The server is full. Try again soon."])
+                        await self.send(["ParlorNet is full. Please try again in a few minutes."])
                         raise Refused("full")
                     self.name = self.core.name
                     return
@@ -803,7 +803,7 @@ class Session:
                 self.server = (split_line(self.core.greeting)[1:2] or [SERVER])[0]
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
-                return "The game server isn't answering. Try again soon."
+                return "ParlorNet isn't answering. Please try again in a few minutes."
         unknown = "There is no player named %s here. To make an account, enter `request %s'." % (name, name)
         r = await sign_in_lines(self.core, name, password, self.prompt, self.show, mode, unknown)
         if r and "wrong password" in r.lower():
@@ -829,7 +829,7 @@ class Session:
     def connector_who(self):
         rows = ["Who          Idle  Where in VR"]
         for n, idle, bot in sorted(self.hub.online, key=lambda e: e[0].lower()):
-            rows.append("%-12s %5s  %s" % (n, idle_text(idle), "(the server's bot)" if bot else ""))
+            rows.append("%-12s %5s  %s" % (n, idle_text(idle), "(ParlorNet's bot)" if bot else ""))
         for c in sorted(self.hub.connectors, key=lambda c: c.sid):
             rows.append("%-12s %5s  %s" % ("#%d" % c.sid, "-", "the login area"))
         return rows
@@ -1081,7 +1081,7 @@ class Session:
                 continue
             s = self.hub.sessions.get(k)
             if k in self.hub.bots:
-                where, doing = "(the server's bot)", "ready to play"
+                where, doing = "(ParlorNet's bot)", "ready to play"
             elif s:
                 where = board_name(s.here) if s.here else ROOM
                 doing = s.doing or ("playing" if s.here and s.seat >= 0 else "kibitzing" if s.here else "")
@@ -1227,7 +1227,7 @@ class Session:
             return
         await self.send(["You set up %s for %d players (%s rules) and join the game." % (board_name(tid), players,
                                                                                          rules),
-                         "Enter `invite <name>' to ask someone, or `invite bot' for the server's bot."])
+                         "Enter `invite <name>' to ask someone, or `invite bot' for ParlorNet's bot."])
 
     async def rules(self):
         """The server's first Grid Words ruleset, its default."""
@@ -1655,9 +1655,9 @@ class Session:
         name = self.hub.everyone().get(who.lower(), who)
         lines = ["You invite %s to %s." % (name, board_name(tid))]
         if ok_fields(final) == ["offline"]:
-            lines.append("%s is not online now. The invitation will wait for an hour." % name)
+            lines.append("%s is not online now. The invitation stays open for an hour." % name)
         elif who.lower() in self.hub.bots or botflag.is_bot_name(who):
-            lines.append("%s is the server's bot. It will join you in a few seconds." % name)
+            lines.append("%s is ParlorNet's bot. It will join you in a few seconds." % name)
         elif who.lower() not in self.hub.sessions:
             lines.append("%s is %s and will see the invitation there." % (name, WHERE))
         await self.send(lines)
@@ -1978,7 +1978,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"The server is full. Try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

@@ -1024,7 +1024,7 @@ class Session:
             return
         refusal, code = await self.sign_in(name, password)
         if refusal is None and self.ticket is not None and not self.ticket.sign_in():
-            refusal, code = "ParlorNet's Outland service is full; try again soon.", 1
+            refusal, code = "ParlorNet's Outland service is full. Please try again in a few minutes.", 1
         if refusal:
             await self.refuse(code, refusal)
             return
@@ -1052,7 +1052,7 @@ class Session:
                 await WHERE.update(self.core)
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
-                return "The game server isn't answering; try again soon.", 1
+                return "ParlorNet isn't answering. Please try again in a few minutes.", 1
         unknown = "There is no account named %s here." % name
         refusal = await sign_in_lines(self.core, name, password, mode="signin", unknown=unknown)
         if refusal is None:
@@ -1251,9 +1251,9 @@ class Session:
             return
         self.game = Game(tid, 0, target, pid, "challenged")
         if split_line(final) == ["OK", "offline"]:       # not online now (WHO): the invitation waits for them
-            self.pub("%s is not online now. Your challenge will wait at table %s for an hour." % (target, tid))
+            self.pub("%s is not online now. Your challenge stays open at table %s for an hour." % (target, tid))
         elif target.lower() in self.hub.bots:
-            self.pub("%s is the server's bot. It will accept in a few seconds." % target)
+            self.pub("%s is ParlorNet's bot. It will accept in a few seconds." % target)
         else:
             self.pub("Your challenge to %s is waiting at table %s. %s can answer it on the web or by telnet."
                      % (target, tid, target))
@@ -2005,10 +2005,10 @@ def waiting_line(games):
     """The lobby line for running games that wait for the opponent's move: [(table, seat, opponent, turn)]."""
     if len(games) == 1:
         tid, _, opp = games[0][:3]
-        return ("Your game with %s at table %s waits for %s's move. Type /resume in the lobby chat to bring it "
-                "back." % (opp, tid, opp))
+        return ("You are waiting for %s's move in your game at table %s. Type /resume in the lobby chat to bring it "
+                "back." % (opp, tid))
     parts = ["with %s at table %s" % (x[2], x[0]) for x in games]
-    return ("Your games %s and %s wait for your opponents' moves. Type /resume and a table number in the lobby "
+    return ("You are waiting for your opponents' moves in your games %s and %s. Type /resume and a table number in the lobby "
             "chat to bring one back." % (", ".join(parts[:-1]), parts[-1]))
 
 
@@ -2535,9 +2535,9 @@ class ReversiService:
             return
         self.game = RvGame(tid, seat, target, "challenged")
         if split_line(final) == ["OK", "offline"]:
-            self.notice("%s is not online now. Your invitation will wait at table %s for an hour." % (target, tid))
+            self.notice("%s is not online now. Your invitation stays open at table %s for an hour." % (target, tid))
         elif target.lower() in self.hub.bots:
-            self.notice("%s is the server's bot. It will accept in a few seconds." % target)
+            self.notice("%s is ParlorNet's bot. It will accept in a few seconds." % target)
         else:
             self.notice("Your invitation to %s is waiting at table %s. %s can answer it on the web or by telnet."
                         % (target, tid, target))

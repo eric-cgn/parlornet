@@ -215,13 +215,13 @@ class Resign(unittest.TestCase):
         core = self.core()
         c, said = console(core, kinds=["reversi/1"], current=lambda: "3")
         run(c.handle("/resign"))
-        self.assertEqual(said, ["Resign table 3? /resign again to confirm."])
+        self.assertEqual(said, ["Resign table 3? Type /resign again to confirm."])
         self.assertNotIn(("RESIGN", "3"), core.seen)
         run(c.handle("/resign"))
         self.assertEqual(core.seen[-1], ("RESIGN", "3"))
         self.assertEqual(said[-1], "You resigned table 3.")
         run(c.handle("/resign"))                     # asks again: a confirmation is used once
-        self.assertEqual(said[-1], "Resign table 3? /resign again to confirm.")
+        self.assertEqual(said[-1], "Resign table 3? Type /resign again to confirm.")
 
     def test_the_ask_lapses_and_yes_resigns_at_once(self):
         core = self.core()
@@ -231,7 +231,7 @@ class Resign(unittest.TestCase):
         run(c.handle("/resign 3"))
         c.resign_ask = ("3", c.resign_ask[1] - CC.RESIGN_SECS - 1)       # more than RESIGN_SECS ago
         run(c.handle("/resign 3"))
-        self.assertEqual(said[-1], "Resign table 3? /resign again to confirm.")
+        self.assertEqual(said[-1], "Resign table 3? Type /resign again to confirm.")
         self.assertNotIn(("RESIGN", "3"), core.seen)
         run(c.handle("/resign #3 yes"))
         self.assertEqual(core.seen[-1], ("RESIGN", "3"))
@@ -513,7 +513,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(said[0], "Top: 1 ann 30, 2 bob 20.")
         run(c.handle("/score bob"))
         self.assertEqual(said[-1], "bob: 20 points: 6 wins, 2 draws, 3 losses, 1 resigned, number 2.")
-        c, said = console(Core({("TOP",): ([], T("ERROR", "NOSCORES", "this server shows no scores"))}))
+        c, said = console(Core({("TOP",): ([], T("ERROR", "NOSCORES", "this parlor shows no scores"))}))
         run(c.handle("/top"))
         self.assertEqual(said, [CC.NO_SCORES])
         hidden = Core({("PROFILE",): ([T("PROFILE", "NAME", "dan"), T("PROFILE", "HIDDEN")], OK)})
@@ -529,15 +529,15 @@ class Commands(unittest.TestCase):
         core = Core({("PROFILE", "SET"): ([], OK), ("PROFILE",): [(before, OK), (before, OK), (after, OK), (after, OK)]})
         c, said = console(core)
         run(c.handle("/privacy"))
-        self.assertEqual(said[:2], ["Invitations: anyone can invite you.",
-                                    "Statistics: other players can see your score, counts and rank."])
+        self.assertEqual(said[:2], ["Anyone can invite you.",
+                                    "Other players can see your score, counts and rank."])
         self.assertEqual(said[2], "Type /privacy to see them, /privacy invites known or anyone, or /privacy stats "
                          "hidden or shown.")
         said.clear()
         run(c.handle("/privacy stats hidden"))
         self.assertEqual(core.seen[1:], [("PROFILE",), ("PROFILE", "SET", "stats.hidden", "on"), ("PROFILE",)])
-        self.assertEqual(said, ["Invitations: anyone can invite you.",
-                                "Statistics: no other player can see your score, counts or rank."])
+        self.assertEqual(said, ["Anyone can invite you.",
+                                "No other player can see your score, counts or rank."])
         said.clear()
         run(c.handle("/privacy mail on"))             # the server offers no mail option
         self.assertTrue(said[0].startswith("Type /privacy to see them"))
@@ -625,7 +625,7 @@ class Commands(unittest.TestCase):
         tim = T("TIME", "754", "2026-11-30T21:05:33Z", "left=unl", "call=3780", "month=unl")
         c, said = console(Core({("TIME",): ([tim], OK)}))
         run(c.handle("/time"))
-        self.assertEqual(said, ["Signed in 12:34. Server time 21:05 UTC.", "This call has 63 minutes left."])
+        self.assertEqual(said, ["Signed in 12:34. The time is 21:05 UTC.", "This call has 63 minutes left."])
 
 
 if __name__ == "__main__":

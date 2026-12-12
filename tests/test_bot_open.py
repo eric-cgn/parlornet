@@ -425,7 +425,7 @@ class OpenTablesWithTheConsole(OpenBase):
                               new="standard")
                 await con.handle("/join bot")
                 said = " ".join(out)
-                self.assertRegex(said, r"^bot waits at a table of each of these games: .*Reversi \d+.*\. "
+                self.assertRegex(said, r"^bot is waiting at a table of each of these games: .*Reversi \d+.*\. "
                                        r"Type /join and the number\.$")
                 con.kinds = ["reversi/1"]
                 del out[:]

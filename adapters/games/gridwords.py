@@ -27,23 +27,29 @@ NAME = "Grid Words"
 ORDER = 3
 PLAYERS = "2-4"
 ABOUT = (
-    "Two to four players build interlocking words on a square board from letter tiles drawn from a bag, "
-    "the way a crossword fills in. Each tile is worth some points, and colored squares double or triple "
-    "a letter or a whole word; when the tiles run out, or nobody can play, the highest score wins.",
-    ["Standard rules: a 15 by 15 board with ParlorNet's own pattern of bonus squares, 100 tiles (two of "
-     "them blanks that stand for any letter, worth nothing) and ParlorNet's own letter values. Each "
-     "player holds seven tiles, hidden from the others, and draws back up to seven after each turn.",
-     "A server may add rulesets of its own, each with its own letter values, tiles and bonus squares on "
-     "the same board. Each ruleset this server has is shown below this list.",
-     "A turn places tiles in one row or column to make a word that joins those already on the board (the "
-     "first word covers the center square), exchanges tiles with the bag (while it holds at least seven), "
-     "or passes. Every word a play makes is scored, and using all seven tiles at once earns 50 more.",
-     "Words are checked against the server's word list as they are played, so a wrong word is simply "
-     "refused and there is no challenge round. The web site and telnet can preview a play's score first.",
-     "The game ends when a player uses their last tile with the bag empty, or after two full rounds in "
-     "which nobody plays a word, unless the ruleset sets another number of turns. Each player then loses "
-     "the points still on their rack, and a player who went out gains the others' total.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
+    "Two to four players build interlocking words on a square board from letter tiles drawn from a "
+    "bag, the way a crossword fills in. Each tile is worth some points, and colored squares double "
+    "or triple a letter or a whole word. When the tiles run out, or nobody can play, the highest "
+    "score wins.",
+    ["Standard rules use a 15 by 15 board with ParlorNet's own pattern of bonus squares and "
+     "ParlorNet's own letter values. There are 100 tiles, and two of them are blanks that stand "
+     "for any letter and are worth nothing. Each player holds seven tiles, hidden from the others, "
+     "and draws back up to seven after each turn.",
+     "A parlor may add rulesets of its own, each with its own letter values, tiles and bonus "
+     "squares on the same board. Each ruleset this parlor has is shown below this list.",
+     "On a turn, a player places tiles in one row or column to make a word that joins those "
+     "already on the board. The first word covers the center square. A player may instead exchange "
+     "tiles with the bag while it holds at least seven, or pass. Every word a play makes is "
+     "scored, and using all seven tiles at once earns 50 more.",
+     "Words are checked against the parlor's word list as they are played, so a wrong word is "
+     "simply refused and there is no challenge round. The web site and telnet can preview a play's "
+     "score first.",
+     "The game ends when a player uses their last tile with the bag empty, or after two full "
+     "rounds in which nobody plays a word, unless the ruleset sets another number of turns. Each "
+     "player then loses the points still on their rack, and a player who went out gains the "
+     "others' total.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet."])
 
 SIZE = 15
 LETTERS = "ABCDEFGHIJKLMNO"

@@ -337,7 +337,7 @@ class Session:
             self.core = None
             log(self.sid, "the core is not answering: %s" % e)
             await self.send(ip(HOST_NAME), nm(HOST_NAME), sa(False),
-                            *self.lines("The game server is not answering. Try again soon."))
+                            *self.lines("ParlorNet is not answering. Please try again in a few minutes."))
             await asyncio.sleep(1)
             return
         await self.send(ip(HOST_NAME), nm(HOST_NAME), sa(False))
@@ -466,7 +466,7 @@ class Session:
                 await self.say("Chat reaches your opponent once you have a table. /help for the commands.")
         except (CoreError, OSError, asyncio.TimeoutError) as e:
             log(self.sid, "command failed: %s" % e)
-            await self.say("The server is not answering just now.")
+            await self.say("ParlorNet is not answering just now.")
 
     async def do_signin(self, cmd):
         if self.name:
@@ -503,7 +503,7 @@ class Session:
             await self.say(no_wait(why))
             return
         if self.ticket is not None and not self.ticket.sign_in():
-            await self.say("The server is full. Try again soon.")
+            await self.say("ParlorNet is full. Please try again in a few minutes.")
             self.closing = True
             return
         self.name = self.core.name or name

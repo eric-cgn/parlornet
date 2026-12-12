@@ -603,7 +603,7 @@ class Session:
         return await self.io.readline(maxlen=MAX_LINE)
 
     async def full(self):
-        self.io.w.write(b"\r\n** Server is full, try again soon.\r\n")
+        self.io.w.write(b"\r\n** ParlorNet is full. Please try again in a few minutes.\r\n")
         await self.io.w.drain()
         raise Refused("full")
 
@@ -698,7 +698,7 @@ class Session:
                 await WHERE.update(self.core)
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
-                return "The game server isn't answering. Try again soon.", None
+                return "ParlorNet isn't answering. Please try again in a few minutes.", None
         unknown = "There is no account named %s here. New here? Log in as guest." % name
         return await sign_in_lines(self.core, name, password, self.prompt, self.show, mode, unknown), None
 
@@ -1004,7 +1004,7 @@ class Session:
             return
         s = self.hub.sessions.get(k)
         if k in self.hub.bots:
-            await self.send(["Information about %s:" % n, "  This is the server's bot.",
+            await self.send(["Information about %s:" % n, "  This is ParlorNet's bot.",
                              "  Type 'invite %s 1' to play against it." % n])
             return
         lines = ["Information about %s:" % n,
@@ -1215,13 +1215,13 @@ class Session:
             await self.send(["** You invited %s to %s." % (name, match_words(length))])
         elif not self.offline and (opp.lower() in self.hub.bots or botflag.is_bot_name(opp)):
             await self.send(["** You invited %s to %s." % (name, match_words(length)),
-                             "%s is the server's bot. It will join you in a few seconds." % name])
+                             "%s is ParlorNet's bot. It will join you in a few seconds." % name])
         elif not self.offline:
             await self.send(["** You invited %s to %s." % (name, match_words(length)),
                              "%s is on the web or telnet and will see the invitation there." % name])
         else:
             await self.send(["** You invited %s to %s." % (name, match_words(length)),
-                             "%s is not online now. The invitation will wait for an hour." % name])
+                             "%s is not online now. The invitation stays open for an hour." % name])
 
     async def check_invitations(self):
         """Invitations made elsewhere (the web, telnet, the native protocol) are announced once, in FIBS's
@@ -2057,7 +2057,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"Server is full, try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

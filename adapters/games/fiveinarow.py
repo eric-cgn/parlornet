@@ -20,18 +20,21 @@ NAME = "Five in a Row"
 ORDER = 6                   # sixth in the build order (README.md)
 PLAYERS = "2"
 ABOUT = (
-    "Two players take turns placing stones of their own color on the empty points of a square grid, one "
-    "stone a turn; a stone once placed never moves and is never taken. The first player to make an unbroken "
-    "line of five of their own stones, across, down or diagonally, wins. The game is also known as Gomoku.",
-    ["Freestyle rules: a line of five or more stones wins. The first seat plays black and moves first; "
-     "there is no swap and no opening restriction, and the game is a draw if the board fills up with no "
-     "winning line.",
-     "Standard rules: as freestyle, but only a line of exactly five wins; a line of six or more does not "
-     "count, and play goes on.",
-     "Board size: 15 by 15 points; the game type takes any size from 9 by 9 to 20 by 20 (size=). The web "
-     "site and telnet start 15 by 15 games, with the rules chosen there; other sizes can be asked for over "
-     "the native protocol. NetLuff, a Mac program, plays freestyle on 20 by 20 boards.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
+    "Two players take turns placing stones of their own color on the empty points of a square "
+    "grid, one stone a turn. A stone once placed never moves and is never taken. The first player "
+    "to make an unbroken line of five of their own stones, across, down or diagonally, wins. The "
+    "game is also known as Gomoku.",
+    ["In freestyle rules, a line of five or more stones wins. The first seat plays black and moves "
+     "first. There is no swap and no opening restriction. The game is a draw if the board fills up "
+     "with no winning line.",
+     "In standard rules, only a line of exactly five wins. A line of six or more does not count, "
+     "and play goes on.",
+     "The board is 15 by 15 points by default, and a table can be any size from 9 by 9 to 20 by 20 "
+     "(size=). The web site and telnet start 15 by 15 games, with the rules chosen there. Other "
+     "sizes can be asked for over the native protocol. NetLuff, a Mac program, plays freestyle on "
+     "20 by 20 boards.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet."])
 
 
 # ---- the view and the events (docs/types/fiveinarow-1.md) -----------------------------

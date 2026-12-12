@@ -260,7 +260,7 @@ class Stack(WebPlayers, unittest.TestCase):
         rows, _ = c.who()
         self.assertEqual(rows.get("bot"), "---")
         c.send("fi bot")
-        self.assertIn("server's bot", c.wait(lambda l: "bot" in l and "server" in l))
+        self.assertIn("ParlorNet's bot", c.wait(lambda l: "bot" in l and "ParlorNet" in l))
         c.send("match  20 0 120 bot 20 0 120 b")             # Eclipse's form: I play black
         c.wait(lambda l: "challenge to bot is pending" in l)
         g = c.game(False, timeout=15)

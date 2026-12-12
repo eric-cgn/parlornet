@@ -56,7 +56,7 @@ async def main():
             except asyncio.TimeoutError:
                 data = b""
             refused += b"full" in data
-        print("refused 'Server is full': %d of 410" % refused)
+        print("refused 'ParlorNet is full': %d of 410" % refused)
         print("web sign-in for someone else:", await web_ok(s))
         for _, w in held:
             w.close()

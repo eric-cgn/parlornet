@@ -30,7 +30,7 @@ IOS serves Reversi on port 6503, for Reversi The Eclipse and for terminals. IOS 
 
 Before this work, `who` listed only the IOS players and the players seated at tables. The bot is never seated until it is invited, so it never appeared, and Eclipse users could not pick it. When an IOS player matched someone who was not on IOS, the adapter opened a table but did not invite anyone. That is why matching the bot did nothing. Offers between two IOS players were kept inside the adapter, so the web and telnet never saw them. An invitation made on the web never reached an IOS player.
 
-Now `who` lists the players who are online, and the bot is among them. `fi bot` explains that it is the server's bot.
+Now `who` lists the players who are online, and the bot is among them. `fi bot` explains that it is ParlorNet's bot.
 
 When a player types `match X`, in Eclipse's form or the terminal form, the adapter tries three things in order. If X has already invited this player, it accepts that invitation. If X is waiting alone at an open public Reversi table, it joins that table. Otherwise it makes a new table, seats the player in the color they asked for, and invites X with the other seat held. The challenger's minutes become the time per turn. If no player has that name, the adapter says so and removes the table.
 

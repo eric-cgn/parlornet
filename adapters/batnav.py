@@ -426,7 +426,7 @@ class Session:
                     await self.on_record(rec)
                 except (CoreError, asyncio.TimeoutError) as e:
                     log(self.sid, "%r: %s" % (rec, e))
-                    await self.say("The server is not answering just now.")
+                    await self.say("ParlorNet is not answering just now.")
                 if self.closing:
                     break
         finally:
@@ -590,7 +590,7 @@ class Session:
             await self.say(no_wait(why))
             return
         if self.ticket is not None and not self.ticket.sign_in():
-            await self.say("The server is full. Try again soon.")
+            await self.say("ParlorNet is full. Please try again in a few minutes.")
             self.closing = True
             return
         self.name = self.core.name
@@ -640,7 +640,7 @@ class Session:
         if t is None:
             return "Your table is gone."
         if t["status"] == "open":
-            return "Table %s waits for %s." % (self.tid, "a player" if t["filled"] < t["seats"] else "the start")
+            return "Table %s is waiting for %s." % (self.tid, "a player" if t["filled"] < t["seats"] else "the start")
         v = await self.view()
         waiting = [self.who(s) for s, r in enumerate(v["ready"]) if not r and s != self.seat]
         if waiting:

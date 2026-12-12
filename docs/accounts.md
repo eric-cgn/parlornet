@@ -505,7 +505,7 @@ Settings live in the SQLite database and take effect at once; the command line (
 
 | Setting | Default | Most | What it limits |
 |---|---|---|---|
-| `players.online_max` | 200 | 5000 | Players signed in at once, on every frontend together; a web session counts until it ends. Past it a sign-in is refused with `ERROR BUSY wait=60 the server is full (200 players), try again later`. A player signed in already may sign in again elsewhere, and bots neither count nor are refused. `WHO` lists as many players, and the bots. |
+| `players.online_max` | 200 | 5000 | Players signed in at once, on every frontend together; a web session counts until it ends. Past it a sign-in is refused with `ERROR BUSY wait=60 the parlor is full (200 players). Try again later.`. A player signed in already may sign in again elsewhere, and bots neither count nor are refused. `WHO` lists as many players, and the bots. |
 | `games.active_max` | 20 | 999 | Games one player is playing at once. At that many they cannot sit down at another table until one ends: `ERROR LIMIT you are playing 20 games, the most allowed here; finish one first`. Finished and resigned games do not count. |
 | `games.waiting_per_type` | 2 | 99 | Open tables of one game type a player sits at, waiting for opponents: `ERROR LIMIT you are already waiting at 2 Reversi tables; start or leave one`. Other games count on their own, and taking the seat that starts a game is not waiting. |
 | `games.tables_max` | 400 | 5000 | Tables on the server, finished ones (kept a day) included (`ERROR FULL`). Each takes up to about 100 KB of memory, so 400 stay near 40 MB, well within the container's share. |

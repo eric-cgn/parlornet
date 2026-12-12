@@ -359,7 +359,7 @@ class Lobby:
             self.s.say("You invited the bot to table %s; it sits down in a few seconds." % tid
                        if final.startswith("OK") else "Can't invite the bot: %s" % err_text(final))
         else:
-            self.s.say("Your %s table %s is open; anyone can join it." % (GAME_NAMES[key], tid))
+            self.s.say("Your %s table %s is open. Anyone can join it." % (GAME_NAMES[key], tid))
         await self.enter_table(tid)
 
     async def sit(self, tid, how):
@@ -788,7 +788,7 @@ class GameScreen:
         if self.me < 0:
             return
         if not self.playing():
-            self.s.say("The game has not started yet.")
+            self.s.say("The game has not started.")
             return
         await self.board_click(m)
 
@@ -1456,7 +1456,7 @@ class Backgammon(GameScreen):
         elif name in ("roll", "double") and phase != "roll":
             self.s.say("You have rolled already." if phase == "move" else "Not now.")
         elif name in ("take", "drop") and phase != "take":
-            self.s.say("No double waits for your answer.")
+            self.s.say("Your opponent has not doubled.")
         else:
             await self.move(name)
 

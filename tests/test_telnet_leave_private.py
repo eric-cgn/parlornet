@@ -344,7 +344,7 @@ class NewTableQuestion(unittest.TestCase):
             asyncio.run(menu.new(["reversi"], whom=None))
         except EOFError:
             pass
-        self.assertIn("There is no player called dan, so table 7 waits for you to invite someone.", "".join(io.out))
+        self.assertIn("There is no player called dan, so table 7 is ready for you to invite someone.", "".join(io.out))
 
 
 class PrivateTablesInTheLists(unittest.TestCase):
@@ -397,7 +397,7 @@ class Live(TelnetBase):
         a.send("bye\r\n")
         a.until("Sign out? Your games go on without you.")
         a.send("y\r\n")
-        a.until("Bye.")
+        a.until("Goodbye.")
         for _ in range(20):
             a.pump()
         self.assertTrue(a.closed, "the connection is closed")
@@ -415,7 +415,7 @@ class Live(TelnetBase):
         b.send("logout\r\n")
         b.until("Sign out?")
         b.send("y\r\n")
-        b.until("Bye.")
+        b.until("Goodbye.")
         c = Client(self.tel_port)
         self.login(c, "lars", "1")
         c.until("Q sign out", screen=True)
@@ -426,7 +426,7 @@ class Live(TelnetBase):
         c.send("q")
         c.until("Sign out?", screen=True)
         c.send("y")
-        c.until("Bye.")
+        c.until("Goodbye.")
         self.assertEqual(c.vt.errors, [])
         for x in (a, b, c):
             x.close()
@@ -489,7 +489,7 @@ class Live(TelnetBase):
         scr = ann.until("Type /invite and a name to invite a player.", screen=True)
         t = re.search(r"Reversi, table (\d+)", scr).group(1)
         self.login(bo, "rex", "1")
-        bo.until("Nobody else has a table yet.", screen=True)
+        bo.until("No other player has a table.", screen=True)
         ann.send("/invite rex\r")
         ann.until("You invited rex to table %s." % t, screen=True)
         ann.send("\x1b")
