@@ -678,8 +678,8 @@ class Fibs(Stack):
         import adapters.fibs as F
         x = self.client(XFibs)
         banner = x.until_raw("login: ")
-        self.assertIn("This is ParlorNet's FIBS-protocol service for vintage Backgammon clients;", banner)
-        self.assertIn("it is not FIBS", banner)
+        self.assertIn("This is ParlorNet's FIBS-protocol service for vintage Backgammon clients.", banner)
+        self.assertIn("It is not FIBS", banner)
         self.assertIn("telnet to\r\nfibs.com 4321.", banner)
         self.assertTrue(banner.endswith("\r\nlogin: "))
         self.assertTrue(all(len(l) <= 79 for l in banner.split("\r\n")))

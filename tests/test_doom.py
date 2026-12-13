@@ -479,7 +479,7 @@ class Doom(Stack):
         t.send("connect dora %s" % pw)
         got = t.until(lambda l: l.startswith("Enter `help intro' to begin"))
         i = got.index(MOTD_TOP)
-        self.assertEqual(got[i - 1], "Welcome, dora. This is ParlorNet's crossword room; games here are unrated.")
+        self.assertEqual(got[i - 1], "Welcome, dora. This is ParlorNet's crossword room. Games here are unrated.")
         self.assertEqual(got[i:i + 4], [MOTD_TOP] + MOTD + [MOTD_BOTTOM])
         self.assertEqual(got[i + 4], "To play the bot, type invite bot, and the bot joins you on a new board within a "
                                      "few seconds.")
@@ -495,7 +495,7 @@ class Doom(Stack):
         t.until("dora starts the game.")
         t.send("resign")
         t.until("dora resigns.")
-        self.assertEqual(t.line(), "The server ends the game.")
+        self.assertEqual(t.line(), "ParlorNet ends the game.")
         self.assertRegex(t.line(), r"^> Final scores: dora \d+, bot \d+\.$")
         # who lists the players online and the bot; the protocol is declared
         t.send("who")
