@@ -2,7 +2,7 @@
 
 This page lists everything that the web pages, the web extension and ParlorNet Play set or keep in a player's browser, and every session the server keeps. It also says how each one stands against good practice. It is a list of facts for the operator who writes a terms and privacy page (docs/accounts.md, What this server records).
 
-The page rests on the web extension (`adapters/web.py`), the Play extension (`adapters/playserver.py`, `adapters/wsbridge.py`, `adapters/playpush.py`), the accounts component (`parlord/accounts.py`) and the files of ParlorNet Play 0.5.5, the release the server pins (`web/pn_web.js`, `web/sw.js`, `web/index.html` and `core/auth.c` in eric-cgn/parlornet-opengl). `tests/test_cookies.py` checks the cookies of the server's side. The docs site is static and sets nothing. Telnet, the public port and the other clients keep nothing in a browser.
+The page rests on the web extension (`adapters/web.py`), the Play extension (`adapters/playserver.py`, `adapters/wsbridge.py`, `adapters/playpush.py`), the accounts component (`parlord/accounts.py`) and the files of ParlorNet Play 0.5.6, the release the server pins (`web/pn_web.js`, `web/sw.js`, `web/index.html` and `core/auth.c` in eric-cgn/parlornet-opengl). `tests/test_cookies.py` checks the cookies of the server's side. The docs site is static and sets nothing. Telnet, the public port and the other clients keep nothing in a browser.
 
 ## What the browser keeps
 
