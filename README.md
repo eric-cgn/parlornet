@@ -180,3 +180,7 @@ Every pull request and every push to `main` runs the fast tests on Python 3.13 a
 There is no separate dev pre-release, so the `dev` branch is the dev build.
 
 A push to `main` whose version has no release yet runs the release workflow (`.github/workflows/release.yml`). It runs the tests and builds the linux/amd64 image. It pushes the image to GitHub's container registry as `ghcr.io/eric-cgn/parlornet:<version>`, tags the commit `v<version>` and publishes a GitHub Release of the source. The release has a file named `IMAGE-DIGEST`, which names the image by its digest, so a parlor can pull the exact image that was built from the tag.
+
+## License
+
+The MIT License covers ParlorNet's code. It doesn't cover the name ParlorNet, its icons or its branding, and OneInAMillion Software keeps all rights to those. If you fork ParlorNet, give it a new name and icon. You can (and are encouraged to) say it's based on ParlorNet.
