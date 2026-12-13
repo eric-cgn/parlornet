@@ -486,7 +486,7 @@ class Session:
             self.core = await CoreClient.connect(*self.core_addr)
             await self.core.source(self.addr)
         except (OSError, asyncio.TimeoutError, CoreError):
-            await self.refuse("The game server isn't answering. Try again soon.")
+            await self.refuse("ParlorNet isn't answering. Please try again in a few minutes.")
         async with self.core_lock:
             refusal = await sign_in_lines(self.core, name, password, self.prompt, self.show)
         if refusal:
@@ -494,12 +494,12 @@ class Session:
         if name.lower() in self.hub.sessions:
             await self.refuse("%s is logged in already." % name)
         if self.ticket is not None and not self.ticket.sign_in():
-            await self.refuse("Server is full, try again soon.")
+            await self.refuse("ParlorNet is full. Please try again in a few minutes.")
         self.name = name
         log(self.sid, "signed in as %s" % name)
         self.io.on_input = self.core.user_input     # every command typed from now on is activity
         await self.hub.enter(self)
-        self.post(notes + ["Welcome, %s. Type help for the commands; games here are unrated." % name,
+        self.post(notes + ["Welcome, %s. Type help for the commands. Games here are unrated." % name,
                            "Passes are made for you. Type set board 1 to get boards as text.",
                            BOT_HOWTO], prompt=False)
         await self.rejoin()
@@ -745,7 +745,7 @@ class Session:
             await self.send(["Your challenge to %s is pending (table %s)." % (opp, tid)])
         else:
             await self.send(["Your challenge to %s is pending at table %s." % (opp, tid),
-                             "%s is not online now. The invitation will wait for an hour." % opp])
+                             "%s is not online now. The invitation stays open for an hour." % opp])
 
     async def check_invites(self):
         """My invitations (INVITATIONS): each new one shown once, a Reversi one as an <ios> MATCH offer (Eclipse's
@@ -967,7 +967,7 @@ class Session:
             return
         v = await self.view(tr)
         if not v or not v["rows"]:
-            await self.send(["The game has not started yet."])
+            await self.send(["The game has not started."])
             return
         await self.send(self.human_block(tr, v))
 
@@ -985,7 +985,7 @@ class Session:
             await self.send(["%s is not online here." % name])
             return
         if k in hub.bots:
-            await self.send(["%s is the server's bot. Type match %s to play against it." % (disp, disp)])
+            await self.send(["%s is ParlorNet's bot. Type match %s to play against it." % (disp, disp)])
             return
         lines = ["%s is online %s." % (disp, "here on IOS" if k in hub.sessions else "on the web or telnet")]
         for t in hub.tables:
@@ -995,7 +995,7 @@ class Session:
                 lines.append("%s plays game %d (%s vs. %s)." % (disp, hub.number(t["id"]), t["seated"][0][:8],
                                                                t["seated"][1][:8]))
             elif t["status"] == "open":
-                lines.append("%s waits for an opponent at table %s. Type match %s to play." % (disp, t["id"], disp))
+                lines.append("%s is waiting for an opponent at table %s. Type match %s to play." % (disp, t["id"], disp))
         await self.send(lines)
 
     # ---- game events --------------------------------------------------------
@@ -1141,7 +1141,7 @@ class Session:
     async def send_pb(self, tr, prompt=True):
         v = await self.view(tr)
         if not v or not v["rows"]:
-            await self.send(["The game has not started yet."], prompt=prompt)
+            await self.send(["The game has not started."], prompt=prompt)
             return
         lines = [self.pb(tr, v)]
         if self.human:
@@ -1220,7 +1220,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"Server is full, try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

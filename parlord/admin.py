@@ -14,7 +14,7 @@ Requests and replies are JSON objects, one per line:
     > {"op": "set", "key": "server.name", "value": "myparlor"}
     < {"ok": true}
     > {"op": "suspend", "name": "eve"}
-    < {"ok": false, "error": "no such player"}
+    < {"ok": false, "error": "there is no such player"}
 
 Before anything else a connection signs in with the admin password. Until
 one is set, the core makes a one-time setup password at each start and prints
@@ -40,7 +40,7 @@ import time
 
 from . import agreement, alerts, allowance, analytics, auth, datarequest, evidence, invitemail, phrases
 from .accounts import proxy_list
-from .core import SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
+from .core import APPEAR_OFFLINE, SCORE_MOST, SCORE_SETTINGS, SETTING_LIMITS
 
 ADMIN_PORT = 6599           # the core's admin socket, loopback only
 ADMIN_TELNET_PORT = 6510    # the admin adapter (blue-screen menus) players never see
@@ -397,7 +397,7 @@ class Admin:
             return {"ok": False, "error": "sign in first"}
         fn = getattr(self, "op_" + op, None) if op.isidentifier() else None
         if fn is None or op == "login":
-            return {"ok": False, "error": "no such request"}
+            return {"ok": False, "error": "there is no such request"}
         r = fn(conn, req)
         if asyncio.iscoroutine(r):
             r = await r
@@ -414,7 +414,7 @@ class Admin:
         if until > now:
             left = int(until - now) + 1
             return {"ok": False, "wait": left,
-                    "error": "Too many wrong passwords; try again in %s" % auth.wait_text(left)}
+                    "error": "Too many wrong passwords. Try again in %s." % auth.wait_text(left)}
         stored = self.st.get("admin:pw")
         if stored:
             good, state = await asyncio.to_thread(check_password, pw, stored), "admin"   # scrypt: off the loop
@@ -434,7 +434,7 @@ class Admin:
                                       "for %s, after %d of them." % (where, auth.wait_text(secs), fails),
                                       "wrong admin passwords from %s" % where, "admin " + (source or "?"))
             return {"ok": False, "wait": secs,
-                    "error": "Wrong password; try again" + (" in %s" % auth.wait_text(secs) if secs else "")}
+                    "error": ("Wrong password. Try again in %s." % auth.wait_text(secs) if secs else "Wrong password. Try again.")}
         self.fails.pop(source, None)
         conn.state = state
         conn.source = source
@@ -576,9 +576,11 @@ class Admin:
         tables = {"open": 0, "playing": 0, "done": 0}
         for t in srv.tables.values():
             tables[t.status] = tables.get(t.status, 0) + 1
+        hidden = srv.store.choosers(APPEAR_OFFLINE)     # signed in, and counted as online here, but not shown to players
         return {"ok": True, "name": srv.name, "uptime": int(time.time() - srv.started), "connections": srv.conns,
                 "admin_connections": srv.admin_conns, "players": len(srv.players),
                 "online": sum(1 for p in srv.players.values() if p.conns > 0), "tables": tables,
+                "hidden": sum(1 for p in srv.players.values() if p.conns > 0 and p.name.lower() in hidden),
                 "auth": srv.auth.name, "games": sorted(srv.offered()), "email": self.email_counts(),
                 "budgets": self.budgets(), "signups": srv.accounts.signups.status(),
                 "terms_missing": srv.terms_page_missing()}
@@ -627,7 +629,7 @@ class Admin:
         st, now, s = self.st, time.time(), self.srv.settings
         lim = lambda k: int(s.get("email.limit." + k, auth.EMAIL_LIMITS[k][0]))  # noqa: E731
         if st.email_count(now - 60)[0] >= lim("per_minute") or st.email_count(now - 3600)[0] >= lim("per_hour"):
-            return {"ok": False, "error": "the server-wide sending limit is reached; try again later"}
+            return {"ok": False, "error": "the server-wide sending limit is reached. Try again later."}
         st.email_sent(to, "-admin-", False, "admin")
         mailer = auth.Mailer(s)
         sent = await asyncio.to_thread(
@@ -641,7 +643,8 @@ class Admin:
     def player_info(self, p):
         return {"name": p.name, "email": p.email or "", "verified": p.verified, "suspended": p.suspended,
                 "muted": p.muted,
-                "online": p.conns > 0, "created": int(p.created), "last_seen": int(p.last_seen),
+                "online": p.conns > 0, "hidden": self.srv.store.choice(p.name, APPEAR_OFFLINE),
+                "created": int(p.created), "last_seen": int(p.last_seen),
                 "locked": max(0, int(p.locked_until - time.time())),
                 "pending": max(0, int(p.pending - time.time())) if p.pending else 0,
                 "agreed_at": int(p.agreed_at), "agreed_hash": p.agreed_hash,
@@ -664,7 +667,7 @@ class Admin:
     def _player(self, req):
         p = self.srv.player(str(req.get("name", "")))
         if p is None:
-            return None, {"ok": False, "error": "no such player"}
+            return None, {"ok": False, "error": "there is no such player"}
         return p, None
 
     # Account actions go through the accounts component (parlord/accounts.py):
@@ -791,7 +794,7 @@ class Admin:
             r = self.srv.store.report(int(req.get("id")))
         except (TypeError, ValueError):
             r = None
-        return (r, None) if r else (None, {"ok": False, "error": "no such report"})
+        return (r, None) if r else (None, {"ok": False, "error": "there is no such report"})
 
     def op_report_status(self, conn, req):
         """Mark a report acted on or dismissed (or new again)."""
@@ -865,7 +868,7 @@ class Admin:
 
     async def op_end_table(self, conn, req):
         ok = await self.srv.end_table(str(req.get("id", "")))
-        return {"ok": True} if ok else {"ok": False, "error": "no such table"}
+        return {"ok": True} if ok else {"ok": False, "error": "there is no such table"}
 
 
 def main(argv=None):

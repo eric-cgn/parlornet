@@ -539,7 +539,7 @@ class Moving(unittest.TestCase):
         self.assertIn(E("K 0 15 100"), wire)
         self.assertEqual(cf.op_view({"state": st, "seat": 0})["status"], "Your shot")
         for again in ("MOVE R 2", "MOVE L 2"):                            # a second move this turn
-            self.assertEqual(play(st, 0, again)["error"], "one move a turn, and you have moved: now fire")
+            self.assertEqual(play(st, 0, again)["error"], "one move a turn, and you have moved, so now fire")
             self.assertIn("error", play(st, 0, again, check=True))
         self.assertEqual(play(st, 1, "MOVE L 2")["error"], "not your turn")
         r = fire(st, 0, 175, 100)                                         # out of the arena, to the left
@@ -559,7 +559,7 @@ class Moving(unittest.TestCase):
             st = fire(st, 1, 5, 100)["state"]
         self.assertEqual(st["moves"], [0, 4])
         self.assertEqual(st["tanks"][0][0], 14)
-        self.assertEqual(play(st, 0, "MOVE R 1")["error"], "no moves left this game: fire")
+        self.assertEqual(play(st, 0, "MOVE R 1")["error"], "no moves left this game, so fire")
         self.assertIn(E("L 0 0"), cf.op_view({"state": st, "seat": 0})["wire"])
         self.assertEqual(fire(st, 0, 175, 100)["events"][-1], ["NEXT", "1"])
 
@@ -958,7 +958,7 @@ class WebShots(Stack):
         evs = self.a.events(tid)
         self.assertEqual(evs[-1][:3], ["MOVE", "1", "61"], evs[-1])
         page = self.pia.get("/table.htm?t=%s" % tid)[3]                  # still her shot, no more moves this turn
-        self.assertIn("you have moved this turn: now fire", page)
+        self.assertIn("you have moved this turn, so now fire", page)
         self.assertNotIn('<select name="dir">', page)
         self.assertIn('<input name="angle"', page)
         self.assertEqual(self.pia.act("/move.htm?t=%s&mv=FIRE%%20120%%2055" % tid)[0], 302)     # mv= still works
@@ -1127,7 +1127,7 @@ class Web(unittest.TestCase):
         html = web_page(self, G, lines, 0)
         self.assertNotIn("mv=MOVE", html)
         self.assertNotIn('<select name="dir">', html)
-        self.assertIn("Moves left: 3 of 4</b> (you have moved this turn: now fire)", html)
+        self.assertIn("Moves left: 3 of 4</b> (you have moved this turn, so now fire)", html)
         self.assertIn('<input name="angle"', html)
         self.assertNotIn(G.REACH, board_image(self, G, lines, 0).palette)
         v = G.parse_view(lines)

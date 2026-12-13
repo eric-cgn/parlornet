@@ -12,7 +12,7 @@ from parlord import admin as PA  # noqa: E402
 from parlord import native  # noqa: E402
 from parlord.core import MAXLINE, Limits  # noqa: E402
 
-WAIT_RV = tab("ERROR", "LIMIT", "you are already waiting at 2 Reversi tables; start or leave one")
+WAIT_RV = tab("ERROR", "LIMIT", "you are already waiting at 2 Reversi tables. Start or leave one.")
 
 
 def first_part(lines):
@@ -63,7 +63,7 @@ class Waiting(LimitsBase):
         await self.open_table(amy, "dotsandboxes standard players=3")
         theirs = await self.open_table(bo, "dotsandboxes standard players=3")
         self.assertEqual(await self.last(amy, "JOIN", theirs),
-                         tab("ERROR", "LIMIT", "you are already waiting at 2 Dots and Boxes tables; start or leave one"))
+                         tab("ERROR", "LIMIT", "you are already waiting at 2 Dots and Boxes tables. Start or leave one."))
         self.assertEqual(self.srv.tables[theirs].seats, ["bo", None, None])
 
     async def test_taking_up_an_invitation_is_sitting_down(self):
@@ -75,7 +75,7 @@ class Waiting(LimitsBase):
         await self.open_table(amy, "dotsandboxes standard players=3")
         await bo.ok("INVITE", tid, "amy")
         self.assertEqual(await self.last(amy, "JOIN", tid),
-                         tab("ERROR", "LIMIT", "you are already waiting at 2 Dots and Boxes tables; start or leave one"))
+                         tab("ERROR", "LIMIT", "you are already waiting at 2 Dots and Boxes tables. Start or leave one."))
         self.assertIn("amy", self.srv.tables[tid].invites)        # the invitation stands
 
     async def test_a_long_game_name_still_fits_the_line(self):
@@ -83,7 +83,7 @@ class Waiting(LimitsBase):
         await self.open_table(amy, "rummytile standard")
         await self.open_table(amy, "rummytile standard")
         r = await self.last(amy, "NEW", "rummytile", "standard")
-        self.assertEqual(r, tab("ERROR", "LIMIT", "you are already waiting at 2 Rummy Tile Classic tables; start or leave one"))
+        self.assertEqual(r, tab("ERROR", "LIMIT", "you are already waiting at 2 Rummy Tile Classic tables. Start or leave one."))
         self.assertLessEqual(len(r), MAXLINE)
 
     async def test_the_setting(self):
@@ -91,12 +91,12 @@ class Waiting(LimitsBase):
         self.srv.set_setting("games.waiting_per_type", "1")
         await self.open_table(amy)
         self.assertEqual(await self.last(amy, "NEW", "reversi", "standard"),
-                         tab("ERROR", "LIMIT", "you are already waiting at 1 Reversi table; start or leave one"))
+                         tab("ERROR", "LIMIT", "you are already waiting at 1 Reversi table. Start or leave one."))
         self.srv.set_setting("games.waiting_per_type", "3")
         await self.open_table(amy)
         await self.open_table(amy)
         self.assertEqual(await self.last(amy, "NEW", "reversi", "standard"),
-                         tab("ERROR", "LIMIT", "you are already waiting at 3 Reversi tables; start or leave one"))
+                         tab("ERROR", "LIMIT", "you are already waiting at 3 Reversi tables. Start or leave one."))
 
 
 class Active(LimitsBase):
@@ -105,7 +105,7 @@ class Active(LimitsBase):
         self.srv.set_setting("games.active_max", "2")
         g1 = await self.game(amy, bo)
         await self.game(bo, amy, "checkers american")
-        full = tab("ERROR", "LIMIT", "you are playing 2 games, the most allowed here; finish one first")
+        full = tab("ERROR", "LIMIT", "you are playing 2 games, the most allowed here. Finish one first.")
         self.assertEqual(await self.last(amy, "NEW", "reversi", "standard"), full)
         theirs = await self.open_table(cy)
         self.assertEqual(await self.last(amy, "JOIN", theirs), full)
@@ -138,14 +138,14 @@ class Active(LimitsBase):
         self.assertEqual(await self.last(cy, "JOIN", t2), tab("OK", 1))          # never refused: amy is not sitting
         self.assertEqual([self.srv.tables[t].status for t in (t1, t2)], ["playing", "playing"])
         self.assertEqual(await self.last(amy, "NEW", "reversi", "standard"),
-                         tab("ERROR", "LIMIT", "you are playing 3 games, over the 2 allowed; finish one first"))
+                         tab("ERROR", "LIMIT", "you are playing 3 games, over the 2 allowed. Finish one first."))
 
     async def test_the_default_is_twenty(self):
         amy, bo = await self.player("amy"), await self.player("bo")
         self.assertEqual(self.srv.limit("games.active_max"), 20)
         for _ in range(20):
             await self.game(amy, bo)
-        full = tab("ERROR", "LIMIT", "you are playing 20 games, the most allowed here; finish one first")
+        full = tab("ERROR", "LIMIT", "you are playing 20 games, the most allowed here. Finish one first.")
         self.assertEqual(await self.last(amy, "NEW", "checkers", "american"), full)
         self.assertEqual(await self.last(bo, "NEW", "checkers", "american"), full)
 
@@ -206,7 +206,7 @@ class Settings(LimitsBase):
         await self.open_table(amy)
         await self.open_table(bo)
         self.assertEqual(await self.last(amy, "NEW", "checkers", "american"),
-                         tab("ERROR", "FULL", "too many tables, try later"))
+                         tab("ERROR", "FULL", "there are too many tables. Try again later."))
 
 
 class Online(LimitsBase):
@@ -215,7 +215,7 @@ class Online(LimitsBase):
     async def test_a_full_server_refuses_new_sign_ins(self):
         self.srv.set_setting("players.online_max", "2")
         amy, bo = await self.player("amy"), await self.player("bo")
-        busy = tab("ERROR", "BUSY", "wait=60 the server is full (2 players), try again later")
+        busy = tab("ERROR", "BUSY", "wait=60 the parlor is full (2 players). Try again later.")
         cy = self.anonymous()
         self.assertEqual(await self.last(cy, "SIGNIN", "cy"), busy)
         self.assertEqual(await self.last(cy, "REGISTER", "cy"), busy)
@@ -229,7 +229,7 @@ class Online(LimitsBase):
         await cy.ok("REGISTER", "cy")
         self.assertTrue(amy.sess.player and bot.sess.player)
         from adapters.common import no_wait         # how the frontends show it
-        self.assertEqual(no_wait(busy.split("\t")[2]), "The server is full (2 players), try again later")
+        self.assertEqual(no_wait(busy.split("\t")[2]), "The parlor is full (2 players). Try again later.")
 
     async def test_who_lists_as_many(self):
         self.srv.set_setting("players.online_max", "3")
@@ -355,7 +355,7 @@ class ChatCommands(LimitsBase):
         await bo.ok("PROFILE", "SET", "machine", "Macintosh SE/30")
         c, said = await self.console(amy)
         await c.handle("/tables bo")
-        self.assertEqual(said, ["Table %s, Reversi: bo waits. /join %s" % (rv, rv),
+        self.assertEqual(said, ["Table %s, Reversi: bo is waiting. /join %s" % (rv, rv),
                                 "Table %s, Checkers: bo and cy are playing." % game])
         del said[:]
         await c.handle("/who bo")

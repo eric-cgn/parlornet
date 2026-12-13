@@ -77,8 +77,9 @@ def collect(srv, p, now=None):
         "scores": {"points": points, "wins": wins, "draws": draws, "losses": losses, "resignations": resigns,
                    "games": games, "last_game": utc(st.score_last(key))},
         "statistics": stats,
-        "game_results": [{"table": tid, "game": game, "result": why, "points": pts, "time": utc(at)}
-                         for tid, game, pts, why, at in st.scored_of(key)],
+        "game_results": [{"table": tid, "game": game, "result": why, "points": pts, "time": utc(at),
+                          "counted_on_leaderboard": bool(counted)}
+                         for tid, game, pts, why, at, counted in st.scored_of(key)],
         "tables_now": tables,
         "turns_kept": [{"table": r["table_id"], "game": r["gtype"], "time": utc(r["at"]), "seat": r["seat"],
                         "program": r["client"], "machine": r["machine"], "said": r["say"]} for r in st.turns_of(p.name)],
@@ -154,7 +155,7 @@ def mail_text(srv, p, data):
     (BODY_MAX characters), else a short body and one attached file, the data as JSON."""
     head = ("This is the data that the ParlorNet server %s holds about your account %s, as you asked the operator "
             "of the server. Times are UTC.\n\n" % (srv.name, p.name))
-    foot = "\nIf you did not ask for this, contact the operator of the server.\n"
+    foot = "\nIf you did not ask for this, contact the operator of the parlor.\n"
     body = text(data)
     if len(body) <= BODY_MAX:
         return SUBJECT, head + body + foot, None

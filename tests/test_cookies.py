@@ -117,7 +117,7 @@ class Web(Stack):
             for origin in ("http://evil.example", "null"):
                 st, h, body = raw(self.web_port, "POST", path, data, {"Origin": origin})
                 self.assertEqual(st, 403, (path, origin))
-                self.assertIn("That request did not come from this site.", body)
+                self.assertIn("That request was not made on this site.", body)
                 self.assertNotIn("set-cookie", h)
             st, _, _ = raw(self.web_port, "POST", path, data, {"Origin": "http://parlornet.org:6500"})
             self.assertNotEqual(st, 403, path)

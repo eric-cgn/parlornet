@@ -148,7 +148,7 @@ def op_apply(req):
     n = st["n"]
     i = parse_sq(move[0], n)
     if i is None:
-        return {"error": "no such point"}
+        return {"error": "there is no such point"}
     if st["cells"][i] != ".":
         return {"error": "that point is taken"}
     cells = st["cells"][:i] + str(seat) + st["cells"][i + 1:]

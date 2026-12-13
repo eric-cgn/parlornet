@@ -4,7 +4,7 @@
 
 Dome Wars is an artillery game for the Mac by Nathan Sturtevant, in which domes on a landscape take turns firing shells and weapons at each other. Version 1.0 was on a MacFormat CD in January 1996. Version 1.2b1, copyright 1995 to 1997, is the only version known to play over a network: through Apple's NetSprocket, on PowerPC Macs only, with one Mac hosting and the others joining. Later versions up to 1.5.1 tell players to use 1.2b1 for network games.
 
-ParlorNet read the 1.2b1 program's PowerPC code to see whether a parlor, acting as the NetSprocket host, could drive it with Cannon Fire's physics. Every Mac in a game works out each shot itself, flying the shell, digging the craters and dealing the damage, and no message can say where a shell went. A host can resend the landscape and every dome after a shot, so a player would see the shell land where Dome Wars puts it and then the world jump to the parlor's result. A fair game would need Dome Wars' own physics on the server, which ParlorNet does not plan.
+ParlorNet read the 1.2b1 program's PowerPC code to see whether a parlor, acting as the NetSprocket host, could drive it with Cannon Fire's physics. Every Mac in a game works out each shot itself, flying the shell, digging the craters and dealing the damage, and no message can say where a shell went. A host can resend the landscape and every dome after a shot, so a player would see the shell land where Dome Wars puts it and then the world jump to the parlor's result. A fair game would need Dome Wars' own physics on the server, which ParlorNet does not have.
 
 ## Getting it
 

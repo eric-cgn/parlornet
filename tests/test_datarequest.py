@@ -115,6 +115,7 @@ class Content(Setup):
         self.assertEqual([s["name"] for s in d["statistics"]["machines"]], ["Mac Plus"])
         self.assertEqual([s["name"] for s in d["statistics"]["programs"]], ["SomeProgram 1.0"])
         self.assertEqual([(g["table"], g["result"], g["points"]) for g in d["game_results"]], [("7", "win", 4)])
+        self.assertEqual([g["counted_on_leaderboard"] for g in d["game_results"]], [True])
         self.assertEqual([t["table"] for t in d["tables_now"]], [tid])
         self.assertEqual(d["tables_now"][0]["seats"], ["ann", "bob"])
         self.assertEqual([t["said"] for t in d["turns_kept"]], ["played d3"])
@@ -197,7 +198,7 @@ class Sending(Setup):
         self.assertIn("holds about your account bob", args[2])
         self.assertIn("Email address: " + ADDR, args[2])
         self.assertIn("good game everyone", args[2])
-        self.assertTrue(args[2].rstrip().endswith("If you did not ask for this, contact the operator of the server."))
+        self.assertTrue(args[2].rstrip().endswith("If you did not ask for this, contact the operator of the parlor."))
         self.assertEqual(kw, {"bcc": None, "attachment": None})
         self.assertNotIn("bcc", self.mailer.last)
 
@@ -354,7 +355,7 @@ class Refusals(Setup):
         self.assertEqual(err.getvalue(), "admin: a data request was made for the account bob; the mail could not be sent\n")
 
     async def test_no_such_player_and_not_signed_in(self):
-        self.assertEqual((await self.req(name="nobody"))["error"], "no such player")
+        self.assertEqual((await self.req(name="nobody"))["error"], "there is no such player")
         r = await self.adm.dispatch(PA.AdminConn(), {"op": "data_request", "name": "bob", "confirm": True})
         self.assertEqual(r["error"], "sign in first")
         self.assertEqual(self.sent, [])

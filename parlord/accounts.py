@@ -271,16 +271,16 @@ class Accounts:
         if mine_full:
             self.analytics.report("limit.hit", addr=source, limit="wrong_answers")
             self.alerts.event("signin.wrong", "The address %s made %d wrong password tries in a day, which is its "
-                              "limit. Its sign-ins wait." % (source or "(unknown)", n),
+                              "limit. Sign-ins from it are on hold." % (source or "(unknown)", n),
                               "too many wrong passwords from %s" % (source or "an unknown address"),
                               "address %s" % (source or "?"))
-            return ("err", "LOCKED", "wait=%d Too many wrong answers from your address; try again in %s"
+            return ("err", "LOCKED", "wait=%d Too many wrong answers from your address. Try again in %s."
                     % (left, auth.wait_text(left)))
         if every_full:
             self.alerts.event("signin.wrong", "Addresses the server does not trust made %d wrong password tries in "
-                              "a day, which is the limit for the whole server. Their sign-ins wait." % g,
+                              "a day, which is the limit for the whole server. Sign-ins from them are on hold." % g,
                               "too many wrong passwords on the server", "server")
-            return ("err", "BUSY", "wait=%d Too many wrong answers on this server; try later, or answer reset"
+            return ("err", "BUSY", "wait=%d Too many wrong answers on this parlor. Try again later, or answer reset."
                     % left)
         return None
 
@@ -336,7 +336,7 @@ class Accounts:
                 q.append(now)
         if full:
             self.analytics.report("limit.hit", addr=key[1] if key[1] != "?" else None, limit=what)
-            return ("err", "BUSY", "wait=%d Too many tries from your address; try again in %s"
+            return ("err", "BUSY", "wait=%d Too many tries from your address. Try again in %s."
                     % (left, auth.wait_text(left)))
         return None
 
@@ -351,7 +351,7 @@ class Accounts:
         """SIGNIN (mode "signin") or REGISTER ("signup"). The method runs in a worker thread (it may
         send mail or hash), one sign-in per name at a time; the session is made on the event loop."""
         if conn.signin is not None:
-            return ("err", "STATE", "already signed in")
+            return ("err", "STATE", "you are already signed in")
         conn.pending = None
         method = self.method
         existed = self.player(name) is not None
@@ -369,7 +369,7 @@ class Accounts:
         """AUT: the next step of a sign-in, a sign-up, or (signed in) a password change."""
         pend = conn.pending or {}
         if conn.signin is not None and pend.get("flow") != "change":
-            return ("err", "STATE", "already signed in")
+            return ("err", "STATE", "you are already signed in")
         method = self.method
 
         def run():
@@ -417,14 +417,14 @@ class Accounts:
                     return ("err", "AGREE", agreement.text("cannot"))
                 if extra.get("new") and not extra.get("cred"):
                     return ("err", "NEWPASS", auth.NEWPASS_TEXT)
-                return ("err", "CANNOT", "this client cannot show the next step; use the web or telnet")
+                return ("err", "CANNOT", "this client cannot show the next step. Use the web or telnet.")
             return r
         if r[0] != "ok":
             return r
         p = r[1]
         conn.pending = None
         if method is not self.method:
-            return ("err", "STATE", "the sign-in method changed; sign in again")
+            return ("err", "STATE", "the sign-in method changed. Sign in again.")
         extra = r[3] if len(r) > 3 else {}
         if conn.signin is not None:     # a password change: other sessions end, this one stays, and keys go
             self.end_all(p.name.lower(), keep=conn.signin)
@@ -479,7 +479,7 @@ class Accounts:
         if not conn.frontend:
             return ("err", "NOTFRONTEND", "SESSION is only for server extensions")
         if conn.signin is not None:
-            return ("err", "STATE", "already signed in")
+            return ("err", "STATE", "you are already signed in")
         if conn.ses_fails >= SES_TRIES:
             return ("err", "RATE", "too many failed SESSION on this connection")
         rec = self.sessions.get(sid_hash(sid)) if SID_RE.match(sid or "") else None
@@ -492,7 +492,7 @@ class Accounts:
             n = self.ses_failed[conn.frontend] = self.ses_failed.get(conn.frontend, 0) + 1
             if n in (10, 100, 1000) or n % 10000 == 0:
                 print("accounts: %d failed SESSION from frontend %s" % (n, conn.frontend), file=sys.stderr, flush=True)
-            return ("err", "NOSESSION", "no such session; sign in again")
+            return ("err", "NOSESSION", "there is no such session. Sign in again.")
         p = self.players[rec.key]
         self.touch(rec)
         conn.signin = rec
@@ -555,7 +555,7 @@ class Accounts:
         sign-in key the session signed in with or was given. SIGNOUT all forgets every key of the player."""
         rec = conn.signin
         if rec is None:
-            return ("err", "NOHELO", "not signed in")
+            return ("err", "NOHELO", "you are not signed in")
         conn.signin = None
         conn.key_ok = False
         if everywhere:
@@ -581,7 +581,7 @@ class Accounts:
         rec = conn.signin
         p = self.players.get(rec.key) if rec else None
         if p is None:
-            return ("err", "NOHELO", "not signed in")
+            return ("err", "NOHELO", "you are not signed in")
         return self.finish(conn, self.method.change_begin(conn, p), self.method)
 
     # ---- account management (the admin calls these) ------------------------------
@@ -627,7 +627,7 @@ class Accounts:
         working). Returns (ok, text for the operator, the temporary password or None)."""
         p = self.player(name)
         if p is None:
-            return False, "no such player", None
+            return False, "there is no such player", None
         p.fails, p.locked_until = 0, 0.0
         self.forget_keys(p.name.lower())        # every computer where the player stays signed in signs in again
         signin = self.method.signin
@@ -732,9 +732,9 @@ class Accounts:
         rec = conn.signin
         p = self.players.get(rec.key) if rec else None
         if p is None:
-            return ("err", "NOHELO", "not signed in")
+            return ("err", "NOHELO", "you are not signed in")
         if not self.keys_offered(p):
-            return ("err", "NOAUTH", "this server signs in without a password, so there is no key to keep")
+            return ("err", "NOAUTH", "this parlor signs in without a password, so there is no key to keep")
         if not getattr(conn, "key_ok", False):
             return ("err", "STATE", "a key is given right after signing in with your password")
         if len(self.live_keys(rec.key)) >= KEYS_MAX:

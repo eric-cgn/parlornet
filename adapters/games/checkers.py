@@ -22,18 +22,21 @@ NAME = "Checkers"
 ORDER = 8
 PLAYERS = "2"
 ABOUT = (
-    "Two players move twelve pieces each diagonally across the dark squares of an 8 by 8 board, capturing "
-    "by jumping over an opponent's piece. A piece that reaches the far side is crowned king and may then "
-    "move backwards too. A player who cannot move, or has no pieces left, loses.",
-    ["American rules (English draughts): Black moves first; men move one square diagonally forward and "
-     "kings one square in any diagonal direction. Captures are compulsory, and a piece that can jump again "
-     "must go on jumping, though a player may choose which line of captures to take. A man that reaches "
-     "the far row is crowned and its turn ends there.",
-     "A turn is played a step at a time, and each step can be taken back until the turn is ended. The dark "
-     "squares are numbered 1 to 32 in the standard way, so moves read 11-15 or 15x22.",
-     "Draws: by agreement (either player may offer one), or when 40 moves each go by with no capture and "
-     "no man moving (a table can set another limit over the native protocol).",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
+    "Two players move twelve pieces each diagonally across the dark squares of an 8 by 8 board, "
+    "capturing by jumping over an opponent's piece. A piece that reaches the far side is crowned "
+    "king and may then move backwards too. A player who cannot move, or has no pieces left, loses.",
+    ["These are American rules (English draughts). Black moves first. Men move one square "
+     "diagonally forward, and kings move one square in any diagonal direction. Captures are "
+     "compulsory, and a piece that can jump again must go on jumping, though a player may choose "
+     "which line of captures to take. A man that reaches the far row is crowned, and its turn ends "
+     "there.",
+     "A turn is played a step at a time, and each step can be taken back until the turn is ended. "
+     "The dark squares are numbered 1 to 32 in the standard way, so moves read 11-15 or 15x22.",
+     "Either player may offer a draw, and the game is drawn if the other accepts. It is also drawn "
+     "when 40 moves each go by with no capture and no man moving. A table can set another limit "
+     "over the native protocol.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet."])
 
 SIDES = ("Black", "White")              # seat 0 moves first
 

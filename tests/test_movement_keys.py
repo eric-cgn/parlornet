@@ -357,7 +357,7 @@ class Login(TelnetBase):
         c.send("/quit\r")
         c.until("Sign out?", screen=True)
         c.send("y")
-        c.until("Bye.")
+        c.until("Goodbye.")
         c.close()
         c = Client(self.tel_port)
         c.display = "1"

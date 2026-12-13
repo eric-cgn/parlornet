@@ -1364,7 +1364,7 @@ class Channel(unittest.IsolatedAsyncioTestCase):
     async def test_a_core_from_before_analytics_turns_the_reporter_off(self):
         r = self.reporter("web")
         r.event("web.page", path="/")
-        with mock.patch.object(CoreClient, "batch", mock.AsyncMock(return_value=([], "ERROR\tUNKNOWN\tno such request"))):
+        with mock.patch.object(CoreClient, "batch", mock.AsyncMock(return_value=([], "ERROR\tUNKNOWN\tthere is no such request"))):
             await r.flush()
         self.assertTrue(r.off)
         r.event("web.page", path="/")

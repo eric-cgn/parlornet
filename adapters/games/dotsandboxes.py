@@ -26,23 +26,23 @@ NAME = "Dots and Boxes"
 ORDER = 5
 PLAYERS = "2-4"
 ABOUT = (
-    "Two to four players take turns drawing a line between two neighboring dots on a grid. A player who "
-    "closes the fourth side of a box claims it and draws again; when every box is closed, the player with "
-    "the most boxes wins.",
-    ["Standard rules: a grid of 5 by 5 boxes with every line open; the first seat moves first and turns go "
-     "round in seat order; a move draws one line, and a player whose line closes one or two boxes takes "
-     "them and moves again; when every box is taken the player with the most boxes wins, and a tie for the "
-     "most is a draw.",
-     "Three or four players: a player who resigns or runs out of time leaves the game and the others play "
-     "on. That player's turn is skipped and its boxes stay taken, but it cannot win; the last player left "
-     "wins.",
-     "Board size: the game type takes 3 to 9 boxes each way, square or not. The web site and telnet start "
-     "5 by 5 games; other sizes can be asked for over the native protocol.",
-     "Majority rules: two players on a board of 13 boxes across and 11 down, and the game ends as soon as one "
-     "player holds more than half the boxes (72 of 143). These are the rules of GameMaster's Dots&Boxes on "
-     "the Mac, so GameMaster players can join these tables.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet). A "
-     "player who closes a box and moves again gets a fresh turn clock."])
+    "Two to four players take turns drawing a line between two neighboring dots on a grid. A "
+    "player who closes the fourth side of a box claims it and draws again. When every box is "
+    "closed, the player with the most boxes wins.",
+    ["Standard rules use a grid of 5 by 5 boxes with every line open. The first seat moves first, "
+     "and turns go round in seat order. A move draws one line. A player whose line closes one or "
+     "two boxes takes them and moves again. When every box is taken, the player with the most "
+     "boxes wins, and a tie for the most is a draw.",
+     "With three or four players, a player who resigns or runs out of time leaves the game and the "
+     "others play on. That player's turn is skipped and its boxes stay taken, but it cannot win. "
+     "The last player left wins.",
+     "A board can be 3 to 9 boxes each way, square or not. The web site and telnet start 5 by 5 "
+     "games. Other sizes can be asked for over the native protocol.",
+     "Majority rules are for two players on a board of 13 boxes across and 11 down. The game ends "
+     "as soon as one player holds more than half the boxes (72 of 143). These are the rules of "
+     "GameMaster's Dots&Boxes on the Mac, so GameMaster players can join these tables.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet. A player who closes a box and moves again gets a fresh turn clock."])
 
 LETTERS = "ABCD"            # seats 0-3 as shown
 RULE_NAMES = {"standard": "Standard: every box", "majority": "Majority: 13 by 11 boxes"}
@@ -322,7 +322,7 @@ def web_parts(v, tid, link, seat, names, sel):
     side += "\n<p>%s</p>" % "<br>".join(info)
     hint = ""
     if my_turn:
-        hint = " - click a line that is not drawn yet"
+        hint = " - click a line that is not drawn"
         hidden = hidden_fields(link("/move.htm", t=tid))
         side += ('\n<form action="/move.htm" method="get">\n%s\n%s (like %s): '
                  '<input name="mv" size="7" maxlength="7"%s> <input type="submit" value="Draw">\n</form>'

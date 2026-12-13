@@ -360,7 +360,7 @@ class Listeners(unittest.IsolatedAsyncioTestCase):
     async def test_a_line_of_127_characters_is_read(self):
         pub, ext = await self.connections()
         for c in (pub, ext):
-            self.assertEqual(await c.req("A" * 127), ["ERROR\tUNKNOWN\tno such request"])
+            self.assertEqual(await c.req("A" * 127), ["ERROR\tUNKNOWN\tthere is no such request"])
             self.assertEqual(code(await c.req("GAMES")), "OK")        # the connection goes on
 
     async def test_a_line_longer_than_127_characters_is_too_long_and_closes_the_connection(self):
@@ -388,7 +388,7 @@ class Listeners(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_unknown_request_and_a_removed_one(self):
         for c in await self.connections():
-            self.assertEqual(await c.req("FROB"), ["ERROR\tUNKNOWN\tno such request"])
+            self.assertEqual(await c.req("FROB"), ["ERROR\tUNKNOWN\tthere is no such request"])
             self.assertEqual(code(await c.req("HELO", "ann")), "UNKNOWN")
 
     async def test_a_request_before_sign_in_is_nohelo_on_both_listeners(self):

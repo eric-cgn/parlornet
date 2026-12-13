@@ -108,12 +108,12 @@ WELCOME = "ParlorNet: GEnie's RSCARDS games."
 GUIDE = ("This is ParlorNet's RSCARDS service, for",      # 40 columns at most: a Commodore's screen
          "GEnie's RSCARDS graphics programs.",
          "",
-         "With RSCARDS: run it now.",
+         "With RSCARDS, run it now.",
          " IBM PC: go to DOS and type RSCARDS 1",
          "  (or the number of your COM port).",
          " Mac: File > RSCARDS (Command-R).",
          "",
-         "Without it: press T for the text games",
+         "Without it, press T for the text games",
          "here, or telnet to port 6502 next time.")
 ids = itertools.count(1)
 
@@ -614,7 +614,7 @@ class Session:
         while not self.link.closed:
             now = time.monotonic()
             if now - self.t0 > TERMINAL_SECS:
-                self.link.write_text("\nNo RSCARDS program answered; goodbye.\n")
+                self.link.write_text("\nNo RSCARDS program answered. Goodbye.\n")
                 return False
             if launched is not None and now - launched > LAUNCH_SECS:
                 launched, triggered = None, now          # launched, and no beacon came: try once more
@@ -707,7 +707,7 @@ class Session:
                 last_poll = time.monotonic()
                 await self.screen.poll()
             if time.monotonic() - self.last_input > IDLE_SECS:
-                self.display.say("Nothing happened for a long time; goodbye.")
+                self.display.say("Nothing happened for a long time. Goodbye.")
                 break
         if not self.link.closed:
             self.link.send(R.leave())
@@ -798,7 +798,7 @@ class Session:
                     except (OSError, asyncio.TimeoutError, CoreError) as e:
                         log(self.sid, "the core is not answering: %s" % e)
                         self.core = None
-                        await self.ask("The game server is not answering. Try again soon.", note=())
+                        await self.ask("ParlorNet is not answering. Please try again in a few minutes.", note=())
                         return False
                 shown = []
 
@@ -813,7 +813,7 @@ class Session:
                 why = await sign_in_lines(self.core, name, None, prompt, show, "any")
                 if why is None:
                     if self.ticket is not None and not self.ticket.sign_in():
-                        await self.ask("The server is full. Try again soon.")
+                        await self.ask("ParlorNet is full. Please try again in a few minutes.")
                         return False
                     self.name = self.core.name or name
                     log(self.sid, "signed in as %s" % self.name)
@@ -839,7 +839,7 @@ class Service:
 async def serve(args):
     svc = Service(args)
     gate = Gate(MAX_SESSIONS)
-    gate.notice = b"\r\nThe server is full; try again soon.\r\n"
+    gate.notice = b"\r\nParlorNet is full. Please try again in a few minutes.\r\n"
 
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)

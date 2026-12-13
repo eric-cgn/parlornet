@@ -65,9 +65,9 @@ MAX_CALLS = 60          # calls at once
 LINE_CHARS = native.MAXLINE     # the protocol's longest line, its ending not counted
 NATIVE_PORT = 6501      # the core's public port
 FIELDS = ("caller", "dialed", "modulation", "rate")     # the call's text that SOURCE passes on (native.TLV_CALL)
-NO_CORE = b"The game server isn't answering. Try again soon.\r\n"
+NO_CORE = b"ParlorNet isn't answering. Please try again in a few minutes.\r\n"
 BUSY = b"Every line is busy. Try again soon.\r\n"
-GONE = "The game server has closed the connection. Try again soon."
+GONE = "ParlorNet has closed the connection. Please try again in a few minutes."
 LINE_GONE = (EOFError, ConnectionError, asyncio.TimeoutError, CoreError, OSError)
 
 

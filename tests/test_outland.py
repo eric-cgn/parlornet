@@ -1453,7 +1453,7 @@ class LiveReversi(WebPlayers, unittest.TestCase):
         g, players = self.bg_lobby("rho")
         early = g.quiet(1.5)
         said = notices(early)
-        self.assertIn("Your game with dan at table %s waits for dan's move. Type /resume in the lobby chat to "
+        self.assertIn("You are waiting for dan's move in your game at table %s. Type /resume in the lobby chat to "
                       "bring it back." % tid, said)
         self.assertTrue(any(l.startswith("Table %s with dan: dan's move" % tid) for l in said), said)
         self.assertIn(O.COMMANDS_LINE, said)
@@ -1509,7 +1509,7 @@ class LiveReversi(WebPlayers, unittest.TestCase):
     def test_reversi_game_on_the_opponents_move_waits(self):
         tid, ro, rm = self.running_game("rio", "dee", O.REVERSI, my_turn=False)
         c = self.reversi("rio")
-        c.wait(lambda: any("waits for dee's move" in t[2] for t in c.talk))
+        c.wait(lambda: any("waiting for dee's move" in t[2] for t in c.talk))
         c.pump(1)
         self.assertFalse(c.in_game)                                 # no board opened unasked
         self.assertIn((False, O.RV_SERVER, O.COMMANDS_LINE), c.talk)

@@ -164,7 +164,7 @@ class Rules(unittest.TestCase):
         self.assertIn("ready", play(st, 0, "undo", ok=False)["error"])
         self.assertEqual(tokens(st, 0), [])
         self.assertIn("W 1", vue(st, 0))                         # seat 1 is still placing
-        self.assertIn("waiting for the other fleet", play(st, 0, "e5", ok=False)["error"])
+        self.assertIn("Waiting for the other fleet", play(st, 0, "e5", ok=False)["error"])
         st = place_all(st, 1, CLASSIC_FLEET, ready=False)
         r = play(st, 1, "ready")
         self.assertEqual(r["events"], [["READY", "1"], ["NEXT", "0"]])

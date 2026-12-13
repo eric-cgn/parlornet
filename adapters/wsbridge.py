@@ -244,7 +244,7 @@ class Bridge:
         ticket = self.gate.admit(req["peer"], writer)
         out = Sender(writer)
         if ticket is None:
-            await out.text("ERROR\tBUSY\tserver is full")
+            await out.text("ERROR\tBUSY\tthe parlor is full")
             await out.close(POLICY, "busy")
             return
         core = None
@@ -253,7 +253,7 @@ class Bridge:
             try:
                 core = await self.server.connect(req)
             except (OSError, asyncio.TimeoutError, CoreError):
-                await out.text("ERROR\tBUSY\tthe game server isn't answering")
+                await out.text("ERROR\tBUSY\tParlorNet isn't answering")
                 await out.close(ERROR, "no core")
                 return
             await out.text(core.greeting)
@@ -383,7 +383,7 @@ class Conn:
         while True:
             raw = await self.core.r.readline()
             if not raw:
-                raise Closed(GOING, "the game server closed the connection")
+                raise Closed(GOING, "ParlorNet closed the connection")
             line = raw.decode("ascii", "replace").rstrip("\r\n")
             f = line.split("\t")
             final = f[0] in FINALS
@@ -410,7 +410,7 @@ class Conn:
                     self.name = f[1].lower()
                     self.bridge.server.note_resumed(self.req.get("sid"))
                     if not self.admit():
-                        await self.out.text("ERROR\tBUSY\tserver is full")
+                        await self.out.text("ERROR\tBUSY\tthe parlor is full")
                         raise Closed(POLICY, "busy")
                 elif verb == "SIGNOUT":
                     self.signed, self.name = False, None
@@ -436,7 +436,7 @@ class Conn:
 
     async def signed_in(self, sid):
         if not self.admit():
-            await self.out.text("ERROR\tBUSY\tserver is full")
+            await self.out.text("ERROR\tBUSY\tthe parlor is full")
             raise Closed(POLICY, "busy")
         await self.out.text("HANDLE\t%s" % self.bridge.handoff(sid))
 

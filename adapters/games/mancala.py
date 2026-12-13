@@ -20,26 +20,31 @@ NAME = "Mancala"
 ORDER = 7                   # seventh in the build order (README.md)
 PLAYERS = "2"
 ABOUT = (
-    "Two players face each other across a board of two rows of six pits, with a store at each end; each "
-    "player owns the row nearer to them and the store on their right. A turn picks up every seed in one of "
-    "the player's own pits and sows them one by one into the pits that follow, counterclockwise, and where the "
-    "last seed lands decides whether anything is captured. The player who gathers more seeds wins.",
-    ["Store rules (the default): four seeds in each pit to start (three to six can be asked for over the "
-     "native protocol); sowing passes through the mover's own store but not the opponent's. A last seed in "
-     "the mover's own store earns another turn; a last seed in an empty pit of the mover's own row captures "
-     "it and the seeds in the pit opposite, if there are any. When either row is empty, each player adds the "
-     "seeds left on their side to their store, and the bigger store wins.",
-     "Oware rules (abapa): four seeds in each pit, and the stores only keep captures. A sowing of twelve or "
-     "more seeds skips the pit it started from. When the last seed makes a pit on the opponent's row hold "
-     "two or three, those seeds are captured, with each pit just before it on that row that also holds two "
-     "or three; a move that would capture every seed on the opponent's row (a grand slam) captures nothing.",
-     "Oware rules, the end: a player must leave the opponent seeds to play whenever a move can; more than "
-     "24 seeds wins at once and 24 each is a draw. A player who cannot move takes the seeds on their own "
-     "side and the game ends; so does an endless cycle (a repeated position, or 200 moves without a "
-     "capture), with each player taking the seeds on their side.",
-     "The web site and telnet ask which rules a new table plays (store rules first); over the native "
-     "protocol the ruleset is the word after the game: NEW mancala oware.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
+    "Two players face each other across a board of two rows of six pits, with a store at each end. "
+    "Each player owns the row nearer to them and the store on their right. A turn picks up every "
+    "seed in one of the player's own pits and sows them one by one into the pits that follow, "
+    "counterclockwise. Where the last seed lands decides whether anything is captured. The player "
+    "who gathers more seeds wins.",
+    ["Store rules are the default. Each pit starts with four seeds, and three to six can be asked "
+     "for over the native protocol. Sowing passes through the mover's own store but not the "
+     "opponent's. A last seed in the mover's own store earns another turn. A last seed in an empty "
+     "pit of the mover's own row captures it and the seeds in the pit opposite, if there are any. "
+     "When either row is empty, each player adds the seeds left on their side to their store, and "
+     "the bigger store wins.",
+     "Oware rules (abapa) start with four seeds in each pit, and the stores only keep captures. A "
+     "sowing of twelve or more seeds skips the pit it started from. When the last seed makes a pit "
+     "on the opponent's row hold two or three, those seeds are captured, along with each pit just "
+     "before it on that row that also holds two or three. A move that would capture every seed on "
+     "the opponent's row (a grand slam) captures nothing.",
+     "Oware rules end differently. A player must leave the opponent seeds to play whenever a move "
+     "can. More than 24 seeds wins at once, and 24 each is a draw. A player who cannot move takes "
+     "the seeds on their own side, and the game ends. An endless cycle, which is a repeated "
+     "position or 200 moves without a capture, also ends the game, with each player taking the "
+     "seeds on their side.",
+     "The web site and telnet ask which rules a new table plays, with store rules first. Over the "
+     "native protocol the ruleset is the word after the game, as in NEW mancala oware.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet."])
 
 PITS = 6
 RULE_NAMES = {"kalah": "store rules", "oware": "Oware rules"}

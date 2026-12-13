@@ -327,7 +327,7 @@ class Formats(unittest.TestCase):
                          "Your first play must cross H8.")
         self.assertEqual(D.refusal_text("the word must join the words already on the board"),
                          "That word would not touch any others.")
-        self.assertEqual(D.refusal_text("not in the word list: ZZX QQ"), "Not in this server's word list: ZZX, QQ.")
+        self.assertEqual(D.refusal_text("not in the word list: ZZX QQ"), "Not in this parlor's word list: ZZX, QQ.")
         self.assertEqual(D.refusal_text("the word runs off the board", d="V"),
                          "That would go off the bottom edge of the board.")
         # DOoM players type the whole word: a word that leaves out the tiles at its ends is refused as DOoM did
@@ -479,7 +479,7 @@ class Doom(Stack):
         t.send("connect dora %s" % pw)
         got = t.until(lambda l: l.startswith("Enter `help intro' to begin"))
         i = got.index(MOTD_TOP)
-        self.assertEqual(got[i - 1], "Welcome, dora. This is ParlorNet's crossword room; games here are unrated.")
+        self.assertEqual(got[i - 1], "Welcome, dora. This is ParlorNet's crossword room. Games here are unrated.")
         self.assertEqual(got[i:i + 4], [MOTD_TOP] + MOTD + [MOTD_BOTTOM])
         self.assertEqual(got[i + 4], "To play the bot, type invite bot, and the bot joins you on a new board within a "
                                      "few seconds.")
@@ -490,12 +490,12 @@ class Doom(Stack):
         made = t.until(lambda l: l.startswith("You invite bot to bd_"))
         tid = re.search(r"bd_(\d+)", made[-1]).group(1)
         self.assertIn("You set up bd_%s and join the game." % tid, made)
-        self.assertEqual(t.line(), "bot is the server's bot. It will join you in a few seconds.")
+        self.assertEqual(t.line(), "bot is ParlorNet's bot. It will join you in a few seconds.")
         t.until("bot joins the game.")
         t.until("dora starts the game.")
         t.send("resign")
         t.until("dora resigns.")
-        self.assertEqual(t.line(), "The server ends the game.")
+        self.assertEqual(t.line(), "ParlorNet ends the game.")
         self.assertRegex(t.line(), r"^> Final scores: dora \d+, bot \d+\.$")
         # who lists the players online and the bot; the protocol is declared
         t.send("who")
@@ -544,7 +544,7 @@ class Doom(Stack):
         got = t.until(lambda l: l.startswith("Enter `invite <name>'"))
         tid = re.search(r"bd_(\d+)", got[-2]).group(1)
         self.assertEqual(got[-2:], ["You set up bd_%s for 2 players (standard rules) and join the game." % tid,
-                                    "Enter `invite <name>' to ask someone, or `invite bot' for the server's bot."])
+                                    "Enter `invite <name>' to ask someone, or `invite bot' for ParlorNet's bot."])
         t.send("invite webb")
         self.assertEqual(t.until(lambda l: l.startswith("You invite")), ["You invite webb to bd_%s." % tid])
         self.assertEqual(t.line(), "webb is on the web or by telnet and will see the invitation there.")
@@ -715,9 +715,9 @@ class Doom(Stack):
         t.send("place 8h HAT")
         self.assertIn(t.line(), ("It's not your turn.", "You place HAT at 8H for 12 points."))
         t.send("ospd cat zzzq")
-        t.until("Not in this server's word list: ZZZQ.")
+        t.until("Not in this parlor's word list: ZZZQ.")
         t.send("ospd cat")
-        self.assertEqual(t.line(), "CAT is in this server's word list.")
+        self.assertEqual(t.line(), "CAT is in this parlor's word list.")
 
 
 if __name__ == "__main__":

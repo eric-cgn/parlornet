@@ -166,7 +166,7 @@ def downloads_html(slug, readme):
     build of the site has none."""
     repo = FILES["%s.%s" % (slug, EXTENSIONS[0])][0]
     if not fetched(slug):
-        return p("The downloads come from the releases of %s, which %s fetches when the docs site is built. "
+        return p("The downloads are the releases of %s, which %s fetches when the docs site is built. "
                  "This copy of the site was built without them; the %s describes them."
                  % (a(repo_url(repo), repo), a(PROJECT_URL + "/blob/main/" + FETCH_SCRIPT, FETCH_SCRIPT),
                     readme_link(readme)))

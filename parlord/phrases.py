@@ -22,7 +22,7 @@ DEFAULT = ("Hello!", "Good luck!", "Have fun!", "Thanks for the game!", "Your tu
            "Well played!", "Good game!", "Oops!", "Yes.", "No.", "Maybe.", "Sure!", "Thank you!", "You're welcome.")
 
 ONLY_PHRASES = "Chat here uses set phrases. Type /phrases to see them."
-CHAT_OFF = "Chat is turned off on this server."
+CHAT_OFF = "Chat is turned off on this parlor."
 MUTED = "Your chat is turned off."
 
 

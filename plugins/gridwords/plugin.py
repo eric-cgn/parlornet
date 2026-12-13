@@ -188,7 +188,7 @@ def ruleset(rules):
     """The Ruleset of a rules id (none given: standard). Raises Illegal when this server doesn't have it."""
     rs = RULESETS.get(rules or DEFAULT)
     if rs is None:
-        raise Illegal("this server has no Grid Words ruleset %s" % rules)
+        raise Illegal("this parlor has no Grid Words ruleset %s" % rules)
     return rs
 
 
@@ -506,7 +506,7 @@ def op_new(req):
     if req.get("options"):
         return {"error": "no options for this game"}
     if not load_words():
-        return {"error": "this server has no word list for Grid Words yet"}
+        return {"error": "this parlor has no word list for Grid Words"}
     seed = int(req.get("seed") or 0)
     bag = [c for c, (_, count) in sorted(rs.tiles.items()) for _ in range(count)]
     random.Random(seed).shuffle(bag)
@@ -536,7 +536,7 @@ def op_geometry(req):
     """The static geometry of a ruleset without a game: for a table still waiting for players, and for GEO."""
     rs = RULESETS.get(req.get("rules") or DEFAULT)
     if rs is None:
-        return {"error": "this server has no Grid Words ruleset %s" % req.get("rules")}
+        return {"error": "this parlor has no Grid Words ruleset %s" % req.get("rules")}
     return {"geometry": geometry(rs)}
 
 
@@ -617,7 +617,7 @@ def play(st, seat, move, check, rs):
         raise Illegal("PLAY x y H|V letters, like PLAY 8 8 H WORD")
     words = load_words()
     if not words:
-        raise Illegal("this server has no word list")
+        raise Illegal("this parlor has no word list")
     x, y, d = int(move[1]), int(move[2]), move[3].upper()
     r = evaluate(st, seat, x, y, d, move[4], words, rs)
     if check:
@@ -815,7 +815,7 @@ def check_sentence(st, seat, play, rs):
     """What a play would score, or why it can't be played, worked out with the game's own rules."""
     words = load_words()
     if not words:
-        return "This server has no word list for Grid Words."
+        return "This parlor has no word list for Grid Words."
     word = play[4].replace("_", "")
     try:
         r = evaluate(st, seat, int(play[1]), int(play[2]), play[3], play[4], words, rs)

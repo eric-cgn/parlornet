@@ -12,6 +12,7 @@ period client does:
     CLIP      "login client 1008 name pw" and numbered lines
 
 A web player plays through the HTML pages of adapters/web.py."""
+import asyncio
 import http.client
 import re
 import socket
@@ -564,7 +565,7 @@ class Fibs(Stack):
             text, replies = m.login(name, pw, clip)
             lines = [l for l in text.split("\r\n") if l]
             self.assertEqual(lines[-2:], ["** User %s authenticated." % name,
-                                          "** Last login: not shown on this server."], clip)
+                                          "** Last login: not shown here."], clip)
             self.assertFalse(re.search(r"(?m)^1 %s \d+" % name, text), clip)       # no CLIP welcome
             rows = [l.split() for l in replies["rawwho"].split("\r\n") if l.startswith("who: ")]
             self.assertIn(name, [r[3] for r in rows])
@@ -656,7 +657,7 @@ class Fibs(Stack):
         g.until_raw("\n>")
         self.password_for("taken1")
         g.send("name taken1")                               # a name in use: taken, never a sign-in here
-        self.assertIn("The name taken1 is taken; choose another", g.until_raw("\n>"))
+        self.assertIn("The name taken1 is taken. Choose another.", g.until_raw("\n>"))
         g.send("name guest")                                # a reserved word
         self.assertIn("Guest is a reserved word here", g.until_raw("\n>"))
         g.send("name gus_w")
@@ -677,8 +678,8 @@ class Fibs(Stack):
         import adapters.fibs as F
         x = self.client(XFibs)
         banner = x.until_raw("login: ")
-        self.assertIn("This is ParlorNet's FIBS-protocol service for vintage Backgammon clients;", banner)
-        self.assertIn("it is not FIBS", banner)
+        self.assertIn("This is ParlorNet's FIBS-protocol service for vintage Backgammon clients.", banner)
+        self.assertIn("It is not FIBS", banner)
         self.assertIn("telnet to\r\nfibs.com 4321.", banner)
         self.assertTrue(banner.endswith("\r\nlogin: "))
         self.assertTrue(all(len(l) <= 79 for l in banner.split("\r\n")))
@@ -689,8 +690,8 @@ class Fibs(Stack):
         self.assertIn("This is ParlorNet, not FIBS.", text)
         for cmd, want in (("about", "ParlorNet is not FIBS and is not affiliated with it. For FIBS, telnet to "
                                     "fibs.com 4321."),
-                          ("help", "This is ParlorNet, not FIBS; type 'about' to read more."),
-                          ("whois idris", "  No rating: games here are unrated.")):
+                          ("help", "This is ParlorNet, not FIBS. Type 'about' to read more."),
+                          ("whois idris", "  No rating. Games here are unrated.")):
             x.send(cmd)
             self.assertEqual(x.wait(lambda l: l == want), want)
         x.send("rawwho")
@@ -1001,6 +1002,72 @@ class FibsNoAuth(Stack):
         y.wait(lambda l: l == "wren wins the game and gets 1 point. Sorry.")
         self.assertEqual(parse_board(y.wait(lambda l: l.startswith("board:")))["turn"], 0)
 
+
+class SessionEnded(unittest.IsolatedAsyncioTestCase):
+    """The core ends a player's session (it is older than session.max_secs, or the player signed out everywhere).
+    From then on the core counts the player as offline and lists no invitations for them, so the connection
+    says so and closes. MacFIBS keeps a dead connection open without noticing."""
+
+    class Writer:
+        def __init__(self):
+            self.data = b""
+            self.transport = type("T", (), {"get_write_buffer_size": lambda self: 0})()
+
+        def get_extra_info(self, name, default=None):
+            return default
+
+        def is_closing(self):
+            return False
+
+        def write(self, data):
+            self.data += data
+
+        async def drain(self):
+            pass
+
+        def close(self):
+            pass
+
+    async def serve(self, r, w):
+        try:
+            while await r.readline():
+                w.write(b"ERROR\tSIGNEDOUT\tyour session has ended. Sign in again.\r\n")
+                await w.drain()
+        except ConnectionError:
+            pass
+        finally:
+            w.close()
+
+    async def asyncSetUp(self):
+        from adapters.common import CoreClient
+        from adapters import fibs
+        from types import SimpleNamespace
+        server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        r, w = await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1], limit=4096)
+        self.core = CoreClient(r, w)
+        self.addCleanup(self.core.close)
+        self.core.sid, self.core.name = "sid", "mac"
+        self.out = self.Writer()
+        self.session = fibs.Session(SimpleNamespace(), SimpleNamespace(w=self.out), ("127.0.0.1", 1))
+        self.session.core, self.session.name = self.core, "mac"
+
+    async def test_the_poller_tells_the_player_and_closes(self):
+        from adapters.common import CoreError
+        with self.assertRaises(CoreError) as e:
+            await self.session.check_invitations()
+        self.assertEqual(e.exception.code, "SIGNEDOUT")
+        self.assertTrue(self.session.closing)
+        self.assertEqual(self.out.data, b"** Your session has ended. Please log in again.\r\n")
+
+    async def test_a_command_does_the_same_and_says_it_once(self):
+        from adapters.common import CoreError
+        with self.assertRaises(CoreError):
+            await self.session.cmd_decline(["wade"], "decline wade")
+        with self.assertRaises(CoreError):
+            await self.session.check_invitations()
+        self.assertEqual(self.out.data.count(b"Your session has ended."), 1)
 
 
 class FibsNeverVolunteers(unittest.TestCase):

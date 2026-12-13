@@ -169,7 +169,7 @@ class Setup(WordList):
     def test_no_word_list(self):
         os.environ[P.WORDS_ENV] = os.path.join(tempfile.gettempdir(), "no-such-gridwords-list.txt")
         r = P.op_new({"players": 2, "seed": 1})
-        self.assertEqual(r, {"error": "this server has no word list for Grid Words yet"})
+        self.assertEqual(r, {"error": "this parlor has no word list for Grid Words"})
 
     def test_word_list_file(self):
         with open(self.path, "w") as f:
@@ -291,7 +291,7 @@ class Rulesets(unittest.TestCase):
     def test_a_table_of_a_ruleset_this_server_lost(self):
         st = new_state()
         self.assertEqual(P.op_view({"state": st, "seat": 0, "rules": "gone"}),
-                         {"error": "this server has no Grid Words ruleset gone"})
+                         {"error": "this parlor has no Grid Words ruleset gone"})
 
 
 class Scoring(WordList):
@@ -465,7 +465,7 @@ class Turns(WordList):
             r = P.op_apply({"state": st, "seat": st["turn"], "move": ["PASS"], "rules": "short"})
             self.assertTrue(r["state"]["over"])
         self.assertEqual(P.op_apply({"state": st, "seat": st["turn"], "move": ["PASS"], "rules": "short"}),
-                         {"error": "this server has no Grid Words ruleset short"})
+                         {"error": "this parlor has no Grid Words ruleset short"})
 
     def test_a_word_played_resets_the_count(self):
         st = new_state(racks=["ATXXXXX", "EEEEEEE"])
@@ -983,7 +983,7 @@ class SiteRulesets(RigCore):
         self.assertIn("RULE\tTIL\tQ\t10\t1", await a.ok("RULES", "gridwords/1", "standard"))
         self.assertEqual(await a.req("RULES", "gridwords", "broken"), ["ERROR\tNORULES\tunknown ruleset"])
         self.assertEqual(await a.req("RULES", "chess", "standard"),
-                         ["ERROR\tNOGAME\tthis server does not host that game"])
+                         ["ERROR\tNOGAME\tthis parlor does not host that game"])
         self.assertEqual(await a.req("RULES", "reversi", "standard"), ["RULE\tBRD\t8\t8", "OK"])    # another game
         self.assertEqual((await a.req("RULES", "gridwords"))[-1].split("\t")[:2], ["ERROR", "SYNTAX"])
         out = await a.req("NEW", "gridwords", "mine", "turn=1h")

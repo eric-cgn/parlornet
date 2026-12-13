@@ -45,8 +45,8 @@ class MessageOfTheDay(unittest.TestCase):
 
     def test_the_shipped_file(self):
         """An ASCII box under 40 columns (a 40-column screen shows it whole, without the cursor wrapping onto
-        a blank line), then where the text lives and when it last changed: plain text an operator deletes or
-        rewrites. It names no address, so it fits any server."""
+        a blank line), then two lines that say the operator can change it: plain text an operator deletes or
+        rewrites. It names no address, so it fits any parlor."""
         with open(MOTD_FILE, encoding="ascii") as f:
             lines = f.read().rstrip("\n").split("\n")
         self.assertTrue(all(len(l) <= 39 and l == l.rstrip() for l in lines), [len(l) for l in lines])
@@ -56,8 +56,8 @@ class MessageOfTheDay(unittest.TestCase):
         bottom = lines.index(rule, 1)
         box = lines[1:bottom]
         self.assertTrue(all(len(l) == len(rule) and l.startswith("| ") and l.endswith(" |") for l in box))
-        self.assertEqual(lines[bottom + 1], "Server setting: deploy/motd.txt,")
-        self.assertRegex(lines[bottom + 2], r"^last changed \d{4}-\d\d-\d\d\.$")
+        self.assertEqual(lines[bottom + 1], "The operator can change this message")
+        self.assertEqual(lines[bottom + 2], "in the admin menus.")
         self.assertEqual(len(lines), bottom + 3)
         self.assertNotIn("{", "".join(lines))
         self.assertNotIn("parlornet.org", "".join(lines))
@@ -66,7 +66,7 @@ class MessageOfTheDay(unittest.TestCase):
         self.assertTrue(text.startswith("ParlorNet: %s." % TAGLINE), text)
         for fact in ("game programs from 25 to 50 years ago play online again", "Reversi The Eclipse",
                      "Outland's Backgammon", "GameMaster",
-                     "Telnet, the web and your own client work too.", "Ten games. Alone? Invite the bot.",
+                     "Telnet, the web and your own client work too.", "There are ten games. If you are alone, invite the bot.",
                      'For a new account, log in as "new" by telnet, or use New account on the web.',
                      "We email you a password."):
             self.assertIn(fact, text)
@@ -128,7 +128,7 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         await say(srv, s, "ANSWER", "password", "Bo pass word")
         self.assertEqual(await say(srv, s, "ANSWER", "confirm", "Bo pass word"), T("OK", "-"))
         t = public()
-        self.assertEqual(await say(srv, t, "REGISTER", "BO"), T("ERROR", "NAMEINUSE", "the name BO is taken; choose another"))
+        self.assertEqual(await say(srv, t, "REGISTER", "BO"), T("ERROR", "NAMEINUSE", "the name BO is taken. Choose another."))
         self.assertEqual(await say(srv, t, "SIGNIN", "bo"), T("ASK", "password", "Password", "secret", "cred"))
         self.assertEqual(await say(srv, t, "ANSWER", "password", "Bo pass word"), T("OK", "-"))
         u = public()
@@ -142,7 +142,7 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         srv = server("password", "email")
         out = await req(srv, public(), "REGISTER", "tia")                       # straight to the address
         self.assertEqual(out, [T("INFO", "New account: tia."),
-                               T("INFO", "We email you a password to sign in with; then you choose your own."),
+                               T("INFO", "We email you a password to sign in with. Then you choose your own."),
                                T("ASK", "email", "Email address")])
 
     async def test_reserved_names_are_refused_at_the_core(self):
@@ -150,7 +150,7 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
             srv = server(signin, signup)
             for name in ("new", "Guest", "NEW"):
                 self.assertEqual(await say(srv, public(), "REGISTER", name),
-                                 T("ERROR", "RESERVED", "%s is a reserved word here; choose another name" % name.lower()), name)
+                                 T("ERROR", "RESERVED", "%s is a reserved word here. Choose another name." % name.lower()), name)
             self.assertIsNone(srv.accounts.player("new"))
             self.assertIsNone(srv.accounts.player("guest"))
             self.assertEqual(auth.create(srv.accounts, "guest")[1], "RESERVED")  # the last check too
@@ -160,11 +160,11 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         srv.accounts.server_name = "elmhall"
         for name in ("ParlorNet", "admin", "SYSOP", "root", "Elmhall"):
             self.assertEqual(await say(srv, public(), "REGISTER", name),
-                             T("ERROR", "RESERVED", "%s is a reserved word here; choose another name" % name.lower()), name)
+                             T("ERROR", "RESERVED", "%s is a reserved word here. Choose another name." % name.lower()), name)
         self.assertEqual(auth.create(srv.accounts, "parlornet")[1], "RESERVED")
 
     async def test_new_names_have_a_letter_and_join_with_one_mark(self):
-        rule = T("ERROR", "NAMERULE", "names need a letter; - and _ go between letters or digits")
+        rule = T("ERROR", "NAMERULE", "names need a letter, and - and _ go only between letters or digits")
         for signin, signup in (("none", None), ("password", None), ("password", "email")):
             srv = server(signin, signup)
             for name in ("1234", "0", "-x", "_amy", "amy-", "amy_", "a--b", "a_-b", "12-34"):
@@ -198,8 +198,8 @@ class SignInAndNewAccount(unittest.IsolatedAsyncioTestCase):
         srv = server("none")
         s = public()
         self.assertEqual(await say(srv, s, "REGISTER", "ann"), T("OK", "-"))
-        self.assertEqual(await say(srv, s, "SIGNIN", "ann"), T("ERROR", "STATE", "already signed in"))
-        self.assertEqual(await say(srv, s, "REGISTER", "bob"), T("ERROR", "STATE", "already signed in"))
+        self.assertEqual(await say(srv, s, "SIGNIN", "ann"), T("ERROR", "STATE", "you are already signed in"))
+        self.assertEqual(await say(srv, s, "REGISTER", "bob"), T("ERROR", "STATE", "you are already signed in"))
 
 
 class NoPlaceholders(unittest.TestCase):

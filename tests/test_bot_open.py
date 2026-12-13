@@ -239,7 +239,7 @@ class OpenTables(OpenBase):
             try:
                 got = await asyncio.gather(a.req("JOIN", tid), b.req("JOIN", tid))
                 finals = sorted(f for _, f in got)
-                self.assertEqual(finals[0], "ERROR\tCLOSED\ttable is not open")        # exactly one sat down
+                self.assertEqual(finals[0], "ERROR\tCLOSED\tthat table is not open")        # exactly one sat down
                 self.assertEqual(finals[1], "OK\t1")
                 loser = a if got[0][1].startswith("ERROR") else b
                 fresh = await until(lambda: [x for x in parlor.standing().get("checkers/1", []) if x != tid],
@@ -425,7 +425,7 @@ class OpenTablesWithTheConsole(OpenBase):
                               new="standard")
                 await con.handle("/join bot")
                 said = " ".join(out)
-                self.assertRegex(said, r"^bot waits at a table of each of these games: .*Reversi \d+.*\. "
+                self.assertRegex(said, r"^bot is waiting at a table of each of these games: .*Reversi \d+.*\. "
                                        r"Type /join and the number\.$")
                 con.kinds = ["reversi/1"]
                 del out[:]

@@ -200,7 +200,7 @@ class Web(Stack):
         st, _, ctype, gif = b.get(sw)
         self.assertEqual((st, ctype), (200, "image/gif"))
         st, _, _, body = b.act("/colours.htm?save=1&preset=custom&board=beige")
-        self.assertIn("nothing was changed", body)
+        self.assertIn("Nothing was changed", body)
         # without the action check, nothing is saved
         st, _, _, body = b.get("/colours.htm?save=1&preset=mono")
         self.assertNotIn("Saved.", body)

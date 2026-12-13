@@ -275,7 +275,7 @@ class Hub:
     def enter(self, s):
         old = self.sessions.get(s.name.lower())
         if old is not None and old is not s:
-            old.post(["You have logged in from somewhere else; this connection ends."])
+            old.post(["You have logged in from somewhere else. This connection is closing."])
             old.closing = True
             try:
                 old.io.w.close()
@@ -382,7 +382,7 @@ class Session:
             else:
                 refusal = "Log in with your name, or as guest."
             if refusal is None and self.ticket is not None and not self.ticket.sign_in():
-                refusal = "Server is full, try again soon."
+                refusal = "ParlorNet is full. Please try again in a few minutes."
                 tries = MAX_LOGIN_TRIES
             if refusal is None:
                 log(self.sid, "signed in as %s" % name)
@@ -408,8 +408,8 @@ class Session:
         motd = await self.core.motd()
         lines = ["", "**** Starting a ParlorNet Checkers session as %s ****" % name, ""] + framed_motd(motd) + [
             "", "Type help for the commands. Games here are American checkers and unrated.", BOT_HOWTO,
-            "Boards come as text (style 1); xcheckers asks for style 5 by itself." if self.style == "1" else
-            "Boards come in style 5, for xcheckers; set style 1 shows them as text."]
+            "Boards come as text (style 1). xcheckers asks for style 5 on its own." if self.style == "1" else
+            "Boards come in style 5 for xcheckers. Type set style 1 to see them as text."]
         self.post(lines, glue=True)
         await self.rejoin()
         await self.check_invites()
@@ -423,7 +423,7 @@ class Session:
                 await self.core.source(self.addr)
             except (OSError, asyncio.TimeoutError, CoreError):
                 self.core = None
-                return "The game server isn't answering. Try again soon."
+                return "ParlorNet isn't answering. Please try again in a few minutes."
         unknown = "There is no account named %s here. New here? Log in as guest." % name
         return await sign_in_lines(self.core, name, password, self.prompt, self.show, mode, unknown)
 
@@ -489,7 +489,7 @@ class Session:
         elif cmd == "style" or (cmd == "set" and len(p) >= 2 and p[1].lower() == "style"):
             await self.set_style(p[1:] if cmd == "style" else p[2:])
         elif cmd == "set":
-            self.reply("%s is not a setting here; set style 1 or set style 5 is." % (p[1] if len(p) > 1 else "That"))
+            self.reply("%s is not a setting here. The settings are set style 1 and set style 5." % (p[1] if len(p) > 1 else "That"))
         elif cmd == "observe":
             await self.observe(p[1:])
         elif cmd == "unobserve":
@@ -585,7 +585,7 @@ class Session:
             self.reply("%s is not online." % args[0])
             return
         if k in bots:
-            self.reply("%s is the server's bot. Type match %s to play it." % (disp, disp))
+            self.reply("%s is ParlorNet's bot. Type match %s to play it." % (disp, disp))
             return
         lines = ["%s is online %s." % (disp, "here (ICDS)" if k in self.hub.sessions else "elsewhere on this parlor")]
         for t in await self.tables():
@@ -595,7 +595,7 @@ class Session:
                 lines.append("%s plays game %d (%s vs. %s)." % (disp, self.hub.number(t["id"]), t["seated"][0],
                                                                t["seated"][1]))
             elif t["status"] == "open" and t["vis"] == "public":
-                lines.append("%s waits at open table %s: /join %s sits down there." % (disp, t["id"], t["id"]))
+                lines.append("%s is waiting at open table %s. Type /join %s to sit down." % (disp, t["id"], t["id"]))
         self.reply(lines)
 
     # ---- tables -----------------------------------------------------------------------------------------
@@ -692,7 +692,7 @@ class Session:
         side = SIDES[seat]
         if ok_fields(final) == ["offline"]:
             self.reply(["Issuing: %s (%s) %s, unrated checkers." % (self.name, side, opp),
-                        "%s is not online now. The challenge waits for an hour." % opp])
+                        "%s is not online now. The challenge stays open for an hour." % opp])
         elif botflag.is_bot_name(opp):
             self.reply("Issuing: %s (%s) %s, unrated checkers. The bot sits down in a few seconds." %
                        (self.name, side, opp))
@@ -802,7 +802,7 @@ class Session:
             self.reply("It is not your move.")
             return
         if v["phase"] == "draw":
-            self.reply("Illegal move. Answer the draw offer first: accept or decline.")
+            self.reply("Illegal move. Answer the draw offer first, with accept or decline.")
             return
         steps, refusal = await self.resolve(tr, token, v)
         if refusal:
@@ -817,7 +817,7 @@ class Session:
             _, final = await self.core_req("END", tr.tid)
         elif ok_fields(final) == ["more"]:
             await self.poll_track(tr, quiet=True)
-            await self.send_board(tr, "Keep jumping: the jump must go on.")
+            await self.send_board(tr, "Keep jumping. The jump must go on.")
             return
         await self.poll_track(tr)
 
@@ -846,7 +846,7 @@ class Session:
             return good[0], None
         if len(good) > 1:
             # "Ambigous" as xcheckers matches it (read_5.c), so that it asks for the board again
-            return None, "Ambigous move. Two lines of jumps go from %d to %d: drag one jump at a time." % (a, b)
+            return None, "Ambiguous move. Two lines of jumps go from %d to %d. Drag one jump at a time." % (a, b)
         return token, None      # the plugin says why it is not legal
 
     async def answer_draw(self, word):
@@ -921,7 +921,7 @@ class Session:
 
     async def set_style(self, args):
         if not args or args[0] not in STYLES:
-            self.reply("Style %s is not offered; styles 1 (text) and 5 (xcheckers) are." % (args[0] if args else "?"))
+            self.reply("Style %s is not offered. Use style 1 for text or style 5 for xcheckers." % (args[0] if args else "?"))
             return
         self.style = args[0]
         async with self.core_lock:      # the poller asks the core over the same connection
@@ -1107,7 +1107,7 @@ class Session:
             no = self.hub.number(tr.tid)
             msgs.insert(0, "{Game %d (%s vs. %s) Creating unrated checkers match.}" % (no, tr.names[0], tr.names[1]))
             if tr.seat >= 0:
-                msgs.insert(1, "You play %s; %s moves first." % (SIDES[tr.seat], tr.names[0]))
+                msgs.insert(1, "You play %s. %s moves first." % (SIDES[tr.seat], tr.names[0]))
             # what the others play with, after the match's lines (the program prints its own start)
             at = 2 if tr.seat >= 0 else 1
             for i in (0, 1):
@@ -1155,7 +1155,7 @@ class Session:
         lines = await self.board_lines(tr, status)
         if self.style == "5" and status:
             lines = lines + [status]
-        self.notify(lines or ["The game has not started yet."])
+        self.notify(lines or ["The game has not started."])
 
     async def poller(self):
         n = 0
@@ -1192,7 +1192,7 @@ class Session:
                 try:
                     await self.command(line)
                 except CoreError as e:
-                    self.reply("The game server says: %s" % no_wait(str(e)))
+                    self.reply("ParlorNet says: %s" % no_wait(str(e)))
                 if not self.wrote and not self.closing:
                     self.reply([])
             await self.io.w.drain()
@@ -1208,17 +1208,17 @@ class Session:
 
 HELP = [
     "Commands (ICDS's, in FICS's manner):",
-    "  match NAME [minutes] [black|white]   challenge NAME; match bot plays the bot",
+    "  match NAME [minutes] [black|white]   challenge NAME, or the bot with match bot",
     "  accept [NAME], decline [NAME]        answer a challenge or a draw offer",
     "  11-15, 15x22, 15-22-29               a move: the squares are numbered 1 to 32",
-    "  draw, resign                         offer or accept a draw; resign the game",
-    "  refresh, set style 1|5               the board again; text (1) or xcheckers' line (5)",
-    "  games, observe N, unobserve          games in progress; watch one",
+    "  draw, resign                         offer or accept a draw, or resign",
+    "  refresh, set style 1|5               show the board, in text (1) or xcheckers' line (5)",
+    "  games, observe N, unobserve          show games in progress, or watch one",
     "  who, finger NAME                     the players online",
     "  tell NAME text, say text, shout text talk",
     "  motd, help, quit",
     "The shared /commands work too: /list, /open, /join, /invite, /help.",
-    "Square 1 is in Black's back row; Black moves first, towards 29-32.",
+    "Square 1 is in Black's back row. Black moves first, toward 29-32.",
 ]
 
 # The protocol this extension serves, declared to the core (adapters/declare.py): key, name, description.
@@ -1232,7 +1232,7 @@ async def serve(args):
     async def handle(reader, writer):
         ticket = gate.admit(peer_addr(writer), writer)
         if ticket is None:
-            writer.write(b"Server is full, try again soon.\r\n")
+            writer.write(b"ParlorNet is full. Please try again in a few minutes.\r\n")
             writer.close()
             return
         keepalive(writer)

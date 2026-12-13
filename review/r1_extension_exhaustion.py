@@ -27,7 +27,7 @@ async def main():
         print("opened %d idle connections to the IOS and FIBS ports (nothing sent)" % N)
         after = await http(s.ports["web"], post("/login.htm", "n=bob"))
         print("web sign-in after:", after.split("\r\n")[0], "|", "isn't answering" in after and
-              "The game server isn't answering." or after[-200:])
+              "ParlorNet isn't answering." or after[-200:])
         r, w = await asyncio.open_connection("127.0.0.1", s.ports["telnet"])
         w.write(b"\r\n")                          # Enter at the title page, typed ahead
         data = b""
@@ -39,7 +39,7 @@ async def main():
                 data += chunk
         except asyncio.TimeoutError:
             pass
-        print("telnet after:", "The game server isn't answering." if b"isn't answering" in data else data[-120:])
+        print("telnet after:", "ParlorNet isn't answering." if b"isn't answering" in data else data[-120:])
         w.close()
         for _, w in socks:
             w.close()

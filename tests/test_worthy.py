@@ -510,7 +510,7 @@ class Service(Stack):
         p = self.signed_in(name, pw, telnet)
         n = p.mark()
         self.assertEqual(p.pick(number, seed), "ParlorNet")
-        p.wait_talk("you move first" if W.first_mover(seed) == "dos" else "your opponent", n)
+        p.wait_talk("You move first" if W.first_mover(seed) == "dos" else "Your opponent", n)
         p.say("/invite bot")
         p.wait_talk("Your game with bot on table", n)
         tid = re.search(r"on table (\w+) starts", p.said("Your game with bot")[0]).group(1)

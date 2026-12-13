@@ -244,7 +244,7 @@ chat.mode=preset
 
 - `open` is the default. Any line goes through, so a closed event or a private server needs no setup.
 - `preset` lets through only phrases from a numbered list. A player types the phrase's number, or the phrase itself, and `/phrases` lists them. Every other line is refused with "Chat here uses set phrases. Type /phrases to see them." `/report` still takes free text.
-- `off` turns chat off. A chat line is refused with "Chat is turned off on this server.". `/report` still takes free text.
+- `off` turns chat off. A chat line is refused with "Chat is turned off on this parlor.". `/report` still takes free text.
 
 The list is the 20 phrases that come with ParlorNet, or the lines of `phrases.txt` in your site directory. The mode applies to every client, including the chat boxes that the extensions carry themselves, and it takes effect at once when you change it in the admin menus. docs/chat-commands.md, Chat modes, has the details.
 

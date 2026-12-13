@@ -377,7 +377,7 @@ class Site(Stack):
                            "board": self.act("/bghome.htm")[3]}.items():
             for tag, a in self.fields(page):
                 self.assertRegex(page, r'<label for="%s">' % a["id"], (name, a))
-        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m", "ik", "sh"])
+        self.assertEqual([a["id"] for _, a in self.fields(self.act("/profile.htm")[3])], ["m", "ik", "sh", "ao"])
         for page in (self.get("/report.htm")[3], self.ann.get("/report.htm")[3]):      # the report form
             self.assertEqual([a["id"] for _, a in self.fields(page)], ["rp-who", "rp-where", "rp-when", "rp-what", "rp-illegal"])
         self.assertEqual([a["id"] for _, a in self.fields(self.act("/bghome.htm")[3])], ["h-right", "h-left"])
@@ -408,8 +408,8 @@ class Site(Stack):
             for t, a in tags:
                 if t == "table" and a.get("summary"):
                     self.assertTrue(a["summary"].endswith("."), (name, a["summary"]))
-        self.assertIn('summary="The tables on this server', pages["/lobby.htm"])
-        self.assertIn('summary="The games this server plays', pages["/welcome.htm"])
+        self.assertIn('summary="The tables on this parlor', pages["/lobby.htm"])
+        self.assertIn('summary="The games this parlor plays', pages["/welcome.htm"])
         from adapters import web as W
         board = W.leaderboard_page([{"rank": 1, "name": "ann", "points": 4, "wins": 1, "draws": 0, "losses": 0,
                                      "resigns": 0}], 1, []).decode("latin-1")
@@ -620,7 +620,7 @@ class Site(Stack):
         self.assertNotIn('name="lid"', page)
         self.assertNotIn("pn", b.jar)
         st, _, _, page = b.post("/signup.htm", {"n": "ann", "agree": "yes"})               # a taken name: no sign-in from here
-        self.assertIn("The name ann is taken: choose another, or", page)
+        self.assertIn("The name ann is taken. Choose another name, or", page)
         self.assertNotIn('name="lid"', page)
         st, _, _, page = b.post("/signup.htm", {"n": "stranger", "agree": "yes"})           # New account: the sign-up steps
         self.assertIn("<h1>New account</h1>", plain(page))

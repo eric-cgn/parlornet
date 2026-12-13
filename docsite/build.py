@@ -97,8 +97,8 @@ DOC_GROUPS = [
          "WiFi modem, a Unix login, ATZ, tcpser or a bridge, and which cable to use."),
         ("/docs/chat-commands.html", "Chat commands", "lists the commands you can type in the chat-style "
          "consoles."),
-        ("/docs/clients.html", "Program sources and licenses", "says where each program comes from and under "
-         "what license, and why some programs are left out."),
+        ("/docs/clients.html", "Program sources and licenses", "names the source and license of each program, and "
+         "why some programs are left out."),
         ("/eclipse-68k-fix.html", "Eclipse 68k Fix", "lets Reversi The Eclipse 1.2 connect from a 68k Mac."),
         ("/parlornet-rulebook.html", "ParlorNet rulebook", "lets GameMaster on a Mac play a parlor's games."),
         ("/gamemaster-rulebooks.html", "Game rulebooks", "add ParlorNet's games to GameMaster, with an "
@@ -112,15 +112,14 @@ DOC_GROUPS = [
         ("/docs/bandwidth.html", "Bandwidth", "shows what a game costs on a slow line."),
         ("/docs/design.html", "Frontend design", "says how a frontend should look and work, with the principles, "
          "the program flow from connecting to signing out, and the words every frontend shares."),
-        ("/docs/design/trust.html", "Trust", "sets the rules that clients and server extensions follow, so that "
-         "the server decides."),
+        ("/docs/design/trust.html", "Trust", "sets the rules that clients and server extensions follow, so that the parlor decides."),
     ]),
     ("For operators and developers", [
         (running.PAGE, running.TITLE, "shows how to run a parlor of your own, from the quick start to installing "
          "on a Docker host, ParlorNet Play over HTTPS and the admin menus."),
         (PROJECT_URL, "Source code", "is the project's home on GitHub."),
         ("/docs/adapters.html", "Server extensions", "explains how the server extensions are built."),
-        ("/docs/architecture.html", "Architecture", "describes the core, the games and the server extensions."),
+        ("/docs/architecture.html", "Architecture", "describes ParlorNet, its games and the server extensions."),
         ("/docs/games-howto.html", "Adding a game", "explains how to write a game's plugin and its web and "
          "telnet module."),
         ("/docs/plugins.html", "Game plugins", "describes the plugin interface."),

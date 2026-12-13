@@ -157,8 +157,8 @@ class Rules(unittest.TestCase):
 
     def test_errors_and_check(self):
         st = play(new(size=9), 0, "e5")["state"]
-        for tok, why in (("e5", "taken"), ("j1", "no such point"), ("a10", "no such point"), ("a0", "no such"),
-                         ("zz", "no such point")):
+        for tok, why in (("e5", "taken"), ("j1", "there is no such point"), ("a10", "there is no such point"), ("a0", "no such"),
+                         ("zz", "there is no such point")):
             self.assertIn(why, fp.op_apply({"state": st, "seat": 1, "move": [tok]})["error"], tok)
         self.assertIn("not your turn", fp.op_apply({"state": st, "seat": 0, "move": ["a1"]})["error"])
         self.assertIn("one point", fp.op_apply({"state": st, "seat": 1, "move": ["a1", "a2"]})["error"])

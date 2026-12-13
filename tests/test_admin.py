@@ -269,7 +269,7 @@ class Requests(Base):
         ann = Session(FakeWriter(("127.0.0.1", 1)))
         await self.send(srv, ann, "SIGNIN", "ann")
         self.assertEqual((await self.send(srv, ann, "ANSWER", "password", "ann-Pass-word"))[-1],
-                         "ERROR\tWRONG\tWrong password; try again")
+                         "ERROR\tWRONG\tWrong password. Try again.")
         srv.player("ann").locked_until = 0
         await self.send(srv, ann, "SIGNIN", "ann")
         self.assertTrue((await self.send(srv, ann, "ANSWER", "password", r["code"]))[-1].startswith(
@@ -402,7 +402,7 @@ class TelnetText(unittest.TestCase):
         r = await self.req("reset", name="dan")
         self.assertTrue(r["ok"], r)
         self.assertTrue(r["code"] in r["text"], "the text gives the temporary password")
-        self.assertEqual(await self.send(srv, f, "LIST"), ["ERROR\tSIGNEDOUT\tyour session has ended; sign in again"])
+        self.assertEqual(await self.send(srv, f, "LIST"), ["ERROR\tSIGNEDOUT\tyour session has ended. Sign in again."])
         self.assertEqual(srv.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
         g = Session(None)
         await self.send(srv, g, "SIGNIN", "dan")
@@ -456,7 +456,7 @@ class DeleteNotice(Base):
         self.assertEqual(self.sent, [(
             "bob@example.org", "ParlorNet: your account was deleted",
             "The account bob on the ParlorNet server test was deleted. Its profile, scores and game record "
-            "were deleted as well.\n\nIf you did not expect this, contact the operator of the server.\n")])
+            "were deleted as well.\n\nIf you did not expect this, contact the operator of the parlor.\n")])
         # its own kind: the sign-up and recovery budgets stay as they were
         st = self.srv.store
         self.assertEqual(st.email_count(0, kind="deleted")[0], 1)
@@ -469,7 +469,7 @@ class DeleteNotice(Base):
         self.srv.default_terms = "<title>Terms and privacy</title>\n<p>The terms.</p>\n"
         await self.delete(notify=True)
         body = self.sent[0][2]
-        self.assertIn("The terms and privacy page of the server is at https://games.example.org/terms.htm.", body)
+        self.assertIn("The terms and privacy page of the parlor is at https://games.example.org/terms.htm.", body)
         for word in ("password", "key", "secret"):
             self.assertNotIn(word, body.lower())
 
@@ -724,7 +724,7 @@ class LiveTUI(unittest.TestCase):
             c.send("\r\n")                                  # pc: CP437, the default
             c.until("one-time setup password", screen=True)
             c.send("wrong-pass-word\r")
-            c.until("Wrong password; try again", screen=True)    # the first: no wait yet
+            c.until("Wrong password. Try again.", screen=True)    # the first: no wait yet
             c.send("\r")
         finally:
             c.close()
@@ -775,7 +775,7 @@ class LiveTUI(unittest.TestCase):
             c.until("Main menu", screen=True)
             c.send("\x1b[B\r")                              # Games: what is offered, and the limits
             screen = c.until("20 games a player plays at once", screen=True)
-            self.assertIn("2 open tables a player waits at, per game", screen)
+            self.assertIn("2 open tables a player is waiting at, per game", screen)
             self.assertIn("400 tables on the server", screen)
             c.send("\x1b[B\r")                              # Active games
             c.until("The most games one player may be playing at once", screen=True)

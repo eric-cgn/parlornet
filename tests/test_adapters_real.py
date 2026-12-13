@@ -79,7 +79,7 @@ class TelnetRun(TelnetBase):
         a.send("/quit\r\n")
         a.until("Sign out?")
         a.send("y\r\n")
-        a.until("Bye.")
+        a.until("Goodbye.")
         a.close()
         c = Client(self.tel_port)                                              # signed out: the name signs in again
         self.login(c, "tilda", "4", new=False)

@@ -89,7 +89,7 @@ def split_request(line):
     while fields and fields[-1] == "":
         fields.pop()
     if not fields or not fields[0]:
-        raise Refused([err("UNKNOWN", "no such request")])
+        raise Refused([err("UNKNOWN", "there is no such request")])
     return fields[0].upper(), fields[1:]
 
 

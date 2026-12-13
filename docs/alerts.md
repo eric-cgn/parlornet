@@ -85,7 +85,7 @@ An alert at once:
 ```
 Subject: ParlorNet: dial-in pool at 80% (240 of 300 minutes)
 
-This alert comes from the ParlorNet server games.example.org at 14:02 UTC on 29 November 2026.
+This alert is from the ParlorNet server games.example.org at 14:02 UTC on 29 November 2026.
 
 The dial-in pool has used 80% of its minutes this month (240 of 300 minutes).
 At 100%, every new call is refused until the month ends.
@@ -98,7 +98,7 @@ Two problems together:
 ```
 Subject: ParlorNet: too many wrong passwords from 203.0.113.5, and 1 more alert
 
-This alert comes from the ParlorNet server games.example.org at 14:03 UTC on 29 November 2026.
+This alert is from the ParlorNet server games.example.org at 14:03 UTC on 29 November 2026.
 
 The address 203.0.113.5 made 12 wrong password tries in a day, which is its limit. Its sign-ins wait.
 
@@ -146,7 +146,7 @@ A report mail (one marked as possibly illegal has a line "The reporter marked th
 ```
 Subject: [ParlorNet report] from ann about bob at table 12 (Reversi)
 
-This report comes from the ParlorNet server games.example.org at 14:02 UTC on 29 November 2026.
+This report is from the ParlorNet server games.example.org at 14:02 UTC on 29 November 2026.
 
 ann reported bob at table 12 (Reversi) at 14:02 UTC on 29 November 2026.
 Reason: he keeps swearing at me

@@ -301,7 +301,7 @@ class Alerts:
         where = self.report_where(row, game_name)
         subject = "%s from %s about %s %s%s" % (REPORT_TAG, row["reporter"] or "a visitor", about, where,
                                                  " (may be illegal)" if row.get("illegal") else "")
-        lines = ["This report comes from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
+        lines = ["This report is from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
                                                                                   date_text(now)), "",
                  "%s reported %s %s at %s on %s." % (who, about, where, clock_text(row["at"]), date_text(row["at"])),
                  "Reason: %s" % (row["reason"] or "none was given")]
@@ -482,7 +482,7 @@ class Alerts:
             self.day["sent"] += 1
         first = to_send[0][3]
         subject = first if len(to_send) == 1 else "%s, and %s" % (first, plural(len(to_send) - 1, "more alert"))
-        body = ["This alert comes from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
+        body = ["This alert is from the ParlorNet server %s at %s on %s." % (self.srv.name, clock_text(now),
                                                                                 date_text(now)), ""]
         for _, _, _, _, sentence, more in to_send:
             body += [sentence] + list(more) + [""]
@@ -540,9 +540,9 @@ class Alerts:
         if self.sent_today() >= max(1, self.cap() - 1):
             return "the daily cap of alerts (alerts.max_per_day) is reached"
         if self.sending:
-            return "an alert is being sent; try again in a moment"
+            return "an alert is being sent. Try again in a moment."
         now = self.clock()
-        body = ("This test alert comes from the ParlorNet server %s at %s on %s. The alert settings work.\n\n%s\n"
+        body = ("This test alert is from the ParlorNet server %s at %s on %s. The alert settings work.\n\n%s\n"
                 % (self.srv.name, clock_text(now), date_text(now), self.footer()))
         self.sending = True
         return await self.deliver("ParlorNet: test alert", body, False)

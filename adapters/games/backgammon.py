@@ -23,22 +23,25 @@ NAME = "Backgammon"
 ORDER = 2
 PLAYERS = "2"
 ABOUT = (
-    "Two players race fifteen checkers each around a board of 24 points, in opposite directions, moving "
-    "by the throw of two dice. A lone checker can be hit and sent back to the start, and a player who "
-    "brings all fifteen home can bear them off; the first to bear off every checker wins. The doubling "
-    "cube lets a player raise the stakes, and the other player must accept or give up the game.",
-    ["Standard rules, with the server rolling all dice: an opening roll of one die each decides who "
-     "starts; the full use of the dice is enforced (as many dice as possible, the larger die when only "
-     "one can be played).",
-     "Doubling cube: on by default (a table can be started without it). Doubles are offered before the "
-     "roll, up to 64; beavers, the Jacoby rule and automatic doubles are not offered.",
-     "Match play: matches of 1 to 99 points, with several games at one table, the score kept, and the "
-     "Crawford rule (no doubling in the game after a player first reaches one point short of the match). "
-     "Gammons and backgammons count in every game. FIBS clients start matches with invite; the web site "
-     "and telnet start single games.",
-     "Resigning: a player may offer to resign a single game, a gammon or a backgammon, and the other "
-     "player accepts or rejects the offer.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
+    "Two players race fifteen checkers each around a board of 24 points, in opposite directions, "
+    "moving by the throw of two dice. A lone checker can be hit and sent back to the start. A "
+    "player who brings all fifteen checkers home can bear them off, and the first to bear off "
+    "every checker wins. The doubling cube lets a player raise the stakes, and the other player "
+    "must accept or give up the game.",
+    ["Standard rules apply, and ParlorNet rolls all the dice. An opening roll of one die each "
+     "decides who starts. A player must use as many dice as possible, and must use the larger die "
+     "when only one can be played.",
+     "The doubling cube is on by default, and a table can be started without it. A double is "
+     "offered before the roll and goes up to 64. Beavers, the Jacoby rule and automatic doubles "
+     "are not offered.",
+     "A match is 1 to 99 points, with several games at one table and the score kept. The Crawford "
+     "rule applies, so there is no doubling in the game after a player first comes within one "
+     "point of winning the match. Gammons and backgammons count in every game. FIBS clients start "
+     "matches with invite, and the web site and telnet start single games.",
+     "A player may offer to resign a single game, a gammon or a backgammon, and the other player "
+     "accepts or rejects the offer.",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet."])
 
 
 # ---- the view and the events (docs/types/backgammon-1.md) ----------------------------
@@ -1011,8 +1014,8 @@ class AnsiBackgammon(BgBase, AnsiGame):
 
     async def auto_stopped(self, kind):
         if kind == "roll":
-            return self.say("The dice wait for you. Press Enter when you want to roll.", A_TEXT)
-        return self.say("Your move waits. Press Enter to send it, or %s to undo a step." % self.kn("u"), A_TEXT)
+            return self.say("Press Enter when you want to roll.", A_TEXT)
+        return self.say("Your move is ready. Press Enter to send it, or %s to undo a step." % self.kn("u"), A_TEXT)
 
     def cursor_at(self):
         if self.me >= 0 and self.playing():

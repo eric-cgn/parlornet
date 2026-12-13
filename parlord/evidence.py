@@ -41,7 +41,7 @@ def folder(srv):
         return os.path.normpath(chosen)
     base = data_dir(srv)
     if base is None:
-        raise ExportError("this server has no data folder; set %s" % EXPORT_KEY)
+        raise ExportError("this parlor has no data folder. Set %s." % EXPORT_KEY)
     return os.path.join(base, "exports")
 
 
@@ -113,7 +113,7 @@ def build(srv, report=None, name=None, now=None):
     if report is not None:
         r = st.report(report)
         if r is None:
-            raise ExportError("no such report")
+            raise ExportError("there is no such report")
         reports, label, about = [r], "report-%d" % r["id"], "report %d" % r["id"]
         names = [r["reporter"], r["reported"]]
         tables = [(r["table_id"], r["game"])] if r["table_id"] else []
@@ -121,7 +121,7 @@ def build(srv, report=None, name=None, now=None):
         p = srv.player(name or "")
         reports = st.reports_about(name or "")
         if p is None and not reports:
-            raise ExportError("no such player")
+            raise ExportError("there is no such player")
         shown = p.name if p else name
         label, about = "account-%s" % shown.lower(), "the account %s" % shown
         names = [shown] + [r["reporter"] for r in reports]

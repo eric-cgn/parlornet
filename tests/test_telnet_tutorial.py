@@ -64,7 +64,7 @@ class WalkThrough(unittest.TestCase):
         self.assertEqual({s for s, m in g.board.items() if m == "O"}, {"a1", "a3", "b1"})
         shown = "\n".join("\n".join(s) for s in io.screens)
         for text in ("Tic Tac Toe tutorial", P.ONLY_HERE, "Step 2 of 18.", "Step 18 of 18.",
-                     "Your partner placed an O on a1.", "Server time ", "<ann> hello",
+                     "Your partner placed an O on a1.", "The time is ", "<ann> hello",
                      "<tutorial partner> Hello!", "<ann> good game", "Tic Tac Toe tutorial help, page 2 of 2",
                      "Resign this game?", "You won the tutorial game.", "This game has no clock.",
                      "/tutorial runs it again any time."):

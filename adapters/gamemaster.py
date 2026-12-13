@@ -2280,7 +2280,7 @@ def parse_args(argv=None):
     ap.add_argument("--port", type=int, default=6508, help="where the ParlorNet rulebook connects")
     ap.add_argument("--turn", type=turn_value, default="10m", help="the time per turn of the tables it opens")
     ap.add_argument("--wait", type=float, default=60.0,
-                    help="seconds a new open table waits for anyone before the bot is invited")
+                    help="seconds a new open table is waiting for anyone before the bot is invited")
     ap.add_argument("--core", default="127.0.0.1:6590", help="the core's frontend channel")
     ap.add_argument("--key", default=None, help="this frontend's key file (python -m parlord.frontends)")
     declare.add_args(ap)

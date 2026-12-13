@@ -118,7 +118,7 @@ class WebProfiles(Stack):
         self.assertEqual(st, 200)
         self.assertEqual(check(page).problems, [])
         self.assertLessEqual(len(page), PROFILE_BUDGET)
-        self.assertIn("No preferred machine given yet.", page)
+        self.assertIn("No preferred machine is set.", page)
         self.assertIn("Netscape Navigator 3.0", page)
         self.assertIn("Power Macintosh", page)
         self.assertNotIn("Change your preferred machine", page, "only on your own profile")
@@ -138,7 +138,7 @@ class WebProfiles(Stack):
         st, _, _, page = self.ann.get("/profile.htm?save=1&m=junk")
         self.assertIn("That link is out of date.", page, "a change needs the action check")
         self.ann.get("/profile.htm?save=1&m=&" + self.ann_keep)
-        self.assertIn("No preferred machine given yet.", self.ann.get("/player.htm")[3])
+        self.assertIn("No preferred machine is set.", self.ann.get("/player.htm")[3])
 
     def test_names_link_to_profiles(self):
         lobby = self.bob.get("/lobby.htm")[3]

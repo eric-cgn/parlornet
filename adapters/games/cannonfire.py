@@ -26,23 +26,25 @@ NAME = "Cannon Fire"
 ORDER = 4                   # fourth in the build order (README.md)
 PLAYERS = "2-8"
 ABOUT = (
-    "Two to eight players each command a tank on a hilly landscape. In turn, each sets the angle of the "
-    "barrel and the power of the charge and fires one shell; the shell flies under gravity and the wind, "
-    "blasts a crater where it lands and damages any tank nearby, and tanks settle when the ground under "
-    "them is blown away. Before firing, a tank may drive a short way left or right. The last tank "
-    "standing wins.",
-    ["Classic rules: one shell type with a crater of radius 7; a direct hit takes 20 of a tank's 100 hit "
-     "points and the blast less with distance, none from 10 units away; a tank that falls with the ground "
-     "is not hurt. Tanks fire in seat order, and the server works out every flight in whole numbers, so "
-     "every player sees the same shot.",
-     "Moving: four moves a game, at most one a turn and before the shot. A move goes up to a tenth of the "
-     "arena's width measured along the ground, so a tank climbing a slope gets less far; the arena's edge, "
-     "another tank or a wreck, and a step of more than 4 units stop it.",
-     "Three or more players: a player who resigns or runs out of time leaves the game and the others fire "
-     "on; that tank becomes a wreck and is skipped, and the last tank standing wins.",
-     "Arena width: 72 columns by default; the game type takes 40 to 200 columns (w=), a fixed landscape "
-     "(seed=) and no wind (wind=0) over the native protocol.",
-     "Time per turn: chosen when a table is started (from 5 minutes to 5 days on the web and telnet)."])
+    "Two to eight players each command a tank on a hilly landscape. In turn, each sets the angle "
+    "of the barrel and the power of the charge, then fires one shell. The shell flies under "
+    "gravity and the wind, blasts a crater where it lands and damages any tank nearby. Tanks "
+    "settle when the ground under them is blown away. Before firing, a tank may drive a short way "
+    "left or right. The last tank standing wins.",
+    ["Classic rules use one shell type with a crater of radius 7. A direct hit takes 20 of a "
+     "tank's 100 hit points. The blast takes less with distance and none from 10 units away. A "
+     "tank that falls with the ground is not hurt. Tanks fire in seat order, and ParlorNet works "
+     "out every flight in whole numbers, so every player sees the same shot.",
+     "Each player gets four moves a game, at most one a turn and before the shot. A move goes up "
+     "to a tenth of the arena's width, measured along the ground, so a tank climbing a slope gets "
+     "less far. The edge of the arena, another tank or a wreck stops a move, and so does a step of "
+     "more than 4 units.",
+     "With three or more players, a player who resigns or runs out of time leaves the game and the "
+     "others fire on. That tank becomes a wreck and is skipped. The last tank standing wins.",
+     "The arena is 72 columns wide by default. Over the native protocol a table can ask for 40 to "
+     "200 columns (w=), a fixed landscape (seed=) or no wind (wind=0).",
+     "You choose the time per turn when you start a table, from 5 minutes to 5 days on the web and "
+     "telnet."])
 
 LETTERS = "ABCDEFGH"
 HMAX = 63
@@ -449,7 +451,7 @@ def move_html(v, tid, link, seat):
     left = v["left"][seat] if seat < len(v["left"]) else 0
     head = "<b>Moves left: %d of %d</b>" % (left, MOVES)
     if not can_move(v, seat):
-        why = "you have moved this turn: now fire" if v["moved"] else "no moves left this game"
+        why = "you have moved this turn, so now fire" if v["moved"] else "no moves left this game"
         return "<p>%s (%s).</p>\n" % (head, why)
     x0 = v["tanks"][seat][0]
     got = reach(v, seat)
@@ -501,7 +503,7 @@ def web_parts(v, tid, link, seat, names, sel):
     side = ('<table border="0" cellpadding="2" summary="The tanks, whose turn it is, and each one\'s column, hit '
             'points, moves left and points.">%s</table>\n<p>%s%s</p>' % (
         "".join(rows), esc(wind_text(v["wind"]).capitalize()),
-        "; the last shell burst at column %d" % v["hit"][0] if v["hit"] else ""))
+        ". The last shell burst at column %d." % v["hit"][0] if v["hit"] else ""))
     mobile = my_turn and can_move(v, seat)
     hint = ""
     if my_turn:

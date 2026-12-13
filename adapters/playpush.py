@@ -377,7 +377,7 @@ class Push:
             return (form.get(k) or [""])[0]
         op = one("op")
         if not self.on:
-            return 503, {"error": "Notifications are not offered on this server."}
+            return 503, {"error": "Notifications are not offered on this parlor."}
         sid = req.get("sid")
         if not sid or not self.play.resume_allowed(req["src"], sid):
             return 403, {"error": "Sign in first."}
@@ -386,7 +386,7 @@ class Push:
         if op not in ("on", "off", "kinds") or kinds is None:
             return 400, {"error": "That request is not understood."}
         if op == "on" and not endpoint_ok(endpoint, self.extra):
-            return 400, {"error": "This browser's push service is not one this server sends to."}
+            return 400, {"error": "This browser's push service is not one this parlor sends to."}
         if op == "on" and not keys_ok(one("p256dh"), one("auth")):
             return 400, {"error": "The subscription's keys are not valid."}
         core = await self.play.connect(req)

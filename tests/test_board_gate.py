@@ -10,6 +10,7 @@ import glob
 import gzip
 import json
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -21,6 +22,25 @@ from speed import slow  # noqa: F401  (the fixtures are small: nothing here is s
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = sorted(glob.glob(os.path.join(HERE, "fixtures", "vue_2094c09", "*.json.gz")))
 core = rig_module.core
+
+# Status lines that were reworded after the fixtures were recorded. The fixtures stay as recorded, so each
+# old line is mapped to the line the game gives now.
+NEW_WORDING = [
+    (re.compile(r"^S Turn complete: END to finish, UND to take back$"), "S Turn complete. END to finish, UND to take back."),
+    (re.compile(r"^S Your move again: you closed a box$"), "S Your move again. You closed a box."),
+    (re.compile(r"^S Your move: you must capture$"), "S Your move. You must capture."),
+    (re.compile(r"^S Fleet placed: ready when you are$"), "S Fleet placed. Ready when you are."),
+    (re.compile(r"^S Place your fleet: the (\d+)-square ship next \((\d+) of (\d+)\)$"),
+     r"S Place your fleet. The \1-square ship is next (\2 of \3)."),
+    (re.compile(r"^S Your fleet is ready; waiting for the other fleet$"), "S Your fleet is ready. Waiting for the other fleet."),
+    (re.compile(r"^S Your turn: roll or double$"), "S Your turn. Roll or double."),
+]
+
+
+def new_wording(line):
+    for rx, new in NEW_WORDING:
+        line = rx.sub(new, line)
+    return line
 
 
 class OldViews(unittest.IsolatedAsyncioTestCase):
@@ -46,7 +66,8 @@ class OldViews(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(lines[-1].split("\t")[0], "OK")
                 body = board_body(lines)
                 self.assertIsNotNone(body, (step, key, lines))
-                self.assertEqual([l.replace("\t", " ") for l in body], want, (fx["game"], fx["rules"], step, key))
+                self.assertEqual([l.replace("\t", " ") for l in body], [new_wording(l) for l in want],
+                                 (fx["game"], fx["rules"], step, key))
             status = r.srv.tables[tid].status
             self.assertEqual(status, entry["status"], step)
         await r.stop()

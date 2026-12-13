@@ -221,7 +221,7 @@ class Calls(VirtualTime):
         c.send(b"quit\r")
         await c.until("Type Y for yes")
         c.send(b"y\r")
-        self.assertIn(b"Bye.", await c.closed())
+        self.assertIn(b"Goodbye.", await c.closed())
 
     async def test_enter_goes_to_telnet(self):
         """Enter is an empty first line: telnet at once, with the title page. The LF of a CR LF is part of the

@@ -402,7 +402,7 @@ class Play:
         try:
             status, answer = await self.push.request(req, req["form"])
         except (OSError, asyncio.TimeoutError, CoreError):
-            status, answer = 503, {"error": "The game server isn't answering."}
+            status, answer = 503, {"error": "ParlorNet isn't answering."}
         return respond(status, json.dumps(answer), "application/json", extra="Cache-Control: no-store\r\n")
 
     async def handle(self, reader, writer):

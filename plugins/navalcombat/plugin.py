@@ -232,11 +232,11 @@ def status_text(st, seat):
         if seat < 0:
             return "The players are placing their fleets"
         if st["ready"][seat]:
-            return "Your fleet is ready; waiting for the other fleet"
+            return "Your fleet is ready. Waiting for the other fleet."
         k = len(st["ships"][seat])
         if k == len(st["fleet"]):
-            return "Fleet placed: ready when you are"
-        return "Place your fleet: the %d-square ship next (%d of %d)" % (st["fleet"][k], k + 1, len(st["fleet"]))
+            return "Fleet placed. Ready when you are."
+        return "Place your fleet. The %d-square ship is next (%d of %d)." % (st["fleet"][k], k + 1, len(st["fleet"]))
     if seat == st["turn"]:
         if salvo_size(st) > 1:
             left = shots_left(st)
@@ -311,7 +311,7 @@ def op_moves(req):
 def place(st, seat, tok, check):
     ships, fleet = st["ships"][seat], st["fleet"]
     if st["ready"][seat]:
-        return {"error": "your fleet is ready and can no longer change; waiting for the other fleet"}
+        return {"error": "your fleet is ready and can no longer change. Waiting for the other fleet."}
     word = tok.lower()
     if word in WORDS:
         if word == "ready" and len(ships) < len(fleet):
