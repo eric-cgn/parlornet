@@ -478,7 +478,7 @@ class TelnetFE:
     def join(self, p, tid):
         c = p.c
         if self.full:
-            self.select(c, "at table %s." % tid, "waits")
+            self.select(c, "at table %s." % tid, "is waiting")
             c.send("\r")
         else:
             self.mark(c)

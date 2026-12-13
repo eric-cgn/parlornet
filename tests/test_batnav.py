@@ -292,7 +292,7 @@ class Service(Stack):
         n = len(c.recs)
         c.send(A.BNSTR)
         c.read(lambda: [r for r in c.recs[n:] if r.tip0 == A.BNSOL])
-        c.wait_said("You have no game yet")
+        c.wait_said("You have no game.")
         n = len(c.msgs)
         c.message("/help")
         c.wait_said("/invite NAME", n)

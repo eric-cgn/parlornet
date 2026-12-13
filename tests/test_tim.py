@@ -281,7 +281,7 @@ class TelnetTime(TelnetBase):
         b = Client(self.tel_port)
         self.login(b, "tom", "1")                    # full screen
         b.send("/time\r")
-        b.until("Server time", screen=True)
+        b.until("The time is", screen=True)
         b.close()
 
 

@@ -881,7 +881,7 @@ class PasswordEmail(MailCapture, Stack):
         d = self.browser()
         st, _, _, body = d.post("/login.htm", {"n": "pem", "k": "reset"})
         self.assertIn("We emailed a new password to the address on file.", body)
-        self.assertIn("your old password works until you use it.", body)
+        self.assertIn("Your old password works until you use it.", body)
         again = self.mailed_password("pem@example.org", 2)
         self.assertEqual(self.mails("pem@example.org")[1]["subject"], "Your new ParlorNet password")
         self.assertIn("You are <b>pem</b>", self.browser().login("pem", "Pem's own 1")[3])

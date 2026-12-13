@@ -630,7 +630,7 @@ class Service(Stack):
         n = g.say("/top")
         g.wait_chat("meant for", n)
         self.assertTrue(all(len(t) <= len("ParlorNet: ") + A.TEXT_LEN - 1 for _, t in g.chats))
-        for cmd, answer in (("/help", "/invite NAME"), ("/time", "Server time"), ("/top", "meant for"),
+        for cmd, answer in (("/help", "/invite NAME"), ("/time", "The time is"), ("/top", "meant for"),
                             ("/score", "ann:"), ("/tables ann", "ann sits at no table."), ("/list", "No open tables"),
                             ("/open 5", "/open 3 or /open 4")):
             n = g.say(cmd)
